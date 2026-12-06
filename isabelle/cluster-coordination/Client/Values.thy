@@ -534,6 +534,192 @@ proof -
   qed
 qed
 
+text \<open>
+  An on-disk state that is ahead of a held pair (\<open>ahead_ok\<close>) is a held pair, and so a node that reads its stored persisted state (\<open>stored_node\<close>) and replaces it by one that is ahead of
+  it keeps the values published.
+\<close>
+
+lemma held_pair_ahead_ok:
+  assumes kinds: "ahead_ok initial_configuration messages persisted ahead"
+  assumes old: "held_pair
+                    messages
+                    (on_disk_position persisted)
+                    (on_disk_value persisted)
+                    (on_disk_accepted_configuration persisted)"
+  shows "held_pair
+             messages
+             (on_disk_position ahead)
+             (on_disk_value ahead)
+             (on_disk_accepted_configuration ahead)"
+proof -
+  from kinds obtain base later where base: "ahead_base initial_configuration messages persisted base"
+    and old_eq: "ahead = base\<lparr>on_disk_term := later\<rparr>"
+    unfolding ahead_ok_def by blast
+  from base show ?thesis unfolding ahead_base_def
+  proof (elim disjE)
+    assume base_eq: "base = persisted"
+    show ?thesis using old by (simp add: old_eq base_eq)
+  next
+    assume "\<exists>sender destination request payload.
+              Publish_Msg sender destination request payload \<in> messages
+              \<and> position_term (publication_position request) \<le> on_disk_term persisted
+              \<and> on_disk_position persisted < publication_position request
+              \<and> base = \<lparr>
+                on_disk_term                    = on_disk_term persisted,
+                on_disk_position                = publication_position request,
+                on_disk_value                   = payload,
+                on_disk_accepted_configuration  = publication_config request,
+                on_disk_committed_configuration = publication_previous_config request
+              \<rparr>
+              \<and> 0 < position_term (publication_position request)
+              \<and> publication_config request \<noteq> stale_config"
+    then obtain sender destination request payload where
+      msg: "Publish_Msg sender destination request payload \<in> messages"
+      and base_eq: "base = \<lparr>
+        on_disk_term                    = on_disk_term persisted,
+        on_disk_position                = publication_position request,
+        on_disk_value                   = payload,
+        on_disk_accepted_configuration  = publication_config request,
+        on_disk_committed_configuration = publication_previous_config request
+      \<rparr>"
+      by blast
+    have fields: "on_disk_position ahead = publication_position request"
+      "on_disk_value ahead = payload"
+      by (simp_all add: old_eq base_eq)
+    show ?thesis unfolding held_pair_def published_pair_def using msg fields by auto
+  next
+    assume "\<exists>leader destination commit_position.
+              Commit_Msg leader destination commit_position \<in> messages
+              \<and> commit_position = on_disk_position persisted
+              \<and> position_term commit_position \<le> on_disk_term persisted
+              \<and> on_disk_accepted_configuration persisted \<noteq> {}
+              \<and> on_disk_accepted_configuration persisted \<noteq> stale_config
+              \<and> base = persisted\<lparr>on_disk_committed_configuration := on_disk_accepted_configuration persisted\<rparr>"
+    then obtain base_eq: "base = persisted\<lparr>on_disk_committed_configuration := on_disk_accepted_configuration persisted\<rparr>"
+      by blast
+    show ?thesis using old by (simp add: old_eq base_eq)
+  next
+    assume "on_disk_accepted_configuration persisted = {}
+            \<and> on_disk_position persisted = position_zero
+            \<and> base = persisted\<lparr>
+              on_disk_value                   := initial_value,
+              on_disk_accepted_configuration  := initial_configuration,
+              on_disk_committed_configuration := initial_configuration
+            \<rparr>"
+    then have zero: "on_disk_position persisted = position_zero"
+      and base_eq: "base = persisted\<lparr>
+        on_disk_value                   := initial_value,
+        on_disk_accepted_configuration  := initial_configuration,
+        on_disk_committed_configuration := initial_configuration
+      \<rparr>"
+      by simp_all
+    show ?thesis using zero by (simp add: old_eq base_eq held_pair_def published_pair_def)
+  next
+    assume "\<exists>other_position other_value.
+               position_term other_position \<le> on_disk_term persisted
+               \<and> on_disk_position persisted \<le> other_position
+               \<and> claim_pair messages other_position other_value
+               \<and> base = persisted\<lparr>
+                 on_disk_position                := other_position,
+                 on_disk_value                   := other_value,
+                 on_disk_accepted_configuration  := stale_config,
+                 on_disk_committed_configuration := stale_config
+               \<rparr>"
+    then obtain other_position other_value where
+      claim: "claim_pair messages other_position other_value"
+      and base_eq: "base = persisted\<lparr>
+        on_disk_position                := other_position,
+        on_disk_value                   := other_value,
+        on_disk_accepted_configuration  := stale_config,
+        on_disk_committed_configuration := stale_config
+      \<rparr>"
+      by blast
+    show ?thesis using claim unfolding claim_pair_def held_pair_def by (auto simp: old_eq base_eq)
+  qed
+qed
+
+lemma values_published_with_stored:
+  assumes ok: "values_published state" and started: "java_started state node" and stored: "stored_node state node"
+  assumes ahead: "ahead_ok
+                      initial_configuration
+                      (java_messages state)
+                      (java_persisted_state state node)
+                      new_persisted_state"
+  shows "values_published (java_with_stored state node new_persisted_state)"
+proof -
+  have old: "held_pair
+                 (java_messages state)
+                 (on_disk_position (java_persisted_state state node))
+                 (on_disk_value (java_persisted_state state node))
+                 (on_disk_accepted_configuration (java_persisted_state state node))"
+    using ok started unfolding values_published_def by blast
+  have new: "held_pair
+                 (java_messages state)
+                 (on_disk_position new_persisted_state)
+                 (on_disk_value new_persisted_state)
+                 (on_disk_accepted_configuration new_persisted_state)"
+    by (rule held_pair_ahead_ok[OF ahead old])
+  show ?thesis unfolding values_published_def
+  proof (intro allI impI)
+    fix other
+    assume other_started: "java_started (java_with_stored state node new_persisted_state) other"
+    then have started_before: "java_started state other" by simp
+    show "held_pair
+              (java_messages (java_with_stored state node new_persisted_state))
+              (last_accepted_position (java_memory (java_with_stored state node new_persisted_state) other))
+              (last_accepted_value (java_memory (java_with_stored state node new_persisted_state) other))
+              (last_accepted_configuration (java_memory (java_with_stored
+                                                             state
+                                                             node
+                                                             new_persisted_state) other))
+          \<and> held_pair
+                (java_messages (java_with_stored state node new_persisted_state))
+                (on_disk_position (java_persisted_state (java_with_stored
+                                                             state
+                                                             node
+                                                             new_persisted_state) other))
+                (on_disk_value (java_persisted_state (java_with_stored
+                                                          state
+                                                          node
+                                                          new_persisted_state) other))
+                (on_disk_accepted_configuration (java_persisted_state (java_with_stored
+                                                                           state
+                                                                           node
+                                                                           new_persisted_state) other))
+          \<and> (\<forall>position value.
+                claimed_state (java_memory (java_with_stored state node new_persisted_state) other) = Some (position, value) \<longrightarrow>
+                claim_pair
+                    (java_messages (java_with_stored state node new_persisted_state))
+                    position
+                    value)"
+    proof (cases "other = node")
+      case False
+      then show ?thesis using ok started_before unfolding values_published_def by simp
+    next
+      case same: True
+      show ?thesis
+      proof (cases "java_running state node")
+        case running: True
+        have oknode: "held_pair
+                          (java_messages state)
+                          (last_accepted_position (java_memory state node))
+                          (last_accepted_value (java_memory state node))
+                          (last_accepted_configuration (java_memory state node))
+                      \<and> (\<forall>position value. claimed_state (java_memory state node) = Some (position, value) \<longrightarrow>
+                            claim_pair (java_messages state) position value)"
+          using ok started_before same unfolding values_published_def by blast
+        show ?thesis using same running oknode new stored by (simp add: java_with_stored_persisted_state)
+      next
+        case not_running: False
+        with stored have starting: "java_starting state node" unfolding stored_node_def by blast
+        show ?thesis
+          using same new stored java_with_stored_memory_starting[OF starting, of new_persisted_state]
+          by (simp add: java_with_stored_persisted_state memory_of_persisted_state_def)
+      qed
+    qed
+  qed
+qed
+
 lemma values_published_with_recorded[simp]:
   "values_published (java_with_recorded other_state node recorded) = values_published other_state"
   unfolding values_published_def by simp
@@ -1057,6 +1243,13 @@ lemma values_published_call:
   assumes recorded: "recorded_ok state"
   assumes writer: "writer_target_ok state"
   assumes finite_copies: "copies_finite state"
+  assumes rise: "\<And>inner path. action = Java_Writer_completeCommit inner path \<Longrightarrow>
+    write_action inner \<Longrightarrow> action_contract initial_configuration state inner \<Longrightarrow>
+    java_pending state (action_node inner) = Some inner
+    \<and> \<not> java_failed state (action_node inner)
+    \<and> path \<in> java_remaining state (action_node inner) \<Longrightarrow>
+    java_remaining state (action_node inner) \<noteq> {path} \<Longrightarrow>
+    stored_node state (action_node inner) \<longrightarrow> more_rise initial_configuration state inner path"
   shows "values_published (java_call state action)"
 proof (cases "write_step action")
   case False
@@ -1110,37 +1303,44 @@ next
         and pending: "java_pending state (action_node inner) = Some inner"
         using Java_Writer_completeCommit by simp_all
       have started: "java_started state (action_node inner)" by (rule java_pending_started) (simp add: pending)
-      have "values_published (java_with_write
-                                  (java_complete state inner)
-                                  (action_node inner)
-                                  None
-                                  {}
-                                  False)"
+      have complete_ok: "values_published (java_with_write
+                                               (java_complete state inner)
+                                               (action_node inner)
+                                               None
+                                               {}
+                                               False)"
         by (rule values_published_complete[OF ok inner_write inner_contract started copies finite_copies])
-      moreover have "java_call state action = state
-                     \<or> (\<exists>remaining. java_call state action
-                          = java_with_write
-                                (java_with_copies
-                                     state
-                                     (action_node inner)
-                                     ((java_copies state (action_node inner))(path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
-                                (action_node inner)
-                                (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
-                                remaining
-                                False)
-                     \<or> (\<exists>copies recorded. java_call state action
-                          = java_with_recorded
-                                (java_with_copies
-                                     (java_with_write
-                                          (java_complete state inner)
-                                          (action_node inner)
-                                          None
-                                          {}
-                                          False)
-                                     (action_node inner)
-                                     copies)
-                                (action_node inner)
-                                recorded)"
+      have result: "java_call state action = state
+                    \<or> (\<exists>remaining. java_call state action
+                         = java_with_guarantee
+                             (java_with_write
+                                  (java_with_copies
+                                       state
+                                       (action_node inner)
+                                       ((java_copies state (action_node inner))(path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
+                                  (action_node inner)
+                                  (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
+                                  remaining
+                                  False)
+                             (action_node inner)
+                                   \<and> (stored_node state (action_node inner) \<longrightarrow> more_rise
+                                                                                  initial_configuration
+                                                                                  state
+                                                                                  inner
+                                                                                  path))
+                    \<or> (\<exists>copies recorded. java_call state action
+                         = java_with_recorded
+                               (java_with_copies
+                                    (java_with_write
+                                         (java_complete state inner)
+                                         (action_node inner)
+                                         None
+                                         {}
+                                         False)
+                                    (action_node inner)
+                                    copies)
+                               (action_node inner)
+                               recorded)"
       proof (cases "java_pending state (action_node inner) = Some inner
                     \<and> \<not> java_failed state (action_node inner)
                     \<and> path \<in> java_remaining state (action_node inner)")
@@ -1156,11 +1356,82 @@ next
             using complete_commit_last[OF writer _ _ _ last] True Java_Writer_completeCommit by blast
         next
           case more: False
+          have rise_more: "stored_node state (action_node inner) \<longrightarrow> more_rise
+                                                                       initial_configuration
+                                                                       state
+                                                                       inner
+                                                                       path"
+            using rise[OF Java_Writer_completeCommit inner_write inner_contract] True more by blast
           show ?thesis
-            using complete_commit_more[OF writer _ _ _ more] True Java_Writer_completeCommit by blast
+            using complete_commit_more[OF writer _ _ _ more] True Java_Writer_completeCommit rise_more by blast
         qed
       qed
-      ultimately show ?thesis using ok by auto
+      from result show ?thesis
+      proof (elim disjE exE conjE)
+        assume "java_call state action = state"
+        then show ?thesis using ok by simp
+      next
+        fix remaining
+        assume eq: "java_call state action
+                    = java_with_guarantee
+                        (java_with_write
+                             (java_with_copies
+                                  state
+                                  (action_node inner)
+                                  ((java_copies state (action_node inner))(path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
+                             (action_node inner)
+                             (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
+                             remaining
+                             False)
+                        (action_node inner)"
+          and rise_ok: "stored_node state (action_node inner) \<longrightarrow> more_rise
+                                                                    initial_configuration
+                                                                    state
+                                                                    inner
+                                                                    path"
+        let ?mid = "java_with_write
+                        (java_with_copies
+                             state
+                             (action_node inner)
+                             ((java_copies state (action_node inner))(path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
+                        (action_node inner)
+                        (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
+                        remaining
+                        False"
+        have mid_ok: "values_published ?mid" using ok by simp
+        show ?thesis
+        proof (cases "stored_node state (action_node inner)")
+          case stored: True
+          have ahead: "ahead_ok
+                           initial_configuration
+                           (java_messages ?mid)
+                           (java_persisted_state ?mid (action_node inner))
+                           (node_guarantee_state ?mid (action_node inner))"
+            using rise_ok stored started unfolding more_rise_def by (simp add: node_guarantee_state_def)
+          have "values_published (java_with_guarantee ?mid (action_node inner))" unfolding java_with_guarantee_def
+            by (rule values_published_with_stored[OF mid_ok _ _ ahead]) (use stored started in simp_all)
+          then show ?thesis by (simp add: eq)
+        next
+          case not_stored: False
+          then show ?thesis using mid_ok by (simp add: eq java_with_guarantee_noop)
+        qed
+      next
+        fix copies recorded
+        assume "java_call state action
+                = java_with_recorded
+                      (java_with_copies
+                           (java_with_write
+                                (java_complete state inner)
+                                (action_node inner)
+                                None
+                                {}
+                                False)
+                           (action_node inner)
+                           copies)
+                      (action_node inner)
+                      recorded"
+        then show ?thesis using complete_ok by simp
+      qed
     next
       case (Java_Writer_completeCommit_fails inner)
       show ?thesis using ok unfolding Java_Writer_completeCommit_fails java_call.simps Let_def by (simp split: if_splits)

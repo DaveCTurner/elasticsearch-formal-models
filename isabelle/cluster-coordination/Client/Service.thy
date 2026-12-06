@@ -907,7 +907,8 @@ next
   from simulate_call[OF contract[rule_format, OF False] java_copies_ok[OF service_java_reachable[OF running]]
     java_recorded_ok[OF service_java_reachable[OF running]]
     java_writer_target_ok[OF service_java_reachable[OF running]]
-    java_copies_finite[OF service_java_reachable[OF running]]]
+    java_copies_finite[OF service_java_reachable[OF running]]
+    java_rise_bounds[OF service_java_reachable[OF running]]]
   obtain next_abstract where
     all: "abstract_moves initial_configuration (service_abstract service) next_abstract
           \<and> linked initial_configuration (java_call (service_java service) action) next_abstract
@@ -1178,6 +1179,17 @@ lemma value_invariant_move:
   assumes recorded: "recorded_ok (service_java service)"
   assumes writer: "writer_target_ok (service_java service)"
   assumes finite_copies: "copies_finite (service_java service)"
+  assumes rise: "\<And>inner path. action = Java_Writer_completeCommit inner path \<Longrightarrow>
+    write_action inner \<Longrightarrow> action_contract initial_configuration (service_java service) inner \<Longrightarrow>
+    java_pending (service_java service) (action_node inner) = Some inner
+    \<and> \<not> java_failed (service_java service) (action_node inner)
+    \<and> path \<in> java_remaining (service_java service) (action_node inner) \<Longrightarrow>
+    java_remaining (service_java service) (action_node inner) \<noteq> {path} \<Longrightarrow>
+    stored_node (service_java service) (action_node inner) \<longrightarrow> more_rise
+                                                                 initial_configuration
+                                                                 (service_java service)
+                                                                 inner
+                                                                 path"
   assumes inv: "service_invariant service"
   assumes value_inv: "value_invariant service"
   assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.
@@ -1204,13 +1216,15 @@ proof -
   from value_inv have published: "values_published (service_java service)"
     and zero: "service_value_at service position_zero = initial_value"
     and messages: "message_values service" unfolding value_invariant_def by blast+
+  have vp0: "values_published (java_call (service_java service) action)"
+    by (rule values_published_call[OF published contract copies recorded writer finite_copies rise])
   show ?thesis unfolding value_invariant_def
   proof (intro conjI)
     show "values_published (service_java (service_move
                                               service
                                               (java_call (service_java service) action)
                                               next_abstract))"
-      using values_published_call[OF published contract copies recorded writer finite_copies] by simp
+      using vp0 by simp
     show "service_value_at (service_move
                                 service
                                 (java_call (service_java service) action)
@@ -1292,6 +1306,17 @@ lemma value_invariant_publish:
   assumes recorded: "recorded_ok (service_java service)"
   assumes writer: "writer_target_ok (service_java service)"
   assumes finite_copies: "copies_finite (service_java service)"
+  assumes rise: "\<And>inner path. action = Java_Writer_completeCommit inner path \<Longrightarrow>
+    write_action inner \<Longrightarrow> action_contract initial_configuration (service_java service) inner \<Longrightarrow>
+    java_pending (service_java service) (action_node inner) = Some inner
+    \<and> \<not> java_failed (service_java service) (action_node inner)
+    \<and> path \<in> java_remaining (service_java service) (action_node inner) \<Longrightarrow>
+    java_remaining (service_java service) (action_node inner) \<noteq> {path} \<Longrightarrow>
+    stored_node (service_java service) (action_node inner) \<longrightarrow> more_rise
+                                                                 initial_configuration
+                                                                 (service_java service)
+                                                                 inner
+                                                                 path"
   assumes inv: "service_invariant service"
   assumes value_inv: "value_invariant service"
   assumes action: "action = Java_CoordinationState_handleClientValue
@@ -1395,10 +1420,12 @@ proof -
   have accepted_member: "?accepted \<in> insert [] (publications_sent ?abstract)"
     using accepted_sent[OF old_reach] by auto
   have mono: "java_messages ?java \<subseteq> java_messages (java_call ?java action)" by (rule call_messages_mono)
+  have vp1: "values_published (java_call ?java action)"
+    by (rule values_published_call[OF published _ copies recorded writer finite_copies rise, of action]) (use contract in simp)
   show ?thesis unfolding value_invariant_def
   proof (intro conjI)
     show "values_published (service_java ?next)"
-      using values_published_call[OF published _ copies recorded writer finite_copies, of action] contract by simp
+      using vp1 by simp
     show "service_value_at ?next position_zero = initial_value" using zero not_zero by simp
     show "message_values ?next" unfolding message_values_def
     proof (intro allI impI)
@@ -1534,6 +1561,7 @@ next
           java_recorded_ok[OF service_java_reachable[OF call_other.hyps(1)]]
           java_writer_target_ok[OF service_java_reachable[OF call_other.hyps(1)]]
           java_copies_finite[OF service_java_reachable[OF call_other.hyps(1)]]
+          java_rise[OF service_java_reachable[OF call_other.hyps(1)]]
           service_reachable_invariant[OF call_other.hyps(1)] call_other.IH
           call_other.hyps(2) call_other.hyps(3) call_other.hyps(5)])
 next
@@ -1543,6 +1571,7 @@ next
           java_recorded_ok[OF service_java_reachable[OF call_publish.hyps(1)]]
           java_writer_target_ok[OF service_java_reachable[OF call_publish.hyps(1)]]
           java_copies_finite[OF service_java_reachable[OF call_publish.hyps(1)]]
+          java_rise[OF service_java_reachable[OF call_publish.hyps(1)]]
           service_reachable_invariant[OF call_publish.hyps(1)] call_publish.IH
           call_publish.hyps(2,3,4,5,6,7,8,9)])
        (use call_publish.hyps(11,12) in simp_all)

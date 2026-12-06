@@ -15,6 +15,77 @@ text \<open>
   master-eligible writes to disk, with what is on its persisted state (\<open>simulate_restart_node\<close>).
 \<close>
 
+text \<open>
+  The link does not read the paths, the write that is pending, or which node reads the stored persisted state: two states that agree on everything that it reads and are
+  both updated by \<open>java_with_stored\<close> are linked to the same abstract states.
+\<close>
+
+lemma linked_with_stored_cong:
+  assumes "java_messages other_state = java_messages state"
+    "\<And>n. java_memory other_state n = java_memory state n"
+    "\<And>n. java_persisted_state other_state n = java_persisted_state state n"
+    "\<And>n. java_decommissioned other_state n = java_decommissioned state n"
+    "\<And>n. java_starting other_state n = java_starting state n"
+    "\<And>n. java_running other_state n = java_running state n"
+  shows "linked
+             initial_configuration
+             (java_with_stored other_state node new_persisted_state)
+             abstract_state
+         =
+          linked
+              initial_configuration
+              (java_with_stored state node new_persisted_state)
+              abstract_state"
+proof -
+  have stored_same: "\<And>n. stored_node other_state n = stored_node state n"
+    using assms by (simp add: stored_node_def)
+  have mem: "\<And>n. java_memory (java_with_stored other_state node new_persisted_state) n
+                  = java_memory (java_with_stored state node new_persisted_state) n"
+  proof -
+    fix n
+    show "java_memory (java_with_stored other_state node new_persisted_state) n
+          = java_memory (java_with_stored state node new_persisted_state) n"
+    proof (cases "n = node \<and> java_starting state node")
+      case True
+      then show ?thesis using assms java_with_stored_memory_starting[of other_state node new_persisted_state]
+        java_with_stored_memory_starting[of state node new_persisted_state] by simp
+    next
+      case False
+      then show ?thesis
+      proof (cases "n = node")
+        case True
+        with False have "\<not> java_starting state node" by simp
+        then show ?thesis using assms True by simp
+      next
+        case other: False
+        then show ?thesis using assms by simp
+      qed
+    qed
+  qed
+  have pers: "\<And>n. java_persisted_state (java_with_stored other_state node new_persisted_state) n
+                   = java_persisted_state (java_with_stored state node new_persisted_state) n"
+  proof -
+    fix n
+    show "java_persisted_state (java_with_stored other_state node new_persisted_state) n
+          = java_persisted_state (java_with_stored state node new_persisted_state) n"
+    proof (cases "n = node")
+      case True
+      show ?thesis
+      proof (cases "stored_node state node")
+        case stored: True
+        then show ?thesis using True stored_same java_with_stored_persisted_state by simp
+      next
+        case not_stored: False
+        then show ?thesis using True stored_same assms java_with_stored_noop by simp
+      qed
+    next
+      case False
+      then show ?thesis using assms by simp
+    qed
+  qed
+  show ?thesis unfolding linked_def using assms mem pers by simp
+qed
+
 context simulation
 begin
 
@@ -362,6 +433,13 @@ theorem simulate_call:
   assumes recorded: "recorded_ok state"
   assumes writer: "writer_target_ok state"
   assumes finite_copies: "copies_finite state"
+  assumes rise: "\<And>inner path. action = Java_Writer_completeCommit inner path \<Longrightarrow>
+    write_action inner \<Longrightarrow> action_contract initial_configuration state inner \<Longrightarrow>
+    java_pending state (action_node inner) = Some inner
+    \<and> \<not> java_failed state (action_node inner)
+    \<and> path \<in> java_remaining state (action_node inner) \<Longrightarrow>
+    java_remaining state (action_node inner) \<noteq> {path} \<Longrightarrow>
+    stored_node state (action_node inner) \<longrightarrow> more_rise_bounds initial_configuration state inner path"
   shows "\<exists>next_abstract_state.
            abstract_moves initial_configuration abstract_state next_abstract_state
            \<and> linked initial_configuration (java_call state action) next_abstract_state
@@ -516,16 +594,23 @@ next
       and sent_after: "publications_sent abstract_after = publications_sent abstract_state" by blast
     have result: "java_call state action = state
                   \<or> (\<exists>remaining. java_call state action
-                       = java_with_write
-                             (java_with_copies
-                                  state
-                                  (action_node inner)
-                                  ((java_copies state (action_node inner))
-                                   (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
-                             (action_node inner)
-                             (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
-                             remaining
-                             False)
+                       = java_with_guarantee
+                           (java_with_write
+                                (java_with_copies
+                                     state
+                                     (action_node inner)
+                                     ((java_copies state (action_node inner))
+                                      (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
+                                (action_node inner)
+                                (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
+                                remaining
+                                False)
+                           (action_node inner)
+                                 \<and> (stored_node state (action_node inner) \<longrightarrow> more_rise_bounds
+                                                                                initial_configuration
+                                                                                state
+                                                                                inner
+                                                                                path))
                   \<or> (\<exists>written recorded. java_call state action
                        = java_with_recorded
                              (java_with_copies
@@ -554,29 +639,90 @@ next
           using complete_commit_last[OF writer _ _ _ is_last] True Java_Writer_completeCommit by blast
       next
         case not_last: False
+        have rise_more: "stored_node state (action_node inner) \<longrightarrow> more_rise_bounds
+                                                                     initial_configuration
+                                                                     state
+                                                                     inner
+                                                                     path"
+          using rise[OF Java_Writer_completeCommit inner_write inner_contract] True not_last by blast
         show ?thesis
-          using complete_commit_more[OF writer _ _ _ not_last] True Java_Writer_completeCommit by blast
+          using complete_commit_more[OF writer _ _ _ not_last] True Java_Writer_completeCommit rise_more by blast
       qed
     qed
     from result show ?thesis
-    proof (elim disjE exE)
+    proof (elim disjE exE conjE)
       assume "java_call state action = state"
       then show ?thesis by (intro stutter) simp
     next
       fix remaining
-      assume "java_call state action
-              = java_with_write
-                    (java_with_copies
-                         state
+      assume eq: "java_call state action
+              = java_with_guarantee
+                    (java_with_write
+                         (java_with_copies
+                              state
+                              (action_node inner)
+                              ((java_copies state (action_node inner))
+                               (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
                          (action_node inner)
-                         ((java_copies state (action_node inner))
-                          (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
-                    (action_node inner)
-                    (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
-                    remaining
-                    False"
-      then have "linked initial_configuration (java_call state action) abstract_state" using link by simp
-      then show ?thesis by (intro exI[of _ abstract_state]) (simp add: abstract_moves_def)
+                         (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
+                         remaining
+                         False)
+                    (action_node inner)"
+        and rise_ok: "stored_node state (action_node inner) \<longrightarrow> more_rise_bounds
+                                                                  initial_configuration
+                                                                  state
+                                                                  inner
+                                                                  path"
+      let ?mid = "java_with_write
+                      (java_with_copies
+                           state
+                           (action_node inner)
+                           ((java_copies state (action_node inner))
+                            (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
+                      (action_node inner)
+                      (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
+                      remaining
+                      False"
+      show ?thesis
+      proof (cases "stored_node state (action_node inner)")
+        case not_stored: False
+        then have "java_call state action = ?mid" using eq by (simp add: java_with_guarantee_noop)
+        then have "linked initial_configuration (java_call state action) abstract_state" using link by simp
+        then show ?thesis by (intro exI[of _ abstract_state]) (simp add: abstract_moves_def)
+      next
+        case stored: True
+        have bounds_all: "more_rise_bounds initial_configuration state inner path" using rise_ok stored by blast
+        let ?guarantee = "guarantee_state
+                            ((java_copies state (action_node inner))
+                             (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner)))
+                            (java_recorded state (action_node inner))"
+        have ahead: "ahead_ok
+                         initial_configuration
+                         (java_messages state)
+                         (java_persisted_state state (action_node inner)) ?guarantee"
+          using bounds_all unfolding more_rise_bounds_def more_rise_def by blast
+        have bounds: "java_running state (action_node inner) \<Longrightarrow> \<exists>startup_term startup_position.
+                        startup_persisted (java_memory state (action_node inner)) = Some (startup_term, startup_position)
+                        \<and> on_disk_term ?guarantee \<le> startup_term
+                        \<and> on_disk_position ?guarantee \<le> startup_position"
+          using bounds_all stored_node_running[OF _ stored] unfolding more_rise_bounds_def by blast
+        from simulate_stored_rise[OF started stored ahead bounds]
+        obtain next_state where silent: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_state"
+          and next_link: "linked
+                              initial_configuration
+                              (java_with_stored state (action_node inner) ?guarantee)
+                              next_state"
+          and sent: "publications_sent next_state = publications_sent abstract_state" by blast
+        have call_eq: "java_call state action = java_with_stored ?mid (action_node inner) ?guarantee"
+          using eq started by (simp add: java_with_guarantee_def node_guarantee_state_def)
+        have "linked
+                  initial_configuration
+                  (java_with_stored ?mid (action_node inner) ?guarantee)
+                  next_state"
+          using next_link by (subst linked_with_stored_cong[where state = state]) simp_all
+        then have "linked initial_configuration (java_call state action) next_state" using call_eq by simp
+        then show ?thesis by (intro exI[of _ next_state]) (use silent sent in \<open>auto simp: abstract_moves_def\<close>)
+      qed
     next
       fix written recorded
       assume "java_call state action
@@ -644,7 +790,8 @@ theorem java_invariants:
          \<and> nonstale_agree_ok state
          \<and> messages_bounded_ok state
          \<and> recorded_meets_ok state
-         \<and> copies_bounded_ok state"
+         \<and> copies_bounded_ok state
+         \<and> pending_shape_ok state"
   using reach
 proof (induction rule: java_reachable.induct)
   case init
@@ -653,7 +800,7 @@ proof (induction rule: java_reachable.induct)
               values_published_initial
               copies_finite_java_initial derived_ok_initial stale_copies_ok_java_initial completed_ok_initial
               nonstale_agree_ok_java_initial messages_bounded_ok_java_initial
-              recorded_meets_ok_initial copies_bounded_ok_initial
+              recorded_meets_ok_initial copies_bounded_ok_initial pending_shape_ok_initial
               exI[of _ "abstract_model.bootstrapped initial_configuration"])
        (rule abstract_model.abstract_reachable.boot[OF init.hyps(2)], rule linked_initial)
 next
@@ -665,7 +812,8 @@ next
     and finite_inv: "copies_finite state" and derived_inv: "derived_ok state" and stale_inv: "stale_copies_ok state"
     and completed_inv: "completed_ok state" and agree_inv: "nonstale_agree_ok state"
     and bounded_inv: "messages_bounded_ok state"
-    and meets_inv: "recorded_meets_ok state" and copies_bounded_inv: "copies_bounded_ok state" by blast
+    and meets_inv: "recorded_meets_ok state" and copies_bounded_inv: "copies_bounded_ok state"
+    and pending_inv: "pending_shape_ok state" by blast
   have contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
                                                        initial_configuration
                                                        state
@@ -677,9 +825,29 @@ next
   have nonstale: "initial_configuration \<noteq> stale_config" using config by (auto simp: stale_config_def)
   interpret simulation initial_configuration state abstract_state by (unfold_locales; fact)
   interpret copies_state initial_configuration state abstract_state
-    by (unfold_locales) (use inv finite_inv derived_inv stale_inv completed_inv agree_inv nonstale in simp_all)
+    by (unfold_locales) (use inv finite_inv derived_inv stale_inv completed_inv agree_inv pending_inv nonstale in simp_all)
   interpret copies_state_bounds initial_configuration state abstract_state
     by (unfold_locales) (use meets_inv copies_bounded_inv in simp_all)
+  have rise_bounds: "\<And>inner path. action = Java_Writer_completeCommit inner path \<Longrightarrow>
+      write_action inner \<Longrightarrow> action_contract initial_configuration state inner \<Longrightarrow>
+      java_pending state (action_node inner) = Some inner
+      \<and> \<not> java_failed state (action_node inner)
+      \<and> path \<in> java_remaining state (action_node inner) \<Longrightarrow>
+      java_remaining state (action_node inner) \<noteq> {path} \<Longrightarrow>
+      stored_node state (action_node inner) \<longrightarrow> more_rise_bounds
+                                                  initial_configuration
+                                                  state
+                                                  inner
+                                                  path"
+    using more_rise_bounds_holds by blast
+  have rise_values: "\<And>inner path. action = Java_Writer_completeCommit inner path \<Longrightarrow>
+      write_action inner \<Longrightarrow> action_contract initial_configuration state inner \<Longrightarrow>
+      java_pending state (action_node inner) = Some inner
+      \<and> \<not> java_failed state (action_node inner)
+      \<and> path \<in> java_remaining state (action_node inner) \<Longrightarrow>
+      java_remaining state (action_node inner) \<noteq> {path} \<Longrightarrow>
+      stored_node state (action_node inner) \<longrightarrow> more_rise initial_configuration state inner path"
+    using more_rise_bounds_holds unfolding more_rise_bounds_def by blast
   have finite_next: "copies_finite (java_call state action)" by (rule copies_finite_call[OF finite_inv])
   have copies_next: "copies_ok initial_configuration (java_call state action)"
     by (rule copies_ok_call[OF contract])
@@ -704,22 +872,24 @@ next
   have copies_bounded_next: "copies_bounded_ok (java_call state action)"
     by (rule copies_bounded_ok_call[OF contract])
   have values_next: "values_published (java_call state action)"
-    by (rule values_published_call[OF inv(5) contract inv(1) inv(2) inv(3) finite_inv])
+    by (rule values_published_call[OF inv(5) contract inv(1) inv(2) inv(3) finite_inv rise_values])
+  have pending_next: "pending_shape_ok (java_call state action)"
+    by (rule pending_shape_ok_call[OF contract])
   show ?case
   proof (cases "java_call state action = state")
     case True
     then show ?thesis
-      using inv abstract_state finite_inv derived_inv stale_inv completed_inv agree_inv bounded_inv meets_inv copies_bounded_inv
+      using inv abstract_state finite_inv derived_inv stale_inv completed_inv agree_inv bounded_inv meets_inv copies_bounded_inv pending_inv
       by (intro conjI) (simp_all, blast)
   next
     case False
-    from simulate_call[OF contract[rule_format, OF False] inv(1) inv(2) inv(3) finite_inv]
+    from simulate_call[OF contract[rule_format, OF False] inv(1) inv(2) inv(3) finite_inv rise_bounds]
     obtain next_abstract_state where
       step: "abstract_moves initial_configuration abstract_state next_abstract_state"
       and link: "linked initial_configuration (java_call state action) next_abstract_state" by blast
     have "abstract_model.abstract_reachable initial_configuration next_abstract_state"
       using abstract_state(1) step by (rule abstract_moves_reachable)
-    with link show ?thesis using copies_next recorded_next writer_next progress_next values_next finite_next derived_next stale_next completed_next agree_next bounded_next meets_next copies_bounded_next by blast
+    with link show ?thesis using copies_next recorded_next writer_next progress_next values_next finite_next derived_next stale_next completed_next agree_next bounded_next meets_next copies_bounded_next pending_next by blast
   qed
 qed
 
@@ -828,5 +998,65 @@ proof -
     by (rule persisted_state_copy_agree[OF linkedD(4)[OF link] boot])
        (use inv copy in \<open>unfold copies_ok_def, blast\<close>)
 qed
+
+text \<open>
+  The facts about a step of a write that is not the last that \<open>simulate_call\<close> asks for (\<open>more_rise_bounds\<close>), for every reachable state.
+\<close>
+
+theorem java_rise_bounds:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "\<And>action inner path. action = Java_Writer_completeCommit inner path \<Longrightarrow>
+      write_action inner \<Longrightarrow> action_contract initial_configuration state inner \<Longrightarrow>
+      java_pending state (action_node inner) = Some inner
+      \<and> \<not> java_failed state (action_node inner)
+      \<and> path \<in> java_remaining state (action_node inner) \<Longrightarrow>
+      java_remaining state (action_node inner) \<noteq> {path} \<Longrightarrow>
+      stored_node state (action_node inner) \<longrightarrow> more_rise_bounds
+                                                  initial_configuration
+                                                  state
+                                                  inner
+                                                  path"
+proof -
+  from java_invariants[OF reach] obtain abstract_state where inv: "copies_ok initial_configuration state" "recorded_ok state"
+    "writer_target_ok state" "writer_progress_ok state" "values_published state"
+    and abstract_state: "abstract_model.abstract_reachable initial_configuration abstract_state"
+    "linked initial_configuration state abstract_state"
+    and finite_inv: "copies_finite state" and derived_inv: "derived_ok state" and stale_inv: "stale_copies_ok state"
+    and completed_inv: "completed_ok state" and agree_inv: "nonstale_agree_ok state"
+    and meets_inv: "recorded_meets_ok state" and copies_bounded_inv: "copies_bounded_ok state"
+    and pending_inv: "pending_shape_ok state" by blast
+  have config: "initial_configuration \<subseteq> range ConfigNode" by (rule java_reachable_config[OF reach])
+  have nonstale: "initial_configuration \<noteq> stale_config" using config by (auto simp: stale_config_def)
+  have nonempty: "initial_configuration \<noteq> {}"
+    using abstract_state(1) abstract_model.abstract_reachable_nonempty by blast
+  interpret simulation initial_configuration state abstract_state by (unfold_locales; fact)
+  interpret copies_state initial_configuration state abstract_state
+    by (unfold_locales) (use inv finite_inv derived_inv stale_inv completed_inv agree_inv pending_inv nonstale in simp_all)
+  interpret copies_state_bounds initial_configuration state abstract_state
+    by (unfold_locales) (use meets_inv copies_bounded_inv in simp_all)
+  show "\<And>action inner path. action = Java_Writer_completeCommit inner path \<Longrightarrow>
+      write_action inner \<Longrightarrow> action_contract initial_configuration state inner \<Longrightarrow>
+      java_pending state (action_node inner) = Some inner
+      \<and> \<not> java_failed state (action_node inner)
+      \<and> path \<in> java_remaining state (action_node inner) \<Longrightarrow>
+      java_remaining state (action_node inner) \<noteq> {path} \<Longrightarrow>
+      stored_node state (action_node inner) \<longrightarrow> more_rise_bounds
+                                                  initial_configuration
+                                                  state
+                                                  inner
+                                                  path"
+    using more_rise_bounds_holds by blast
+qed
+
+theorem java_rise:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "\<And>action inner path. action = Java_Writer_completeCommit inner path \<Longrightarrow>
+      write_action inner \<Longrightarrow> action_contract initial_configuration state inner \<Longrightarrow>
+      java_pending state (action_node inner) = Some inner
+      \<and> \<not> java_failed state (action_node inner)
+      \<and> path \<in> java_remaining state (action_node inner) \<Longrightarrow>
+      java_remaining state (action_node inner) \<noteq> {path} \<Longrightarrow>
+      stored_node state (action_node inner) \<longrightarrow> more_rise initial_configuration state inner path"
+  using java_rise_bounds[OF reach] unfolding more_rise_bounds_def by blast
 
 end

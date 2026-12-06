@@ -546,6 +546,17 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    the call returns (so the target is the persisted state that the call computes when it returns: writer_target_ok in Caller_Contract
    says this of every reachable state). The call is only a call of the node that the paths belong to and that changes its state.
 
+   THE STORED PERSISTED STATE OF A NODE THAT IS STARTING OR COORDINATING-ONLY. The persisted state of a node that is running and master-eligible or
+   data is in memory, and no step of a write changes it. The persisted state of a node that is starting up, or running as a coordinating-only
+   node, is the stored persisted state (java_persisted_state), which is bookkeeping of the model for what the paths guarantee a restart that is given
+   the recorded paths: the model does not follow what Java has in memory for these nodes (a coordinating-only node keeps in memory the state
+   that it read; a node that is starting has nothing). A step of a write that is not the last writes one path, which can raise what every recorded
+   path holds, so it also sets the stored persisted state of such a node to what the recorded paths now guarantee (java_with_guarantee, in
+   Data_Paths: guarantee_state of the copies of the recorded paths after the write). For any other node it changes nothing. The last step needs no
+   such update: the target is then what every path of the write holds and the paths of the write become the recorded paths, so for a
+   coordinating-only node the persisted state that it stores is the guarantee, and a node that finishes starting stores nothing. The abstract
+   node catches up with the stored persisted state silently (Refinement). No behaviour of Java changes.
+
    If completing a commit fails then the writer throws an IOError, having written some paths and not others
    (Java_Writer_completeCommit_fails). The call does not return, so it persists nothing and sends no message, and its in-memory
    state does not change.
@@ -610,12 +621,17 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                             ((java_copies completed node)(path := Some target)))
                        node
                        (writer_paths state action)
-              else java_with_write
-                       (java_with_copies state node ((java_copies state node)(path := Some target)))
-                       node
-                       (Some (action, target))
-                       (java_remaining state node - {path})
-                       False)
+              else java_with_guarantee
+                       (java_with_write
+                            (java_with_copies
+                                 state
+                                 node
+                                 ((java_copies state node)(path := Some target)))
+                            node
+                            (Some (action, target))
+                            (java_remaining state node - {path})
+                            False)
+                       node)
         else state)"
 | "java_call state (Java_Writer_completeCommit_fails action) =
     (let node = action_node action

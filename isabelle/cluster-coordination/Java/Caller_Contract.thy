@@ -286,16 +286,18 @@ lemma complete_commit_more:
   assumes path: "path \<in> java_remaining state (action_node inner)"
   assumes more: "java_remaining state (action_node inner) \<noteq> {path}"
   shows "java_call state (Java_Writer_completeCommit inner path)
-         = java_with_write
-               (java_with_copies
-                    state
-                    (action_node inner)
-                    ((java_copies state (action_node inner))
-                     (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
-               (action_node inner)
-               (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
-               (java_remaining state (action_node inner) - {path})
-               False"
+         = java_with_guarantee
+             (java_with_write
+                  (java_with_copies
+                       state
+                       (action_node inner)
+                       ((java_copies state (action_node inner))
+                        (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
+                  (action_node inner)
+                  (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
+                  (java_remaining state (action_node inner) - {path})
+                  False)
+             (action_node inner)"
 proof -
   obtain target where target: "java_target state (action_node inner) = Some target"
     using java_pending_target[OF pending(1)] by blast
@@ -303,6 +305,44 @@ proof -
     using writer pending target unfolding writer_target_ok_def writer_target_at_def by blast
   then show ?thesis using pending path more target by (simp add: Let_def)
 qed
+
+text \<open>
+  \<open>more_rise initial_configuration state inner path\<close>: the on-disk state that the recorded paths of the node guarantee after a step of the write \<open>inner\<close> that is not the last, which
+  writes \<open>path\<close>, is ahead (\<open>ahead_ok\<close>) of the persisted state of the node. It is what the stored persisted state of a node that is starting up, or running as a coordinating-only
+  node, is raised to by that step (\<open>java_with_guarantee\<close> in \<open>Data_Paths\<close>); it is proved of every reachable state in \<open>Copies\<close> (\<open>more_rise_holds\<close>).
+\<close>
+
+definition more_rise :: "config \<Rightarrow> java_state \<Rightarrow> java_action \<Rightarrow> data_path \<Rightarrow> bool" where
+  "more_rise initial_configuration state inner path \<longleftrightarrow>
+    ahead_ok
+        initial_configuration
+        (java_messages state)
+        (java_persisted_state state (action_node inner))
+        (guarantee_state
+             ((java_copies state (action_node inner))
+              (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner)))
+             (java_recorded state (action_node inner)))"
+
+text \<open>
+  \<open>more_rise_bounds\<close> adds what the simulation of such a step needs when the node is running as a coordinating-only node: it still remembers the state that it started with, and
+  the term and position of the state that the recorded paths guarantee do not exceed it. (The guarantee never exceeds the state that the node started with, so the in-memory state of the node,
+  which has not changed, is not behind its stored persisted state; \<open>persisted_state_link\<close>.) It is proved in \<open>Copies\<close> (\<open>more_rise_bounds_holds\<close>).
+\<close>
+
+definition more_rise_bounds :: "config \<Rightarrow> java_state \<Rightarrow> java_action \<Rightarrow> data_path \<Rightarrow> bool" where
+  "more_rise_bounds initial_configuration state inner path \<longleftrightarrow>
+    more_rise initial_configuration state inner path
+    \<and> (java_running state (action_node inner) \<longrightarrow> node_role (java_memory state (action_node inner)) = Coordinating_Only \<longrightarrow>
+         (\<exists>startup_term startup_position.
+            startup_persisted (java_memory state (action_node inner)) = Some (startup_term, startup_position)
+            \<and> on_disk_term (guarantee_state
+                  ((java_copies state (action_node inner))
+                   (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner)))
+                  (java_recorded state (action_node inner))) \<le> startup_term
+            \<and> on_disk_position (guarantee_state
+                  ((java_copies state (action_node inner))
+                   (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner)))
+                  (java_recorded state (action_node inner))) \<le> startup_position))"
 
 lemma complete_commit_last:
   assumes writer: "writer_target_ok state"

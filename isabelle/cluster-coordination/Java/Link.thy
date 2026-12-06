@@ -1203,7 +1203,10 @@ text \<open>
   \<^item> Every message is linked to the abstract state (\<open>wire_link\<close>), and publish requests are unique
     by position (\<open>wire_unique\<close>).
   \<^item> The persisted state of a node that is not master-eligible is related to the abstract node and to its
-    in-memory state (\<open>persisted_state_link\<close>).
+    in-memory state (\<open>persisted_state_link\<close>). The stored persisted state of a node that is starting up, or running as a
+    coordinating-only node, follows what the recorded paths guarantee (\<open>java_with_guarantee\<close>, \<open>java_with_stored\<close>): a step of a
+    write that is not the last raises it, and the abstract node catches up with it silently, as with a restart that
+    reads it (\<open>simulate_stored_rise\<close> in \<open>Disk\<close>, used in \<open>Refinement\<close>). A node that is starting up has an in-memory state that is built from it.
 \<close>
 
 definition linked :: "config \<Rightarrow> java_state \<Rightarrow> abstract_state \<Rightarrow> bool" where

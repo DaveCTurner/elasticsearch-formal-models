@@ -435,201 +435,6 @@ proof -
     using java_guarantee_not_below[OF reach started] by simp_all
 qed
 
-section \<open>The guarantee as an on-disk state\<close>
-
-text \<open>
-  \<^bold>\<open>A term and a position are not enough.\<close> The stored persisted state of a coordinating-only or starting node must, when the guarantee of the recorded paths rises, be replaced by a state
-  that has the guaranteed term and position. It cannot be a stale state with that term and position and nothing else, because the persisted state of a node is a lower bound of every
-  recorded copy in the order of copies (\<open>recorded_holds\<close>), and that order sees more than the position: whether the accepted configuration is empty, whether the state is committed, and
-  whether it is stale (\<open>on_disk_state_order\<close>). Recorded copies at the guaranteed position can differ in these (a copy that has the commit and a copy that does not, a copy that is stale and
-  one that is not), and a restart that is given only the lower copies reads one of them, and reads a state that is below a stale persisted state, which is not \<open>ahead_ok\<close> of it, so the
-  contract of a restart (\<open>start_target\<close>) would not hold. The state must be below every recorded copy in rank, and it must be a state that a restart could have read from the copies
-  (\<open>ahead_ok\<close> of the old persisted state), or the simulation of the rise by a silent catch-up of the abstract node (\<open>restart_catch_up_started\<close>) would not apply.
-
-  \<open>guarantee_state store paths\<close> is that state: a copy on \<open>paths\<close> of least rank, whose term is the least term of the copies on \<open>paths\<close> (\<open>guarantee_term\<close>), and the empty on-disk state if no path is given
-  or some path holds nothing. Its position is therefore the least position (\<open>guarantee_position\<close>, rank begins with the position), and its term is the guaranteed term, so
-  the pair of the guarantee is its term and position. Which copy of least rank it is does not matter: copies of one rank at one position can differ only in the value of a stale copy,
-  and in the term, which is replaced (\<open>nonstale_agree_ok\<close>). The value is a value that a node holds in some copy, so it is a published one.
-
-  It needs the copies to be finite (a least rank among infinitely many is not known to exist), which holds in every reachable state (\<open>copies_finite\<close>).
-\<close>
-
-lemma guarantee_state_best:
-  assumes nonempty: "paths \<noteq> {}" and some: "\<And>path. path \<in> paths \<Longrightarrow> store path \<noteq> None" and fin: "finite (ran store)"
-  shows "\<exists>best. guarantee_state store paths = best\<lparr>on_disk_term := guarantee_term store paths\<rparr>
-                \<and> (\<exists>path\<in>paths. store path = Some best)
-                \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow> on_disk_state_order best \<le> on_disk_state_order copy)"
-proof -
-  let ?candidates = "{copy. \<exists>path\<in>paths. store path = Some copy}"
-  have fin_candidates: "finite ?candidates" by (rule finite_subset[OF _ fin]) (auto simp: ran_def)
-  have candidates_nonempty: "?candidates \<noteq> {}"
-  proof -
-    obtain path where path: "path \<in> paths" using nonempty by blast
-    obtain copy where "store path = Some copy" using some[OF path] by (cases "store path") auto
-    then show ?thesis using path by blast
-  qed
-  obtain selected where selected: "selected \<in> ?candidates"
-    and least: "\<And>other. other \<in> ?candidates \<Longrightarrow> on_disk_state_order selected \<le> on_disk_state_order other"
-    by (rule position_minimum[OF fin_candidates candidates_nonempty, where rank = on_disk_state_order]) blast
-  let ?property = "\<lambda>best. (\<exists>path\<in>paths. store path = Some best)
-                          \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow> on_disk_state_order best \<le> on_disk_state_order copy)"
-  have exists: "\<exists>best. ?property best" using selected least by blast
-  have chosen: "?property (SOME best. ?property best)" by (rule someI_ex[OF exists])
-  have not_special: "\<not> (paths = {} \<or> (\<exists>path\<in>paths. store path = None))" using nonempty some by blast
-  have eq: "guarantee_state store paths = (SOME best. ?property best)\<lparr>on_disk_term := guarantee_term store paths\<rparr>"
-    unfolding guarantee_state_def by (rule if_not_P[OF not_special])
-  show ?thesis using eq chosen by blast
-qed
-
-text \<open>
-  \<^bold>\<open>What the state is.\<close> If the paths hold copies that are legitimate for a persisted state \<open>persisted_state\<close> that is a lower bound of them (\<open>recorded_holds\<close>), then \<open>guarantee_state\<close> of the
-  paths is ahead of \<open>persisted_state\<close> in the sense that a restart can read it (\<open>ahead_ok\<close>), is itself a lower bound of the copies in rank and in term (\<open>recorded_holds\<close>), and its term and
-  position are the guarantee of the paths. The first makes the replacement of \<open>persisted_state\<close> by it a step that the persisted state of a node can take (\<open>persisted_state_step\<close>, so every copy
-  stays legitimate, \<open>ahead_trans\<close>) and a restart of the abstract node (\<open>restart_catch_up_started\<close>), the second keeps \<open>recorded_ok\<close> and the contract of a restart.
-\<close>
-
-lemma guarantee_state_props_special:
-  assumes holds: "recorded_holds store paths persisted_state"
-  assumes special: "paths = {} \<or> (\<exists>path\<in>paths. store path = None)"
-  shows "guarantee_state store paths = no_on_disk_state" "persisted_state = no_on_disk_state"
-    "on_disk_term (guarantee_state store paths) = guarantee_term store paths"
-    "on_disk_position (guarantee_state store paths) = guarantee_position store paths"
-proof -
-  show empty: "persisted_state = no_on_disk_state"
-    using special holds unfolding recorded_holds_def by auto
-  show state: "guarantee_state store paths = no_on_disk_state" using special by (simp add: guarantee_state_def)
-  from special show "on_disk_term (guarantee_state store paths) = guarantee_term store paths"
-  proof
-    assume "paths = {}"
-    then show ?thesis using state by (simp add: guarantee_term_def no_on_disk_state_def)
-  next
-    assume "\<exists>path\<in>paths. store path = None"
-    then obtain path where path: "path \<in> paths" "store path = None" by blast
-    then have nonempty: "paths \<noteq> {}" by blast
-    have lower: "\<And>other. other \<in> paths \<Longrightarrow> 0 \<le> path_term store other" by simp
-    have exists: "\<exists>other\<in>paths. path_term store other = 0"
-      by (rule bexI[of _ path]) (use path in \<open>simp_all add: path_term_def path_on_disk_state_def no_on_disk_state_def\<close>)
-    have "guarantee_term store paths = 0" by (rule iffD2[OF guarantee_term_iff[OF nonempty lower] exists])
-    then show ?thesis using state by (simp add: no_on_disk_state_def)
-  qed
-  from special show "on_disk_position (guarantee_state store paths) = guarantee_position store paths"
-  proof
-    assume "paths = {}"
-    then show ?thesis using state by (simp add: guarantee_position_def no_on_disk_state_def)
-  next
-    assume "\<exists>path\<in>paths. store path = None"
-    then obtain path where path: "path \<in> paths" "store path = None" by blast
-    then have nonempty: "paths \<noteq> {}" by blast
-    have lower: "\<And>other. other \<in> paths \<Longrightarrow> position_zero \<le> path_position store other" by (rule position_zero_least)
-    have exists: "\<exists>other\<in>paths. path_position store other = position_zero"
-      by (rule bexI[of _ path]) (use path in \<open>simp_all add: path_position_def path_on_disk_state_def no_on_disk_state_def\<close>)
-    have "guarantee_position store paths = position_zero" by (rule iffD2[OF guarantee_position_iff[OF nonempty lower] exists])
-    then show ?thesis using state by (simp add: no_on_disk_state_def)
-  qed
-qed
-
-lemma guarantee_state_props_normal:
-  assumes holds: "recorded_holds store paths persisted_state"
-  assumes legit: "\<forall>path copy. store path = Some copy \<longrightarrow>
-      on_disk_state_order copy < on_disk_state_order persisted_state
-      \<or> ahead_any initial_configuration messages persisted_state copy"
-  assumes fin: "finite (ran store)"
-  assumes normal: "\<not> (paths = {} \<or> (\<exists>path\<in>paths. store path = None))"
-  shows "ahead_ok initial_configuration messages persisted_state (guarantee_state store paths)"
-    "recorded_holds store paths (guarantee_state store paths)"
-    "on_disk_term (guarantee_state store paths) = guarantee_term store paths"
-    "on_disk_position (guarantee_state store paths) = guarantee_position store paths"
-proof -
-  from normal have nonempty: "paths \<noteq> {}" and some: "\<And>path. path \<in> paths \<Longrightarrow> store path \<noteq> None" by auto
-  obtain best where chosen: "guarantee_state store paths = best\<lparr>on_disk_term := guarantee_term store paths\<rparr>"
-    and holder: "\<exists>path\<in>paths. store path = Some best"
-    and least: "\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow> on_disk_state_order best \<le> on_disk_state_order copy"
-    using guarantee_state_best[OF nonempty some fin] by blast
-  have copy_holds: "\<And>path copy. path \<in> paths \<Longrightarrow> store path = Some copy \<Longrightarrow>
-      \<not> on_disk_state_order copy < on_disk_state_order persisted_state
-      \<and> on_disk_term persisted_state \<le> on_disk_term copy"
-    using holds unfolding recorded_holds_def by force
-  obtain holder_path where holder_path: "holder_path \<in> paths" "store holder_path = Some best" using holder by blast
-  have term_lower: "on_disk_term persisted_state \<le> guarantee_term store paths"
-  proof -
-    obtain term_path where term_path: "term_path \<in> paths" "path_term store term_path = guarantee_term store paths"
-      using guarantee_term_spec[OF nonempty] by blast
-    obtain copy where copy: "store term_path = Some copy" using some[OF term_path(1)] by blast
-    show ?thesis using copy_holds[OF term_path(1) copy] term_path(2) copy by (simp add: path_term_def path_on_disk_state_def)
-  qed
-  have best_ahead: "ahead_any initial_configuration messages persisted_state best"
-    using legit[rule_format, OF holder_path(2)] copy_holds[OF holder_path] by blast
-  then obtain base later where base: "ahead_base initial_configuration messages persisted_state base"
-    and best_eq: "best = base\<lparr>on_disk_term := later\<rparr>" unfolding ahead_any_def by blast
-  show "ahead_ok initial_configuration messages persisted_state (guarantee_state store paths)"
-    unfolding ahead_ok_def chosen best_eq using base term_lower by auto
-  show "recorded_holds store paths (guarantee_state store paths)"
-    unfolding recorded_holds_def chosen
-  proof (rule conjI)
-    show "paths = {} \<longrightarrow> best\<lparr>on_disk_term := guarantee_term store paths\<rparr> = no_on_disk_state" using nonempty by blast
-  next
-    show "\<forall>path\<in>paths.
-            (\<exists>copy. store path = Some copy
-                    \<and> \<not> on_disk_state_order copy < on_disk_state_order (best\<lparr>on_disk_term := guarantee_term store paths\<rparr>)
-                    \<and> on_disk_term (best\<lparr>on_disk_term := guarantee_term store paths\<rparr>) \<le> on_disk_term copy)
-            \<or> (store path = None
-               \<and> best\<lparr>on_disk_term := guarantee_term store paths\<rparr> = no_on_disk_state)"
-    proof (intro ballI)
-      fix path
-      assume path: "path \<in> paths"
-      obtain copy where copy: "store path = Some copy" using some[OF path] by blast
-      have "guarantee_term store paths \<le> on_disk_term copy"
-        using guarantee_term_spec[OF nonempty, of store] path copy by (force simp: path_term_def path_on_disk_state_def)
-      moreover have "\<not> on_disk_state_order copy < on_disk_state_order best" using least path copy by auto
-      ultimately show "(\<exists>copy. store path = Some copy
-                               \<and> \<not> on_disk_state_order copy < on_disk_state_order (best\<lparr>on_disk_term := guarantee_term store paths\<rparr>)
-                               \<and> on_disk_term (best\<lparr>on_disk_term := guarantee_term store paths\<rparr>) \<le> on_disk_term copy)
-                       \<or> (store path = None
-                          \<and> best\<lparr>on_disk_term := guarantee_term store paths\<rparr> = no_on_disk_state)"
-        using copy by auto
-    qed
-  qed
-  show "on_disk_term (guarantee_state store paths) = guarantee_term store paths" using chosen by simp
-  show "on_disk_position (guarantee_state store paths) = guarantee_position store paths"
-  proof -
-    have lower: "\<And>path. path \<in> paths \<Longrightarrow> on_disk_position best \<le> path_position store path"
-    proof -
-      fix path
-      assume path: "path \<in> paths"
-      obtain copy where copy: "store path = Some copy" using some[OF path] by blast
-      show "on_disk_position best \<le> path_position store path"
-        using on_disk_state_order_position_le[OF bspec[OF least path, rule_format, OF copy]] copy
-        by (simp add: path_position_def path_on_disk_state_def)
-    qed
-    have exists: "\<exists>path\<in>paths. path_position store path = on_disk_position best"
-      by (rule bexI[of _ holder_path]) (use holder_path in \<open>simp_all add: path_position_def path_on_disk_state_def\<close>)
-    have "guarantee_position store paths = on_disk_position best" by (rule iffD2[OF guarantee_position_iff[OF nonempty lower] exists])
-    then show ?thesis using chosen by simp
-  qed
-qed
-
-lemma guarantee_state_props:
-  assumes holds: "recorded_holds store paths persisted_state"
-  assumes legit: "\<forall>path copy. store path = Some copy \<longrightarrow>
-      on_disk_state_order copy < on_disk_state_order persisted_state
-      \<or> ahead_any initial_configuration messages persisted_state copy"
-  assumes fin: "finite (ran store)"
-  shows "ahead_ok initial_configuration messages persisted_state (guarantee_state store paths)
-         \<and> recorded_holds store paths (guarantee_state store paths)
-         \<and> on_disk_term (guarantee_state store paths) = guarantee_term store paths
-         \<and> on_disk_position (guarantee_state store paths) = guarantee_position store paths"
-proof (cases "paths = {} \<or> (\<exists>path\<in>paths. store path = None)")
-  case special: True
-  note facts = guarantee_state_props_special[OF holds special]
-  have "ahead_ok initial_configuration messages persisted_state (guarantee_state store paths)"
-    unfolding facts(1,2) by (rule ahead_ok_persisted_state)
-  moreover have "recorded_holds store paths (guarantee_state store paths)" using holds facts(1,2) by simp
-  ultimately show ?thesis using facts(3,4) by blast
-next
-  case normal: False
-  show ?thesis using guarantee_state_props_normal[OF holds legit fin normal] by blast
-qed
-
 text \<open>
   \<^bold>\<open>The guarantee state of a node.\<close> \<open>node_guarantee_state state node\<close> is \<open>guarantee_state\<close> of the recorded paths of \<open>node\<close>. For every node that has started, in every reachable state,
   it is ahead of the persisted state of the node (\<open>ahead_ok\<close>), well-formed, a lower bound of the recorded copies in rank and in term, and its term and position are the guarantee
@@ -775,14 +580,15 @@ proof -
     "linked initial_configuration state abstract_state"
     and finite_inv: "copies_finite state" and derived_inv: "derived_ok state" and stale_inv: "stale_copies_ok state"
     and completed_inv: "completed_ok state" and agree_inv: "nonstale_agree_ok state"
-    and meets_inv: "recorded_meets_ok state" and copies_bounded_inv: "copies_bounded_ok state" by blast
+    and meets_inv: "recorded_meets_ok state" and copies_bounded_inv: "copies_bounded_ok state"
+    and pending_inv: "pending_shape_ok state" by blast
   have config: "initial_configuration \<subseteq> range ConfigNode" by (rule java_reachable_config[OF reach])
   have nonempty: "initial_configuration \<noteq> {}"
     using abstract_state(1) abstract_model.abstract_reachable_nonempty by blast
   have nonstale: "initial_configuration \<noteq> stale_config" using config by (auto simp: stale_config_def)
   interpret simulation initial_configuration state abstract_state by (unfold_locales; fact)
   interpret copies_state initial_configuration state abstract_state
-    by (unfold_locales) (use inv finite_inv derived_inv stale_inv completed_inv agree_inv nonstale in simp_all)
+    by (unfold_locales) (use inv finite_inv derived_inv stale_inv completed_inv agree_inv pending_inv nonstale in simp_all)
   interpret copies_state_bounds initial_configuration state abstract_state
     by (unfold_locales) (use meets_inv copies_bounded_inv in simp_all)
   show ?thesis by (rule node_guarantee_mono_call[OF contract])
@@ -861,6 +667,271 @@ proof -
     unfolding restart_contract_def by blast+
   show ?thesis
     by (rule restart_paths_ok_read[OF paths_ok guarantee(3) above legit read])
+qed
+
+section \<open>The stored persisted state of a starting or coordinating-only node is what the recorded paths guarantee\<close>
+
+text \<open>
+  \<^bold>\<open>The invariant (E4b3).\<close> The persisted state of a node that reads the stored one (\<open>stored_node\<close>: it is starting up, or it is running as a coordinating-only node) has the term and the
+  position that its recorded paths guarantee (\<open>node_guarantee\<close>): exactly the least term and the least position of the copies on the recorded paths. Together with
+  \<open>java_guarantee_running\<close> (the persisted state of a node that is running with another role has them too) this says it of every node that has started. It is not an equality of states: when
+  a running master-eligible or data node is restarted its persisted state becomes the stored one, and a state of the same term and position can differ from the copy that \<open>guarantee_state\<close>
+  chooses in the parts that the order of copies does not read (the value of a stale state). A step of a write that is not the last raises the stored state to \<open>guarantee_state\<close> of the copies after the
+  step, whose term and position are the guarantee (\<open>java_with_guarantee\<close>, \<open>more_ahead\<close>), so the invariant is kept with an equality of states in that case; the last step stores the target,
+  and every recorded path then holds it. Nothing else changes the recorded paths or the copies of a node that reads the stored state, and the persisted state that a start or a restart
+  keeps is a state that the invariant (or \<open>java_guarantee_running\<close>) already describes.
+\<close>
+
+definition stored_guarantee_at :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
+  "stored_guarantee_at state node \<longleftrightarrow>
+    (stored_node state node \<longrightarrow>
+      node_guarantee state node = (on_disk_term (java_persisted_state state node), on_disk_position (java_persisted_state state node)))"
+
+lemma stored_guarantee_at_cong:
+  assumes "java_node next_state node = java_node state node"
+  shows "stored_guarantee_at next_state node = stored_guarantee_at state node"
+  by (simp add: stored_guarantee_at_def stored_node_def java_starting_def java_running_def java_memory_def
+        java_persisted_state_def node_guarantee_def java_copies_def java_recorded_def assms)
+
+theorem java_stored_guarantee_step:
+  assumes jreach: "java_reachable initial_configuration state"
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  assumes ih: "\<And>other. stored_guarantee_at state other"
+  shows "stored_guarantee_at (java_call state action) node"
+proof -
+  from java_invariants[OF jreach] obtain abstract_state where inv: "copies_ok initial_configuration state" "recorded_ok state"
+    "writer_target_ok state" "writer_progress_ok state" "values_published state"
+    and abstract_state: "abstract_model.abstract_reachable initial_configuration abstract_state"
+    "linked initial_configuration state abstract_state"
+    and finite_inv: "copies_finite state" and derived_inv: "derived_ok state" and stale_inv: "stale_copies_ok state"
+    and completed_inv: "completed_ok state" and agree_inv: "nonstale_agree_ok state"
+    and meets_inv: "recorded_meets_ok state" and copies_bounded_inv: "copies_bounded_ok state"
+    and pending_inv: "pending_shape_ok state" by blast
+  have config: "initial_configuration \<subseteq> range ConfigNode" by (rule java_reachable_config[OF jreach])
+  have nonempty: "initial_configuration \<noteq> {}"
+    using abstract_state(1) abstract_model.abstract_reachable_nonempty by blast
+  have nonstale: "initial_configuration \<noteq> stale_config" using config by (auto simp: stale_config_def)
+  interpret simulation initial_configuration state abstract_state by (unfold_locales; fact)
+  interpret copies_state initial_configuration state abstract_state
+    by (unfold_locales) (use inv finite_inv derived_inv stale_inv completed_inv agree_inv pending_inv nonstale in simp_all)
+  interpret copies_state_bounds initial_configuration state abstract_state
+    by (unfold_locales) (use meets_inv copies_bounded_inv in simp_all)
+  have old_pair: "\<And>other. java_started state other \<Longrightarrow>
+      node_guarantee state other = (on_disk_term (java_persisted_state state other), on_disk_position (java_persisted_state state other))"
+  proof -
+    fix other
+    assume started: "java_started state other"
+    show "node_guarantee state other = (on_disk_term (java_persisted_state state other), on_disk_position (java_persisted_state state other))"
+    proof (cases "stored_node state other")
+      case True
+      then show ?thesis using ih[of other] unfolding stored_guarantee_at_def by blast
+    next
+      case False
+      then have running: "java_running state other" and role: "node_role (java_memory state other) \<noteq> Coordinating_Only"
+        using started unfolding stored_node_def java_started_def java_running_def java_starting_def by auto
+      show ?thesis by (rule java_guarantee_running[OF jreach running role])
+    qed
+  qed
+  have old: "stored_guarantee_at state node" by (rule ih)
+  show ?thesis
+  proof (cases "node = action_node action")
+    case other: False
+    have "java_node (java_call state action) node = java_node state node" by (rule java_call_other_node) (use other in simp)
+    then show ?thesis using old stored_guarantee_at_cong by blast
+  next
+    case node_eq: True
+    show ?thesis
+      using contract
+    proof (cases rule: call_shape)
+      case same
+      then show ?thesis using old by simp
+    next
+      case plain
+      show ?thesis
+      proof (cases "java_call state action = state")
+        case unchanged: True
+        then show ?thesis using old by simp
+      next
+        case changed: False
+        from plain(4) changed obtain persisted_state memory messages where
+          run: "java_running state (action_node action)"
+          and eq: "java_call state action = (java_set
+                                                 state
+                                                 (action_node action)
+                                                 persisted_state
+                                                 memory)\<lparr>java_messages := messages\<rparr>"
+          unfolding plain_shape_def by blast
+        have persisted_same: "java_persisted_state (java_call state action) (action_node action) = java_persisted_state state (action_node action)"
+          by (rule plain_call_persisted_state[OF contract plain(1,2,3)])
+        have g_same: "node_guarantee (java_call state action) (action_node action) = node_guarantee state (action_node action)"
+          by (intro node_guarantee_same) (simp_all add: eq)
+        have run_next: "java_running (java_call state action) (action_node action)" using eq by (simp add: java_running_def java_set_def)
+        have not_starting: "\<not> java_starting (java_call state action) (action_node action)" using eq by (simp add: java_starting_def java_set_def)
+        have st_same: "stored_node (java_call state action) (action_node action) = stored_node state (action_node action)"
+          using run run_next not_starting java_running_not_starting[OF run] plain(5) by (simp add: stored_node_def)
+        show ?thesis using old node_eq persisted_same g_same st_same unfolding stored_guarantee_at_def by simp
+      qed
+    next
+      case (decommission other)
+      have eq: "java_call state action = state\<lparr>java_node := (java_node state)(other := Decommissioned)\<rparr>" using decommission by simp
+      have "\<not> stored_node (java_call state action) node"
+        using node_eq decommission eq by (simp add: stored_node_def java_running_def java_starting_def)
+      then show ?thesis unfolding stored_guarantee_at_def by simp
+    next
+      case (start other new_role paths read_state)
+      have n: "node = other" using node_eq start(1) by simp
+      show ?thesis unfolding stored_guarantee_at_def
+      proof (intro impI)
+        assume st_next: "stored_node (java_call state action) node"
+        have mem_next: "java_memory (java_call state action) node
+                        = (memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>"
+          using n by (simp add: start(5))
+        have ns: "\<not> java_starting (java_call state action) node" using n by (simp add: start(5) java_starting_def java_start_def)
+        have coord: "new_role = Coordinating_Only"
+          using st_next ns mem_next unfolding stored_node_def by simp
+        have g_same: "node_guarantee (java_call state action) node = node_guarantee state node"
+          using n coord by (intro node_guarantee_same) (simp_all add: start(5))
+        have persisted_eq: "java_persisted_state (java_call state action) node = java_persisted_state state node"
+          using n coord by (simp add: start(5))
+        have "node_guarantee state node = (on_disk_term (java_persisted_state state node), on_disk_position (java_persisted_state state node))"
+        proof (cases "java_started state node")
+          case True
+          then show ?thesis by (rule old_pair)
+        next
+          case False
+          then have never: "java_node state node = Never_Started" using start(2) n
+            by (cases "java_node state node") (simp_all add: java_started_def java_decommissioned_def)
+          show ?thesis using never by (simp add: node_guarantee_def java_copies_def java_recorded_def guarantee_of_paths_empty
+                java_persisted_state_def unstarted_persisted_state_def no_on_disk_state_def)
+        qed
+        then show "node_guarantee (java_call state action) node
+                   = (on_disk_term (java_persisted_state (java_call state action) node), on_disk_position (java_persisted_state (java_call state action) node))"
+          using g_same persisted_eq by simp
+      qed
+    next
+      case (prepare inner)
+      have n: "node = action_node inner" using node_eq prepare(1) by simp
+      have g_same: "node_guarantee (java_call state action) node = node_guarantee state node"
+        unfolding n by (intro node_guarantee_same) (simp_all add: prepare(9))
+      have st: "stored_node (java_call state action) node = stored_node state node" using prepare(9) n by simp
+      have p: "java_persisted_state (java_call state action) node = java_persisted_state state node" using prepare(9) n by simp
+      show ?thesis using old g_same st p unfolding stored_guarantee_at_def by simp
+    next
+      case (prepare_start inner other new_role paths read_state)
+      have n: "node = other" using node_eq prepare_start(1,2) by simp
+      have facts: "java_persisted_state (java_call state action) node = java_persisted_state state node"
+        "node_guarantee (java_call state action) node = node_guarantee state node"
+        using n java_to_starting_same[OF prepare_start(5), of inner paths]
+        by (simp_all add: prepare_start(7) node_guarantee_def)
+      have "node_guarantee state node = (on_disk_term (java_persisted_state state node), on_disk_position (java_persisted_state state node))"
+        by (rule old_pair) (use prepare_start(5) n in simp)
+      then show ?thesis using facts unfolding stored_guarantee_at_def by simp
+    next
+      case (fails inner)
+      have n: "node = action_node inner" using node_eq fails(1) by simp
+      have g_same: "node_guarantee (java_call state action) node = node_guarantee state node"
+        unfolding n by (intro node_guarantee_same) (simp_all add: fails(2))
+      have st: "stored_node (java_call state action) node = stored_node state node" using fails(2) n by simp
+      have p: "java_persisted_state (java_call state action) node = java_persisted_state state node" using fails(2) n by simp
+      show ?thesis using old g_same st p unfolding stored_guarantee_at_def by simp
+    next
+      case (more inner path)
+      have n: "node = action_node inner" using node_eq more(1) by simp
+      let ?target = "java_persisted_state (java_complete state inner) (action_node inner)"
+      have target: "ahead_ok
+                        initial_configuration
+                        (java_messages state)
+                        (java_persisted_state state (action_node inner)) ?target"
+        using write_target_complete[OF more(2,3,4)] by blast
+      let ?mid = "java_with_write
+                      (java_with_copies
+                           state
+                           (action_node inner)
+                           ((java_copies state (action_node inner))(path \<mapsto> ?target)))
+                      (action_node inner)
+                      (Some (inner, ?target))
+                      (java_remaining state (action_node inner) - {path})
+                      False"
+      have facts5: "node_guarantee ?mid (action_node inner) = (on_disk_term (node_guarantee_state ?mid (action_node inner)),
+                                                              on_disk_position (node_guarantee_state ?mid (action_node inner)))"
+        by (rule more_ahead(5)[OF more(4) target refl])
+      show ?thesis unfolding stored_guarantee_at_def
+      proof (intro impI)
+        assume st: "stored_node (java_call state action) node"
+        have st_mid: "stored_node ?mid (action_node inner)" using st n more(10) by simp
+        have "java_persisted_state (java_call state action) (action_node inner) = node_guarantee_state ?mid (action_node inner)"
+          using more(10) java_with_guarantee_persisted_state[OF st_mid] by simp
+        moreover have "node_guarantee (java_call state action) (action_node inner) = node_guarantee ?mid (action_node inner)"
+          using more(10) by (simp add: java_with_guarantee_def)
+        ultimately show "node_guarantee (java_call state action) node
+                         = (on_disk_term (java_persisted_state (java_call state action) node), on_disk_position (java_persisted_state (java_call state action) node))"
+          using facts5 n by simp
+      qed
+    next
+      case (last inner path)
+      have n: "node = action_node inner" using node_eq last(1) by simp
+      let ?target = "java_persisted_state (java_complete state inner) (action_node inner)"
+      have started_complete: "java_started (java_complete state inner) (action_node inner)"
+        by (rule java_complete_write_started[OF last(2) last(4) last(4)])
+      have complete_facts: "java_active (java_complete state inner) (action_node inner) \<noteq> {}
+                            \<and> java_copies (java_complete state inner) (action_node inner) = java_copies state (action_node inner)"
+        using java_complete_node[OF last(2,3,4)] .
+      have active_eq: "java_active (java_complete state inner) (action_node inner) = writer_paths state inner"
+        by (rule java_complete_active[OF last(2)])
+      have progress_facts: "\<And>other_path. other_path \<in> writer_paths state inner \<Longrightarrow>
+                              other_path \<notin> java_remaining state (action_node inner) \<Longrightarrow>
+                              java_copies state (action_node inner) other_path = Some ?target"
+        using progress last(5,9) unfolding writer_progress_ok_def writer_progress_at_def by blast
+      have recorded_eq: "java_recorded (java_call state action) (action_node inner) = writer_paths state inner"
+        using started_complete by (simp add: last(10))
+      have copies_eq: "java_copies (java_call state action) (action_node inner)
+                       = (java_copies state (action_node inner))(path \<mapsto> ?target)"
+        using started_complete complete_facts by (simp add: last(10))
+      have same: "\<And>other_path. other_path \<in> writer_paths state inner \<Longrightarrow>
+                    path_on_disk_state ((java_copies state (action_node inner))(path \<mapsto> ?target)) other_path = ?target"
+      proof -
+        fix other_path
+        assume in_paths: "other_path \<in> writer_paths state inner"
+        show "path_on_disk_state ((java_copies state (action_node inner))(path \<mapsto> ?target)) other_path = ?target"
+        proof (cases "other_path = path")
+          case True
+          then show ?thesis by (simp add: path_on_disk_state_def)
+        next
+          case False
+          then have "other_path \<notin> java_remaining state (action_node inner)" using last(8) by simp
+          from progress_facts[OF in_paths this] False
+          show ?thesis by (simp add: path_on_disk_state_def)
+        qed
+      qed
+      have nonempty: "writer_paths state inner \<noteq> {}" using complete_facts active_eq by simp
+      have g: "node_guarantee (java_call state action) (action_node inner) = (on_disk_term ?target, on_disk_position ?target)"
+        unfolding node_guarantee_def recorded_eq copies_eq by (rule guarantee_of_paths_const[OF nonempty same])
+      have p: "java_persisted_state (java_call state action) (action_node inner) = java_persisted_state (java_complete state inner) (action_node inner)"
+        using last(10) by (simp add: java_with_persisted_state_idem)
+      show ?thesis unfolding stored_guarantee_at_def using g p n by simp
+    qed
+  qed
+qed
+
+theorem java_stored_guarantee:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "stored_node state node \<Longrightarrow>
+         node_guarantee state node = (on_disk_term (java_persisted_state state node), on_disk_position (java_persisted_state state node))"
+proof -
+  have "\<forall>node. stored_guarantee_at state node"
+    using reach
+  proof (induction rule: java_reachable.induct)
+    case init
+    show ?case by (simp add: stored_guarantee_at_def stored_node_def java_running_def java_starting_def java_initial_def)
+  next
+    case (advance state action)
+    show ?case
+      by (intro allI java_stored_guarantee_step[OF advance.hyps(1) advance.hyps(2)]) (rule spec[OF advance.IH])
+  qed
+  then show "stored_node state node \<Longrightarrow> ?thesis" unfolding stored_guarantee_at_def by blast
 qed
 
 end
