@@ -258,149 +258,6 @@ proof -
   show ?thesis using glb derived_not_below[OF inv(1) started glb] by blast
 qed
 
-section \<open>The guarantee of the recorded paths: a term and a position\<close>
-
-text \<open>
-  \<^bold>\<open>Why a pair.\<close> The value and the configurations of a stale copy are of no consequence, and non-stale copies of equal rank agree (\<open>nonstale_agree_ok\<close>), so what
-  the recorded paths guarantee to a restart can be described by a term and a position alone. \<open>guarantee_of_paths store paths\<close> is the pair of the
-  least term and the least position that the copies on \<open>paths\<close> hold, where a path that holds nothing counts as the empty on-disk state (\<open>path_on_disk_state\<close>), and
-  the guarantee of no path is that of the empty on-disk state, term zero and the zero position. The two components are minimised \<^emph>\<open>separately\<close>, as \<open>messages_bounded_ok\<close> compares
-  term and position separately. Separately, and not as the term and position of one least copy, is the right choice for the proofs, because the
-  persisted state of a node has a lower bound in each component by \<open>recorded_holds\<close>, and each component of the guarantee is attained by some recorded path, but
-  not necessarily by the same path (\<open>glb_of_paths\<close> asks for one path that attains both, which holds in the states that \<open>derived_at\<close> describes and not in all of the others).
-  The term is a natural number, so its least is \<open>Inf\<close>; the least position exists because positions are ordered lexicographically by two natural numbers.
-\<close>
-
-lemma position_le_pair:
-  fixes first second :: position
-  shows "first \<le> second \<longleftrightarrow> (position_term first, position_version first) \<le> (position_term second, position_version second)"
-  unfolding less_eq_position_ext_def less_eq_prod_def by (auto intro: less_imp_le)
-
-lemma position_least_exists:
-  fixes positions :: "position set"
-  assumes "positions \<noteq> {}"
-  shows "\<exists>least\<in>positions. \<forall>other\<in>positions. least \<le> other"
-proof -
-  let ?key = "\<lambda>position::position. (position_term position, position_version position)"
-  obtain some_position where "some_position \<in> positions" using assms by blast
-  then have "?key some_position \<in> ?key ` positions" by blast
-  then have least_key: "(LEAST key. key \<in> ?key ` positions) \<in> ?key ` positions" by (rule LeastI)
-  have below: "\<And>other. other \<in> positions \<Longrightarrow> (LEAST key. key \<in> ?key ` positions) \<le> ?key other"
-  proof -
-    fix other
-    assume "other \<in> positions"
-    then have "?key other \<in> ?key ` positions" by (rule imageI)
-    then show "(LEAST key. key \<in> ?key ` positions) \<le> ?key other" by (rule Least_le)
-  qed
-  obtain least where least: "least \<in> positions" "?key least = (LEAST key. key \<in> ?key ` positions)"
-    by (rule imageE[OF least_key]) (rule that, assumption, simp)
-  show ?thesis
-  proof (rule bexI[OF _ least(1)], intro ballI)
-    fix other
-    assume "other \<in> positions"
-    then have "?key least \<le> ?key other" using below[of other] least(2) by simp
-    then show "least \<le> other" by (rule position_le_pair[THEN iffD2])
-  qed
-qed
-
-definition path_term :: "path_store \<Rightarrow> data_path \<Rightarrow> nat" where
-  "path_term store path = on_disk_term (path_on_disk_state store path)"
-
-definition path_position :: "path_store \<Rightarrow> data_path \<Rightarrow> position" where
-  "path_position store path = on_disk_position (path_on_disk_state store path)"
-
-definition guarantee_term :: "path_store \<Rightarrow> data_path set \<Rightarrow> nat" where
-  "guarantee_term store paths = (if paths = {} then 0 else Inf (path_term store ` paths))"
-
-definition guarantee_position :: "path_store \<Rightarrow> data_path set \<Rightarrow> position" where
-  "guarantee_position store paths =
-    (if paths = {} then position_zero
-     else SOME least. (\<exists>path\<in>paths. path_position store path = least)
-          \<and> (\<forall>path\<in>paths. least \<le> path_position store path))"
-
-definition guarantee_of_paths :: "path_store \<Rightarrow> data_path set \<Rightarrow> nat \<times> position" where
-  "guarantee_of_paths store paths = (guarantee_term store paths, guarantee_position store paths)"
-
-lemma guarantee_of_paths_fst[simp]: "fst (guarantee_of_paths store paths) = guarantee_term store paths"
-  by (simp add: guarantee_of_paths_def)
-
-lemma guarantee_of_paths_snd[simp]: "snd (guarantee_of_paths store paths) = guarantee_position store paths"
-  by (simp add: guarantee_of_paths_def)
-
-lemma guarantee_term_spec:
-  assumes "paths \<noteq> {}"
-  shows "(\<exists>path\<in>paths. path_term store path = guarantee_term store paths)
-         \<and> (\<forall>path\<in>paths. guarantee_term store paths \<le> path_term store path)"
-proof -
-  have attained: "guarantee_term store paths \<in> path_term store ` paths"
-    unfolding guarantee_term_def using assms by (simp, intro Inf_nat_def1) blast
-  have lower: "\<And>path. path \<in> paths \<Longrightarrow> guarantee_term store paths \<le> path_term store path"
-    unfolding guarantee_term_def using assms by (auto intro!: cInf_lower bdd_belowI[of _ 0])
-  show ?thesis using attained lower by auto
-qed
-
-lemma guarantee_position_spec:
-  assumes "paths \<noteq> {}"
-  shows "(\<exists>path\<in>paths. path_position store path = guarantee_position store paths)
-         \<and> (\<forall>path\<in>paths. guarantee_position store paths \<le> path_position store path)"
-proof -
-  have exists: "\<exists>least. (\<exists>path\<in>paths. path_position store path = least)
-                        \<and> (\<forall>path\<in>paths. least \<le> path_position store path)"
-    using position_least_exists[of "path_position store ` paths"] assms by auto
-  show ?thesis unfolding guarantee_position_def using assms someI_ex[OF exists] by simp
-qed
-
-lemma guarantee_of_paths_empty:
-  "guarantee_of_paths store {} = (on_disk_term no_on_disk_state, on_disk_position no_on_disk_state)"
-  by (simp add: guarantee_of_paths_def guarantee_term_def guarantee_position_def no_on_disk_state_def)
-
-text \<open>
-  If every path holds the same on-disk state then the guarantee is its term and position. If a lower bound is attained by some path then it is the least,
-  and conversely (each component).
-\<close>
-
-lemma guarantee_of_paths_const:
-  assumes nonempty: "paths \<noteq> {}" and same: "\<And>path. path \<in> paths \<Longrightarrow> path_on_disk_state store path = on_disk_state"
-  shows "guarantee_of_paths store paths = (on_disk_term on_disk_state, on_disk_position on_disk_state)"
-proof -
-  obtain path_term_holder where holder: "path_term_holder \<in> paths"
-    "path_term store path_term_holder = guarantee_term store paths" using guarantee_term_spec[OF nonempty] by blast
-  obtain path_position_holder where holder_position: "path_position_holder \<in> paths"
-    "path_position store path_position_holder = guarantee_position store paths" using guarantee_position_spec[OF nonempty] by blast
-  show ?thesis
-    using holder holder_position same unfolding guarantee_of_paths_def path_term_def path_position_def by simp
-qed
-
-lemma guarantee_term_iff:
-  assumes nonempty: "paths \<noteq> {}" and lower: "\<And>path. path \<in> paths \<Longrightarrow> bound \<le> path_term store path"
-  shows "guarantee_term store paths = bound \<longleftrightarrow> (\<exists>path\<in>paths. path_term store path = bound)"
-proof
-  assume "guarantee_term store paths = bound"
-  then show "\<exists>path\<in>paths. path_term store path = bound" using guarantee_term_spec[OF nonempty] by metis
-next
-  assume "\<exists>path\<in>paths. path_term store path = bound"
-  then obtain path where path: "path \<in> paths" "path_term store path = bound" by blast
-  obtain other where other: "other \<in> paths" "path_term store other = guarantee_term store paths"
-    using guarantee_term_spec[OF nonempty] by blast
-  show "guarantee_term store paths = bound"
-    using guarantee_term_spec[OF nonempty] path other lower[OF other(1)] by (metis order_antisym)
-qed
-
-lemma guarantee_position_iff:
-  assumes nonempty: "paths \<noteq> {}" and lower: "\<And>path. path \<in> paths \<Longrightarrow> bound \<le> path_position store path"
-  shows "guarantee_position store paths = bound \<longleftrightarrow> (\<exists>path\<in>paths. path_position store path = bound)"
-proof
-  assume "guarantee_position store paths = bound"
-  then show "\<exists>path\<in>paths. path_position store path = bound" using guarantee_position_spec[OF nonempty] by metis
-next
-  assume "\<exists>path\<in>paths. path_position store path = bound"
-  then obtain path where path: "path \<in> paths" "path_position store path = bound" by blast
-  obtain other where other: "other \<in> paths" "path_position store other = guarantee_position store paths"
-    using guarantee_position_spec[OF nonempty] by blast
-  show "guarantee_position store paths = bound"
-    using guarantee_position_spec[OF nonempty] path other lower[OF other(1)] by (metis order_antisym)
-qed
-
 section \<open>What the paths guarantee, against the stored persisted state\<close>
 
 text \<open>
@@ -421,9 +278,6 @@ text \<open>
   drops the pending write and keeps the stored persisted state (\<open>java_finish_start\<close> stores \<open>java_persisted_state\<close> for a coordinating-only node, not what it read) and the recorded paths, so the gap can remain with nothing pending.
   So the exact form is the one of (3), with (1) and (2).
 \<close>
-
-definition node_guarantee :: "java_state \<Rightarrow> node \<Rightarrow> nat \<times> position" where
-  "node_guarantee state node = guarantee_of_paths (java_copies state node) (java_recorded state node)"
 
 lemma on_disk_state_below_position:
   assumes "on_disk_state_below low on_disk_state"
@@ -599,13 +453,6 @@ text \<open>
 
   It needs the copies to be finite (a least rank among infinitely many is not known to exist), which holds in every reachable state (\<open>copies_finite\<close>).
 \<close>
-
-definition guarantee_state :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state" where
-  "guarantee_state store paths =
-    (if paths = {} \<or> (\<exists>path\<in>paths. store path = None) then no_on_disk_state
-     else (SOME best. (\<exists>path\<in>paths. store path = Some best)
-           \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow> on_disk_state_order best \<le> on_disk_state_order copy))
-          \<lparr>on_disk_term := guarantee_term store paths\<rparr>)"
 
 lemma guarantee_state_best:
   assumes nonempty: "paths \<noteq> {}" and some: "\<And>path. path \<in> paths \<Longrightarrow> store path \<noteq> None" and fin: "finite (ran store)"
@@ -796,9 +643,6 @@ text \<open>
   it is ahead of the persisted state of the node (\<open>ahead_ok\<close>), well-formed, a lower bound of the recorded copies in rank and in term, and its term and position are the guarantee
   of the node (\<open>node_guarantee\<close>). This is the state that the stored persisted state of a coordinating-only or starting node takes when the guarantee of its recorded paths rises.
 \<close>
-
-definition node_guarantee_state :: "java_state \<Rightarrow> node \<Rightarrow> on_disk_state" where
-  "node_guarantee_state state node = guarantee_state (java_copies state node) (java_recorded state node)"
 
 theorem java_guarantee_state:
   assumes reach: "java_reachable initial_configuration state" and started: "java_started state node"
