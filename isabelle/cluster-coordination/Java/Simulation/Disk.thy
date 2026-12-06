@@ -1007,15 +1007,14 @@ next
   let ?old_disk = "disk"
   let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
   have call_result: "java_call state (Java_GatewayMetaState_start node new_role paths disk)
-                     = java_start state node ?old_disk ?new_memory paths (if new_role = Coordinating_Only then {} else paths)"
+                     = java_start state node ?old_disk ?new_memory paths"
     using alive by simp
   obtain new_state where new_state_def: "new_state = java_call state (Java_GatewayMetaState_start
                                                                           node
                                                                           new_role
                                                                           paths
                                                                           disk)" by simp
-  have new_state_eq: "new_state = java_start state node ?old_disk ?new_memory paths
-                                      (if new_role = Coordinating_Only then {} else paths)"
+  have new_state_eq: "new_state = java_start state node ?old_disk ?new_memory paths"
     using call_result new_state_def by simp
   have cu_acked: "java_started state node \<Longrightarrow> disk_catch_up
                                                 initial_configuration

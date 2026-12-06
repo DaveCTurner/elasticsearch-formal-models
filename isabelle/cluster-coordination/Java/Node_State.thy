@@ -134,11 +134,11 @@ abbreviation address_of :: "java_state \<Rightarrow> node \<Rightarrow> address"
   \<rparr>"
 
 text \<open>
-  \<open>java_start state node disk memory paths written\<close> is \<open>state\<close> with \<open>node\<close> started with the given disk and in-memory
-  state, and the set \<open>paths\<close> of active paths. The disk is written to every path in \<open>written\<close>, and the other paths
-  keep what they held. A node that writes its state when it starts has already written every path in \<open>paths\<close> by the
-  time that it starts (the steps of the write, see \<open>Java_Writer_completeCommit\<close>); one that does not, a coordinating-only
-  node, has \<open>written\<close> empty.
+  \<open>java_start state node disk memory paths\<close> is \<open>state\<close> with \<open>node\<close> started with the given disk and in-memory
+  state, and the set \<open>paths\<close> of active paths. It writes nothing: every path keeps what it held. A node that writes its
+  state when it starts does so in the steps of a write that come before it starts, one path at a time
+  (\<open>Java_Writer_completeCommit\<close>); a coordinating-only node writes nothing until its first commit; and a node that has
+  never started has nothing to write, because the empty disk that it reads is read in the same way as no disk.
 
   \<open>java_set state node disk memory\<close> acknowledges \<open>disk\<close> and replaces the in-memory state of \<open>node\<close>, which keeps its
   active paths and the write that is in progress, or that has failed. If \<open>disk\<close> is not the disk that the node
@@ -156,13 +156,12 @@ text \<open>
 \<close>
 
 definition java_start ::
-  "java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state \<Rightarrow> data_path set \<Rightarrow> data_path set \<Rightarrow>
-    java_state" where
-  "java_start state node disk memory paths written =
+  "java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state \<Rightarrow> data_path set \<Rightarrow> java_state" where
+  "java_start state node disk memory paths =
     state\<lparr>java_node := (java_node state)(node := Started
       \<lparr>
         paths_acked     = disk,
-        paths_copies    = write_paths (java_copies state node) written disk,
+        paths_copies    = java_copies state node,
         paths_active    = paths,
         paths_pending   = None,
         paths_remaining = {},
@@ -187,27 +186,26 @@ definition java_set ::
       memory)\<rparr>"
 
 lemma java_start_simps[simp]:
-  "java_memory (java_start state node disk memory paths written) node = memory"
-  "java_disk (java_start state node disk memory paths written) node = disk"
-  "other \<noteq> node \<Longrightarrow> java_memory (java_start state node disk memory paths written) other = java_memory state other"
-  "other \<noteq> node \<Longrightarrow> java_disk (java_start state node disk memory paths written) other = java_disk state other"
-  "java_messages (java_start state node disk memory paths written) = java_messages state"
-  "java_started (java_start state node disk memory paths written) node"
-  "other \<noteq> node \<Longrightarrow> java_started (java_start state node disk memory paths written) other = java_started state other"
-  "\<not> java_decommissioned (java_start state node disk memory paths written) node"
-  "other \<noteq> node \<Longrightarrow> java_decommissioned (java_start state node disk memory paths written) other = java_decommissioned state other"
-  "other \<noteq> node \<Longrightarrow> java_node (java_start state node disk memory paths written) other = java_node state other"
-  "java_active (java_start state node disk memory paths written) node = paths"
-  "java_copies (java_start state node disk memory paths written) node
-   = write_paths (java_copies state node) written disk"
-  "other \<noteq> node \<Longrightarrow> java_active (java_start state node disk memory paths written) other = java_active state other"
-  "other \<noteq> node \<Longrightarrow> java_copies (java_start state node disk memory paths written) other = java_copies state other"
-  "java_pending (java_start state node disk memory paths written) node = None"
-  "other \<noteq> node \<Longrightarrow> java_pending (java_start state node disk memory paths written) other = java_pending state other"
-  "java_remaining (java_start state node disk memory paths written) node = {}"
-  "other \<noteq> node \<Longrightarrow> java_remaining (java_start state node disk memory paths written) other = java_remaining state other"
-  "java_failed (java_start state node disk memory paths written) node = False"
-  "other \<noteq> node \<Longrightarrow> java_failed (java_start state node disk memory paths written) other = java_failed state other"
+  "java_memory (java_start state node disk memory paths) node = memory"
+  "java_disk (java_start state node disk memory paths) node = disk"
+  "other \<noteq> node \<Longrightarrow> java_memory (java_start state node disk memory paths) other = java_memory state other"
+  "other \<noteq> node \<Longrightarrow> java_disk (java_start state node disk memory paths) other = java_disk state other"
+  "java_messages (java_start state node disk memory paths) = java_messages state"
+  "java_started (java_start state node disk memory paths) node"
+  "other \<noteq> node \<Longrightarrow> java_started (java_start state node disk memory paths) other = java_started state other"
+  "\<not> java_decommissioned (java_start state node disk memory paths) node"
+  "other \<noteq> node \<Longrightarrow> java_decommissioned (java_start state node disk memory paths) other = java_decommissioned state other"
+  "other \<noteq> node \<Longrightarrow> java_node (java_start state node disk memory paths) other = java_node state other"
+  "java_active (java_start state node disk memory paths) node = paths"
+  "java_copies (java_start state node disk memory paths) node = java_copies state node"
+  "other \<noteq> node \<Longrightarrow> java_active (java_start state node disk memory paths) other = java_active state other"
+  "other \<noteq> node \<Longrightarrow> java_copies (java_start state node disk memory paths) other = java_copies state other"
+  "java_pending (java_start state node disk memory paths) node = None"
+  "other \<noteq> node \<Longrightarrow> java_pending (java_start state node disk memory paths) other = java_pending state other"
+  "java_remaining (java_start state node disk memory paths) node = {}"
+  "other \<noteq> node \<Longrightarrow> java_remaining (java_start state node disk memory paths) other = java_remaining state other"
+  "java_failed (java_start state node disk memory paths) node = False"
+  "other \<noteq> node \<Longrightarrow> java_failed (java_start state node disk memory paths) other = java_failed state other"
   by (simp_all add: java_start_def java_memory_def java_disk_def java_started_def java_decommissioned_def
         java_copies_def java_active_def java_pending_def java_remaining_def java_failed_def)
 

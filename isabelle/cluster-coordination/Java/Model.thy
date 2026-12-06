@@ -494,21 +494,22 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
         | None \<Rightarrow> java_put state node accepted committed_memory_state {})"
 (* A node is started with the disk that loadBestOnDiskState read from the paths that it is given: the action carries it,
    and the caller contract says that it is what was read (restart_contract). A node that is decommissioned does nothing.
-   What the start does to the paths depends on the role.
+   The call itself writes no path (java_start). What the start writes depends on the role.
 
    A coordinating-only node writes nothing: CoordinatingOnlyPersistedState keeps the state that it read in memory and
    writes the paths only at its first commit (see replaced_disk). (Java also writes an empty state to the paths if it
    found none, so that a fresh node keeps its persistent node ID, which changes nothing that a restart reads, since an
-   empty state and no state are read in the same way.) So the paths keep what they held.
+   empty state and no state are read in the same way.)
 
    Any other node creates a LucenePersistedState, whose constructor writes the state that it read to every path, one path
    at a time, and the node is not started until it has written them all. A node that has already started does this in the
    steps of a write (Java_Writer_prepareCommit, Java_Writer_completeCommit and Java_Writer_completeCommit_fails), with the paths
-   that it is started with as the paths that the writer has still to reach (writer_paths), and java_call below is what the node
-   does when the last of them returns, when every one of those paths has been written. If a write fails, then the start throws, the
-   node does not start, and it does nothing until it is started again: the paths that were reached hold the disk that was read, and
-   the others hold what they held. A node that has never started has nothing on any path, and writes the empty disk that it reads
-   to all of them in one step, because the paths of an empty disk and of no disk are read in the same way. *)
+   that it is started with as the paths that the writer has still to reach (writer_paths): each step writes one path, and java_call
+   below is what the node does when the last of them returns, when every one of those paths has been written. If a write fails,
+   then the start throws, the node does not start, and it does nothing until it is started again: the paths that were reached
+   hold the disk that was read, and the others hold what they held. A node that has never started reads an empty disk, and
+   its start writes nothing, for the same reason as the empty state of a coordinating-only node: a failure while writing an
+   empty state to some paths leaves them as good as empty. (The contract of a restart accounts for this, see restart_paths_ok.) *)
 | "java_call state (Java_GatewayMetaState_start node new_role paths disk) =
     (if java_decommissioned state node
      then state
@@ -517,8 +518,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
               node
               disk
               ((memory_of_disk new_role disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)
-              paths
-              (if new_role = Coordinating_Only then {} else paths))"
+              paths)"
 (* A call of a master-eligible node that writes its persisted state to the data paths (write_action) is made of
    several steps. The writer prepares its commit on every path, which writes nothing that a restart reads: if it
    fails then the call throws an exception, nothing has changed on disk, and the node carries on, so the model

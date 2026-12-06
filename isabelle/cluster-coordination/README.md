@@ -38,7 +38,7 @@ abstract node then catches up with it (`catch_up_via`, `catch_up_lower` and `cat
 current one, for the same reason.
 
 The contract of a restart is what the operator chooses: some path that is given holds the
-acknowledged disk (`restart_paths_ok`), and the disk is what was read from them (`restart_contract`), which only the first step of the start must meet. Every other fact about what the paths hold is proved. `copies_ok` in
+acknowledged disk (`restart_paths_ok`; or the acknowledged disk is the empty one of a node that has never written anything, whose first start writes no path), and the disk is what was read from them (`restart_contract`), which only the first step of the start must meet. Every other fact about what the paths hold is proved. `copies_ok` in
 `Java/Model` says that every copy on a path is earlier than the acknowledged disk in the order of copies, or ahead of
 it in one of the ways above (`ahead_any`, which allows any term, because a path that was left out keeps the term that
 it had). `Java/Copies` shows that every call preserves it (`copies_ok_call`), from the link to the abstract state, the

@@ -53,7 +53,7 @@ text \<open>
   which may hold nothing, or an older copy that the node left behind. A restart is possible at any time, whatever the node
   was doing: it drops the write that the node was making, if any, and reads what is on the paths that it is given. The
   node's own writes leave copies on its paths that are ahead of the disk that it has acknowledged: a write that fails
-  leaves some paths written and some not, and a restart that follows may read them. Every copy on a path is either
+  leaves some paths and some not, and a restart that follows may read them. Every copy on a path is either
   strictly earlier than the acknowledged disk in the order of copies, or ahead of it in one of the ways below, with any
   term, because a path that was left out while the node joined a later term keeps the term that it had (\<open>ahead_any\<close>).
   That every path of every reachable state is like this is proved (\<open>copies_ok\<close>), so the only contract of a restart is
@@ -226,8 +226,21 @@ text \<open>
   acknowledged, so a restart does not lose it.
 \<close>
 
+text \<open>
+  The contract of a restart, which is what the operator chooses: some path that is given holds the disk that the node
+  acknowledged, so a restart does not lose it. The exception is the empty disk, which a node that has never started
+  acknowledges without having written it to any path, since its start writes nothing (an empty disk is read in the same way
+  as no disk): then the restart may be given any paths, provided that no copy on them is below the empty disk in the order
+  of copies. (This is a condition on the caller, not something that is proved: a copy below the empty disk would have a committed
+  configuration that is not its accepted one, at the zero position with an empty accepted configuration, and no write of the
+  model leaves one.)
+\<close>
+
 definition restart_paths_ok :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state \<Rightarrow> bool" where
-  "restart_paths_ok store paths acked \<longleftrightarrow> (\<exists>path\<in>paths. store path = Some acked)"
+  "restart_paths_ok store paths acked \<longleftrightarrow>
+    (\<exists>path\<in>paths. store path = Some acked)
+    \<or> (acked = no_on_disk_state
+       \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow> \<not> on_disk_state_order copy < on_disk_state_order acked))"
 
 lemma ahead_ok_acked: "ahead_ok initial_configuration messages acked acked"
 proof -
@@ -243,8 +256,9 @@ lemma restart_paths_ok_read:
                     \<or> ahead_any initial_configuration messages acked copy"
   assumes read: "load_best_on_disk_state store paths disk"
   shows "ahead_ok initial_configuration messages acked disk"
-proof -
-  from ok obtain home where home: "home \<in> paths" "store home = Some acked" unfolding restart_paths_ok_def by blast
+proof (cases "\<exists>home\<in>paths. store home = Some acked")
+  case True
+  then obtain home where home: "home \<in> paths" "store home = Some acked" by blast
   then have acked_in: "acked \<in> path_copies store paths" unfolding path_copies_def by blast
   from read acked_in obtain best where best_in: "best \<in> path_copies store paths"
     and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> on_disk_state_order other \<le> on_disk_state_order best"
@@ -260,10 +274,37 @@ proof -
   then obtain base later where base: "ahead_base initial_configuration messages acked base"
     and best_eq: "best = base\<lparr>disk_term := later\<rparr>"
     unfolding ahead_any_def by blast
-  have "disk_term best \<le> disk_term disk" by (rule term_ge[OF best_in])
   have acked_le: "disk_term acked \<le> disk_term disk" by (rule term_ge[OF acked_in])
   moreover have "disk = base\<lparr>disk_term := disk_term disk\<rparr>" using disk_eq best_eq by simp
   ultimately show ?thesis using base unfolding ahead_ok_def by blast
+next
+  case no_home: False
+  with ok have empty_acked: "acked = no_on_disk_state"
+    and not_below: "\<And>path copy. path \<in> paths \<Longrightarrow> store path = Some copy \<Longrightarrow>
+                       \<not> on_disk_state_order copy < on_disk_state_order acked"
+    unfolding restart_paths_ok_def by blast+
+  show ?thesis
+  proof (cases "path_copies store paths = {}")
+    case True
+    with read have "disk = no_on_disk_state" unfolding load_best_on_disk_state_def by simp
+    then show ?thesis using empty_acked by (simp add: ahead_ok_acked)
+  next
+    case nonempty: False
+    with read obtain best where best_in: "best \<in> path_copies store paths"
+      and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> on_disk_state_order other \<le> on_disk_state_order best"
+      and disk_eq: "disk = best\<lparr>disk_term := disk_term disk\<rparr>"
+      unfolding load_best_on_disk_state_def by auto
+    from best_in obtain path where path: "path \<in> paths" "store path = Some best" unfolding path_copies_def by blast
+    from copies path(2) have "on_disk_state_order best < on_disk_state_order acked
+                              \<or> ahead_any initial_configuration messages acked best" by blast
+    with not_below[OF path] have "ahead_any initial_configuration messages acked best" by blast
+    then obtain base later where base: "ahead_base initial_configuration messages acked base"
+      and best_eq: "best = base\<lparr>disk_term := later\<rparr>"
+      unfolding ahead_any_def by blast
+    have "disk_term acked \<le> disk_term disk" using empty_acked by (simp add: no_on_disk_state_def)
+    moreover have "disk = base\<lparr>disk_term := disk_term disk\<rparr>" using disk_eq best_eq by simp
+    ultimately show ?thesis using base unfolding ahead_ok_def by blast
+  qed
 qed
 
 text \<open>
@@ -386,11 +427,11 @@ qed
 
 lemma copies_finite_start:
   assumes "copies_finite state"
-  shows "copies_finite (java_start state node disk memory paths written)"
+  shows "copies_finite (java_start state node disk memory paths)"
   unfolding copies_finite_def
 proof
   fix other
-  show "finite (ran (java_copies (java_start state node disk memory paths written) other))"
+  show "finite (ran (java_copies (java_start state node disk memory paths) other))"
   proof (cases "other = node")
     case True
     then show ?thesis using assms finite_ran_write_paths unfolding copies_finite_def by auto

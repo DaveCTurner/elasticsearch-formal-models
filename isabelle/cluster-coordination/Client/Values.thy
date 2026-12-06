@@ -219,46 +219,25 @@ lemma values_published_start:
                    (disk_accepted_configuration disk)"
     and claims: "\<forall>position value. claimed_state memory = Some (position, value) \<longrightarrow>
       claim_pair (java_messages state) position value"
-  shows "values_published (java_start state node disk memory paths written)"
+  shows "values_published (java_start state node disk memory paths)"
   unfolding values_published_def
 proof (intro allI impI)
   fix other
-  assume started: "java_started (java_start state node disk memory paths written) other"
+  assume started: "java_started (java_start state node disk memory paths) other"
   show "held_pair
-            (java_messages (java_start state node disk memory paths written))
-            (last_accepted_position (java_memory (java_start state node disk memory paths written) other))
-            (last_accepted_value (java_memory (java_start state node disk memory paths written) other))
-            (last_accepted_configuration (java_memory (java_start
-                                                           state
-                                                           node
-                                                           disk
-                                                           memory
-                                                           paths
-                                                           written) other))
+            (java_messages (java_start state node disk memory paths))
+            (last_accepted_position (java_memory (java_start state node disk memory paths) other))
+            (last_accepted_value (java_memory (java_start state node disk memory paths) other))
+            (last_accepted_configuration (java_memory (java_start state node disk memory paths) other))
         \<and> held_pair
-              (java_messages (java_start state node disk memory paths written))
-              (disk_position (java_disk (java_start state node disk memory paths written) other))
-              (disk_value (java_disk (java_start state node disk memory paths written) other))
-              (disk_accepted_configuration (java_disk (java_start
-                                                           state
-                                                           node
-                                                           disk
-                                                           memory
-                                                           paths
-                                                           written) other))
-        \<and> (\<forall>position value. claimed_state (java_memory (java_start
-                                                            state
-                                                            node
-                                                            disk
-                                                            memory
-                                                            paths
-                                                            written) other)
+              (java_messages (java_start state node disk memory paths))
+              (disk_position (java_disk (java_start state node disk memory paths) other))
+              (disk_value (java_disk (java_start state node disk memory paths) other))
+              (disk_accepted_configuration (java_disk (java_start state node disk memory paths) other))
+        \<and> (\<forall>position value. claimed_state (java_memory (java_start state node disk memory paths) other)
                             =
                              Some (position, value) \<longrightarrow>
-              claim_pair
-                  (java_messages (java_start state node disk memory paths written))
-                  position
-                  value)"
+              claim_pair (java_messages (java_start state node disk memory paths)) position value)"
   proof (cases "other = node")
     case True
     then show ?thesis using memory disk claims by simp
@@ -449,8 +428,7 @@ next
     qed
   qed
   have eq: "java_call state (Java_GatewayMetaState_start node new_role paths disk) = java_start state node ?old_disk
-      ((memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>) paths
-      (if new_role = Coordinating_Only then {} else paths)"
+      ((memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>) paths"
     using alive by simp
   show ?thesis unfolding eq
     by (rule values_published_start[OF ok _ old_pair])

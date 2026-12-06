@@ -1521,9 +1521,8 @@ proof -
 qed
 
 text \<open>
-  The state that a start returns in: the node has the disk that it read and the paths in \<open>written\<close> hold it. This is the
-  start of a coordinating-only node, with no path written, or the last step of the start of any other node, which has
-  written every path.
+  The state that a start returns in: the node has the disk that it read, and its paths hold what they held, because the
+  start itself writes nothing: a start that writes does so in the steps that come before it returns.
 \<close>
 
 lemma copies_ok_restart:
@@ -1547,9 +1546,8 @@ proof (cases "java_decommissioned state node")
 next
   case alive: False
   let ?new_memory = "(memory_of_disk new_role disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
-  let ?written = "if new_role = Coordinating_Only then {} else paths"
   have eq: "java_call state (Java_GatewayMetaState_start node new_role paths disk)
-            = java_start state node disk ?new_memory paths ?written"
+            = java_start state node disk ?new_memory paths"
     using alive by simp
   have target: "start_target initial_configuration state node disk" using contract by simp
   have reads: "java_started state node \<Longrightarrow>
@@ -1566,7 +1564,7 @@ next
                                                               new_role
                                                               paths
                                                               disk))" unfolding eq
-    by (rule copies_ok_next[where node = node and next_disk = disk and active = ?written])
+    by (rule copies_ok_next[where node = node and next_disk = disk and active = "{}"])
        (use reads wf disk_step_ahead_ok published_old startup_ok in \<open>simp_all\<close>)
 qed
 
