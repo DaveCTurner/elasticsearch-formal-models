@@ -1731,7 +1731,7 @@ proof -
             node
             (java_memory new_state node)
             (java_persisted_state new_state node)"
-      using persisted_state_link_holds by (simp add: new_state_eq)
+      using persisted_state_link_holds by (cases new_role) (simp_all add: new_state_eq)
     show "java_messages state \<subseteq> java_messages new_state" by (simp add: new_state_eq)
     show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link next_abstract_state message"
       by (simp add: new_state_eq)

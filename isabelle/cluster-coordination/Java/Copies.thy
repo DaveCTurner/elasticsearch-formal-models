@@ -500,7 +500,7 @@ lemma recorded_ok_start:
   assumes paths: "paths \<noteq> {}"
   assumes unstarted_read: "\<not> java_started state node \<Longrightarrow> read_state = no_on_disk_state"
   assumes role: "new_role = Coordinating_Only \<or> \<not> java_started state node"
-  assumes persisted: "running_persisted_state memory (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+  assumes persisted: "node_role memory \<noteq> Coordinating_Only \<Longrightarrow> running_persisted_state memory unstarted_persisted_state
                       = (if new_role = Coordinating_Only then java_persisted_state state node else read_state)"
   shows "recorded_ok (java_start
                           state
@@ -764,7 +764,7 @@ lemma derived_ok_java_start:
                    \<and> paths \<noteq> {}
                    \<and> \<not> java_started state node
                    \<and> persisted_state = no_on_disk_state"
-  assumes persisted: "running_persisted_state memory persisted_state = persisted_state"
+  assumes persisted: "node_role memory \<noteq> Coordinating_Only \<Longrightarrow> running_persisted_state memory unstarted_persisted_state = persisted_state"
   shows "derived_ok (java_start state node persisted_state memory paths recorded)"
 proof (rule derived_ok_update[OF ok, of node])
   fix other
@@ -3826,8 +3826,9 @@ next
           and paths: "paths \<noteq> {}" by simp_all
         have unstarted_read: "\<not> java_started state node \<Longrightarrow> read_state = no_on_disk_state"
           using target unfolding start_target_def by blast
-        have persisted: "running_persisted_state ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
-                          (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+        have persisted: "node_role ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>) \<noteq> Coordinating_Only \<Longrightarrow>
+                         running_persisted_state ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                          unstarted_persisted_state
                          = (if new_role = Coordinating_Only then java_persisted_state state node else read_state)"
           by simp
         show ?thesis
@@ -4761,10 +4762,11 @@ next
                 \<and> (if new_role = Coordinating_Only then java_persisted_state state node else read_state) = no_on_disk_state"
             using \<open>new_role \<noteq> Coordinating_Only\<close> paths unstarted unstarted_read[OF unstarted] by simp
         next
+          assume nonc: "node_role ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>) \<noteq> Coordinating_Only"
           show "running_persisted_state ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
-                  (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+                  unstarted_persisted_state
                 = (if new_role = Coordinating_Only then java_persisted_state state node else read_state)"
-            by simp
+            using nonc by simp
         qed
       qed
     qed

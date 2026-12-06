@@ -46,7 +46,8 @@ abstract model needs of it (`linked_to_starting`). The persisted state of a node
 (`persisted_state_of memory`, the `PersistedState` of `CoordinationState`), which is what `java_persisted_state` reads for it, and that of a node that is
 running with role `Data_Only` is the one in the memory of its `AsyncPersistedState` delegate (`completed_persisted_state`); the stored field
 `paths_persisted_state` is read for every other node, and is copied from the memory when a running master-eligible or data node starts up again
-(`java_to_starting`).
+(`java_to_starting`). `java_start` stores the persisted state it is given only for a coordinating-only node; for a master-eligible or data node the stored field is
+the empty persisted state until the node stops, since the started node's persisted state lives only in its memory.
 The set of paths can change at a restart. It also catches the current term up to the greatest that any path holds, where
 Elasticsearch today throws a `CorruptStateException` (a change to `loadBestOnDiskState`, described at
 `restart_read`). A path can hold a copy that is ahead of the node's persisted state, if a write of the node left it: a vote, the

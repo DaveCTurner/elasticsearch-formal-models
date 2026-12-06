@@ -19,6 +19,7 @@ text \<open>
     stored field: for a coordinating-only node the persisted state before startup (it does not write what it reads), and for a node
     that is starting up the persisted state of the dead incarnation, which the paths must still give back (it is copied
     from the memory of a running master-eligible or data node when the node starts up, \<open>java_to_starting\<close>).
+    \<open>java_start\<close> stores the persisted state only for a coordinating-only node: a started master-eligible or data node keeps it in memory alone.
   \<^item> \<open>java_start\<close>: a node starts with the state that it read. \<open>java_set\<close>: a call replaces the in-memory state of a node,
     and the persisted state.
 \<close>
@@ -311,7 +312,9 @@ abbreviation address_of :: "java_state \<Rightarrow> node \<Rightarrow> address"
 
 text \<open>
   \<open>java_start state node persisted_state memory paths recorded\<close> is \<open>state\<close> with \<open>node\<close> started with the given persisted state and in-memory
-  state, the set \<open>paths\<close> of active paths, and the set \<open>recorded\<close> of recorded paths. It writes nothing: every path keeps what it held. A node that writes its
+  state, the set \<open>paths\<close> of active paths, and the set \<open>recorded\<close> of recorded paths. The persisted state is stored in the node only if
+  the node is coordinating-only; a started master-eligible or data node holds its persisted state in memory (the stored field is then the empty
+  persisted state, which nothing reads while the node runs). It writes nothing: every path keeps what it held. A node that writes its
   state when it starts does so in the steps of a write that come before it starts, one path at a time
   (\<open>Java_Writer_completeCommit\<close>); a coordinating-only node writes nothing until its first commit; and a node that has
   never started has nothing to write, because the empty on-disk state that it reads is read in the same way as no on-disk state.
@@ -338,7 +341,7 @@ definition java_start ::
   "java_start state node persisted_state memory paths recorded =
     state\<lparr>java_node := (java_node state)(node := Started
       \<lparr>
-        paths_persisted_state = persisted_state,
+        paths_persisted_state = (if node_role memory = Coordinating_Only then persisted_state else unstarted_persisted_state),
         paths_copies          = java_copies state node,
         paths_active          = paths,
         paths_recorded        = recorded,
@@ -368,7 +371,7 @@ definition java_set ::
 lemma java_start_simps[simp]:
   "java_memory (java_start state node persisted_state memory paths recorded) node = memory"
   "java_persisted_state (java_start state node persisted_state memory paths recorded) node
-    = running_persisted_state memory persisted_state"
+    = running_persisted_state memory (if node_role memory = Coordinating_Only then persisted_state else unstarted_persisted_state)"
   "other \<noteq> node \<Longrightarrow> java_memory (java_start state node persisted_state memory paths recorded) other = java_memory state other"
   "other \<noteq> node \<Longrightarrow> java_persisted_state (java_start state node persisted_state memory paths recorded) other = java_persisted_state state other"
   "java_messages (java_start state node persisted_state memory paths recorded) = java_messages state"
