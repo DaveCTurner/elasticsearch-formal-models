@@ -33,7 +33,9 @@ and check that the running jEdit instance is configured for the model.
 1. Use `list_theories` to see what's open. Use `open_theory` with the absolute
    `.thy` path to open a theory or select its existing buffer.
 2. Call `read_theory` to get the current text and revision, including unsaved
-   edits. Send changes with `apply_edit` against that revision. Edit the shared
+   edits. A read without `limit` returns at most 4000 characters (`truncated`
+   and `length` say whether there is more), so for a long theory use `find`, or
+   `offset` and `limit`. The revision is in every reply. Send changes with `apply_edit` against that revision. Edit the shared
    buffer through MCP to preserve any edits already in jEdit. If the revision
    conflicts, reread the buffer and recompute the edits.
 3. Call `check` for the edited theory's new revision. It waits, and returns

@@ -78,7 +78,16 @@ def test(endpoint, theory, test_clear_required):
         assert with_text["text"] == original and with_text["revision"] == opened["revision"], with_text
         initial = tool("read_theory")
         assert initial["status"] == "ready" and initial["revision"] == opened["revision"], initial
-        assert initial["text"] == original and initial["length"] == utf16(original), initial
+        assert initial["length"] == utf16(original), initial
+        assert initial["text"] == original or initial["truncated"], initial
+        capped = tool("read_theory", limit=utf16(original) + 10)
+        assert capped["text"] == original and not capped["truncated"] and "hint" not in capped, capped
+        small = tool("read_theory", offset=0, limit=1)
+        assert small["truncated"] and "find" in small["hint"] and small["length"] == utf16(original), small
+        # A buffer longer than the default cap is cut at the cap unless limit is given. This only applies
+        # when the theory is long enough (default cap 4000); the buffer text is not changed.
+        if utf16(original) > 4000:
+            assert initial["truncated"] and len(initial["text"]) <= 4000 and "hint" in initial, initial
         part = tool("read_theory", offset=6, limit=5)
         assert part["text"] == original[6:11] and part["truncated"], part
         found = tool("read_theory", find="n + 0")

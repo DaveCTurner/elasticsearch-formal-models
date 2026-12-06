@@ -14,7 +14,7 @@ its detail.
   `wip/` outside `ROOT` for heavy new lemmas, and save once the whole session is green.
 * Check one theory at a time in dependency order, the edited theory and then its dependents. Mark the whole session
   required only for final verification, then call `clear_required_theories`.
-* `read_theory` and `open_theory` return the whole text. Avoid them on huge theories (`Copies`, `Disk`, `Link`): use
+* `read_theory` returns at most 4000 characters unless you pass `limit`, and `open_theory` returns no text unless `include_text` is true. Do not ask for the whole text of huge theories (`Copies`, `Disk`, `Link`): use
   `list_theories` for revisions, `read_theory` with `offset`/`limit`/`find`, or grep the file with Bash and read ranges with the
   Read tool.
 * If `check` shows a step running more than 5 s, investigate. At 10 s, rework it: avoid heavy blanket `auto` and `blast`, use explicit

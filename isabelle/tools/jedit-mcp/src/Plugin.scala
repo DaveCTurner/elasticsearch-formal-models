@@ -42,11 +42,12 @@ final class Plugin extends EBPlugin {
       "include_text" -> obj("type" -> "boolean",
         "description" -> "Also return the buffer text, as read_theory does. Default false")),
     tool("read_theory", "Read the live theory text and revision, including unsaved human edits. " +
-      "Every reply includes the buffer length. Use offset and limit to read part of the text, or find to " +
-      "get the offsets of the places where a string occurs, without the text.",
+      "Every reply includes the buffer length. Without limit, at most " + defaultReadLimit + " UTF-16 units " +
+      "are returned from offset, and the reply has truncated: true when there is more; pass limit to ask for " +
+      "more, or use find to get the offsets of the places where a string occurs, without the text.",
       List("path"), "path" -> path,
       "offset" -> obj("type" -> "integer", "minimum" -> 0, "description" -> "First UTF-16 offset to return"),
-      "limit" -> obj("type" -> "integer", "minimum" -> 0, "description" -> "Number of UTF-16 units to return"),
+      "limit" -> obj("type" -> "integer", "minimum" -> 0, "description" -> ("Number of UTF-16 units to return. Default " + defaultReadLimit)),
       "find" -> obj("type" -> "string", "description" -> "Return the places where this string occurs"),
       "max_matches" -> obj("type" -> "integer", "minimum" -> 1, "description" -> "Default 20")),
     tool("reload_theory", "Discard the buffer, including unsaved edits, and reload the theory from disk. " +
@@ -233,6 +234,10 @@ final class Plugin extends EBPlugin {
       "revision" -> track(buffer).revision, "length" -> buffer.getLength,
       "status" -> (if (loading(buffer)) "busy" else "ready"))
 
+  /** The most text that read_theory returns when the caller gives no limit; set with -Djedit_mcp.read_limit. */
+  private val defaultReadLimit: Int =
+    Option(System.getProperty("jedit_mcp.read_limit")).flatMap(_.toIntOption).filter(_ >= 1).getOrElse(4000)
+
   private def decode(text: String): String = Symbol.decode(text)
 
   /** The text of a buffer, or the places where a string occurs in it, as requested. */
@@ -254,13 +259,18 @@ final class Plugin extends EBPlugin {
       case None =>
         val start = JSON.int(arguments, "offset").getOrElse(0)
         require(start >= 0 && start <= length, "offset is outside buffer")
-        val requestedEnd = JSON.int(arguments, "limit").map(count => math.min(length.toLong, start.toLong + count).toInt)
-          .getOrElse(length)
+        val explicitLimit = JSON.int(arguments, "limit")
+        val requestedEnd =
+          math.min(length.toLong, start.toLong + explicitLimit.getOrElse(defaultReadLimit)).toInt
         val end = if (requestedEnd > start && requestedEnd < length &&
           Character.isHighSurrogate(buffer.getText(requestedEnd - 1, 1).charAt(0))) requestedEnd - 1 else requestedEnd
         require(validBoundary(buffer.getText(0, length), start), "offset splits a UTF-16 surrogate pair")
-        bufferInfo(buffer) ++ obj("text" -> buffer.getText(start, end - start), "offset" -> start,
+        val reply = bufferInfo(buffer) ++ obj("text" -> buffer.getText(start, end - start), "offset" -> start,
           "end" -> end, "truncated" -> (end < length))
+        if (end < length)
+          reply ++ obj("hint" -> (s"Returned $start to $end of $length. Use find to locate text, or " +
+            "offset and limit to read more."))
+        else reply
     }
   }
 
