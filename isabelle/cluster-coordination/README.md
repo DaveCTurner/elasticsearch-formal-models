@@ -77,6 +77,17 @@ values of the nodes (`Client/Values`) and `ahead_trans` in `Java/Link`: a legiti
 legitimate. `java_invariants` in `Java/Refinement` proves it together with the link and the values, because a restart is
 simulated from `copies_ok`. `Java/Simulation/Disk` and `Java/Refinement` simulate everything else.
 
+`Java/Persisted` proves, without changing the model, that the persisted disk is derivable from the copies (a proof device: the Java
+source has no recorded set and no derived disk). For a node that is running with a role other than coordinating-only, in every reachable
+state (`java_derived_ok`, `java_persisted_derived`): its recorded paths are its active paths; every active path that the pending write has
+not reached (all of them, with no write pending) holds exactly the persisted disk, or nothing when that is the empty disk; and so the
+persisted disk is a greatest lower bound of the recorded copies (`persisted_derived`, `glb_of_paths`: below every one in rank and term,
+and equal to the copy of some recorded path). The greatest lower bound is unique up to a tie: `glb_tie` shows that two of them agree in
+rank, term, configurations and normalized position, and are equal unless the disk is stale, where only `disk_value` and the unnormalized
+position at term zero can differ (`derived_disk` picks one). For the other started nodes (starting up, or coordinating-only) the persisted
+disk is only a lower bound of the recorded copies (`derived_not_below`); the derived disk is the target of the pending write when the write
+has reached every recorded path (`java_derived_covered`).
+
 The model's order of copies (`disk_rank`) does not include the current term, which the restart
 raises to the greatest on any path, uses the normalized position (a position at term zero is that of a node that has
 accepted nothing), and prefers a committed copy among copies that tie on position.

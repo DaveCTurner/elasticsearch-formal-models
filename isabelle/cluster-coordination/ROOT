@@ -22,6 +22,7 @@ session Elasticsearch_Cluster_Coordination = HOL +
     "Java/Simulation/Publish_Request"
     "Java/Simulation/Publish_Response_Commit"
     "Java/Refinement"
+    "Java/Persisted"
     "Java/Safety"
     "Client/Committed_Chain"
     "Client/Linearizability"
