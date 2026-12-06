@@ -652,6 +652,7 @@ theorem java_invariants:
   shows "copies_ok initial_configuration state
          \<and> recorded_ok state
          \<and> writer_target_ok state
+         \<and> writer_progress_ok state
          \<and> values_published state
          \<and> (\<exists>abstract_state. abstract_model.abstract_reachable initial_configuration abstract_state
                              \<and> linked initial_configuration state abstract_state)
@@ -660,14 +661,15 @@ theorem java_invariants:
 proof (induction rule: java_reachable.induct)
   case init
   show ?case
-    by (intro conjI copies_ok_initial recorded_ok_java_initial writer_target_ok_initial values_published_initial
+    by (intro conjI copies_ok_initial recorded_ok_java_initial writer_target_ok_initial writer_progress_ok_initial
+              values_published_initial
               copies_finite_java_initial
               exI[of _ "abstract_model.bootstrapped initial_configuration"])
        (rule abstract_model.abstract_reachable.boot[OF init.hyps(2)], rule linked_initial)
 next
   case (advance state action)
   then obtain abstract_state where inv: "copies_ok initial_configuration state" "recorded_ok state" "writer_target_ok state"
-    "values_published state"
+    "writer_progress_ok state" "values_published state"
     and abstract_state: "abstract_model.abstract_reachable initial_configuration abstract_state"
     "linked initial_configuration state abstract_state"
     and finite_inv: "copies_finite state" by blast
@@ -690,8 +692,10 @@ next
     by (rule recorded_ok_call[OF contract])
   have writer_next: "writer_target_ok (java_call state action)"
     by (rule writer_target_ok_call[OF contract])
+  have progress_next: "writer_progress_ok (java_call state action)"
+    by (rule writer_progress_ok_call[OF contract])
   have values_next: "values_published (java_call state action)"
-    by (rule values_published_call[OF inv(4) contract inv(1) inv(2) inv(3) finite_inv])
+    by (rule values_published_call[OF inv(5) contract inv(1) inv(2) inv(3) finite_inv])
   show ?case
   proof (cases "java_call state action = state")
     case True
@@ -704,7 +708,7 @@ next
       and link: "linked initial_configuration (java_call state action) next_abstract_state" by blast
     have "abstract_model.abstract_reachable initial_configuration next_abstract_state"
       using abstract_state(1) step by (rule abstract_moves_reachable)
-    with link show ?thesis using copies_next recorded_next writer_next values_next finite_next by blast
+    with link show ?thesis using copies_next recorded_next writer_next progress_next values_next finite_next by blast
   qed
 qed
 
@@ -732,6 +736,11 @@ theorem java_copies_finite:
 theorem java_writer_target_ok:
   assumes reach: "java_reachable initial_configuration state"
   shows "writer_target_ok state"
+  using java_invariants[OF reach] by blast
+
+theorem java_writer_progress_ok:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "writer_progress_ok state"
   using java_invariants[OF reach] by blast
 
 theorem java_values_published:

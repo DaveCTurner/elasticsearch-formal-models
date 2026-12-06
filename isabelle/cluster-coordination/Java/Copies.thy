@@ -603,6 +603,7 @@ locale copies_state = simulation +
   assumes copies: "copies_ok initial_configuration state"
   assumes recorded: "recorded_ok state"
   assumes writer: "writer_target_ok state"
+  assumes progress: "writer_progress_ok state"
   assumes finite_copies: "copies_finite state"
   assumes published: "values_published state"
   assumes nonstale: "initial_configuration \<noteq> stale_config"
@@ -2626,14 +2627,22 @@ proof -
       case last: True
       let ?completed = "java_complete state action"
       define new_copies where "new_copies = (java_copies ?completed ?node)(path := Some ?target)"
-      define written where "written = insert path {other \<in> java_active ?completed ?node.
-                                                     java_copies ?completed ?node other = Some ?target}"
+      define written where "written = writer_paths state action"
       have call: "java_call state (Java_Writer_completeCommit action path)
                   = java_with_recorded
                         (java_with_copies (java_with_write ?completed ?node None {} False) ?node new_copies)
                         ?node
                         written"
         using complete_commit_last[OF writer pending nf pa last] by (simp add: new_copies_def written_def)
+      obtain stored where stored: "java_target state ?node = Some stored"
+        using java_pending_target[OF pending] by blast
+      have stored_eq: "stored = ?target"
+        using writer pending stored nf unfolding writer_target_ok_def writer_target_at_def by blast
+      have prog_sub: "java_remaining state ?node \<subseteq> writer_paths state action"
+        and prog_hold: "\<And>other_path. other_path \<in> writer_paths state action \<Longrightarrow>
+                          other_path \<notin> java_remaining state ?node \<Longrightarrow>
+                          java_copies state ?node other_path = Some ?target"
+        using progress pending stored stored_eq unfolding writer_progress_ok_def writer_progress_at_def by blast+
       have completed_started: "java_started ?completed ?node"
         by (rule java_complete_write_started[OF wa(1) started started])
       have completed_active: "java_active ?completed ?node \<noteq> {}"
@@ -2683,12 +2692,22 @@ proof -
             unfolding recorded_holds_def
           proof (intro conjI impI ballI)
             assume "written = {}"
-            then show "?target = no_on_disk_state" unfolding written_def by simp
+            moreover have "path \<in> written" using prog_sub last unfolding written_def by blast
+            ultimately show "?target = no_on_disk_state" by simp
           next
             fix other_path
-            assume "other_path \<in> written"
-            then have "new_copies other_path = Some ?target"
-              unfolding written_def new_copies_def by auto
+            assume in_written: "other_path \<in> written"
+            have "new_copies other_path = Some ?target"
+            proof (cases "other_path = path")
+              case True
+              then show ?thesis unfolding new_copies_def by simp
+            next
+              case False
+              then have "other_path \<notin> java_remaining state ?node" using last by simp
+              from prog_hold[OF in_written[unfolded written_def] this] False
+              show ?thesis
+                unfolding new_copies_def using completed_copies by simp
+            qed
             then show "(\<exists>copy. new_copies other_path = Some copy
                                \<and> \<not> on_disk_state_order copy < on_disk_state_order ?target
                                \<and> disk_term ?target \<le> disk_term copy)
@@ -3373,6 +3392,287 @@ proof
                 from old s_pend have "write_action pending_action" "action_node pending_action = node"
                   unfolding writer_target_at_def by blast+
                 then show ?thesis using fields(3) by simp
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+text \<open>
+  \<^bold>\<open>The progress of a write.\<close> The first step makes every path of the write remaining. Each later step removes the
+  path that it writes from the remaining paths and writes the target to it, so the paths that are no longer remaining hold the
+  target, and the paths of the write stay what they were: the active paths of a node that is making a write do not change, and a
+  start has the paths that it was given. No other call of the node changes the paths, what they hold, or what the write
+  has still to reach.
+\<close>
+
+theorem writer_progress_ok_call:
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  shows "writer_progress_ok (java_call state action)"
+  unfolding writer_progress_ok_def
+proof
+  fix node
+  have old: "writer_progress_at state node" using progress unfolding writer_progress_ok_def by blast
+  show "writer_progress_at (java_call state action) node"
+  proof (cases "java_call state action = state")
+    case True
+    then show ?thesis using old by simp
+  next
+    case changed: False
+    show ?thesis
+    proof (cases "node = action_node action")
+      case other: False
+      have "java_node (java_call state action) node = java_node state node"
+        by (rule java_call_other_node) (use other in simp)
+      then show ?thesis by (rule writer_progress_at_frame[OF _ old])
+    next
+      case same: True
+      show ?thesis unfolding writer_progress_at_def
+      proof (intro allI)
+        fix pending_action target
+        show "java_pending (java_call state action) node = Some pending_action
+              \<and> java_target (java_call state action) node = Some target \<longrightarrow>
+              action_node pending_action = node
+              \<and> java_remaining (java_call state action) node \<subseteq> writer_paths (java_call state action) pending_action
+              \<and> (\<forall>path\<in>writer_paths (java_call state action) pending_action.
+                   path \<notin> java_remaining (java_call state action) node \<longrightarrow>
+                   java_copies (java_call state action) node path = Some target)"
+        proof (intro impI)
+          assume pend: "java_pending (java_call state action) node = Some pending_action
+                        \<and> java_target (java_call state action) node = Some target"
+          show "action_node pending_action = node
+                \<and> java_remaining (java_call state action) node \<subseteq> writer_paths (java_call state action) pending_action
+                \<and> (\<forall>path\<in>writer_paths (java_call state action) pending_action.
+                     path \<notin> java_remaining (java_call state action) node \<longrightarrow>
+                     java_copies (java_call state action) node path = Some target)"
+          proof (cases "write_step action")
+            case nonstep: False
+            show ?thesis
+            proof (cases "is_start action")
+              case True
+              then obtain start_node new_role paths disk where act: "action = Java_GatewayMetaState_start
+                                                                                  start_node
+                                                                                  new_role
+                                                                                  paths
+                                                                                  disk"
+                by (cases action) simp_all
+              have alive: "\<not> java_decommissioned state start_node" using changed act by auto
+              have "java_pending (java_call state action) node = None" using alive act same by simp
+              with pend show ?thesis by simp
+            next
+              case nonstart: False
+              show ?thesis
+              proof (cases "\<exists>decommissioned. action = Java_Decommission decommissioned")
+                case True
+                then obtain decommissioned where act: "action = Java_Decommission decommissioned" by blast
+                have "java_pending (java_call state action) node = None"
+                  using act same by (simp add: java_pending_def)
+                with pend show ?thesis by simp
+              next
+                case False
+                then have not_decommission: "\<And>decommissioned. action \<noteq> Java_Decommission decommissioned" by blast
+                have shape: "plain_shape state (java_call state action) (action_node action)"
+                  by (rule plain_shape_call[OF nonstep nonstart not_decommission])
+                then obtain new_disk new_memory new_messages
+                  where eq: "java_call state action = (java_set state node new_disk new_memory)\<lparr>java_messages := new_messages\<rparr>"
+                  using changed same unfolding plain_shape_def by blast
+                have s_pend: "java_pending state node = Some pending_action
+                              \<and> java_target state node = Some target"
+                  using pend eq by simp
+                have fields: "java_remaining (java_call state action) node = java_remaining state node"
+                  "java_copies (java_call state action) node = java_copies state node"
+                  "java_active (java_call state action) node = java_active state node"
+                  using eq by simp_all
+                from old s_pend have old_prog: "action_node pending_action = node"
+                  "java_remaining state node \<subseteq> writer_paths state pending_action"
+                  "\<And>path. path \<in> writer_paths state pending_action \<Longrightarrow> path \<notin> java_remaining state node
+                     \<Longrightarrow> java_copies state node path = Some target"
+                  unfolding writer_progress_at_def by auto
+                have paths: "writer_paths (java_call state action) pending_action = writer_paths state pending_action"
+                  by (rule writer_paths_same) (use old_prog(1) fields(3) in simp)
+                show ?thesis using old_prog paths fields by auto
+              qed
+            qed
+          next
+            case step: True
+            show ?thesis
+              using step
+            proof (cases rule: write_step_cases)
+              case (Java_Writer_prepareCommit inner)
+              have n_eq: "node = action_node inner" using same Java_Writer_prepareCommit by simp
+              from prepare_shape[of state inner] show ?thesis
+              proof (elim disjE conjE)
+                assume "java_call state (Java_Writer_prepareCommit inner) = state"
+                then show ?thesis using changed Java_Writer_prepareCommit by simp
+              next
+                assume ns: "\<not> is_start inner" and wa: "write_action inner"
+                  and started: "java_started state (action_node inner)"
+                  and call_eq: "java_call state (Java_Writer_prepareCommit inner)
+                                = java_with_write
+                                      state
+                                      (action_node inner)
+                                      (Some (inner, java_disk (java_call state inner) (action_node inner)))
+                                      (writer_paths state inner)
+                                      False"
+                have call_eq': "java_call state action
+                                = java_with_write
+                                      state
+                                      node
+                                      (Some (inner, java_disk (java_call state inner) node))
+                                      (writer_paths state inner)
+                                      False"
+                  using call_eq n_eq Java_Writer_prepareCommit by simp
+                have started': "java_started state node" using started n_eq by simp
+                have P: "java_pending (java_call state action) node = Some inner"
+                  using call_eq' started' by simp
+                with pend have pa: "pending_action = inner" by simp
+                have rem: "java_remaining (java_call state action) node = writer_paths state inner"
+                  using call_eq' started' by simp
+                have paths: "writer_paths (java_call state action) inner = writer_paths state inner"
+                  by (rule writer_paths_same) (use call_eq' n_eq in simp)
+                show ?thesis using pa n_eq rem paths by auto
+              next
+                assume st: "is_start inner" and wa: "write_action inner"
+                  and started: "java_started state (action_node inner)"
+                  and call_eq: "java_call state (Java_Writer_prepareCommit inner)
+                                = java_to_starting
+                                      state
+                                      (action_node inner)
+                                      inner
+                                      (writer_paths state inner)"
+                have call_eq': "java_call state action
+                                = java_to_starting state node inner (writer_paths state inner)"
+                  using call_eq n_eq Java_Writer_prepareCommit by simp
+                have started': "java_started state node" using started n_eq by simp
+                have same_fields: "java_pending (java_call state action) node = Some inner"
+                  "java_remaining (java_call state action) node = writer_paths state inner"
+                  using java_to_starting_same[OF started', of inner "writer_paths state inner"] call_eq' by simp_all
+                with pend have pa: "pending_action = inner" by simp
+                have paths: "writer_paths (java_call state action) inner = writer_paths state inner"
+                  by (rule writer_paths_same) (use call_eq' n_eq st java_to_starting_same[OF started'] in simp)
+                show ?thesis using pa n_eq same_fields(2) paths by auto
+              next
+                assume call_eq: "java_call state (Java_Writer_prepareCommit inner)
+                                 = java_with_write
+                                       (java_call state inner)
+                                       (action_node inner)
+                                       None
+                                       {}
+                                       False"
+                have "java_pending (java_call state action) node = None"
+                  using call_eq n_eq Java_Writer_prepareCommit by simp
+                with pend show ?thesis by simp
+              qed
+            next
+              case (Java_Writer_completeCommit inner path)
+              have n_eq: "node = action_node inner" using same Java_Writer_completeCommit by simp
+              show ?thesis
+              proof (cases "java_pending state (action_node inner) = Some inner
+                            \<and> \<not> java_failed state (action_node inner)
+                            \<and> path \<in> java_remaining state (action_node inner)")
+                case False
+                then have "java_call state action = state" using Java_Writer_completeCommit by (auto simp: Let_def)
+                with changed show ?thesis by simp
+              next
+                case True
+                then have pending: "java_pending state (action_node inner) = Some inner"
+                  and nf: "\<not> java_failed state (action_node inner)"
+                  and path_in: "path \<in> java_remaining state (action_node inner)" by simp_all
+                obtain stored where stored: "java_target state (action_node inner) = Some stored"
+                  using java_pending_target[OF pending] by blast
+                have stored_eq: "stored = java_disk (java_complete state inner) (action_node inner)"
+                  using writer pending stored nf unfolding writer_target_ok_def writer_target_at_def by blast
+                have inst: "java_pending state node = Some inner
+                            \<and> java_target state node = Some stored"
+                  using pending stored n_eq by simp
+                note old_inst = old[unfolded writer_progress_at_def, THEN spec, THEN spec, THEN mp, OF inst]
+                have old_prog: "java_remaining state node \<subseteq> writer_paths state inner"
+                  "\<And>other_path. other_path \<in> writer_paths state inner \<Longrightarrow> other_path \<notin> java_remaining state node
+                     \<Longrightarrow> java_copies state node other_path = Some stored"
+                  using old_inst by blast+
+                show ?thesis
+                proof (cases "java_remaining state (action_node inner) = {path}")
+                  case is_last: True
+                  have "java_pending (java_call state action) node = None"
+                    using complete_commit_last[OF writer pending nf path_in is_last] Java_Writer_completeCommit n_eq
+                    by simp
+                  with pend show ?thesis by simp
+                next
+                  case not_last: False
+                  have call_eq: "java_call state action
+                                 = java_with_write
+                                       (java_with_copies
+                                            state
+                                            (action_node inner)
+                                            ((java_copies state (action_node inner))
+                                             (path \<mapsto> java_disk (java_complete state inner) (action_node inner))))
+                                       (action_node inner)
+                                       (Some (inner, java_disk (java_complete state inner) (action_node inner)))
+                                       (java_remaining state (action_node inner) - {path})
+                                       False"
+                    using complete_commit_more[OF writer pending nf path_in not_last] Java_Writer_completeCommit by simp
+                  have started: "java_started state (action_node inner)"
+                    by (rule java_pending_started) (simp add: pending)
+                  have P: "java_pending (java_call state action) node = Some inner
+                           \<and> java_target (java_call state action) node
+                             = Some (java_disk (java_complete state inner) node)"
+                    using call_eq started n_eq by simp
+                  have pa: "pending_action = inner" using pend P by simp
+                  have tg: "target = java_disk (java_complete state inner) node" using pend P by (metis option.inject)
+                  have paths: "writer_paths (java_call state action) inner = writer_paths state inner"
+                    by (rule writer_paths_same) (use call_eq n_eq in simp)
+                  have fields: "java_remaining (java_call state action) node = java_remaining state node - {path}"
+                    "java_copies (java_call state action) node
+                     = (java_copies state node)(path \<mapsto> java_disk (java_complete state inner) node)"
+                    using call_eq started n_eq by simp_all
+                  show ?thesis
+                    using pa tg n_eq paths fields old_prog stored_eq by auto
+                qed
+              qed
+            next
+              case (Java_Writer_completeCommit_fails inner)
+              have n_eq: "node = action_node inner" using same Java_Writer_completeCommit_fails by simp
+              show ?thesis
+              proof (cases "java_pending state (action_node inner) = Some inner
+                            \<and> \<not> java_failed state (action_node inner)")
+                case False
+                then have "java_call state action = state"
+                  using Java_Writer_completeCommit_fails by (auto simp: Let_def)
+                with changed show ?thesis by simp
+              next
+                case True
+                then have call_eq: "java_call state action
+                                    = java_with_write
+                                          state
+                                          (action_node inner)
+                                          (java_writing state (action_node inner))
+                                          (java_remaining state (action_node inner))
+                                          True"
+                  using Java_Writer_completeCommit_fails by (simp add: Let_def)
+                have started: "java_started state node"
+                  using True n_eq java_pending_started by auto
+                have fields: "java_pending (java_call state action) node = java_pending state node"
+                  "java_target (java_call state action) node = java_target state node"
+                  "java_remaining (java_call state action) node = java_remaining state node"
+                  "java_copies (java_call state action) node = java_copies state node"
+                  "java_active (java_call state action) node = java_active state node"
+                  using call_eq started n_eq by (simp_all add: java_pending_writing java_target_writing)
+                with pend have s_pend: "java_pending state node = Some pending_action
+                                        \<and> java_target state node = Some target" by simp
+                from old s_pend have old_prog: "action_node pending_action = node"
+                  "java_remaining state node \<subseteq> writer_paths state pending_action"
+                  "\<And>other_path. other_path \<in> writer_paths state pending_action \<Longrightarrow> other_path \<notin> java_remaining state node
+                     \<Longrightarrow> java_copies state node other_path = Some target"
+                  unfolding writer_progress_at_def by auto
+                have paths: "writer_paths (java_call state action) pending_action = writer_paths state pending_action"
+                  by (rule writer_paths_same) (use old_prog(1) fields(5) in simp)
+                show ?thesis using old_prog paths fields by auto
               qed
             qed
           qed

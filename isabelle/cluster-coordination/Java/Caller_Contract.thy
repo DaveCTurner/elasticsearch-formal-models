@@ -311,9 +311,7 @@ lemma complete_commit_last:
                     ((java_copies (java_complete state inner) (action_node inner))
                      (path \<mapsto> java_disk (java_complete state inner) (action_node inner))))
                (action_node inner)
-               (insert path {other \<in> java_active (java_complete state inner) (action_node inner).
-                             java_copies (java_complete state inner) (action_node inner) other
-                             = Some (java_disk (java_complete state inner) (action_node inner))})"
+               (writer_paths state inner)"
 proof -
   obtain target where target: "java_target state (action_node inner) = Some target"
     using java_pending_target[OF pending(1)] by blast
@@ -321,6 +319,60 @@ proof -
     using writer pending target unfolding writer_target_ok_def writer_target_at_def by blast
   then show ?thesis
     using pending path last target by (simp add: Let_def java_with_disk_idem)
+qed
+
+text \<open>
+  \<^bold>\<open>The progress of a write.\<close> The paths of the write that the write has already reached, that is, that are not remaining, hold its
+  target, and the paths that it has still to reach are among the paths of the write. So when the last path has been written
+  every path of the write holds the target, which is what the last step records (\<open>paths_recorded\<close>). This holds of every reachable
+  state, and is proved in \<open>Copies\<close> (\<open>writer_progress_ok_call\<close>): the first step makes every path of the write remaining, and each step
+  removes the path that it writes and writes the target to it.
+\<close>
+
+definition writer_progress_at :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
+  "writer_progress_at state node \<longleftrightarrow>
+    (\<forall>action target.
+       java_pending state node = Some action \<and> java_target state node = Some target \<longrightarrow>
+       action_node action = node
+       \<and> java_remaining state node \<subseteq> writer_paths state action
+       \<and> (\<forall>path\<in>writer_paths state action.
+            path \<notin> java_remaining state node \<longrightarrow> java_copies state node path = Some target))"
+
+definition writer_progress_ok :: "java_state \<Rightarrow> bool" where
+  "writer_progress_ok state \<longleftrightarrow> (\<forall>node. writer_progress_at state node)"
+
+lemma writer_progress_ok_initial: "writer_progress_ok java_initial"
+  by (simp add: writer_progress_ok_def writer_progress_at_def java_pending_def java_initial_def)
+
+lemma writer_paths_same:
+  assumes "java_active other (action_node action) = java_active state (action_node action)"
+  shows "writer_paths other action = writer_paths state action"
+  using assms by (cases action) simp_all
+
+lemma writer_progress_at_frame:
+  assumes same: "java_node other node = java_node state node"
+  assumes ok: "writer_progress_at state node"
+  shows "writer_progress_at other node"
+  unfolding writer_progress_at_def
+proof (intro allI impI)
+  fix action target
+  assume pending: "java_pending other node = Some action \<and> java_target other node = Some target"
+  have fields: "java_pending other node = java_pending state node" "java_target other node = java_target state node"
+    "java_remaining other node = java_remaining state node" "java_copies other node = java_copies state node"
+    "java_active other node = java_active state node"
+    using same by (simp_all add: java_pending_def java_target_def java_remaining_def java_copies_def java_active_def)
+  from ok pending fields(1,2) have old: "action_node action = node"
+    "java_remaining state node \<subseteq> writer_paths state action"
+    "\<And>path. path \<in> writer_paths state action \<Longrightarrow> path \<notin> java_remaining state node
+       \<Longrightarrow> java_copies state node path = Some target"
+    unfolding writer_progress_at_def by auto
+  have paths: "writer_paths other action = writer_paths state action"
+    by (rule writer_paths_same) (use old(1) fields(5) in simp)
+  show "action_node action = node
+        \<and> java_remaining other node \<subseteq> writer_paths other action
+        \<and> (\<forall>path\<in>writer_paths other action.
+             path \<notin> java_remaining other node \<longrightarrow> java_copies other node path = Some target)"
+    using old paths fields by auto
 qed
 
 text \<open>

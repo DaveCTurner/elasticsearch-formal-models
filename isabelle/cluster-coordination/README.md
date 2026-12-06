@@ -12,7 +12,11 @@ of a data node (`Java_AsyncPersistedState_doRun_setCurrentTerm` and `Java_AsyncP
 so the node's other calls go on while it writes; the other writers do hold it. The steps: `Java_Writer_prepareCommit` starts it,
 `Java_Writer_completeCommit` writes one of the paths that the write has still to reach (in any order), and the call
 returns when it has written the last one, as `Writer.commit` does when it has completed the commit on every path.
-The node keeps those remaining paths (`java_remaining`), which start as its active paths. If the commit fails part way then `Java_Writer_completeCommit_fails`
+The node keeps those remaining paths (`java_remaining`), which start as its active paths, and the disk that the write is making
+(`java_target`, stored with the pending call in `paths_pending`: the state that the Java `Writer` holds while it writes). The first
+step computes it, every `completeCommit` step writes that stored disk to its path, and the last step persists it. It is the disk that the call
+returns, which the link needs, and `writer_target_ok` (`Java/Caller_Contract`, preserved by `writer_target_ok_call` in `Java/Copies`) says so of every
+reachable state. If the commit fails part way then `Java_Writer_completeCommit_fails`
 marks the writer as failed, and it then writes nothing until the node restarts. The model assumes a
 change to Elasticsearch for this, which the comment at `java_call` in `Java/Model` describes: today
 the writer is replaced by a new one, which hides what the failed write left. A node whose write is
@@ -53,9 +57,10 @@ The contract of a restart is what the operator chooses: the paths that it is giv
 of the node's *recorded paths* (`restart_paths_ok`), or the node has recorded none, and the disk is what was read from them
 (`restart_contract`), which only the first step of the start must meet. The recorded paths (`paths_recorded` in
 `node_paths`, `java_recorded`) are the paths that held the node's disk when its last write completed: the last step of a write
-(`completeCommit` of the last remaining path) sets them to the path that it writes and the active paths that hold the disk that
-the write has written (every active path, since all have been written; the model computes the set from what the paths hold rather
-than taking `java_active`, so that it needs no invariant about the progress of a write), a start that writes nothing and has
+(`completeCommit` of the last remaining path) sets them to the paths of the write (`writer_paths`: the active paths, or the paths that a
+start is given). Every one of them holds the target by then, which is an invariant of every reachable state rather than a condition of the
+step (`writer_progress_ok`, preserved by `writer_progress_ok_call`: the paths of a write that are not remaining hold its target, and the
+remaining ones are among the paths of the write). A start that writes nothing and has
 never started records the paths that it is given (which hold nothing, with the empty disk persisted), and a coordinating-only
 start keeps them. A recorded path holds a copy that is not below the persisted disk (in rank and in term), or nothing if the persisted
 disk is the empty disk (`recorded_holds`, `recorded_ok` in `Java/Data_Paths`, proved for every reachable state by

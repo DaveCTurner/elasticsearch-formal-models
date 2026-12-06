@@ -536,9 +536,9 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    writes this stored disk to its path, and does not compute it again. When none is left the call returns, and does what the call
    does, which includes the messages that it returns, and the disk that the node persists becomes the target. Nothing checks what the paths hold: that every path has been
    written is what an empty set of remaining paths says. The last step also sets the recorded paths of the node
-   (paths_recorded): the path that it writes, and the active paths that hold the disk that the call has written, which
-   is every active path, since every one of them has been written. The model computes the set from what the paths hold,
-   rather than taking the active paths, so that it does not need an invariant about the progress of a write. While the call is writing it holds the mutex, and the node does nothing
+   (paths_recorded) to the paths of the write (writer_paths): the active paths of the node, or the paths that a start is
+   given. Every one of them holds the target by then, which is not a condition of the step but a fact about every reachable
+   state (writer_progress_ok in Caller_Contract: the paths of a write that are not remaining hold its target). While the call is writing it holds the mutex, and the node does nothing
    else. The node's disk, which is the one that it has persisted, and its in-memory state do not change until
    the call returns (so the target is the disk that the call computes when it returns: writer_target_ok in Caller_Contract
    says this of every reachable state). The call is only a call of the node that the paths belong to and that changes its state.
@@ -608,15 +608,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                             node
                             ((java_copies completed node)(path := Some target)))
                        node
-                       (insert path {other \<in> java_active
-                                                 completed
-                                                 node.
-                                                 java_copies
-                                                 completed
-                                                 node
-                                                 other
-                                     =
-                                      Some target})
+                       (writer_paths state action)
               else java_with_write
                        (java_with_copies state node ((java_copies state node)(path := Some target)))
                        node
