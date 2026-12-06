@@ -507,6 +507,28 @@ definition start_target :: "config \<Rightarrow> java_state \<Rightarrow> node \
                                    read_state)
     \<and> (\<not> java_started state node \<longrightarrow> read_state = no_on_disk_state)"
 
+text \<open>
+  \<open>guarantee_ahead_ok initial_configuration state\<close>: for every node that has started, the guarantee state of its recorded paths (\<open>node_guarantee_state\<close>) is \<open>ahead_ok\<close> of its persisted state, and a restart that
+  meets the contract of a restart (\<open>restart_contract\<close>) reads a state that is \<open>ahead_ok\<close> of it. It is what the first step of a start needs to raise the stored persisted state of the node that it makes
+  starting up to the guarantee, and what a start of a coordinating-only node needs for the state that it stores (\<open>java_with_guarantee\<close>); it holds in every reachable state (\<open>guarantee_ahead_holds\<close> in \<open>Copies\<close>,
+  exported as \<open>java_guarantee_ahead\<close>).
+\<close>
+
+definition guarantee_ahead_ok :: "config \<Rightarrow> java_state \<Rightarrow> bool" where
+  "guarantee_ahead_ok initial_configuration state \<longleftrightarrow>
+    (\<forall>node. java_started state node \<longrightarrow>
+       ahead_ok
+           initial_configuration
+           (java_messages state)
+           (java_persisted_state state node)
+           (node_guarantee_state state node)
+       \<and> (\<forall>paths read_state. restart_contract state node paths read_state \<longrightarrow>
+            ahead_ok
+                initial_configuration
+                (java_messages state)
+                (node_guarantee_state state node)
+                read_state))"
+
 lemma ahead_ok_rank_term:
   assumes "ahead_ok initial_configuration messages persisted_state copy"
   shows "on_disk_state_order persisted_state \<le> on_disk_state_order copy" "on_disk_term persisted_state \<le> on_disk_term copy"
@@ -1244,7 +1266,7 @@ qed
 text \<open>
   \<^bold>\<open>The update rule.\<close> \<open>java_with_guarantee state node\<close> is \<open>state\<close> in which the stored persisted state of \<open>node\<close> is \<open>node_guarantee_state state node\<close>, if \<open>node\<close>
   reads the stored persisted state (it is starting up, or it is running as a coordinating-only node: \<open>stored_node\<close>); for any other node it is \<open>state\<close>. It
-  is applied by every step of a write that is not the last, after the path is written (\<open>Java_Writer_completeCommit\<close> in \<open>Model\<close>): the stored persisted state of such a node
+  is applied by every step of a write that is not the last, after the path is written (\<open>Java_Writer_completeCommit\<close> in \<open>Model\<close>), and by the first step of a start (\<open>java_to_starting\<close>: \<open>java_to_starting_eq\<close>) and a start that writes nothing (\<open>java_finish_start_to_starting\<close>): the stored persisted state of such a node
   follows what its paths guarantee a restart. It is bookkeeping of the model: the in-memory persisted state of a running node does not change, and Java does
   not change.
 \<close>
@@ -1340,6 +1362,253 @@ lemma java_with_guarantee_memory_starting:
    = (memory_of_persisted_state Coordinating_Only (node_guarantee_state state node))\<lparr>ephemeral_id := ephemeral_id (java_memory state node)\<rparr>"
   by (simp add: java_with_guarantee_def java_with_stored_memory_starting)
 
+
+lemma guarantee_state_empty[simp]: "guarantee_state store {} = no_on_disk_state"
+  by (simp add: guarantee_state_def)
+
+text \<open>
+  \<^bold>\<open>The first step of a start.\<close> \<open>java_to_starting\<close> is \<open>java_to_starting_keep\<close> (the step that keeps the stored persisted state) followed by \<open>java_with_guarantee\<close>: the node that it makes starting up stores the
+  guarantee state of its recorded paths. A start that writes nothing is both steps of a start at once, and for a coordinating-only start it is the start that keeps the stored persisted state
+  followed by the same update.
+\<close>
+
+lemma java_to_starting_eq:
+  "java_to_starting state node action remaining
+   = java_with_guarantee (java_to_starting_keep state node action remaining) node"
+proof (cases "java_node state node")
+  case Never_Started
+  then show ?thesis
+    by (simp add: java_to_starting_def java_to_starting_keep_def java_with_guarantee_def java_with_stored_def
+          node_guarantee_state_def java_copies_def java_recorded_def unstarted_persisted_state_eq)
+next
+  case (Started paths memory)
+  then show ?thesis
+    by (cases paths)
+       (simp add: java_to_starting_def java_to_starting_keep_def java_with_guarantee_def java_with_stored_def
+          node_guarantee_state_def java_copies_def java_recorded_def)
+next
+  case (Starting paths ephemeral)
+  then show ?thesis
+    by (cases paths)
+       (simp add: java_to_starting_def java_to_starting_keep_def java_with_guarantee_def java_with_stored_def
+          node_guarantee_state_def java_copies_def java_recorded_def)
+next
+  case Decommissioned
+  then show ?thesis
+    by (simp add: java_to_starting_def java_to_starting_keep_def java_with_guarantee_def java_with_stored_def
+          node_guarantee_state_def java_copies_def java_recorded_def)
+qed
+
+lemma node_guarantee_state_to_starting_keep[simp]:
+  "node_guarantee_state (java_to_starting_keep state node action remaining) other = node_guarantee_state state other"
+  by (simp add: node_guarantee_state_def)
+
+lemma node_guarantee_to_starting_keep[simp]:
+  "node_guarantee (java_to_starting_keep state node action remaining) other = node_guarantee state other"
+  by (simp add: node_guarantee_def)
+
+lemma node_guarantee_state_to_starting[simp]:
+  "node_guarantee_state (java_to_starting state node action remaining) other = node_guarantee_state state other"
+  by (simp add: node_guarantee_state_def)
+
+lemma node_guarantee_to_starting[simp]:
+  "node_guarantee (java_to_starting state node action remaining) other = node_guarantee state other"
+  by (simp add: node_guarantee_def)
+
+text \<open>
+  What the first step of a start makes of the node: it is starting up with the pending write, and it stores the guarantee state of its recorded paths, from which its in-memory state is built.
+\<close>
+
+lemma java_to_starting_same:
+  assumes started: "java_started state node"
+  shows "java_memory (java_to_starting state node action remaining) node
+         = (memory_of_persisted_state Coordinating_Only (node_guarantee_state state node))\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>
+         \<and> java_persisted_state (java_to_starting state node action remaining) node = node_guarantee_state state node
+         \<and> java_copies (java_to_starting state node action remaining) node = java_copies state node
+         \<and> java_active (java_to_starting state node action remaining) node = java_active state node
+         \<and> java_recorded (java_to_starting state node action remaining) node = java_recorded state node
+         \<and> java_pending (java_to_starting state node action remaining) node = Some action
+         \<and> java_target (java_to_starting state node action remaining) node = Some (start_on_disk_state action)
+         \<and> java_remaining (java_to_starting state node action remaining) node = remaining
+         \<and> java_failed (java_to_starting state node action remaining) node = False
+         \<and> java_started (java_to_starting state node action remaining) node
+         \<and> \<not> java_running (java_to_starting state node action remaining) node
+         \<and> java_starting (java_to_starting state node action remaining) node
+         \<and> \<not> java_decommissioned (java_to_starting state node action remaining) node"
+proof -
+  note keep = java_to_starting_keep_same[OF started, of action remaining]
+  have starting: "java_starting (java_to_starting_keep state node action remaining) node" using keep by blast
+  have stored: "stored_node (java_to_starting_keep state node action remaining) node" using starting unfolding stored_node_def by blast
+  have eph: "ephemeral_id (java_memory (java_to_starting_keep state node action remaining) node)
+             = Suc (ephemeral_id (java_memory state node))" using keep by simp
+  show ?thesis
+    unfolding java_to_starting_eq
+    using keep java_with_guarantee_memory_starting[OF starting] java_with_guarantee_persisted_state[OF stored] eph by simp
+qed
+
+text \<open>
+  A start that has no write phase goes through both steps at once. Its result is the start that keeps the stored persisted state of a coordinating-only node (a node that is running, that does not write, reads the on-disk
+  state, and its in-memory state has the next ephemeral ID), followed by \<open>java_with_guarantee\<close>: for a coordinating-only start the stored persisted state becomes what the recorded paths guarantee, and
+  for any other role there is nothing stored, so the update changes nothing.
+\<close>
+
+lemma java_finish_start_to_starting[simp]:
+  assumes "\<not> java_decommissioned state node"
+  shows "java_finish_start
+             (java_to_starting state node action remaining)
+             node
+             new_role
+             read_state
+             paths
+         =
+          java_with_guarantee
+              (java_start
+                   state
+                   node
+                   (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+                   ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                   paths
+                   (if new_role = Coordinating_Only then java_recorded state node else paths))
+              node"
+proof (cases "java_node state node")
+  case Never_Started
+  then show ?thesis
+    by (cases new_role)
+       (simp_all add: java_finish_start_def java_start_def java_to_starting_def java_with_guarantee_def java_with_stored_def
+          node_guarantee_state_def java_memory_def java_copies_def java_persisted_state_def java_recorded_def unstarted_memory_def
+          unstarted_persisted_state_eq)
+next
+  case Started
+  then show ?thesis
+    by (cases new_role)
+       (simp_all add: java_finish_start_def java_start_def java_to_starting_def java_with_guarantee_def java_with_stored_def
+          node_guarantee_state_def java_memory_def java_copies_def java_persisted_state_def java_recorded_def)
+next
+  case Starting
+  then show ?thesis
+    by (cases new_role)
+       (simp_all add: java_finish_start_def java_start_def java_to_starting_def java_with_guarantee_def java_with_stored_def
+          node_guarantee_state_def java_memory_def java_copies_def java_persisted_state_def java_recorded_def)
+next
+  case Decommissioned
+  then show ?thesis using assms by (simp add: java_decommissioned_def)
+qed
+
+lemma stored_node_start_coordinating[simp]:
+  "stored_node
+       (java_start
+            state
+            node
+            persisted_state
+            ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := eph\<rparr>)
+            paths
+            recorded)
+       node"
+  by (simp add: stored_node_def java_running_def java_memory_def java_start_def memory_of_persisted_state_def)
+
+lemma java_with_guarantee_start_noncoordinating[simp]:
+  assumes "new_role \<noteq> Coordinating_Only"
+  shows "java_with_guarantee
+             (java_start
+                  state
+                  node
+                  persisted_state
+                  ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := eph\<rparr>)
+                  paths
+                  recorded)
+             node
+         =
+          java_start
+              state
+              node
+              persisted_state
+              ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := eph\<rparr>)
+              paths
+              recorded"
+proof (rule java_with_guarantee_noop)
+  show "\<not> stored_node
+            (java_start
+                 state
+                 node
+                 persisted_state
+                 ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := eph\<rparr>)
+                 paths
+                 recorded)
+            node"
+    using assms by (cases new_role) (simp_all add: stored_node_def java_running_def java_starting_def java_start_def java_memory_def memory_of_persisted_state_def)
+qed
+
+text \<open>
+  \<^bold>\<open>The guarantee update after a start that writes nothing.\<close> The result of \<open>java_finish_start (java_to_starting ...)\<close> is the start that keeps the stored persisted state followed by \<open>java_with_guarantee\<close>. The update does nothing
+  unless the node has started, and is then a coordinating-only node (the stored persisted state of a node that is not coordinating-only is the unstarted one, and a node that has not started holds no copy and records no path,
+  so its guarantee is the empty on-disk state, which is what it stores). Otherwise the node stores the guarantee state of its recorded paths, which is what the update does.
+\<close>
+
+lemma java_with_guarantee_start_cases:
+  obtains (same) "java_with_guarantee
+                      (java_start
+                           state
+                           node
+                           (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+                           ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := eph\<rparr>)
+                           paths
+                           (if new_role = Coordinating_Only then java_recorded state node else paths))
+                      node
+                  =
+                   java_start
+                       state
+                       node
+                       (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+                       ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := eph\<rparr>)
+                       paths
+                       (if new_role = Coordinating_Only then java_recorded state node else paths)"
+  | (rise) "java_started state node" "new_role = Coordinating_Only"
+proof (cases "new_role = Coordinating_Only \<and> java_started state node")
+  case True
+  then show ?thesis using rise by blast
+next
+  case False
+  show ?thesis
+  proof (cases "new_role = Coordinating_Only")
+    case nonc: False
+    have "\<not> stored_node
+            (java_start
+                 state
+                 node
+                 read_state
+                 ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := eph\<rparr>)
+                 paths
+                 paths)
+            node"
+      using nonc by (cases new_role) (simp_all add: stored_node_def java_running_def java_starting_def java_start_def java_memory_def memory_of_persisted_state_def)
+    then show ?thesis using nonc same by (simp add: java_with_guarantee_noop)
+  next
+    case coordinating: True
+    with False have unstarted: "\<not> java_started state node" by blast
+    have "java_with_guarantee
+              (java_start
+                   state
+                   node
+                   (java_persisted_state state node)
+                   ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := eph\<rparr>)
+                   paths
+                   (java_recorded state node))
+              node
+          =
+           java_start
+               state
+               node
+               (java_persisted_state state node)
+               ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := eph\<rparr>)
+               paths
+               (java_recorded state node)"
+      using unstarted
+      by (cases "java_node state node")
+         (simp_all add: java_started_def java_with_guarantee_def java_with_stored_def node_guarantee_state_def java_start_def
+            java_copies_def java_recorded_def java_persisted_state_def unstarted_persisted_state_eq memory_of_persisted_state_def)
+    then show ?thesis using coordinating same by simp
+  qed
+qed
 
 lemma position_zero_least: "position_zero \<le> (position :: position)"
   by (cases "position_term position = 0") (auto simp: position_le_iff)

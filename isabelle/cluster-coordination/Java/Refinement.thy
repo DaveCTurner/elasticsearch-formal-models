@@ -94,6 +94,12 @@ lemma simulate_plain_call:
   assumes plain: "\<not> write_step action"
   assumes copies: "copies_ok initial_configuration state"
   assumes finite_copies: "copies_finite state"
+  assumes start_facts: "\<And>node new_role paths read_state. action = Java_GatewayMetaState_start
+                                                                      node
+                                                                      new_role
+                                                                      paths
+                                                                      read_state \<Longrightarrow>
+    restart_contract state node paths read_state \<and> guarantee_ahead_ok initial_configuration state"
   shows "\<exists>next_abstract_state.
            abstract_moves initial_configuration abstract_state next_abstract_state
            \<and> linked initial_configuration (java_call state action) next_abstract_state
@@ -275,7 +281,11 @@ next
          state
          (Java_GatewayMetaState_start node new_role paths read_state)"
     using contract by simp
-  then show ?thesis using simulate_restart_node[OF contract_for_case] Java_GatewayMetaState_start by (auto simp: abstract_moves_def)
+  then show ?thesis
+    using simulate_restart_node[OF contract_for_case start_facts[OF Java_GatewayMetaState_start, THEN conjunct1]
+                                   start_facts[OF Java_GatewayMetaState_start, THEN conjunct2]]
+          Java_GatewayMetaState_start
+    by (auto simp: abstract_moves_def)
 next
   case (Java_Writer_prepareCommit inner)
   then show ?thesis using plain by simp
@@ -337,6 +347,7 @@ text \<open>
 
 lemma simulate_return:
   assumes inner_write: "write_action inner"
+  assumes nonstart: "\<not> is_start inner"
   assumes inner_contract: "action_contract initial_configuration state inner"
   assumes copies: "copies_ok initial_configuration state"
   assumes finite_copies: "copies_finite state"
@@ -359,7 +370,14 @@ proof -
                                    previous_config \<longrightarrow>
                        java_call state inner = state"
     using inner_write by (cases inner) simp_all
-  from simulate_plain_call[OF inner_contract plain_inner copies finite_copies]
+  have no_start: "\<And>node new_role paths read_state. inner = Java_GatewayMetaState_start
+                                                               node
+                                                               new_role
+                                                               paths
+                                                               read_state \<Longrightarrow>
+    restart_contract state node paths read_state \<and> guarantee_ahead_ok initial_configuration state"
+    using nonstart by simp
+  from simulate_plain_call[OF inner_contract plain_inner copies finite_copies no_start]
   obtain abstract_after where after_all:
     "abstract_moves initial_configuration abstract_state abstract_after
      \<and> linked initial_configuration (java_call state inner) abstract_after
@@ -403,7 +421,7 @@ lemma simulate_complete:
 proof (cases "is_start inner")
   case False
   then have "java_complete state inner = java_call state inner" by (rule java_complete_nonstart)
-  then show ?thesis using simulate_return[OF inner_write inner_contract copies finite_copies, of node] by simp
+  then show ?thesis using simulate_return[OF inner_write False inner_contract copies finite_copies, of node] by simp
 next
   case True
   then obtain start_node new_role paths read_state where inner_def:
@@ -440,6 +458,7 @@ theorem simulate_call:
     \<and> path \<in> java_remaining state (action_node inner) \<Longrightarrow>
     java_remaining state (action_node inner) \<noteq> {path} \<Longrightarrow>
     stored_node state (action_node inner) \<longrightarrow> more_rise_bounds initial_configuration state inner path"
+  assumes start_rise: "guarantee_ahead_ok initial_configuration state"
   shows "\<exists>next_abstract_state.
            abstract_moves initial_configuration abstract_state next_abstract_state
            \<and> linked initial_configuration (java_call state action) next_abstract_state
@@ -457,7 +476,14 @@ proof (cases "write_step action")
   case False
   have contract_action: "action_contract initial_configuration state action"
     by (rule caller_contract_action[OF False contract copies recorded])
-  show ?thesis by (rule simulate_plain_call[OF contract_action False copies finite_copies])
+  have start_facts: "\<And>node new_role paths read_state. action = Java_GatewayMetaState_start
+                                                                   node
+                                                                   new_role
+                                                                   paths
+                                                                   read_state \<Longrightarrow>
+    restart_contract state node paths read_state \<and> guarantee_ahead_ok initial_configuration state"
+    using contract start_rise by simp
+  show ?thesis by (rule simulate_plain_call[OF contract_action False copies finite_copies start_facts])
 next
   case step: True
   have stutter: "java_call state action = state
@@ -527,45 +553,58 @@ next
       show ?thesis
       proof -
         have started: "java_started state node" using starting inner_def by simp
-        have paths: "paths \<noteq> {}" using inner_contract inner_def by simp
-        have target: "action_contract
+        have alive: "\<not> java_decommissioned state node" using started by simp
+        have target: "start_target
                           initial_configuration
                           state
-                          (Java_GatewayMetaState_start
-                               node
-                               Coordinating_Only
-                               paths
-                               (java_persisted_state state node))"
-          using started paths by (simp add: start_target_def ahead_ok_persisted_state)
-        from simulate_restart_node[OF target]
+                          node
+                          (java_persisted_state state node)"
+          using started by (simp add: start_target_def ahead_ok_persisted_state)
+        have stutter_link: "linked
+                                initial_configuration
+                                (java_start
+                                     state
+                                     node
+                                     (java_persisted_state state node)
+                                     ((memory_of_persisted_state Coordinating_Only (java_persisted_state state node))
+                                      \<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)
+                                     paths
+                                     (java_recorded state node))
+                                abstract_state"
+          by (rule simulate_restart_reads_coordinating[OF target alive])
+        obtain keep_state where keep_state_eq:
+          "keep_state = java_to_starting_keep state node inner (writer_paths state inner)" by simp
+        have keep_link: "linked initial_configuration keep_state abstract_state"
+          unfolding keep_state_eq by (rule linked_to_starting_keep[OF started stutter_link])
+        interpret keep_sim: simulation initial_configuration keep_state abstract_state
+          by (unfold_locales) (use boot reach keep_link in simp_all)
+        have started_keep: "java_started keep_state node"
+          using keep_state_eq java_to_starting_keep_same[OF started, of inner "writer_paths state inner"] by simp
+        have starting_keep: "java_starting keep_state node"
+          using keep_state_eq java_to_starting_keep_same[OF started, of inner "writer_paths state inner"] by simp
+        then have stored_keep: "stored_node keep_state node" unfolding stored_node_def by blast
+        have not_running: "\<not> java_running keep_state node"
+          using keep_state_eq java_to_starting_keep_same[OF started, of inner "writer_paths state inner"] by simp
+        have ahead: "ahead_ok
+                         initial_configuration
+                         (java_messages keep_state)
+                         (java_persisted_state keep_state node)
+                         (node_guarantee_state state node)"
+          using start_rise[unfolded guarantee_ahead_ok_def, THEN spec, THEN mp, OF started, THEN conjunct1]
+                keep_state_eq java_to_starting_keep_same[OF started, of inner "writer_paths state inner"]
+          by simp
         obtain next_abstract where silent: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract"
           and next_link: "linked
                               initial_configuration
-                              (java_call state (Java_GatewayMetaState_start
-                                                    node
-                                                    Coordinating_Only
-                                                    paths
-                                                    (java_persisted_state state node)))
+                              (java_with_stored keep_state node (node_guarantee_state state node))
                               next_abstract"
-          and sent: "publications_sent next_abstract = publications_sent abstract_state" by blast
-        have alive: "\<not> java_decommissioned state node" using started by simp
-        have call: "java_call state (Java_GatewayMetaState_start
-                                         node
-                                         Coordinating_Only
-                                         paths
-                                         (java_persisted_state state node))
-                    =
-                     java_start
-                         state
-                         node
-                         (java_persisted_state state node)
-                         ((memory_of_persisted_state Coordinating_Only (java_persisted_state state node))
-                          \<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)
-                         paths
-                         (java_recorded state node)"
-          using alive by simp
-        have "linked initial_configuration (java_call state action) next_abstract"
-          using starting inner_def linked_to_starting[OF started] next_link call by simp
+          and sent: "publications_sent next_abstract = publications_sent abstract_state"
+          using keep_sim.simulate_stored_rise[OF started_keep stored_keep ahead] not_running by blast
+        have call_eq: "java_call state action
+                       = java_with_stored keep_state node (node_guarantee_state state node)"
+          using starting inner_def keep_state_eq
+          by (simp add: java_to_starting_eq java_with_guarantee_def)
+        have "linked initial_configuration (java_call state action) next_abstract" using next_link call_eq by simp
         then show ?thesis
           by (intro exI[of _ next_abstract]) (use silent sent in \<open>auto simp: abstract_moves_def\<close>)
       qed
@@ -872,7 +911,7 @@ next
   have copies_bounded_next: "copies_bounded_ok (java_call state action)"
     by (rule copies_bounded_ok_call[OF contract])
   have values_next: "values_published (java_call state action)"
-    by (rule values_published_call[OF inv(5) contract inv(1) inv(2) inv(3) finite_inv rise_values])
+    by (rule values_published_call[OF inv(5) contract inv(1) inv(2) inv(3) finite_inv rise_values guarantee_ahead_holds])
   have pending_next: "pending_shape_ok (java_call state action)"
     by (rule pending_shape_ok_call[OF contract])
   show ?case
@@ -883,7 +922,7 @@ next
       by (intro conjI) (simp_all, blast)
   next
     case False
-    from simulate_call[OF contract[rule_format, OF False] inv(1) inv(2) inv(3) finite_inv rise_bounds]
+    from simulate_call[OF contract[rule_format, OF False] inv(1) inv(2) inv(3) finite_inv rise_bounds guarantee_ahead_holds]
     obtain next_abstract_state where
       step: "abstract_moves initial_configuration abstract_state next_abstract_state"
       and link: "linked initial_configuration (java_call state action) next_abstract_state" by blast
@@ -1046,6 +1085,32 @@ proof -
                                                   inner
                                                   path"
     using more_rise_bounds_holds by blast
+qed
+
+text \<open>
+  The guarantee state of every node that has started is ahead of its persisted state, and a restart that meets the contract reads a state ahead of it (\<open>guarantee_ahead_ok\<close>), for every reachable state: what
+  the first step of a start, and a start that writes nothing, ask of the update of the stored persisted state (\<open>java_with_guarantee\<close>).
+\<close>
+
+theorem java_guarantee_ahead:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "guarantee_ahead_ok initial_configuration state"
+proof -
+  from java_invariants[OF reach] obtain abstract_state where inv: "copies_ok initial_configuration state" "recorded_ok state"
+    "writer_target_ok state" "writer_progress_ok state" "values_published state"
+    and abstract_state: "abstract_model.abstract_reachable initial_configuration abstract_state"
+    "linked initial_configuration state abstract_state"
+    and finite_inv: "copies_finite state" and derived_inv: "derived_ok state" and stale_inv: "stale_copies_ok state"
+    and completed_inv: "completed_ok state" and agree_inv: "nonstale_agree_ok state"
+    and pending_inv: "pending_shape_ok state" by blast
+  have config: "initial_configuration \<subseteq> range ConfigNode" by (rule java_reachable_config[OF reach])
+  have nonstale: "initial_configuration \<noteq> stale_config" using config by (auto simp: stale_config_def)
+  have nonempty: "initial_configuration \<noteq> {}"
+    using abstract_state(1) abstract_model.abstract_reachable_nonempty by blast
+  interpret simulation initial_configuration state abstract_state by (unfold_locales; fact)
+  interpret copies_state initial_configuration state abstract_state
+    by (unfold_locales) (use inv finite_inv derived_inv stale_inv completed_inv agree_inv pending_inv nonstale in simp_all)
+  show ?thesis by (rule guarantee_ahead_holds)
 qed
 
 theorem java_rise:

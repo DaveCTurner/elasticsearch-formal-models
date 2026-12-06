@@ -1300,7 +1300,7 @@ text \<open>
   not master-eligible.
 \<close>
 
-lemma linked_to_starting:
+lemma linked_to_starting_keep:
   assumes started: "java_started state node"
   assumes "linked
                initial_configuration
@@ -1312,7 +1312,10 @@ lemma linked_to_starting:
                     paths
                     recorded)
                abstract_state"
-  shows "linked initial_configuration (java_to_starting state node action remaining) abstract_state"
+  shows "linked
+             initial_configuration
+             (java_to_starting_keep state node action remaining)
+             abstract_state"
 proof -
   let ?started = "java_start
                       state
@@ -1321,28 +1324,32 @@ proof -
                       ((memory_of_persisted_state Coordinating_Only (java_persisted_state state node))\<lparr>ephemeral_id := ephemeral\<rparr>)
                       paths
                       recorded"
-  have same: "java_memory (java_to_starting state node action remaining) node
+  have same: "java_memory (java_to_starting_keep state node action remaining) node
               = (memory_of_persisted_state Coordinating_Only (java_persisted_state state node))\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
-    "java_persisted_state (java_to_starting state node action remaining) node = java_persisted_state state node"
-    "\<not> java_decommissioned (java_to_starting state node action remaining) node"
-    using java_to_starting_same[OF started, of action remaining] by simp_all
-  have "linked initial_configuration (java_to_starting state node action remaining) abstract_state
-        = linked initial_configuration ?started abstract_state"
+    "java_persisted_state (java_to_starting_keep state node action remaining) node = java_persisted_state state node"
+    "\<not> java_decommissioned (java_to_starting_keep state node action remaining) node"
+    using java_to_starting_keep_same[OF started, of action remaining] by simp_all
+  have "linked
+            initial_configuration
+            (java_to_starting_keep state node action remaining)
+            abstract_state
+        =
+         linked initial_configuration ?started abstract_state"
   proof (rule linked_same_except_ephemeral
              [where eph = "\<lambda>other. if other = node then Suc (ephemeral_id (java_memory state node))
                                       else ephemeral_id (java_memory state other)"])
-    show "java_messages (java_to_starting state node action remaining) = java_messages ?started" by simp
+    show "java_messages (java_to_starting_keep state node action remaining) = java_messages ?started" by simp
   next
     fix n
-    show "java_decommissioned (java_to_starting state node action remaining) n = java_decommissioned ?started n"
+    show "java_decommissioned (java_to_starting_keep state node action remaining) n = java_decommissioned ?started n"
       using same by (cases "n = node") simp_all
   next
     fix n
-    show "java_persisted_state (java_to_starting state node action remaining) n = java_persisted_state ?started n"
+    show "java_persisted_state (java_to_starting_keep state node action remaining) n = java_persisted_state ?started n"
       using same by (cases "n = node") simp_all
   next
     fix n
-    show "java_memory (java_to_starting state node action remaining) n
+    show "java_memory (java_to_starting_keep state node action remaining) n
           = (java_memory ?started n)\<lparr>ephemeral_id := if n = node then Suc (ephemeral_id (java_memory state node))
                                                          else ephemeral_id (java_memory state n)\<rparr>"
       using same by (cases "n = node") simp_all

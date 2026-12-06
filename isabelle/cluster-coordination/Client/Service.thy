@@ -908,7 +908,8 @@ next
     java_recorded_ok[OF service_java_reachable[OF running]]
     java_writer_target_ok[OF service_java_reachable[OF running]]
     java_copies_finite[OF service_java_reachable[OF running]]
-    java_rise_bounds[OF service_java_reachable[OF running]]]
+    java_rise_bounds[OF service_java_reachable[OF running]]
+    java_guarantee_ahead[OF service_java_reachable[OF running]]]
   obtain next_abstract where
     all: "abstract_moves initial_configuration (service_abstract service) next_abstract
           \<and> linked initial_configuration (java_call (service_java service) action) next_abstract
@@ -1190,6 +1191,7 @@ lemma value_invariant_move:
                                                                  (service_java service)
                                                                  inner
                                                                  path"
+  assumes start_rise: "guarantee_ahead_ok initial_configuration (service_java service)"
   assumes inv: "service_invariant service"
   assumes value_inv: "value_invariant service"
   assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.
@@ -1217,7 +1219,7 @@ proof -
     and zero: "service_value_at service position_zero = initial_value"
     and messages: "message_values service" unfolding value_invariant_def by blast+
   have vp0: "values_published (java_call (service_java service) action)"
-    by (rule values_published_call[OF published contract copies recorded writer finite_copies rise])
+    by (rule values_published_call[OF published contract copies recorded writer finite_copies rise start_rise])
   show ?thesis unfolding value_invariant_def
   proof (intro conjI)
     show "values_published (service_java (service_move
@@ -1317,6 +1319,7 @@ lemma value_invariant_publish:
                                                                  (service_java service)
                                                                  inner
                                                                  path"
+  assumes start_rise: "guarantee_ahead_ok initial_configuration (service_java service)"
   assumes inv: "service_invariant service"
   assumes value_inv: "value_invariant service"
   assumes action: "action = Java_CoordinationState_handleClientValue
@@ -1421,7 +1424,7 @@ proof -
     using accepted_sent[OF old_reach] by auto
   have mono: "java_messages ?java \<subseteq> java_messages (java_call ?java action)" by (rule call_messages_mono)
   have vp1: "values_published (java_call ?java action)"
-    by (rule values_published_call[OF published _ copies recorded writer finite_copies rise, of action]) (use contract in simp)
+    by (rule values_published_call[OF published _ copies recorded writer finite_copies rise start_rise, of action]) (use contract in simp)
   show ?thesis unfolding value_invariant_def
   proof (intro conjI)
     show "values_published (service_java ?next)"
@@ -1562,6 +1565,7 @@ next
           java_writer_target_ok[OF service_java_reachable[OF call_other.hyps(1)]]
           java_copies_finite[OF service_java_reachable[OF call_other.hyps(1)]]
           java_rise[OF service_java_reachable[OF call_other.hyps(1)]]
+          java_guarantee_ahead[OF service_java_reachable[OF call_other.hyps(1)]]
           service_reachable_invariant[OF call_other.hyps(1)] call_other.IH
           call_other.hyps(2) call_other.hyps(3) call_other.hyps(5)])
 next
@@ -1572,6 +1576,7 @@ next
           java_writer_target_ok[OF service_java_reachable[OF call_publish.hyps(1)]]
           java_copies_finite[OF service_java_reachable[OF call_publish.hyps(1)]]
           java_rise[OF service_java_reachable[OF call_publish.hyps(1)]]
+          java_guarantee_ahead[OF service_java_reachable[OF call_publish.hyps(1)]]
           service_reachable_invariant[OF call_publish.hyps(1)] call_publish.IH
           call_publish.hyps(2,3,4,5,6,7,8,9)])
        (use call_publish.hyps(11,12) in simp_all)

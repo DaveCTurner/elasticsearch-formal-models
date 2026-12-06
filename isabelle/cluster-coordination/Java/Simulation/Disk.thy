@@ -1953,7 +1953,10 @@ qed
 text \<open>
   A restart that respects the caller contract reads the persisted state, or one that a write
   of the node could have left behind (\<open>start_target\<close>, \<open>restart_paths_ok_read\<close>), so it is simulated by a chain of silent
-  transitions: the abstract node catches up with the on-disk state that is read.
+  transitions: the abstract node catches up with the on-disk state that is read. A start that writes nothing
+  is followed by the update of the stored persisted state of a coordinating-only node to what its recorded paths guarantee (\<open>java_with_guarantee\<close>), which is a
+  rise of the stored persisted state (\<open>simulate_stored_rise\<close>): the guarantee state is ahead of the persisted state and is not ahead of the state that the restart reads
+  (\<open>guarantee_ahead_ok\<close>), which is what the node remembers of its start.
 \<close>
 
 lemma simulate_restart_node:
@@ -1961,6 +1964,8 @@ lemma simulate_restart_node:
                          initial_configuration
                          state
                          (Java_GatewayMetaState_start node new_role paths read_state)"
+  assumes restart: "restart_contract state node paths read_state"
+  assumes start_rise: "guarantee_ahead_ok initial_configuration state"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
@@ -1977,9 +1982,88 @@ proof (cases "java_decommissioned state node")
   then show ?thesis using link by (intro exI[of _ abstract_state]) simp
 next
   case alive: False
-  have "start_target initial_configuration state node read_state" using contract by simp
-  from simulate_restart_reads[OF this alive, where new_role = new_role and ephemeral = "Suc (java_ephemeral_id state node)" and paths = paths]
-  show ?thesis using alive by simp
+  have target: "start_target initial_configuration state node read_state" using contract by simp
+  from simulate_restart_reads[OF target alive, where new_role = new_role and ephemeral = "Suc (java_ephemeral_id state node)" and paths = paths]
+  obtain next_abstract_state
+    where steps: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state"
+      and next_link: "linked
+                          initial_configuration
+                          (java_start
+                               state
+                               node
+                               (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+                               ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                               paths
+                               (if new_role = Coordinating_Only then java_recorded state node else paths))
+                          next_abstract_state"
+      and sent: "publications_sent next_abstract_state = publications_sent abstract_state" by blast
+  have call: "java_call state (Java_GatewayMetaState_start node new_role paths read_state)
+              = java_with_guarantee
+                  (java_start
+                       state
+                       node
+                       (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+                       ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                       paths
+                       (if new_role = Coordinating_Only then java_recorded state node else paths))
+                  node"
+    using alive by simp
+  show ?thesis
+  proof (cases rule: java_with_guarantee_start_cases[of state node new_role read_state "Suc (java_ephemeral_id state node)" paths])
+    case same
+    then show ?thesis unfolding call using steps next_link sent by (intro exI[of _ next_abstract_state]) simp
+  next
+    case rise
+    obtain start_state where start_state_eq:
+      "start_state = java_start
+                         state
+                         node
+                         (java_persisted_state state node)
+                         ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                         paths
+                         (java_recorded state node)" by simp
+    have link_start: "linked initial_configuration start_state next_abstract_state"
+      using next_link rise(2) start_state_eq by simp
+    have reach_next: "abstract_model.abstract_reachable initial_configuration next_abstract_state"
+      by (rule silent_transitions_reachable[OF reach steps])
+    interpret start_sim: simulation initial_configuration start_state next_abstract_state
+      by (unfold_locales) (use boot reach_next link_start in simp_all)
+    have started_start: "java_started start_state node" by (simp add: start_state_eq)
+    have stored_start: "stored_node start_state node" by (simp add: start_state_eq)
+    note guarantee = start_rise[unfolded guarantee_ahead_ok_def, THEN spec, THEN mp, OF rise(1)]
+    have ahead: "ahead_ok
+                     initial_configuration
+                     (java_messages start_state)
+                     (java_persisted_state start_state node)
+                     (node_guarantee_state state node)"
+      using guarantee[THEN conjunct1] by (simp add: start_state_eq)
+    have read_ahead: "ahead_ok
+                          initial_configuration
+                          (java_messages state)
+                          (node_guarantee_state state node)
+                          read_state"
+      using guarantee[THEN conjunct2, rule_format, OF restart] .
+    have bounds: "java_running start_state node \<Longrightarrow> \<exists>startup_term startup_position.
+        startup_persisted (java_memory start_state node) = Some (startup_term, startup_position)
+        \<and> on_disk_term (node_guarantee_state state node) \<le> startup_term
+        \<and> on_disk_position (node_guarantee_state state node) \<le> startup_position"
+      using ahead_ok_rank_term(2)[OF read_ahead] on_disk_state_order_position_le[OF ahead_ok_rank_term(1)[OF read_ahead]]
+      by (simp add: start_state_eq memory_of_persisted_state_def java_memory_def java_start_def)
+    have guarantee_eq: "node_guarantee_state start_state node = node_guarantee_state state node"
+      by (simp add: start_state_eq node_guarantee_state_def)
+    obtain next_abstract_state2 where steps2: "(silent_transition initial_configuration)\<^sup>*\<^sup>* next_abstract_state next_abstract_state2"
+      and link2: "linked
+                      initial_configuration
+                      (java_with_stored start_state node (node_guarantee_state state node))
+                      next_abstract_state2"
+      and sent2: "publications_sent next_abstract_state2 = publications_sent next_abstract_state"
+      using start_sim.simulate_stored_rise[OF started_start stored_start ahead bounds] by blast
+    have call_rise: "java_call state (Java_GatewayMetaState_start node new_role paths read_state)
+                     = java_with_stored start_state node (node_guarantee_state state node)"
+      using call rise(2) start_state_eq guarantee_eq by (simp add: java_with_guarantee_def)
+    show ?thesis
+      by (rule exI[of _ next_abstract_state2]) (use steps steps2 link2 sent sent2 call_rise in \<open>auto intro: rtranclp_trans\<close>)
+  qed
 qed
 
 text \<open>

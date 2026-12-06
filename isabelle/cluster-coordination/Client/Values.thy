@@ -476,15 +476,21 @@ lemma values_published_with_copies[simp]:
   "values_published (java_with_copies other_state node copies) = values_published other_state"
   unfolding values_published_def by simp
 
-lemma values_published_to_starting:
+lemma values_published_to_starting_keep:
   assumes ok: "values_published state"
   assumes started: "java_started state node"
-  shows "values_published (java_to_starting state node action remaining)"
+  shows "values_published (java_to_starting_keep state node action remaining)"
 proof -
-  have memory: "java_memory (java_to_starting state node action remaining) node
+  have memory: "java_memory (java_to_starting_keep state node action remaining) node
                 = (memory_of_persisted_state Coordinating_Only (java_persisted_state state node))\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
-    and persisted_state_same: "java_persisted_state (java_to_starting state node action remaining) node = java_persisted_state state node"
-    using java_to_starting_same[OF started, of action remaining] by simp_all
+    and persisted_state_same: "java_persisted_state (java_to_starting_keep
+                                                         state
+                                                         node
+                                                         action
+                                                         remaining) node
+                               =
+                                java_persisted_state state node"
+    using java_to_starting_keep_same[OF started, of action remaining] by simp_all
   have old: "held_pair
                  (java_messages state)
                  (on_disk_position (java_persisted_state state node))
@@ -494,33 +500,41 @@ proof -
   show ?thesis unfolding values_published_def
   proof (intro allI impI)
     fix other
-    assume other_started: "java_started (java_to_starting state node action remaining) other"
+    assume other_started: "java_started (java_to_starting_keep state node action remaining) other"
     show "held_pair
-              (java_messages (java_to_starting state node action remaining))
-              (last_accepted_position (java_memory (java_to_starting state node action remaining) other))
-              (last_accepted_value (java_memory (java_to_starting state node action remaining) other))
-              (last_accepted_configuration (java_memory (java_to_starting
+              (java_messages (java_to_starting_keep state node action remaining))
+              (last_accepted_position (java_memory (java_to_starting_keep
+                                                        state
+                                                        node
+                                                        action
+                                                        remaining) other))
+              (last_accepted_value (java_memory (java_to_starting_keep state node action remaining) other))
+              (last_accepted_configuration (java_memory (java_to_starting_keep
                                                              state
                                                              node
                                                              action
                                                              remaining) other))
           \<and> held_pair
-                (java_messages (java_to_starting state node action remaining))
-                (on_disk_position (java_persisted_state (java_to_starting
+                (java_messages (java_to_starting_keep state node action remaining))
+                (on_disk_position (java_persisted_state (java_to_starting_keep
                                                              state
                                                              node
                                                              action
                                                              remaining) other))
-                (on_disk_value (java_persisted_state (java_to_starting state node action remaining) other))
-                (on_disk_accepted_configuration (java_persisted_state (java_to_starting
+                (on_disk_value (java_persisted_state (java_to_starting_keep
+                                                          state
+                                                          node
+                                                          action
+                                                          remaining) other))
+                (on_disk_accepted_configuration (java_persisted_state (java_to_starting_keep
                                                                            state
                                                                            node
                                                                            action
                                                                            remaining) other))
           \<and> (\<forall>position value.
-                claimed_state (java_memory (java_to_starting state node action remaining) other) = Some (position, value) \<longrightarrow>
+                claimed_state (java_memory (java_to_starting_keep state node action remaining) other) = Some (position, value) \<longrightarrow>
                 claim_pair
-                    (java_messages (java_to_starting state node action remaining))
+                    (java_messages (java_to_starting_keep state node action remaining))
                     position
                     value)"
     proof (cases "other = node")
@@ -720,6 +734,25 @@ proof -
   qed
 qed
 
+lemma values_published_to_starting:
+  assumes ok: "values_published state"
+  assumes started: "java_started state node"
+  assumes ahead: "ahead_ok
+                      initial_configuration
+                      (java_messages state)
+                      (java_persisted_state state node)
+                      (node_guarantee_state state node)"
+  shows "values_published (java_to_starting state node action remaining)"
+proof -
+  note ks = java_to_starting_keep_same[OF started, of action remaining]
+  have stored: "stored_node (java_to_starting_keep state node action remaining) node"
+    using ks unfolding stored_node_def by blast
+  have keep: "values_published (java_to_starting_keep state node action remaining)"
+    by (rule values_published_to_starting_keep[OF ok started])
+  show ?thesis unfolding java_to_starting_eq java_with_guarantee_def
+    by (rule values_published_with_stored[OF keep _ stored]) (use ks ahead started in simp_all)
+qed
+
 lemma values_published_with_recorded[simp]:
   "values_published (java_with_recorded other_state node recorded) = values_published other_state"
   unfolding values_published_def by simp
@@ -909,6 +942,11 @@ qed
 lemma values_published_restart_reads:
   assumes ok: "values_published state"
     and target: "start_target initial_configuration state node read_state"
+    and start_rise: "java_started state node \<Longrightarrow> ahead_ok
+                                                   initial_configuration
+                                                   (java_messages state)
+                                                   (java_persisted_state state node)
+                                                   (node_guarantee_state state node)"
   shows "values_published (java_call state (Java_GatewayMetaState_start
                                                 node
                                                 new_role
@@ -919,7 +957,41 @@ proof (cases "java_decommissioned state node")
   then show ?thesis using ok by simp
 next
   case alive: False
-  then show ?thesis using values_published_start_reads[OF ok target] by simp
+  have base: "values_published
+                  (java_start
+                       state
+                       node
+                       (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+                       ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                       paths
+                       (if new_role = Coordinating_Only then java_recorded state node else paths))"
+    by (rule values_published_start_reads[OF ok target])
+  have call: "java_call state (Java_GatewayMetaState_start node new_role paths read_state)
+              = java_with_guarantee
+                  (java_start
+                       state
+                       node
+                       (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+                       ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                       paths
+                       (if new_role = Coordinating_Only then java_recorded state node else paths))
+                  node"
+    using alive by simp
+  show ?thesis
+  proof (cases rule: java_with_guarantee_start_cases[of state node new_role read_state "Suc (java_ephemeral_id state node)" paths])
+    case same
+    then show ?thesis unfolding call using base by simp
+  next
+    case rise
+    have ahead: "ahead_ok
+                     initial_configuration
+                     (java_messages state)
+                     (java_persisted_state state node)
+                     (node_guarantee_state state node)"
+      using start_rise[OF rise(1)] .
+    show ?thesis unfolding call java_with_guarantee_def
+      by (rule values_published_with_stored[OF base _ _ _]) (use rise ahead in \<open>simp_all add: node_guarantee_state_def\<close>)
+  qed
 qed
 
 lemma values_published_complete_reads:
@@ -941,6 +1013,12 @@ lemma values_published_plain_call:
   assumes plain: "\<not> write_step action"
   assumes copies: "copies_ok initial_configuration state"
   assumes finite_copies: "copies_finite state"
+  assumes start_rise: "\<And>node new_role paths read_state. action = Java_GatewayMetaState_start
+                                                                     node
+                                                                     new_role
+                                                                     paths
+                                                                     read_state \<Longrightarrow>
+    guarantee_ahead_ok initial_configuration state"
   shows "values_published (java_call state action)"
 proof (cases "java_call state action = state")
   case True
@@ -1034,7 +1112,13 @@ next
     case (Java_GatewayMetaState_start node new_role paths read_state)
     have "start_target initial_configuration state node read_state"
       using contract unfolding Java_GatewayMetaState_start by simp
-    then show ?thesis unfolding Java_GatewayMetaState_start by (rule values_published_restart_reads[OF ok])
+    moreover have "java_started state node \<Longrightarrow> ahead_ok
+                                                 initial_configuration
+                                                 (java_messages state)
+                                                 (java_persisted_state state node)
+                                                 (node_guarantee_state state node)"
+      using start_rise[OF Java_GatewayMetaState_start] unfolding guarantee_ahead_ok_def by blast
+    ultimately show ?thesis unfolding Java_GatewayMetaState_start by (rule values_published_restart_reads[OF ok])
   next
     case (Java_Writer_prepareCommit inner)
     then show ?thesis using plain by simp
@@ -1195,6 +1279,7 @@ text \<open>
 lemma values_published_return:
   assumes ok: "values_published state"
   assumes inner_write: "write_action inner"
+  assumes nonstart: "\<not> is_start inner"
   assumes inner_contract: "action_contract initial_configuration state inner"
   assumes copies: "copies_ok initial_configuration state"
   assumes finite_copies: "copies_finite state"
@@ -1208,6 +1293,7 @@ proof -
     using inner_contract by simp
   have "values_published (java_call state inner)"
     by (rule values_published_plain_call[OF ok contract_inner plain_inner copies finite_copies])
+       (use nonstart in simp)
   then show ?thesis by simp
 qed
 
@@ -1222,7 +1308,7 @@ lemma values_published_complete:
 proof (cases "is_start inner")
   case False
   then show ?thesis
-    using values_published_return[OF ok inner_write inner_contract copies finite_copies, of node]
+    using values_published_return[OF ok inner_write False inner_contract copies finite_copies, of node]
     by (simp add: java_complete_nonstart)
 next
   case True
@@ -1250,12 +1336,13 @@ lemma values_published_call:
     \<and> path \<in> java_remaining state (action_node inner) \<Longrightarrow>
     java_remaining state (action_node inner) \<noteq> {path} \<Longrightarrow>
     stored_node state (action_node inner) \<longrightarrow> more_rise initial_configuration state inner path"
+  assumes start_rise: "guarantee_ahead_ok initial_configuration state"
   shows "values_published (java_call state action)"
 proof (cases "write_step action")
   case False
   have "java_call state action \<noteq> state \<longrightarrow> action_contract initial_configuration state action"
     using contract False caller_contract_action[OF False _ copies recorded] by blast
-  then show ?thesis by (rule values_published_plain_call[OF ok _ False copies finite_copies])
+  then show ?thesis by (rule values_published_plain_call[OF ok _ False copies finite_copies]) (use start_rise in simp)
 next
   case step: True
   show ?thesis
@@ -1293,7 +1380,13 @@ next
                \<and> java_call state action
                  = java_to_starting state (action_node inner) inner (writer_paths state inner))"
         using Java_Writer_prepareCommit by (auto simp: Let_def split: if_splits)
-      then show ?thesis using ok values_published_to_starting[OF ok] by auto
+      moreover have "\<And>node. java_started state node \<Longrightarrow> values_published (java_to_starting
+                                                                            state
+                                                                            node
+                                                                            inner
+                                                                            (writer_paths state inner))"
+        using values_published_to_starting[OF ok] start_rise unfolding guarantee_ahead_ok_def by blast
+      ultimately show ?thesis using ok by auto
     next
       case (Java_Writer_completeCommit inner path)
       from cc have inner_write: "write_action inner" and inner_contract: "action_contract

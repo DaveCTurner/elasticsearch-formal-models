@@ -555,7 +555,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    Data_Paths: guarantee_state of the copies of the recorded paths after the write). For any other node it changes nothing. The last step needs no
    such update: the target is then what every path of the write holds and the paths of the write become the recorded paths, so for a
    coordinating-only node the persisted state that it stores is the guarantee, and a node that finishes starting stores nothing. The abstract
-   node catches up with the stored persisted state silently (Refinement). No behaviour of Java changes.
+   node catches up with the stored persisted state silently (Refinement). The first step of a start (java_to_starting) sets it too, to the guarantee state of the recorded paths of the node that it makes starting up, and so does a start that writes nothing (the persisted state of such a node rises from the persisted state of the incarnation that it replaces, in memory, to what its recorded paths guarantee, which is ahead of it). No behaviour of Java changes.
 
    If completing a commit fails then the writer throws an IOError, having written some paths and not others
    (Java_Writer_completeCommit_fails). The call does not return, so it persists nothing and sends no message, and its in-memory

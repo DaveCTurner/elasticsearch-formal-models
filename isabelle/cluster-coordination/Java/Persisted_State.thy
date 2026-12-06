@@ -275,7 +275,7 @@ text \<open>
   Two reasons. First, the guarantee can rise while a recorded path is still remaining, because the target of a restart can have a greater term than the
   copy that a recorded path holds (the term of a copy that a restart reads is the greatest term of any path that it is given, not that of the best copy), so the
   overwrite of the one recorded path that held the persisted state raises the guarantee although a recorded path has not been written. Second, a restart of a coordinating-only node
-  drops the pending write and keeps the stored persisted state (\<open>java_finish_start\<close> stores \<open>java_persisted_state\<close> for a coordinating-only node, not what it read) and the recorded paths, so the gap can remain with nothing pending.
+  drops the pending write and keeps the stored persisted state (\<open>java_finish_start\<close> stores \<open>java_persisted_state\<close> for a coordinating-only node, not what it read; since E5b the start then sets it to the guarantee state of its recorded paths) and the recorded paths, so the gap can remain with nothing pending.
   So the exact form is the one of (3), with (1) and (2).
 \<close>
 
@@ -672,26 +672,55 @@ qed
 section \<open>The stored persisted state of a starting or coordinating-only node is what the recorded paths guarantee\<close>
 
 text \<open>
-  \<^bold>\<open>The invariant (E4b3).\<close> The persisted state of a node that reads the stored one (\<open>stored_node\<close>: it is starting up, or it is running as a coordinating-only node) has the term and the
-  position that its recorded paths guarantee (\<open>node_guarantee\<close>): exactly the least term and the least position of the copies on the recorded paths. Together with
-  \<open>java_guarantee_running\<close> (the persisted state of a node that is running with another role has them too) this says it of every node that has started. It is not an equality of states: when
-  a running master-eligible or data node is restarted its persisted state becomes the stored one, and a state of the same term and position can differ from the copy that \<open>guarantee_state\<close>
-  chooses in the parts that the order of copies does not read (the value of a stale state). A step of a write that is not the last raises the stored state to \<open>guarantee_state\<close> of the copies after the
-  step, whose term and position are the guarantee (\<open>java_with_guarantee\<close>, \<open>more_ahead\<close>), so the invariant is kept with an equality of states in that case; the last step stores the target,
-  and every recorded path then holds it. Nothing else changes the recorded paths or the copies of a node that reads the stored state, and the persisted state that a start or a restart
-  keeps is a state that the invariant (or \<open>java_guarantee_running\<close>) already describes.
+  \<^bold>\<open>The invariant (E4b3, E5b).\<close> The persisted state of a node that reads the stored one (\<open>stored_node\<close>: it is starting up, or it is running as a coordinating-only node) is the guarantee state of its
+  recorded paths (\<open>node_guarantee_state\<close>): \<^emph>\<open>equal as a state\<close>, not only in term and position. Every step that makes a node read the stored state, or that changes what its recorded paths guarantee, stores
+  it: the first step of a start (\<open>lifecycle_to_starting\<close> stores the guarantee state of its own paths), the start of a node that writes nothing (\<open>java_with_guarantee\<close> follows it), and every step of a
+  write that is not the last (\<open>java_with_guarantee\<close>); the last step of a write stores the target, and every path of the write holds the target and is recorded by then, so the guarantee state is the target
+  itself (\<open>guarantee_state_const\<close>). A call that does not write keeps the copies and the recorded paths of its node. The statement is about every reachable state and not a conjunct of \<open>java_invariants\<close>.
+  For a node that is running with another role the persisted state is in memory, and its term and position are the guarantee (\<open>java_guarantee_running\<close>).
 \<close>
+
+lemma guarantee_state_const:
+  assumes nonempty: "paths \<noteq> {}"
+  assumes same: "\<And>path. path \<in> paths \<Longrightarrow> store path = Some copy"
+  shows "guarantee_state store paths = copy"
+proof -
+  have cond: "\<not> (paths = {} \<or> (\<exists>path\<in>paths. store path = None))" using nonempty same by auto
+  have term_eq: "guarantee_term store paths = on_disk_term copy"
+    using guarantee_of_paths_const[OF nonempty, of store copy] same
+    by (metis fst_conv guarantee_of_paths_fst option.simps(5) path_on_disk_state_def)
+  have best: "(SOME best. (\<exists>path\<in>paths. store path = Some best)
+               \<and> (\<forall>path\<in>paths. \<forall>other. store path = Some other \<longrightarrow> on_disk_state_order best \<le> on_disk_state_order other))
+              = copy"
+  proof (rule some_equality)
+    obtain path where path: "path \<in> paths" using nonempty by blast
+    show "(\<exists>path\<in>paths. store path = Some copy)
+          \<and> (\<forall>path\<in>paths. \<forall>other. store path = Some other \<longrightarrow> on_disk_state_order copy \<le> on_disk_state_order other)"
+      using path same by auto
+  next
+    fix best
+    assume "(\<exists>path\<in>paths. store path = Some best)
+            \<and> (\<forall>path\<in>paths. \<forall>other. store path = Some other \<longrightarrow> on_disk_state_order best \<le> on_disk_state_order other)"
+    then obtain path where "path \<in> paths" "store path = Some best" by blast
+    with same show "best = copy" by force
+  qed
+  show ?thesis unfolding guarantee_state_def if_not_P[OF cond] best term_eq by (cases copy) simp
+qed
+
+lemma node_guarantee_state_same:
+  assumes "java_copies next_state node = java_copies state node" "java_recorded next_state node = java_recorded state node"
+  shows "node_guarantee_state next_state node = node_guarantee_state state node"
+  using assms by (simp add: node_guarantee_state_def)
 
 definition stored_guarantee_at :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
   "stored_guarantee_at state node \<longleftrightarrow>
-    (stored_node state node \<longrightarrow>
-      node_guarantee state node = (on_disk_term (java_persisted_state state node), on_disk_position (java_persisted_state state node)))"
+    (stored_node state node \<longrightarrow> java_persisted_state state node = node_guarantee_state state node)"
 
 lemma stored_guarantee_at_cong:
   assumes "java_node next_state node = java_node state node"
   shows "stored_guarantee_at next_state node = stored_guarantee_at state node"
   by (simp add: stored_guarantee_at_def stored_node_def java_starting_def java_running_def java_memory_def
-        java_persisted_state_def node_guarantee_def java_copies_def java_recorded_def assms)
+        java_persisted_state_def node_guarantee_state_def java_copies_def java_recorded_def assms)
 
 theorem java_stored_guarantee_step:
   assumes jreach: "java_reachable initial_configuration state"
@@ -719,22 +748,6 @@ proof -
     by (unfold_locales) (use inv finite_inv derived_inv stale_inv completed_inv agree_inv pending_inv nonstale in simp_all)
   interpret copies_state_bounds initial_configuration state abstract_state
     by (unfold_locales) (use meets_inv copies_bounded_inv in simp_all)
-  have old_pair: "\<And>other. java_started state other \<Longrightarrow>
-      node_guarantee state other = (on_disk_term (java_persisted_state state other), on_disk_position (java_persisted_state state other))"
-  proof -
-    fix other
-    assume started: "java_started state other"
-    show "node_guarantee state other = (on_disk_term (java_persisted_state state other), on_disk_position (java_persisted_state state other))"
-    proof (cases "stored_node state other")
-      case True
-      then show ?thesis using ih[of other] unfolding stored_guarantee_at_def by blast
-    next
-      case False
-      then have running: "java_running state other" and role: "node_role (java_memory state other) \<noteq> Coordinating_Only"
-        using started unfolding stored_node_def java_started_def java_running_def java_starting_def by auto
-      show ?thesis by (rule java_guarantee_running[OF jreach running role])
-    qed
-  qed
   have old: "stored_guarantee_at state node" by (rule ih)
   show ?thesis
   proof (cases "node = action_node action")
@@ -766,8 +779,8 @@ proof -
           unfolding plain_shape_def by blast
         have persisted_same: "java_persisted_state (java_call state action) (action_node action) = java_persisted_state state (action_node action)"
           by (rule plain_call_persisted_state[OF contract plain(1,2,3)])
-        have g_same: "node_guarantee (java_call state action) (action_node action) = node_guarantee state (action_node action)"
-          by (intro node_guarantee_same) (simp_all add: eq)
+        have g_same: "node_guarantee_state (java_call state action) (action_node action) = node_guarantee_state state (action_node action)"
+          by (intro node_guarantee_state_same) (simp_all add: eq)
         have run_next: "java_running (java_call state action) (action_node action)" using eq by (simp add: java_running_def java_set_def)
         have not_starting: "\<not> java_starting (java_call state action) (action_node action)" using eq by (simp add: java_starting_def java_set_def)
         have st_same: "stored_node (java_call state action) (action_node action) = stored_node state (action_node action)"
@@ -786,54 +799,65 @@ proof -
       show ?thesis unfolding stored_guarantee_at_def
       proof (intro impI)
         assume st_next: "stored_node (java_call state action) node"
-        have mem_next: "java_memory (java_call state action) node
-                        = (memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>"
-          using n by (simp add: start(5))
-        have ns: "\<not> java_starting (java_call state action) node" using n by (simp add: start(5) java_starting_def java_start_def)
         have coord: "new_role = Coordinating_Only"
-          using st_next ns mem_next unfolding stored_node_def by simp
-        have g_same: "node_guarantee (java_call state action) node = node_guarantee state node"
-          using n coord by (intro node_guarantee_same) (simp_all add: start(5))
-        have persisted_eq: "java_persisted_state (java_call state action) node = java_persisted_state state node"
-          using n coord by (simp add: start(5))
-        have "node_guarantee state node = (on_disk_term (java_persisted_state state node), on_disk_position (java_persisted_state state node))"
-        proof (cases "java_started state node")
-          case True
-          then show ?thesis by (rule old_pair)
-        next
-          case False
-          then have never: "java_node state node = Never_Started" using start(2) n
-            by (cases "java_node state node") (simp_all add: java_started_def java_decommissioned_def)
-          show ?thesis using never by (simp add: node_guarantee_def java_copies_def java_recorded_def guarantee_of_paths_empty
-                java_persisted_state_def unstarted_persisted_state_def no_on_disk_state_def)
+        proof (rule ccontr)
+          assume noncoord: "new_role \<noteq> Coordinating_Only"
+          then have "java_call state action
+                     = java_start
+                           state
+                           node
+                           read_state
+                           ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                           paths
+                           paths"
+            using start(5) n by simp
+          then show False
+            using st_next noncoord
+            by (simp add: stored_node_def java_running_def java_starting_def java_start_def java_memory_def memory_of_persisted_state_def)
         qed
-        then show "node_guarantee (java_call state action) node
-                   = (on_disk_term (java_persisted_state (java_call state action) node), on_disk_position (java_persisted_state (java_call state action) node))"
-          using g_same persisted_eq by simp
+        have call: "java_call state action
+                    = java_with_guarantee
+                        (java_start
+                             state
+                             node
+                             (java_persisted_state state node)
+                             ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                             paths
+                             (java_recorded state node))
+                        node"
+          using start(5) n coord by simp
+        have st_start: "stored_node
+                            (java_start
+                                 state
+                                 node
+                                 (java_persisted_state state node)
+                                 ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                                 paths
+                                 (java_recorded state node))
+                            node" by simp
+        show "java_persisted_state (java_call state action) node = node_guarantee_state (java_call state action) node"
+          unfolding call using java_with_guarantee_persisted_state[OF st_start]
+          by (simp add: java_with_guarantee_def node_guarantee_state_def)
       qed
     next
       case (prepare inner)
       have n: "node = action_node inner" using node_eq prepare(1) by simp
-      have g_same: "node_guarantee (java_call state action) node = node_guarantee state node"
-        unfolding n by (intro node_guarantee_same) (simp_all add: prepare(9))
+      have g_same: "node_guarantee_state (java_call state action) node = node_guarantee_state state node"
+        unfolding n by (intro node_guarantee_state_same) (simp_all add: prepare(9))
       have st: "stored_node (java_call state action) node = stored_node state node" using prepare(9) n by simp
       have p: "java_persisted_state (java_call state action) node = java_persisted_state state node" using prepare(9) n by simp
       show ?thesis using old g_same st p unfolding stored_guarantee_at_def by simp
     next
       case (prepare_start inner other new_role paths read_state)
       have n: "node = other" using node_eq prepare_start(1,2) by simp
-      have facts: "java_persisted_state (java_call state action) node = java_persisted_state state node"
-        "node_guarantee (java_call state action) node = node_guarantee state node"
+      show ?thesis unfolding stored_guarantee_at_def
         using n java_to_starting_same[OF prepare_start(5), of inner paths]
-        by (simp_all add: prepare_start(7) node_guarantee_def)
-      have "node_guarantee state node = (on_disk_term (java_persisted_state state node), on_disk_position (java_persisted_state state node))"
-        by (rule old_pair) (use prepare_start(5) n in simp)
-      then show ?thesis using facts unfolding stored_guarantee_at_def by simp
+        by (simp add: prepare_start(7))
     next
       case (fails inner)
       have n: "node = action_node inner" using node_eq fails(1) by simp
-      have g_same: "node_guarantee (java_call state action) node = node_guarantee state node"
-        unfolding n by (intro node_guarantee_same) (simp_all add: fails(2))
+      have g_same: "node_guarantee_state (java_call state action) node = node_guarantee_state state node"
+        unfolding n by (intro node_guarantee_state_same) (simp_all add: fails(2))
       have st: "stored_node (java_call state action) node = stored_node state node" using fails(2) n by simp
       have p: "java_persisted_state (java_call state action) node = java_persisted_state state node" using fails(2) n by simp
       show ?thesis using old g_same st p unfolding stored_guarantee_at_def by simp
@@ -841,11 +865,6 @@ proof -
       case (more inner path)
       have n: "node = action_node inner" using node_eq more(1) by simp
       let ?target = "java_persisted_state (java_complete state inner) (action_node inner)"
-      have target: "ahead_ok
-                        initial_configuration
-                        (java_messages state)
-                        (java_persisted_state state (action_node inner)) ?target"
-        using write_target_complete[OF more(2,3,4)] by blast
       let ?mid = "java_with_write
                       (java_with_copies
                            state
@@ -855,20 +874,12 @@ proof -
                       (Some (inner, ?target))
                       (java_remaining state (action_node inner) - {path})
                       False"
-      have facts5: "node_guarantee ?mid (action_node inner) = (on_disk_term (node_guarantee_state ?mid (action_node inner)),
-                                                              on_disk_position (node_guarantee_state ?mid (action_node inner)))"
-        by (rule more_ahead(5)[OF more(4) target refl])
       show ?thesis unfolding stored_guarantee_at_def
       proof (intro impI)
         assume st: "stored_node (java_call state action) node"
         have st_mid: "stored_node ?mid (action_node inner)" using st n more(10) by simp
-        have "java_persisted_state (java_call state action) (action_node inner) = node_guarantee_state ?mid (action_node inner)"
-          using more(10) java_with_guarantee_persisted_state[OF st_mid] by simp
-        moreover have "node_guarantee (java_call state action) (action_node inner) = node_guarantee ?mid (action_node inner)"
-          using more(10) by (simp add: java_with_guarantee_def)
-        ultimately show "node_guarantee (java_call state action) node
-                         = (on_disk_term (java_persisted_state (java_call state action) node), on_disk_position (java_persisted_state (java_call state action) node))"
-          using facts5 n by simp
+        show "java_persisted_state (java_call state action) node = node_guarantee_state (java_call state action) node"
+          using more(10) n java_with_guarantee_persisted_state[OF st_mid] by (simp add: java_with_guarantee_def)
       qed
     next
       case (last inner path)
@@ -891,24 +902,24 @@ proof -
                        = (java_copies state (action_node inner))(path \<mapsto> ?target)"
         using started_complete complete_facts by (simp add: last(10))
       have same: "\<And>other_path. other_path \<in> writer_paths state inner \<Longrightarrow>
-                    path_on_disk_state ((java_copies state (action_node inner))(path \<mapsto> ?target)) other_path = ?target"
+                    ((java_copies state (action_node inner))(path \<mapsto> ?target)) other_path = Some ?target"
       proof -
         fix other_path
         assume in_paths: "other_path \<in> writer_paths state inner"
-        show "path_on_disk_state ((java_copies state (action_node inner))(path \<mapsto> ?target)) other_path = ?target"
+        show "((java_copies state (action_node inner))(path \<mapsto> ?target)) other_path = Some ?target"
         proof (cases "other_path = path")
           case True
-          then show ?thesis by (simp add: path_on_disk_state_def)
+          then show ?thesis by simp
         next
           case False
           then have "other_path \<notin> java_remaining state (action_node inner)" using last(8) by simp
           from progress_facts[OF in_paths this] False
-          show ?thesis by (simp add: path_on_disk_state_def)
+          show ?thesis by simp
         qed
       qed
       have nonempty: "writer_paths state inner \<noteq> {}" using complete_facts active_eq by simp
-      have g: "node_guarantee (java_call state action) (action_node inner) = (on_disk_term ?target, on_disk_position ?target)"
-        unfolding node_guarantee_def recorded_eq copies_eq by (rule guarantee_of_paths_const[OF nonempty same])
+      have g: "node_guarantee_state (java_call state action) (action_node inner) = ?target"
+        unfolding node_guarantee_state_def recorded_eq copies_eq by (rule guarantee_state_const[OF nonempty same])
       have p: "java_persisted_state (java_call state action) (action_node inner) = java_persisted_state (java_complete state inner) (action_node inner)"
         using last(10) by (simp add: java_with_persisted_state_idem)
       show ?thesis unfolding stored_guarantee_at_def using g p n by simp
@@ -916,10 +927,9 @@ proof -
   qed
 qed
 
-theorem java_stored_guarantee:
+theorem java_stored_guarantee_state:
   assumes reach: "java_reachable initial_configuration state"
-  shows "stored_node state node \<Longrightarrow>
-         node_guarantee state node = (on_disk_term (java_persisted_state state node), on_disk_position (java_persisted_state state node))"
+  shows "stored_node state node \<Longrightarrow> java_persisted_state state node = node_guarantee_state state node"
 proof -
   have "\<forall>node. stored_guarantee_at state node"
     using reach
@@ -932,6 +942,22 @@ proof -
       by (intro allI java_stored_guarantee_step[OF advance.hyps(1) advance.hyps(2)]) (rule spec[OF advance.IH])
   qed
   then show "stored_node state node \<Longrightarrow> ?thesis" unfolding stored_guarantee_at_def by blast
+qed
+
+text \<open>
+  The term and position of the stored persisted state are the guarantee (\<open>java_stored_guarantee\<close>, E4b3): the consequence of the equality of states.
+\<close>
+
+theorem java_stored_guarantee:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "stored_node state node \<Longrightarrow>
+         node_guarantee state node = (on_disk_term (java_persisted_state state node), on_disk_position (java_persisted_state state node))"
+proof -
+  assume stored: "stored_node state node"
+  then have started: "java_started state node"
+    by (cases "java_node state node") (auto simp: stored_node_def java_started_def java_running_def java_starting_def)
+  show ?thesis
+    using java_stored_guarantee_state[OF reach stored] java_guarantee_state(4)[OF reach started] by simp
 qed
 
 end
