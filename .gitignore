@@ -15,3 +15,6 @@
 **/__pycache__/*
 **/*.bak
 .codex
+
+# nav index (isabelle/tools/nav)
+.index/
