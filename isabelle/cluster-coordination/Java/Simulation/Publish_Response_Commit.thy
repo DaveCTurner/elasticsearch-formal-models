@@ -1,5 +1,5 @@
 theory Publish_Response_Commit
-  imports "../Link"
+  imports "../Link" Disk
 begin
 
 
@@ -192,16 +192,30 @@ proof -
   qed
 qed
 
+text \<open>
+  A coordinating-only node that has not replaced its disk replaces it at its first commit by the state that it started
+  with, which is ahead of the disk that it had persisted (\<open>replaced_disk\<close>, \<open>disk_link\<close>). Its abstract node described
+  the persisted disk, so it now catches up with the replaced disk in the way that a restart does. This needs that the
+  position that the node started with was published, which is what \<open>copies_ok\<close> says (\<open>startup_published\<close>).
+\<close>
+
+lemma java_started_of_running: "java_running state node \<Longrightarrow> java_started state node"
+  by (auto simp: java_running_def java_started_def)
+
 lemma simulate_handle_commit:
   assumes contract: "action_contract
                          initial_configuration
                          state
                          (Java_CoordinationState_handleCommit node leader position)"
+  assumes startup_published: "\<And>startup_term startup_position.
+    startup_persisted (java_memory state node) = Some (startup_term, startup_position) \<Longrightarrow>
+    published_position (java_messages state) startup_position"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
                                       abstract_state
-                                      next_abstract_state)
+                                      next_abstract_state
+                                \<or> (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state)
                                \<and> linked
                                      initial_configuration
                                      (java_call state (Java_CoordinationState_handleCommit
@@ -416,27 +430,81 @@ next
                   = java_set state node (replaced_disk t p) ?new_memory"
           unfolding java_call.simps Let_def
           using started True t0' sp coord by (simp add: java_persist_def)
-        from old_link coord sp
-        have eqs: "t = disk_term (java_disk state node)" "p = disk_position (java_disk state node)"
-          "disk_term (java_disk state node) = current_term_of abstract_state node"
-          "normalized (disk_position (java_disk state node)) = position_of_tip_of (publications_accepted abstract_state node)"
-          and bounds: "disk_term (java_disk state node) \<le> current_term ?node_state"
-            "normalized (disk_position (java_disk state node)) \<le> normalized (last_accepted_position ?node_state)"
-            "position_term (last_accepted_position ?node_state) \<le> current_term ?node_state"
-            "position_term (disk_position (java_disk state node)) \<le> disk_term (java_disk state node)"
-          unfolding disk_link_def disk_catch_up_def by (auto simp: sp coord)
-        have configs: "disk_configs_ok initial_configuration abstract_state node (replaced_disk t p)"
-          by (rule disk_configs_ok_stale) (simp_all add: replaced_disk_def)
-        have cu: "disk_catch_up initial_configuration abstract_state node (replaced_disk t p)"
-          unfolding disk_catch_up_def using configs eqs bounds by (simp add: replaced_disk_def)
-        have dl: "disk_link initial_configuration abstract_state node ?new_memory (replaced_disk t p)"
-          unfolding disk_link_def using cu eqs bounds coord by (simp add: replaced_disk_def fields)
+        have bounds: "disk_term (java_disk state node) \<le> t"
+          "normalized (disk_position (java_disk state node)) \<le> normalized p"
+          "position_term p \<le> disk_term (java_disk state node)"
+          "t \<le> current_term ?node_state"
+          "normalized p \<le> normalized (last_accepted_position ?node_state)"
+          "position_term (last_accepted_position ?node_state) \<le> current_term ?node_state"
+          using old_link coord sp unfolding disk_link_def by simp_all
+        have cu: "disk_catch_up initial_configuration abstract_state node (java_disk state node)"
+          using old_link nonmaster unfolding disk_link_def by simp
+        then have acked_wf: "position_term (disk_position (java_disk state node)) \<le> disk_term (java_disk state node)"
+          unfolding disk_catch_up_def by blast
+        have published: "published_position (java_messages state) p" by (rule startup_published[OF sp])
+        have base: "ahead_base
+                        initial_configuration
+                        (java_messages state)
+                        (java_disk state node)
+                        ((java_disk state node)\<lparr>
+                          disk_position                := p,
+                          disk_value                   := initial_value,
+                          disk_accepted_configuration  := stale_config,
+                          disk_committed_configuration := stale_config
+                        \<rparr>)"
+          unfolding ahead_base_def
+          by (intro disjI2 exI[of _ p] exI[of _ initial_value] conjI refl)
+             (use bounds published in \<open>simp_all add: claim_pair_def\<close>)
+        have kinds: "ahead_ok
+                         initial_configuration
+                         (java_messages state)
+                         (java_disk state node)
+                         (replaced_disk t p)"
+          unfolding ahead_ok_def
+          by (rule exI[of _ "(java_disk state node)\<lparr>
+            disk_position                := p,
+            disk_value                   := initial_value,
+            disk_accepted_configuration  := stale_config,
+            disk_committed_configuration := stale_config
+          \<rparr>"],
+              rule exI[of _ t], intro conjI base)
+             (use bounds in \<open>simp_all add: replaced_disk_def\<close>)
+        from restart_catch_up_started[OF alive java_started_of_running[OF started] kinds]
+        obtain next_abstract_state where rc_next: "restart_catch_up
+                                                       initial_configuration
+                                                       abstract_state
+                                                       node
+                                                       (replaced_disk t p)
+                                                       next_abstract_state"
+          by blast
+        then have steps: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state"
+          and grown: "grows abstract_state next_abstract_state"
+          and frame: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame
+                                                           abstract_state
+                                                           next_abstract_state
+                                                           other_node"
+          and sent_same: "publications_sent next_abstract_state = publications_sent abstract_state"
+          and persisted_next: "\<And>other_role. persisted_link
+                                                initial_configuration
+                                                next_abstract_state
+                                                node
+                                                (memory_of_disk other_role (replaced_disk t p))"
+          unfolding restart_catch_up_def by blast+
+        have reach_next: "abstract_model.abstract_reachable initial_configuration next_abstract_state"
+          by (rule silent_transitions_reachable[OF reach steps])
+        have refl: "disk_catch_up initial_configuration next_abstract_state node (replaced_disk t p)"
+          by (rule disk_catch_up_refl[OF reach_next persisted_next[of Coordinating_Only]])
+        have dl: "disk_link initial_configuration next_abstract_state node ?new_memory (replaced_disk t p)"
+          unfolding disk_link_def
+          using refl bounds coord fields by (simp add: replaced_disk_def)
         have "linked
                   initial_configuration
                   (java_set state node (replaced_disk t p) ?new_memory)
-                  abstract_state"
-          by (rule gen) (use dl fields no_votes coord in \<open>simp_all add: fields\<close>)
-        with jc show ?thesis by (intro exI[of _ abstract_state]) simp
+                  next_abstract_state"
+          by (rule link_update[where node = node, OF link grown])
+             (use dl fields no_votes coord frame linkedD(4)[OF link] alive
+                in auto)
+        with jc steps sent_same show ?thesis by (intro exI[of _ next_abstract_state]) simp
       next
         case not_replace: False
         have put: "java_put

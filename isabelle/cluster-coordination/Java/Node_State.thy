@@ -62,7 +62,7 @@ definition unstarted_disk :: "on_disk_state" where
     \<lparr>
       disk_term                    = 0,
       disk_position                = position_zero,
-      disk_value                   = undefined,
+      disk_value                   = initial_value,
       disk_accepted_configuration  = {},
       disk_committed_configuration = {}
     \<rparr>"
@@ -499,7 +499,10 @@ text \<open>
   on any path and the ID 0, so it starts up with the ID 1. A node that is decommissioned stays as it is.
   \<open>java_finish_start state node new_role disk paths\<close> is the last step: the node, which is starting up, starts running with
   the in-memory state that it read, which is \<open>disk\<close> as seen by a node with role \<open>new_role\<close>, and the ephemeral ID that it
-  was given when it started up, with \<open>paths\<close> as its active paths.
+  was given when it started up, with \<open>paths\<close> as its active paths. A node that starts as coordinating-only has written
+  nothing: it keeps the persisted disk that it had (which, for a node that has never started, is the empty disk
+  \<open>unstarted_disk\<close>), and its in-memory state is the disk that it read, which a restart finds ahead of the persisted
+  one. Any other node has written the disk that it read to every path, and that is its persisted disk.
 \<close>
 
 fun lifecycle_to_starting :: "java_action \<Rightarrow> data_path set \<Rightarrow> node_lifecycle \<Rightarrow> node_lifecycle" where
@@ -621,7 +624,7 @@ definition java_finish_start ::
     java_start
         state
         node
-        disk
+        (if new_role = Coordinating_Only then java_disk state node else disk)
         ((memory_of_disk new_role disk)\<lparr>ephemeral_id := java_ephemeral_id state node\<rparr>)
         paths"
 
@@ -636,22 +639,24 @@ lemma java_finish_start_to_starting[simp]:
          = java_start
                state
                node
-               disk
+               (if new_role = Coordinating_Only then java_disk state node else disk)
                ((memory_of_disk new_role disk)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
                paths"
 proof (cases "java_node state node")
   case Never_Started
   then show ?thesis
     by (simp add: java_finish_start_def java_start_def java_to_starting_def java_memory_def java_copies_def
-          unstarted_memory_def)
+          java_disk_def unstarted_memory_def)
 next
   case Started
   then show ?thesis
-    by (simp add: java_finish_start_def java_start_def java_to_starting_def java_memory_def java_copies_def)
+    by (simp add: java_finish_start_def java_start_def java_to_starting_def java_memory_def java_copies_def
+          java_disk_def)
 next
   case Starting
   then show ?thesis
-    by (simp add: java_finish_start_def java_start_def java_to_starting_def java_memory_def java_copies_def)
+    by (simp add: java_finish_start_def java_start_def java_to_starting_def java_memory_def java_copies_def
+          java_disk_def)
 next
   case Decommissioned
   then show ?thesis using assms by (simp add: java_decommissioned_def)

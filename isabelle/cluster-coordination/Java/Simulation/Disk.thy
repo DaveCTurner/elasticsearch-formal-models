@@ -975,8 +975,9 @@ text \<open>
   (\<open>catch_up_correct\<close>), because \<open>disk_link\<close> says that the disk got to where it is by the writes of a
   worker, which only move forward.
 
-  A coordinating-only node that restarts with a persisted term of zero replaces its disk by an empty
-  state. Its abstract node then has no history either, because its term is zero.
+  A coordinating-only node that restarts does not move its abstract node: the start writes nothing, so its persisted disk
+  is as it was (\<open>simulate_restart_reads_coordinating\<close>). Its first commit makes the state that it read durable, and
+  the abstract node catches up then (\<open>simulate_handle_commit\<close>).
 \<close>
 
 lemma catch_up_stutter:
@@ -985,69 +986,53 @@ lemma catch_up_stutter:
   shows "catch_up initial_configuration abstract_state node disk_node = abstract_state"
   using assms by (simp add: catch_up_def advance_term_def)
 
-lemma simulate_restart_reads:
-  assumes target: "start_target initial_configuration state node disk"
+text \<open>
+  The disk that a node that has started acknowledged is one that the abstract node has caught up with, whatever its role.
+\<close>
+
+lemma started_acked_catch_up:
   assumes alive: "\<not> java_decommissioned state node"
-  shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
-                               \<and> linked
-                                     initial_configuration
-                                     (java_start
-                                          state
-                                          node
-                                          disk
-                                          ((memory_of_disk new_role disk)\<lparr>ephemeral_id := ephemeral\<rparr>)
-                                          paths)
-                                     next_abstract_state
-                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
+  assumes started: "java_started state node"
+  shows "disk_catch_up initial_configuration abstract_state node (java_disk state node)"
+proof (cases "node_role (java_memory state node) = Master_Eligible")
+  case master: True
+  have nl: "node_link initial_configuration abstract_state node (java_memory state node)"
+    by (rule linkedD(1)[OF link alive master])
+  have disk_eq: "java_disk state node = disk_of (java_memory state node)" by (rule linkedD(5)[OF link alive master])
+  have "persisted_link
+            initial_configuration
+            abstract_state
+            node
+            (memory_of_disk Master_Eligible (java_disk state node))"
+    using nl persisted_link_depends_on_disk[of "memory_of_disk Master_Eligible (java_disk state node)" "java_memory state node"]
+          disk_eq
+    unfolding node_link_def by simp
+  from disk_catch_up_refl[OF reach this] show ?thesis by simp
+next
+  case not_master: False
+  then show ?thesis using linkedD(8)[OF link alive] started unfolding disk_link_def by simp
+qed
+
+text \<open>
+  A node that has started, and reads a disk that is ahead of the one that it acknowledged (\<open>ahead_ok\<close>), has an abstract node
+  that catches up with the disk that is read, by a chain of at most three silent transitions.
+\<close>
+
+lemma restart_catch_up_started:
+  assumes alive: "\<not> java_decommissioned state node"
+  assumes started: "java_started state node"
+  assumes kinds: "ahead_ok initial_configuration (java_messages state) (java_disk state node) disk"
+  shows "\<exists>next_abstract_state. restart_catch_up
+                                   initial_configuration
+                                   abstract_state
+                                   node
+                                   disk
+                                   next_abstract_state"
 proof -
-  have unstarted_read: "\<not> java_started state node \<Longrightarrow> disk = no_on_disk_state"
-    using target unfolding start_target_def by blast
   let ?old_disk = "disk"
-  let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := ephemeral\<rparr>"
-  obtain new_state where new_state_def: "new_state = java_start state node ?old_disk ?new_memory paths" by simp
-  have new_state_eq: "new_state = java_start state node ?old_disk ?new_memory paths" by (rule new_state_def)
-  have cu_acked: "java_started state node \<Longrightarrow> disk_catch_up
-                                                initial_configuration
-                                                abstract_state
-                                                node
-                                                (java_disk state node)"
-  proof -
-    assume started: "java_started state node"
-    show "disk_catch_up initial_configuration abstract_state node (java_disk state node)"
-    proof (cases "node_role (java_memory state node) = Master_Eligible")
-      case master: True
-      have nl: "node_link initial_configuration abstract_state node (java_memory state node)"
-        by (rule linkedD(1)[OF link alive master])
-      have disk_eq: "java_disk state node = disk_of (java_memory state node)" by (rule linkedD(5)[OF link alive master])
-      have "persisted_link
-                initial_configuration
-                abstract_state
-                node
-                (memory_of_disk new_role (java_disk state node))"
-        using nl persisted_link_depends_on_disk[of "memory_of_disk new_role (java_disk state node)" "java_memory state node"] disk_eq
-        unfolding node_link_def by simp
-      from disk_catch_up_refl[OF reach this] show ?thesis by simp
-    next
-      case not_master: False
-      then show ?thesis using linkedD(8)[OF link alive] started unfolding disk_link_def by simp
-    qed
-  qed
-  have rc: "\<exists>next_abstract_state. restart_catch_up initial_configuration abstract_state node ?old_disk next_abstract_state"
-  proof (cases "java_started state node")
-    case unstarted: False
-    then have never: "java_node state node = Never_Started" using alive
-      by (cases "java_node state node") (simp_all add: java_started_def java_decommissioned_def)
-    have "disk_catch_up initial_configuration abstract_state node unstarted_disk"
-      using linkedD(8)[OF link alive] never unfolding disk_link_def
-      by (simp add: java_memory_def java_disk_def unstarted_memory_def)
-    from disk_catch_up_unstarted_empty[OF reach this]
-    have "disk_catch_up initial_configuration abstract_state node ?old_disk" by (simp add: unstarted_read[OF unstarted])
-    then show ?thesis by (blast intro: restart_catch_up_old)
-  next
-    case started: True
-    have kinds: "ahead_ok initial_configuration (java_messages state) (java_disk state node) ?old_disk"
-      using target started unfolding start_target_def by blast
-    note cu = cu_acked[OF started]
+  have cu_acked: "disk_catch_up initial_configuration abstract_state node (java_disk state node)"
+    by (rule started_acked_catch_up[OF alive started])
+    note cu = cu_acked
     from cu have term_le: "current_term_of abstract_state node \<le> disk_term (java_disk state node)"
       and position_term_le: "position_term (disk_position (java_disk state node)) \<le> disk_term (java_disk state node)"
       and tip_le: "position_of_tip_of (publications_accepted abstract_state node)
@@ -1347,6 +1332,148 @@ proof -
         qed
       qed
     qed
+qed
+
+text \<open>
+  A coordinating-only node that starts writes nothing: its persisted disk is the one that it had, and its abstract node stays
+  where it was. It remembers the state that it read, which is not behind its persisted disk (\<open>disk_link\<close>). A node that has
+  never started reads the empty disk, and it persists the empty disk too.
+\<close>
+
+lemma simulate_restart_reads_coordinating:
+  assumes target: "start_target initial_configuration state node disk"
+  assumes alive: "\<not> java_decommissioned state node"
+  shows "linked
+             initial_configuration
+             (java_start
+                  state
+                  node
+                  (java_disk state node)
+                  ((memory_of_disk Coordinating_Only disk)\<lparr>ephemeral_id := ephemeral\<rparr>)
+                  paths)
+             abstract_state"
+proof -
+  let ?new_memory = "(memory_of_disk Coordinating_Only disk)\<lparr>ephemeral_id := ephemeral\<rparr>"
+  obtain new_state where new_state_eq:
+    "new_state = java_start state node (java_disk state node) ?new_memory paths" by simp
+  have disk_link_holds: "disk_link initial_configuration abstract_state node ?new_memory (java_disk state node)"
+  proof (cases "java_started state node")
+    case started: True
+    have cu: "disk_catch_up initial_configuration abstract_state node (java_disk state node)"
+      by (rule started_acked_catch_up[OF alive started])
+    then have acked_wf: "position_term (disk_position (java_disk state node)) \<le> disk_term (java_disk state node)"
+      unfolding disk_catch_up_def by blast
+    have kinds: "ahead_ok initial_configuration (java_messages state) (java_disk state node) disk"
+      using target started unfolding start_target_def by blast
+    note bounds = ahead_ok_bounds[OF kinds acked_wf]
+    show ?thesis using cu bounds unfolding disk_link_def by (simp add: memory_of_disk_def)
+  next
+    case unstarted: False
+    then have never: "java_node state node = Never_Started" using alive
+      by (cases "java_node state node") (simp_all add: java_started_def java_decommissioned_def)
+    have read: "disk = no_on_disk_state" using target unstarted unfolding start_target_def by blast
+    have cu: "disk_catch_up initial_configuration abstract_state node unstarted_disk"
+      using linkedD(8)[OF link alive] never unfolding disk_link_def
+      by (simp add: java_memory_def java_disk_def unstarted_memory_def)
+    show ?thesis
+      using cu never read
+      unfolding disk_link_def
+      by (simp add: java_disk_def memory_of_disk_def unstarted_disk_def no_on_disk_state_def normalized_def)
+  qed
+  have "linked initial_configuration new_state abstract_state"
+  proof (rule link_update[OF link grows_refl, where node = node])
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory new_state other_node = java_memory state other_node
+                                           \<and> java_disk new_state other_node = java_disk state other_node"
+      by (simp add: new_state_eq)
+    show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow>
+        node_link initial_configuration abstract_state node (java_memory new_state node)"
+      by (simp add: new_state_eq)
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame abstract_state abstract_state other_node" by simp
+    show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow>
+        java_disk new_state node = disk_of (java_memory new_state node)"
+      by (simp add: new_state_eq)
+    show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow>
+        \<forall>voter\<in>publish_votes (java_memory new_state node).
+          Response_Msg
+              voter
+              Master_Eligible
+              (address_of new_state node)
+              (last_published_position (java_memory new_state node))
+            \<in> java_messages new_state"
+      by (simp add: new_state_eq)
+    show "node_role (java_memory new_state node) = Data_Only \<Longrightarrow>
+        memory_link abstract_state node (java_memory new_state node)"
+      by (simp add: new_state_eq)
+    show "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow>
+        \<not> election_won (java_memory new_state node)
+        \<and> join_votes (java_memory new_state node) = {}
+        \<and> publish_votes (java_memory new_state node) = {}"
+      by (simp add: new_state_eq memory_of_disk_def)
+    show "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow>
+        disk_link
+            initial_configuration
+            abstract_state
+            node
+            (java_memory new_state node)
+            (java_disk new_state node)"
+      using disk_link_holds by (simp add: new_state_eq)
+    show "java_messages state \<subseteq> java_messages new_state" by (simp add: new_state_eq)
+    show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
+          wire_link abstract_state message"
+      by (simp add: new_state_eq)
+    show "wire_unique (java_messages new_state)"
+      using linkedD(4)[OF link] by (simp add: new_state_eq)
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_node new_state other_node = java_node state other_node"
+      by (simp add: new_state_eq)
+    show "\<not> java_decommissioned new_state node" by (simp add: new_state_eq)
+  qed
+  then show ?thesis using new_state_eq by simp
+qed
+
+lemma simulate_restart_reads_moving:
+  assumes target: "start_target initial_configuration state node disk"
+  assumes alive: "\<not> java_decommissioned state node"
+  shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
+                               \<and> linked
+                                     initial_configuration
+                                     (java_start
+                                          state
+                                          node
+                                          disk
+                                          ((memory_of_disk new_role disk)\<lparr>ephemeral_id := ephemeral\<rparr>)
+                                          paths)
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
+proof -
+  have unstarted_read: "\<not> java_started state node \<Longrightarrow> disk = no_on_disk_state"
+    using target unfolding start_target_def by blast
+  let ?old_disk = "disk"
+  let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := ephemeral\<rparr>"
+  obtain new_state where new_state_def: "new_state = java_start state node ?old_disk ?new_memory paths" by simp
+  have new_state_eq: "new_state = java_start state node ?old_disk ?new_memory paths" by (rule new_state_def)
+  have cu_acked: "java_started state node \<Longrightarrow> disk_catch_up
+                                                initial_configuration
+                                                abstract_state
+                                                node
+                                                (java_disk state node)"
+    using started_acked_catch_up[OF alive] by blast
+  have rc: "\<exists>next_abstract_state. restart_catch_up initial_configuration abstract_state node ?old_disk next_abstract_state"
+  proof (cases "java_started state node")
+    case unstarted: False
+    then have never: "java_node state node = Never_Started" using alive
+      by (cases "java_node state node") (simp_all add: java_started_def java_decommissioned_def)
+    have "disk_catch_up initial_configuration abstract_state node unstarted_disk"
+      using linkedD(8)[OF link alive] never unfolding disk_link_def
+      by (simp add: java_memory_def java_disk_def unstarted_memory_def)
+    from disk_catch_up_unstarted_empty[OF reach this]
+    have "disk_catch_up initial_configuration abstract_state node ?old_disk" by (simp add: unstarted_read[OF unstarted])
+    then show ?thesis by (blast intro: restart_catch_up_old)
+  next
+    case started: True
+    have kinds: "ahead_ok initial_configuration (java_messages state) (java_disk state node) ?old_disk"
+      using target started unfolding start_target_def by blast
+    from restart_catch_up_started[OF alive started kinds]
+    show ?thesis by simp
   qed
   obtain next_abstract_state where rc_next: "restart_catch_up
                                                  initial_configuration
@@ -1465,6 +1592,37 @@ proof -
   show ?thesis using linked_new[unfolded new_state_def] steps sent by (intro exI[of _ next_abstract_state]) simp
 qed
 
+
+text \<open>
+  A restart. A node that is not coordinating-only persists the disk that it read, and its abstract node catches up with it
+  (\<open>simulate_restart_reads_moving\<close>). A coordinating-only node persists nothing, so its abstract node does not move
+  (\<open>simulate_restart_reads_coordinating\<close>).
+\<close>
+
+lemma simulate_restart_reads:
+  assumes target: "start_target initial_configuration state node disk"
+  assumes alive: "\<not> java_decommissioned state node"
+  shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
+                               \<and> linked
+                                     initial_configuration
+                                     (java_start
+                                          state
+                                          node
+                                          (if new_role = Coordinating_Only then java_disk state node else disk)
+                                          ((memory_of_disk new_role disk)\<lparr>ephemeral_id := ephemeral\<rparr>)
+                                          paths)
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
+proof (cases "new_role = Coordinating_Only")
+  case True
+  then show ?thesis
+    using simulate_restart_reads_coordinating[OF target alive, where ephemeral = ephemeral and paths = paths]
+    by (intro exI[of _ abstract_state]) simp
+next
+  case False
+  then show ?thesis using simulate_restart_reads_moving[OF target alive, where new_role = new_role and ephemeral = ephemeral and paths = paths]
+    by simp
+qed
 
 text \<open>
   A restart that respects the caller contract reads the disk that the node acknowledged, or one that a write

@@ -457,7 +457,8 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                                          \<and> publication_position request = position}
              else {}))"
 (* A coordinating-only node replaces its disk at its first commit, whatever the position: there is no
-   check that the position is ahead of the one that it started with, because it always is. A commit only
+   check that the position is ahead of the one that it started with, because it always is. The disk that it
+   writes is the state that it started with, which is ahead of the disk that it had persisted (disk_link). A commit only
    reaches the ephemeral ID that it was addressed to, the leader only addresses it to ephemeral IDs that it
    sent the publication to, and a publication is sent once, so the commit is for a publication that was sent
    after this ephemeral ID started, which is later than the state that the node read from its disk. (The model
@@ -486,7 +487,9 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    The call itself writes no path (java_start). What the start writes depends on the role.
 
    A coordinating-only node writes nothing: CoordinatingOnlyPersistedState keeps the state that it read in memory and
-   writes the paths only at its first commit (see replaced_disk). (Java also writes an empty state to the paths if it
+   writes the paths only at its first commit (see replaced_disk). So its start leaves the persisted disk and the
+   abstract node where they were (java_finish_start passes the persisted disk, not the disk that was read, to
+   java_start), and the first commit is where they move. (Java also writes an empty state to the paths if it
    found none, so that a fresh node keeps its persistent node ID, which changes nothing that a restart reads, since an
    empty state and no state are read in the same way.)
 
@@ -691,7 +694,7 @@ lemma java_complete_start:
    = java_start
          state
          node
-         disk
+         (if new_role = Coordinating_Only then java_disk state node else disk)
          ((memory_of_disk new_role disk)\<lparr>ephemeral_id := java_ephemeral_id state node\<rparr>)
          paths"
   by (simp add: java_complete_def java_completed_def java_finish_start_def)

@@ -177,7 +177,25 @@ next
          state
          (Java_CoordinationState_handleCommit node leader position)"
     using contract by simp
-  then show ?thesis using simulate_handle_commit[OF contract_for_case] Java_CoordinationState_handleCommit by (auto simp: abstract_moves_def)
+  have startup_published: "\<And>startup_term startup_position.
+      startup_persisted (java_memory state node) = Some (startup_term, startup_position) \<Longrightarrow>
+      published_position (java_messages state) startup_position"
+  proof -
+    fix startup_term startup_position
+    assume some: "startup_persisted (java_memory state node) = Some (startup_term, startup_position)"
+    have "java_started state node"
+    proof (rule ccontr)
+      assume "\<not> java_started state node"
+      then have "java_memory state node = unstarted_memory"
+        by (cases "java_node state node") (simp_all add: java_memory_def java_started_def)
+      with some show False by (simp add: unstarted_memory_def)
+    qed
+    then show "published_position (java_messages state) startup_position"
+      using copies some unfolding copies_ok_def by blast
+  qed
+  then show ?thesis
+    using simulate_handle_commit[OF contract_for_case startup_published] Java_CoordinationState_handleCommit
+    by (auto simp: abstract_moves_def)
 next
   case (Java_GatewayMetaState_start node new_role paths disk)
   then have contract_for_case:

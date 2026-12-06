@@ -1287,13 +1287,14 @@ proof -
           assume started: "java_started state node" and "?accepted"
           have link_disk: "disk_link initial_configuration abstract_state node ?memory (java_disk state node)"
             by (rule disk_link_of[OF started nonmaster])
-          then have eq: "startup_term = disk_term (java_disk state node)"
-            "startup_position = disk_position (java_disk state node)"
+          then have bounds: "disk_term (java_disk state node) \<le> startup_term"
+            "normalized (disk_position (java_disk state node)) \<le> normalized startup_position"
+            "position_term startup_position \<le> disk_term (java_disk state node)"
             using coordinating startup unfolding disk_link_def by simp_all
           have wf_term: "position_term startup_position \<le> startup_term"
-            using disk_wf_state[of node] eq unfolding disk_wf_def by simp
+            using bounds(3,1) by (rule order_trans)
           have "stale_step (java_disk state node) (replaced_disk startup_term startup_position)"
-            unfolding stale_step_def replaced_disk_def using eq wf_term by simp
+            unfolding stale_step_def replaced_disk_def using bounds wf_term by simp
           then show "(replaced_disk startup_term startup_position = java_disk state node
                       \<or> disk_step
                             initial_configuration
@@ -1528,7 +1529,7 @@ lemma copies_ok_start:
   shows "copies_ok initial_configuration (java_start
                                               state
                                               node
-                                              disk
+                                              (if new_role = Coordinating_Only then java_disk state node else disk)
                                               ((memory_of_disk new_role disk)\<lparr>ephemeral_id := ephemeral\<rparr>)
                                               paths)"
 proof -
@@ -1544,8 +1545,17 @@ proof -
       published_position (java_messages state) startup_position"
     using published_old by (auto simp: memory_of_disk_def split: if_splits)
   show ?thesis
-    by (rule copies_ok_next[where node = node and next_disk = disk])
-       (use reads wf disk_step_ahead_ok published_old startup_ok in \<open>simp_all\<close>)
+  proof (cases "new_role = Coordinating_Only")
+    case True
+    show ?thesis
+      by (rule copies_ok_next[where node = node and next_disk = "java_disk state node"])
+         (use disk_wf_state[of node] startup_ok True in \<open>simp_all\<close>)
+  next
+    case False
+    show ?thesis
+      by (rule copies_ok_next[where node = node and next_disk = disk])
+         (use reads wf disk_step_ahead_ok published_old startup_ok False in \<open>simp_all\<close>)
+  qed
 qed
 
 lemma copies_ok_restart:
@@ -1654,11 +1664,12 @@ next
         assume started: "java_started state node"
         have link_disk: "disk_link initial_configuration abstract_state node ?memory (java_disk state node)"
           by (rule disk_link_of[OF started nonmaster])
-        then have eq: "startup_term = disk_term (java_disk state node)"
-          "startup_position = disk_position (java_disk state node)"
+        then have bounds: "disk_term (java_disk state node) \<le> startup_term"
+          "normalized (disk_position (java_disk state node)) \<le> normalized startup_position"
+          "position_term startup_position \<le> disk_term (java_disk state node)"
           using coordinating startup unfolding disk_link_def by simp_all
         have wf_term: "position_term startup_position \<le> startup_term"
-          using disk_wf_state[of node] eq unfolding disk_wf_def by simp
+          using bounds(3,1) by (rule order_trans)
         have published_startup: "published_position (java_messages state) startup_position"
           using copies started startup unfolding copies_ok_def by blast
         have claim: "claim_pair (java_messages state) startup_position initial_value"
@@ -1671,16 +1682,16 @@ next
         \<rparr>"
         have base: "ahead_base initial_configuration (java_messages state) (java_disk state node) ?base"
           unfolding ahead_base_def
-          using wf_term claim eq
+          using bounds claim
           by (intro disjI2 exI[of _ startup_position] exI[of _ initial_value]) simp
-        have "replaced_disk startup_term startup_position = ?base\<lparr>disk_term := disk_term (java_disk state node)\<rparr>"
-          using eq unfolding replaced_disk_def by (cases "java_disk state node") simp
+        have "replaced_disk startup_term startup_position = ?base\<lparr>disk_term := startup_term\<rparr>"
+          unfolding replaced_disk_def by (cases "java_disk state node") simp
         then have "ahead_ok
                        initial_configuration
                        (java_messages state)
                        (java_disk state node)
                        (replaced_disk startup_term startup_position)"
-          unfolding ahead_ok_def using base by (intro exI[of _ ?base] exI[of _ "disk_term (java_disk state node)"]) simp
+          unfolding ahead_ok_def using base bounds(1) by (intro exI[of _ ?base] exI[of _ startup_term]) simp
         moreover have "disk_wf (replaced_disk startup_term startup_position)"
           using wf_term unfolding disk_wf_def replaced_disk_def by simp
         ultimately show "ahead_ok
@@ -1876,8 +1887,9 @@ next
   then have target: "start_target initial_configuration state node disk" using assms(2) by simp
   have started_node: "java_started state node" using assms(3) Java_GatewayMetaState_start by simp
   then have alive: "\<not> java_decommissioned state node" by simp
+  have not_coordinating: "new_role \<noteq> Coordinating_Only" using assms(1) Java_GatewayMetaState_start by simp
   have written: "java_disk (java_call state a) node = disk"
-    using Java_GatewayMetaState_start alive by simp
+    using Java_GatewayMetaState_start alive not_coordinating by simp
   from target started_node have "ahead_ok
                                      initial_configuration
                                      (java_messages state)
@@ -2038,13 +2050,14 @@ next
     by (cases a) simp_all
   then have target: "start_target initial_configuration state node disk" using assms(2) by simp
   have started_node: "java_started state node" using assms(3) a_def by simp
+  have not_coordinating: "new_role \<noteq> Coordinating_Only" using assms(1) a_def by simp
   from target started_node have "ahead_ok
                                      initial_configuration
                                      (java_messages state)
                                      (java_disk state node)
                                      disk"
     unfolding start_target_def by blast
-  then show ?thesis using a_def start_wf_published(1)[OF target] by (simp add: java_complete_start)
+  then show ?thesis using a_def start_wf_published(1)[OF target] not_coordinating by (simp add: java_complete_start)
 qed
 
 lemma copies_ok_write_complete:

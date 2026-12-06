@@ -435,6 +435,55 @@ lemma ahead_base_cases:
       \<rparr>"
   using assms unfolding ahead_base_def by (elim disjE exE conjE) (blast intro: that)
 
+text \<open>
+  A disk that is ahead of an acknowledged disk (\<open>ahead_ok\<close>), whose position is no later than its term, is not behind it in term
+  or in normalized position, and its position is no later than its term. This is what a coordinating-only node
+  that reads such a disk at startup relies on (\<open>disk_link\<close>).
+\<close>
+
+lemma normalized_le_self: "normalized position \<le> position"
+  by (cases "position_term position = 0") (auto simp: normalized_def position_le_iff)
+
+lemma ahead_ok_bounds:
+  assumes "ahead_ok initial_configuration messages acked disk"
+    "position_term (disk_position acked) \<le> disk_term acked"
+  shows "disk_term acked \<le> disk_term disk"
+    "normalized (disk_position acked) \<le> normalized (disk_position disk)"
+    "position_term (disk_position disk) \<le> disk_term acked"
+proof -
+  from assms(1) obtain base later where hb: "ahead_base initial_configuration messages acked base"
+    and le: "disk_term acked \<le> later" and disk_eq: "disk = base\<lparr>disk_term := later\<rparr>"
+    unfolding ahead_ok_def by blast
+  show "disk_term acked \<le> disk_term disk" using le disk_eq by simp
+  have "normalized (disk_position acked) \<le> normalized (disk_position base)
+        \<and> position_term (disk_position base) \<le> disk_term acked"
+    using hb
+  proof (cases rule: ahead_base_cases)
+    case same
+    then show ?thesis using assms(2) by simp
+  next
+    case (publish sender destination request payload)
+    have "normalized (disk_position acked) \<le> disk_position acked" by (rule normalized_le_self)
+    also have "disk_position acked \<le> publication_position request" using publish(3) by simp
+    finally have "normalized (disk_position acked) \<le> publication_position request" .
+    moreover have "normalized (publication_position request) = publication_position request"
+      using publish(5) by (simp add: normalized_def)
+    ultimately show ?thesis using publish(2,4) by simp
+  next
+    case (commit leader destination commit_position)
+    then show ?thesis using assms(2) by simp
+  next
+    case bootstrap
+    then show ?thesis using assms(2) by simp
+  next
+    case (stale_write other_position other_value)
+    then show ?thesis by simp
+  qed
+  then show "normalized (disk_position acked) \<le> normalized (disk_position disk)"
+    "position_term (disk_position disk) \<le> disk_term acked"
+    using le disk_eq by (simp_all add: order_trans)
+qed
+
 lemma ahead_any_same:
   assumes "copy = acked\<lparr>disk_term := later\<rparr>"
   shows "ahead_any initial_configuration messages acked copy"
@@ -1125,10 +1174,13 @@ text \<open>
   The disk catches up with the abstract node (\<open>disk_catch_up\<close>), and is not ahead of the node's in-memory
   state in term or position, where the worker of a data node gets what it writes.
 
-  A coordinating-only node that has not yet replaced its disk (\<open>startup_persisted\<close> is \<open>Some\<close>) has the
-  disk that it read, which is exactly what the abstract node describes, and the term and the position
-  that it remembers are those on the disk. The position of its in-memory state is no later than its
-  term.
+  A coordinating-only node that has not yet replaced its disk (\<open>startup_persisted\<close> is \<open>Some\<close>) remembers
+  the term and the position that it read at startup. Its start wrote nothing, so its persisted disk is whatever it was
+  before the start, and what it read is not below that disk: the remembered term and position are no earlier than the
+  disk's, and the term of the position is no later than the term of the disk. The node's in-memory term and position
+  have not moved back from them. The abstract node describes the persisted disk
+  (\<open>disk_catch_up\<close>), and not the startup state, which the node's first commit makes durable. The position of
+  its in-memory state is no later than its term.
 
   The worker of a data node claims the term and the state that it writes (\<open>Java_AsyncPersistedState_doRun_claim\<close>), so the
   disk also relates to the claims, which are snapshots of the in-memory state that the node has moved
@@ -1183,10 +1235,11 @@ definition disk_link ::
         \<and> (case startup_persisted memory_node of
              None \<Rightarrow> True
            | Some (startup_term, startup_position) \<Rightarrow>
-               startup_term = disk_term disk_node
-             \<and> startup_position = disk_position disk_node
-             \<and> disk_term disk_node = current_term_of abstract_state node
-             \<and> normalized (disk_position disk_node) = position_of_tip_of (publications_accepted abstract_state node)))
+               disk_term disk_node \<le> startup_term
+             \<and> normalized (disk_position disk_node) \<le> normalized startup_position
+             \<and> position_term startup_position \<le> disk_term disk_node
+             \<and> startup_term \<le> current_term memory_node
+             \<and> normalized startup_position \<le> normalized (last_accepted_position memory_node)))
     \<and> (node_role memory_node = Data_Only \<longrightarrow>
         claimed_term_link memory_node disk_node
         \<and> claimed_state_link abstract_state node memory_node disk_node)"
@@ -1510,14 +1563,15 @@ next
       "case startup_persisted memory_node of
          None \<Rightarrow> True
        | Some (startup_term, startup_position) \<Rightarrow>
-           startup_term = disk_term disk_node
-         \<and> startup_position = disk_position disk_node
-         \<and> disk_term disk_node = current_term_of abstract_state node
-         \<and> normalized (disk_position disk_node) = position_of_tip_of (publications_accepted abstract_state node)"
+           disk_term disk_node \<le> startup_term
+         \<and> normalized (disk_position disk_node) \<le> normalized startup_position
+         \<and> position_term startup_position \<le> disk_term disk_node
+         \<and> startup_term \<le> current_term memory_node
+         \<and> normalized startup_position \<le> normalized (last_accepted_position memory_node)"
       unfolding disk_link_def by simp_all
     show ?thesis
       using old extra facts assms(2,3) coordinating unfolding disk_link_def
-      by (auto simp: order_trans)
+      by (auto split: option.splits prod.splits intro: order_trans)
   qed
 qed
 

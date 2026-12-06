@@ -21,7 +21,11 @@ on with the calls that do not write.
 A restart (`Java_GatewayMetaState_start node role paths disk`) is possible at any time,
 whatever the node was doing: it drops any write in progress and reads the paths that it is given. The action carries the
 `disk` that was read, which the contract says is the best copy (`load_best_on_disk_state`). A coordinating-only node writes nothing to
-its paths when it starts (until its first commit). Any other node that has started writes `disk` back to every path one at a time, in the steps of a write
+its paths when it starts (until its first commit), so its start is a stutter of the persisted state: the node's in-memory state is the
+`disk` that it read (with `startup_persisted` remembering its term and position), but its persisted disk (`paths_acked`) and its abstract
+node stay what they were, and the disk that it read is only known to be ahead of the persisted one (`disk_link`). Its first commit
+replaces the persisted disk by the state that it started with, and the abstract node catches up with it by silent transitions
+(`simulate_handle_commit`), in the way that a restart catches up. Any other node that has started writes `disk` back to every path one at a time, in the steps of a write
 (`prepareCommit` with the paths that it starts with as those it has still to reach, `completeCommit`, and the call, which makes the node
 start, returns after the last), so a start can fail part way and leave some paths written, and a restart that follows reads them.
 The first step of such a start makes the node `Starting` (a `node_lifecycle` state, next to `Started`): the process has restarted, so its

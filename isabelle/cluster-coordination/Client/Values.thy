@@ -366,7 +366,7 @@ lemma values_published_start_reads:
   shows "values_published (java_start
                                state
                                node
-                               disk
+                               (if new_role = Coordinating_Only then java_disk state node else disk)
                                ((memory_of_disk new_role disk)\<lparr>ephemeral_id := ephemeral\<rparr>)
                                paths)"
 proof -
@@ -482,8 +482,30 @@ proof -
       show ?thesis using claim unfolding claim_pair_def held_pair_def by (auto simp: old_eq base_eq)
     qed
   qed
+  have persisted_pair: "held_pair
+                            (java_messages state)
+                            (disk_position (if new_role = Coordinating_Only then java_disk state node else disk))
+                            (disk_value (if new_role = Coordinating_Only then java_disk state node else disk))
+                            (disk_accepted_configuration
+                               (if new_role = Coordinating_Only then java_disk state node else disk))"
+  proof (cases "new_role = Coordinating_Only")
+    case False
+    then show ?thesis using old_pair by simp
+  next
+    case True
+    show ?thesis
+    proof (cases "java_started state node")
+      case started: True
+      then show ?thesis using True old[OF started] by simp
+    next
+      case unstarted: False
+      then have "java_disk state node = unstarted_disk"
+        by (cases "java_node state node") (simp_all add: java_disk_def java_started_def)
+      then show ?thesis using True by (simp add: unstarted_disk_def held_pair_def published_pair_def)
+    qed
+  qed
   show ?thesis
-    by (rule values_published_start[OF ok _ old_pair])
+    by (rule values_published_start[OF ok _ persisted_pair])
        (use old_pair in \<open>simp_all add: memory_of_disk_def\<close>)
 qed
 
