@@ -36,8 +36,11 @@ final class Plugin extends EBPlugin {
   private val tools = List(
     tool("list_theories", "List the open local .thy buffers in jEdit.", Nil),
     tool("open_theory", "Open or select a local theory in jEdit and wait until its buffer has loaded, " +
-      "so that the revision in the reply is the one to edit.",
-      List("path"), "path" -> path),
+      "so that the revision in the reply is the one to edit. The reply has path, revision, length, dirty and " +
+      "status, and no text unless include_text is true.",
+      List("path"), "path" -> path,
+      "include_text" -> obj("type" -> "boolean",
+        "description" -> "Also return the buffer text, as read_theory does. Default false")),
     tool("read_theory", "Read the live theory text and revision, including unsaved human edits. " +
       "Every reply includes the buffer length. Use offset and limit to read part of the text, or find to " +
       "get the offsets of the places where a string occurs, without the text.",
@@ -274,7 +277,9 @@ final class Plugin extends EBPlugin {
       Option(jEdit.openFile(view, requested)).getOrElse(error(s"Could not open $requested"))
     }
     awaitLoaded(buffer, 15000)
-    GUI_Thread.now(result(if (loading(buffer)) bufferInfo(buffer) else read(buffer, obj.empty)))
+    val includeText = JSON.bool(arguments, "include_text").getOrElse(false)
+    GUI_Thread.now(result(
+      if (loading(buffer) || !includeText) bufferInfo(buffer) else read(buffer, obj.empty)))
   }
 
   private def readTheory(arguments: Obj): Obj = {

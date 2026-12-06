@@ -72,7 +72,10 @@ def test(endpoint, theory, test_clear_required):
 
         original = theory.read_text(encoding="utf-8")
         opened = tool("open_theory")
-        assert opened["status"] == "ready" and opened["text"] == original, opened
+        assert opened["status"] == "ready" and "text" not in opened, opened
+        assert opened["length"] == utf16(original) and not opened["dirty"], opened
+        with_text = tool("open_theory", include_text=True)
+        assert with_text["text"] == original and with_text["revision"] == opened["revision"], with_text
         initial = tool("read_theory")
         assert initial["status"] == "ready" and initial["revision"] == opened["revision"], initial
         assert initial["text"] == original and initial["length"] == utf16(original), initial

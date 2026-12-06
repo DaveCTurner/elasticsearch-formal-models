@@ -48,7 +48,7 @@ trust with editing and evaluating Isabelle theory text in your editor session.
 | Tool | Use |
 | --- | --- |
 | `list_theories` | List open local theory buffers. |
-| `open_theory(path)` | Open or select a theory in jEdit, and wait for its buffer to load. The revision in the reply is the one to edit. |
+| `open_theory(path, include_text?)` | Open or select a theory in jEdit, and wait for its buffer to load. The reply has `path`, `revision`, `length`, `dirty` and `status`, and the revision is the one to edit. **The reply no longer includes the text by default**; pass `include_text: true` for the old behaviour, or call `read_theory`. |
 | `read_theory(path, offset?, limit?, find?, max_matches?)` | Read the current unsaved text, revision, dirty flag and `length`. `offset` and `limit` read part of the text. `find` returns the offsets and lines where a string occurs, without the text. |
 | `reload_theory(path)` | Discard the buffer, including unsaved edits, without asking, and reload the file from disk. Use it after the file changed outside jEdit, for example after the formatter. |
 | `apply_edit(path, revision, edits? , whole_text?)` | Change the shared buffer. Each edit is `{start, end, text}`, or `{old_text, new_text}` for the one place where `old_text` occurs. `whole_text` replaces the whole buffer. |
