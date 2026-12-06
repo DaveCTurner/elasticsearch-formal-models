@@ -721,4 +721,194 @@ proof (rule load_best_on_disk_state_exists)
   ultimately show "finite (path_copies (java_copies state node) paths)" by (rule finite_subset)
 qed
 
+section \<open>The greatest lower bound of the copies on a set of paths\<close>
+
+text \<open>
+  \<^bold>\<open>Proof devices, with no Java counterpart.\<close> The definitions in this section say what the paths of a node
+  guarantee to a restart. They are used by the invariants that justify deriving the persisted disk from the copies.
+
+  \<^bold>\<open>The lower bound.\<close> \<open>path_disk store path\<close> is what a path holds, where a path that holds no copy counts as the empty disk
+  (\<open>no_on_disk_state\<close>, which a restart reads from paths that hold nothing). \<open>disk_below low disk\<close> says that \<open>low\<close> is below
+  \<open>disk\<close> in the order of copies (\<open>on_disk_state_order\<close>) and in the term. The two keys are those that a restart keeps (the best
+  copy by rank, with the greatest term that any path holds), and the keys of \<open>restart_paths_ok_read\<close>.
+  \<open>glb_of_paths store paths disk\<close> says that \<open>disk\<close> is a greatest lower bound of the copies on \<open>paths\<close>, a non-empty set:
+  it is below every copy, and it \<^emph>\<open>is\<close> the copy (all of it) of some path. So the relation is not a bare minimum of
+  two keys: some one path holds a copy that has the least rank and the least term at once.
+\<close>
+
+definition path_disk :: "path_store \<Rightarrow> data_path \<Rightarrow> on_disk_state" where
+  "path_disk store path = (case store path of None \<Rightarrow> no_on_disk_state | Some disk \<Rightarrow> disk)"
+
+definition disk_below :: "on_disk_state \<Rightarrow> on_disk_state \<Rightarrow> bool" where
+  "disk_below low disk \<longleftrightarrow> on_disk_state_order low \<le> on_disk_state_order disk
+                         \<and> disk_term low \<le> disk_term disk"
+
+definition glb_of_paths :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state \<Rightarrow> bool" where
+  "glb_of_paths store paths disk \<longleftrightarrow>
+    paths \<noteq> {}
+    \<and> (\<forall>path\<in>paths. disk_below disk (path_disk store path))
+    \<and> (\<exists>path\<in>paths. path_disk store path = disk)"
+
+lemma disk_below_refl[simp]: "disk_below disk disk"
+  by (simp add: disk_below_def)
+
+lemma disk_below_trans: "disk_below first second \<Longrightarrow> disk_below second third \<Longrightarrow> disk_below first third"
+  by (auto simp: disk_below_def)
+
+text \<open>
+  \<open>recorded_ok\<close> already says that the persisted disk is a lower bound of every recorded copy.
+\<close>
+
+lemma recorded_holds_below:
+  assumes "recorded_holds store recorded persisted" "path \<in> recorded"
+  shows "disk_below persisted (path_disk store path)"
+  using assms unfolding recorded_holds_def disk_below_def path_disk_def by (auto simp: not_less)
+
+lemma recorded_ok_below:
+  assumes "recorded_ok state" "java_started state node" "path \<in> java_recorded state node"
+  shows "disk_below (java_disk state node) (path_disk (java_copies state node) path)"
+  using assms recorded_holds_below unfolding recorded_ok_def by blast
+
+text \<open>
+  \<^bold>\<open>Ties.\<close> Two copies that tie in the order of copies (\<open>on_disk_state_order\<close>) and in the term can still differ in what the order
+  does not see: the value, the unnormalized position at term zero, and the contents of the configurations. A copy that is
+  \<open>ahead_any\<close> of the persisted disk, and ranks no higher than it, is the persisted disk up to its term, with one exception, which
+  is a stale disk: a stale write keeps the configurations of a disk that already has the stale marker, and takes the
+  position (normalized, the same) and the value of a claimed state, so the value and the unnormalized position can
+  differ. The configurations and the normalized position are the same in every case.
+\<close>
+
+lemma ahead_any_tie:
+  assumes ahead: "ahead_any initial_configuration messages persisted copy"
+  assumes boot: "initial_configuration \<noteq> {}"
+  assumes tie: "on_disk_state_order copy \<le> on_disk_state_order persisted"
+  shows "disk_accepted_configuration copy = disk_accepted_configuration persisted
+         \<and> disk_committed_configuration copy = disk_committed_configuration persisted
+         \<and> normalized (disk_position copy) = normalized (disk_position persisted)
+         \<and> (disk_accepted_configuration persisted \<noteq> stale_config
+            \<longrightarrow> copy = persisted\<lparr>disk_term := disk_term copy\<rparr>)"
+proof -
+  from ahead obtain base later where hb: "ahead_base initial_configuration messages persisted base"
+    and copy_eq: "copy = base\<lparr>disk_term := later\<rparr>" unfolding ahead_any_def by blast
+  have rank_ge: "on_disk_state_order persisted \<le> on_disk_state_order base" by (rule ahead_base_rank_le[OF hb])
+  have heq: "on_disk_state_order base = on_disk_state_order persisted"
+    using tie rank_ge copy_eq by simp
+  from hb show ?thesis
+  proof (cases rule: ahead_base_cases)
+    case same
+    then show ?thesis using copy_eq by simp
+  next
+    case (publish sender destination request payload)
+    have "normalized (disk_position persisted) < normalized (disk_position base)"
+      using publish(2,3,4,5) normalized_less_positive[of "disk_position persisted" "publication_position request"] by simp
+    then have "on_disk_state_order persisted < on_disk_state_order base" by (rule on_disk_state_order_less)
+    with heq show ?thesis by simp
+  next
+    case (commit leader destination commit_position)
+    from heq have "(disk_committed_configuration persisted = disk_accepted_configuration persisted)
+                   = (disk_accepted_configuration persisted = disk_accepted_configuration persisted)"
+      using commit(6) unfolding on_disk_state_order_def by simp
+    then have "disk_committed_configuration persisted = disk_accepted_configuration persisted" by simp
+    then have "base = persisted" using commit(6) by simp
+    then show ?thesis using copy_eq by simp
+  next
+    case bootstrap
+    from heq have "(disk_accepted_configuration base \<noteq> {}) = (disk_accepted_configuration persisted \<noteq> {})"
+      using bootstrap(3) unfolding on_disk_state_order_def by simp
+    then show ?thesis using bootstrap(1,3) boot by simp
+  next
+    case (stale_write other_position other_value)
+    from heq have parts: "normalized (disk_position base) = normalized (disk_position persisted)"
+      "(disk_accepted_configuration base \<noteq> {}) = (disk_accepted_configuration persisted \<noteq> {})"
+      "(disk_committed_configuration base = disk_accepted_configuration base)
+       = (disk_committed_configuration persisted = disk_accepted_configuration persisted)"
+      "(disk_accepted_configuration base = stale_config) = (disk_accepted_configuration persisted = stale_config)"
+      unfolding on_disk_state_order_def by simp_all
+    have stale: "disk_accepted_configuration persisted = stale_config" using parts(4) stale_write(4) by simp
+    have committed: "disk_committed_configuration persisted = disk_accepted_configuration persisted"
+      using parts(3) stale_write(4) by simp
+    show ?thesis using stale committed parts(1) stale_write(4) copy_eq by simp
+  qed
+qed
+
+text \<open>
+  \<^bold>\<open>A greatest lower bound is unique up to ties.\<close> If \<open>persisted\<close> and \<open>derived\<close> are both greatest lower bounds of the
+  recorded copies, and \<open>persisted\<close> is the persisted disk of a node that has \<open>copies_ok\<close>, they have the same rank and the same term, the
+  same configurations and the same normalized position, and if the disk is not stale they are equal. A stale disk is the one case
+  where two greatest lower bounds can differ, and only in \<open>disk_value\<close> and in the unnormalized position at term zero.
+  The model says that the value of a stale disk is of no consequence (the link never reads \<open>disk_value\<close> of a stale disk), so \<open>derived_disk\<close>
+  below, which picks any greatest lower bound, is the persisted disk up to this tie.
+\<close>
+
+lemma glb_tie:
+  assumes boot: "initial_configuration \<noteq> {}"
+  assumes legit: "\<And>path copy. store path = Some copy \<Longrightarrow>
+                    on_disk_state_order copy < on_disk_state_order persisted
+                    \<or> ahead_any initial_configuration messages persisted copy"
+  assumes holds: "recorded_holds store recorded persisted"
+  assumes glb_persisted: "glb_of_paths store recorded persisted"
+  assumes glb_other: "glb_of_paths store recorded other"
+  shows "on_disk_state_order other = on_disk_state_order persisted
+         \<and> disk_term other = disk_term persisted
+         \<and> disk_accepted_configuration other = disk_accepted_configuration persisted
+         \<and> disk_committed_configuration other = disk_committed_configuration persisted
+         \<and> normalized (disk_position other) = normalized (disk_position persisted)
+         \<and> (disk_accepted_configuration persisted \<noteq> stale_config \<longrightarrow> other = persisted)"
+proof -
+  from glb_other obtain other_path where other_path: "other_path \<in> recorded" "path_disk store other_path = other"
+    unfolding glb_of_paths_def by blast
+  from glb_persisted obtain persisted_path where persisted_path: "persisted_path \<in> recorded"
+    "path_disk store persisted_path = persisted" unfolding glb_of_paths_def by blast
+  have above: "disk_below persisted other"
+    using glb_persisted other_path unfolding glb_of_paths_def by blast
+  have below: "disk_below other persisted"
+    using glb_other persisted_path unfolding glb_of_paths_def by blast
+  have rank: "on_disk_state_order other = on_disk_state_order persisted"
+    and term_eq: "disk_term other = disk_term persisted"
+    using above below unfolding disk_below_def by auto
+  show ?thesis
+  proof (cases "store other_path")
+    case None
+    then have "other = no_on_disk_state" using other_path by (simp add: path_disk_def)
+    moreover have "persisted = no_on_disk_state"
+      using holds other_path(1) None unfolding recorded_holds_def by auto
+    ultimately show ?thesis by simp
+  next
+    case (Some copy)
+    then have other_eq: "other = copy" using other_path by (simp add: path_disk_def)
+    from legit[OF Some] have "ahead_any initial_configuration messages persisted copy"
+      using rank other_eq by auto
+    from ahead_any_tie[OF this boot] rank other_eq
+    have tie: "disk_accepted_configuration other = disk_accepted_configuration persisted
+               \<and> disk_committed_configuration other = disk_committed_configuration persisted
+               \<and> normalized (disk_position other) = normalized (disk_position persisted)
+               \<and> (disk_accepted_configuration persisted \<noteq> stale_config
+                   \<longrightarrow> other = persisted\<lparr>disk_term := disk_term other\<rparr>)"
+      by simp
+    then show ?thesis using rank term_eq by auto
+  qed
+qed
+
+text \<open>
+  \<^bold>\<open>The canonical choice for ties.\<close> \<open>derived_disk store paths\<close> is some greatest lower bound of the copies on \<open>paths\<close>, chosen by
+  Hilbert's choice, and the empty disk if there is none. A later definition of \<open>java_disk\<close> from the copies can use it
+  (with \<open>paths_recorded\<close> for \<open>paths\<close>). By \<open>glb_tie\<close> the result agrees with the stored persisted disk in
+  rank, term, configurations and normalized position, and is equal to it unless the disk is stale, in which case \<open>disk_value\<close> and the
+  unnormalized position at term zero can differ. Nothing reads these of a stale disk. (Taking the choice by a fixed
+  order of the paths would make the result a function of the copies and the order of the paths; Hilbert's choice makes it a
+  function of the copies and the set of paths, which is all that the invariants of a node mention.)
+\<close>
+
+definition derived_disk :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state" where
+  "derived_disk store paths =
+    (if \<exists>disk. glb_of_paths store paths disk then (SOME disk. glb_of_paths store paths disk) else no_on_disk_state)"
+
+lemma derived_disk_glb:
+  assumes "glb_of_paths store paths disk"
+  shows "glb_of_paths store paths (derived_disk store paths)"
+proof -
+  have "\<exists>disk. glb_of_paths store paths disk" using assms by blast
+  then show ?thesis unfolding derived_disk_def by (simp add: someI_ex)
+qed
+
 end

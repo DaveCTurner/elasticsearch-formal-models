@@ -78,7 +78,8 @@ legitimate. `java_invariants` in `Java/Refinement` proves it together with the l
 simulated from `copies_ok`. `Java/Simulation/Disk` and `Java/Refinement` simulate everything else.
 
 `Java/Persisted` proves, without changing the model, that the persisted disk is derivable from the copies (a proof device: the Java
-source has no recorded set and no derived disk). For a node that is running with a role other than coordinating-only, in every reachable
+source has no recorded set and no derived disk). The definitions (`path_disk`, `disk_below`, `glb_of_paths`, `derived_disk`, `glb_tie`) are in `Java/Data_Paths`, and the invariant `derived_ok` is
+proved in `Java/Copies` (`derived_ok_call`, an assumption of the `copies_state` locale) and is a conjunct of `java_invariants`. For a node that is running with a role other than coordinating-only, in every reachable
 state (`java_derived_ok`, `java_persisted_derived`): its recorded paths are its active paths; every active path that the pending write has
 not reached (all of them, with no write pending) holds exactly the persisted disk, or nothing when that is the empty disk; and so the
 persisted disk is a greatest lower bound of the recorded copies (`persisted_derived`, `glb_of_paths`: below every one in rank and term,

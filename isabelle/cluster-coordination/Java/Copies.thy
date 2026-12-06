@@ -599,6 +599,370 @@ next
     by (simp add: java_active_def java_copies_def java_recorded_def java_disk_def)
 qed
 
+text \<open>
+  \<^bold>\<open>The paths that a node has not written.\<close> \<open>java_unwritten state node\<close> is the set of active paths that still hold the
+  persisted disk exactly: all the active paths while no write is pending, and the paths that the pending write has still to reach
+  (\<open>java_remaining\<close>) while one is. \<open>derived_at state node\<close> is the invariant for a node that is running with a role that is
+  not coordinating-only: its recorded paths are its active paths (a start that writes records the paths that it is given, which
+  it makes active, and the last step of every write records the active paths), some active path has not been written, and
+  every such path holds exactly the persisted disk (or nothing, if the persisted disk is the empty disk). The paths that have
+  been written hold the target of the write (\<open>writer_progress_ok\<close>), which is not below the persisted disk (\<open>recorded_ok\<close>).
+\<close>
+
+definition java_unwritten :: "java_state \<Rightarrow> node \<Rightarrow> data_path set" where
+  "java_unwritten state node =
+    (if java_pending state node = None then java_active state node else java_remaining state node)"
+
+definition derived_at :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
+  "derived_at state node \<longleftrightarrow>
+    (java_running state node \<and> node_role (java_memory state node) \<noteq> Coordinating_Only \<longrightarrow>
+       java_recorded state node = java_active state node
+       \<and> java_unwritten state node \<noteq> {}
+       \<and> java_unwritten state node \<subseteq> java_active state node
+       \<and> (\<forall>path\<in>java_unwritten state node. path_disk (java_copies state node) path = java_disk state node))"
+
+definition derived_ok :: "java_state \<Rightarrow> bool" where
+  "derived_ok state \<longleftrightarrow> (\<forall>node. derived_at state node)"
+
+lemma derived_ok_initial: "derived_ok java_initial"
+  by (simp add: derived_ok_def derived_at_def java_running_def java_initial_def)
+
+lemma derived_at_cong:
+  assumes "java_node first node = java_node second node"
+  shows "derived_at first node = derived_at second node"
+  by (simp add: derived_at_def java_unwritten_def java_running_def java_memory_def java_recorded_def java_active_def
+        java_pending_def java_remaining_def java_copies_def java_disk_def assms)
+
+lemma derived_ok_update:
+  assumes ok: "derived_ok state"
+  assumes others: "\<And>other. other \<noteq> node \<Longrightarrow> java_node next_state other = java_node state other"
+  assumes node: "derived_at next_state node"
+  shows "derived_ok next_state"
+  unfolding derived_ok_def
+proof
+  fix other
+  show "derived_at next_state other"
+  proof (cases "other = node")
+    case True
+    then show ?thesis using node by simp
+  next
+    case False
+    then show ?thesis using derived_at_cong[OF others[OF False]] ok unfolding derived_ok_def by blast
+  qed
+qed
+
+text \<open>
+  A call that does not change the paths, the active paths, the recorded paths, the write or the persisted disk of a node,
+  and not its role, keeps the invariant. The calls of a node that do not write are of this kind (\<open>plain_shape\<close>).
+\<close>
+
+lemma derived_ok_plain:
+  assumes ok: "derived_ok state"
+  assumes shape: "plain_shape state next_state node"
+  assumes disk: "java_disk next_state node = java_disk state node"
+  assumes role: "node_role (java_memory next_state node) = node_role (java_memory state node)"
+  shows "derived_ok next_state"
+  using shape
+proof (unfold plain_shape_def, elim disjE conjE exE)
+  assume "next_state = state"
+  then show ?thesis using ok by simp
+next
+  fix new_disk new_memory new_messages
+  assume running: "java_running state node"
+    and next_eq: "next_state = (java_set state node new_disk new_memory)\<lparr>java_messages := new_messages\<rparr>"
+  show ?thesis
+  proof (rule derived_ok_update[OF ok, of node])
+    fix other
+    assume "other \<noteq> node"
+    then show "java_node next_state other = java_node state other" using next_eq by simp
+  next
+    have old: "derived_at state node" using ok unfolding derived_ok_def by blast
+    have next_running: "java_running next_state node" by (simp add: next_eq java_running_def java_set_def)
+    show "derived_at next_state node"
+    proof (cases "node_role (java_memory state node) = Coordinating_Only")
+      case True
+      then show ?thesis using role by (simp add: derived_at_def)
+    next
+      case False
+      then have facts: "java_recorded state node = java_active state node
+                        \<and> java_unwritten state node \<noteq> {}
+                        \<and> java_unwritten state node \<subseteq> java_active state node
+                        \<and> (\<forall>path\<in>java_unwritten state node.
+                             path_disk (java_copies state node) path = java_disk state node)"
+        using old running unfolding derived_at_def by blast
+      have unwritten: "java_unwritten next_state node = java_unwritten state node"
+        by (simp add: next_eq java_unwritten_def)
+      have fields: "java_recorded next_state node = java_recorded state node"
+        "java_active next_state node = java_active state node"
+        "java_copies next_state node = java_copies state node"
+        by (simp_all add: next_eq)
+      show ?thesis
+        using facts role disk next_running False unfolding derived_at_def
+        by (simp add: unwritten fields)
+    qed
+  qed
+qed
+
+
+text \<open>
+  A call that does not write leaves the role of the node that it changes as it was.
+\<close>
+
+lemma plain_call_role:
+  assumes "\<not> write_step action" "\<not> is_start action" "\<And>node. action \<noteq> Java_Decommission node"
+  shows "node_role (java_memory (java_call state action) (action_node action))
+         = node_role (java_memory state (action_node action))"
+proof (cases action)
+  case (Java_Decommission node)
+  then show ?thesis using assms(3)[of node] by simp
+qed (use assms in \<open>simp_all add: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits\<close>)
+
+text \<open>
+  A start that writes nothing: a node that is coordinating-only (whose memory then has that role, so the invariant says
+  nothing about it), or one that has never started, which records the paths that it is given, holds nothing on them, and
+  persists the empty disk.
+\<close>
+
+lemma derived_ok_java_start:
+  assumes ok: "derived_ok state"
+  assumes role: "node_role memory \<noteq> Coordinating_Only \<Longrightarrow>
+                   recorded = paths
+                   \<and> paths \<noteq> {}
+                   \<and> \<not> java_started state node
+                   \<and> disk = no_on_disk_state"
+  shows "derived_ok (java_start state node disk memory paths recorded)"
+proof (rule derived_ok_update[OF ok, of node])
+  fix other
+  assume "other \<noteq> node"
+  then show "java_node (java_start state node disk memory paths recorded) other = java_node state other" by simp
+next
+  show "derived_at (java_start state node disk memory paths recorded) node"
+  proof (cases "node_role memory = Coordinating_Only")
+    case True
+    then show ?thesis by (simp add: derived_at_def)
+  next
+    case False
+    from role[OF False] have facts: "recorded = paths" "paths \<noteq> {}" "\<not> java_started state node" "disk = no_on_disk_state"
+      by simp_all
+    have copies: "java_copies state node = (\<lambda>_. None)"
+      using facts(3) by (cases "java_node state node") (simp_all add: java_copies_def java_started_def)
+    show ?thesis
+      using facts copies False
+      by (simp add: derived_at_def java_unwritten_def path_disk_def)
+  qed
+qed
+
+text \<open>
+  The first step of a write that is not a start: the paths of the write are the active paths, and a node that has no write
+  pending holds the persisted disk on all of them.
+\<close>
+
+lemma derived_ok_prepare_write:
+  assumes ok: "derived_ok state"
+  assumes started: "java_started state node"
+  assumes none: "java_pending state node = None"
+  shows "derived_ok (java_with_write
+                         state
+                         node
+                         (Some (action, target))
+                         (java_active state node)
+                         False)"
+proof (rule derived_ok_update[OF ok, of node])
+  fix other
+  assume "other \<noteq> node"
+  then show "java_node (java_with_write
+                            state
+                            node
+                            (Some (action, target))
+                            (java_active state node)
+                            False) other
+             =
+              java_node state other"
+    by (simp add: java_node_with_write)
+next
+  have old: "derived_at state node" using ok unfolding derived_ok_def by blast
+  show "derived_at (java_with_write
+                        state
+                        node
+                        (Some (action, target))
+                        (java_active state node)
+                        False) node"
+    using old none started by (simp add: derived_at_def java_unwritten_def)
+qed
+
+lemma derived_ok_to_starting:
+  assumes ok: "derived_ok state" and started: "java_started state node"
+  shows "derived_ok (java_to_starting state node action remaining)"
+proof (rule derived_ok_update[OF ok, of node])
+  fix other
+  assume "other \<noteq> node"
+  then show "java_node (java_to_starting state node action remaining) other = java_node state other"
+    by (simp add: java_node_to_starting)
+next
+  show "derived_at (java_to_starting state node action remaining) node"
+    using java_to_starting_same[OF started, of action remaining] by (simp add: derived_at_def java_running_def)
+qed
+
+text \<open>
+  A step of a write that is not the last: it writes the target to one of the remaining paths and removes it. Every path that
+  is still remaining holds what it held.
+\<close>
+
+lemma derived_ok_write_more:
+  assumes ok: "derived_ok state"
+  assumes pending: "java_pending state node = Some action"
+  assumes path: "path \<in> java_remaining state node"
+  assumes more: "java_remaining state node \<noteq> {path}"
+  shows "derived_ok (java_with_write
+                         (java_with_copies
+                              state
+                              node
+                              ((java_copies state node)(path := Some target)))
+                         node
+                         (Some (action, target))
+                         (java_remaining state node - {path})
+                         False)"
+proof (rule derived_ok_update[OF ok, of node])
+  fix other
+  assume "other \<noteq> node"
+  then show "java_node (java_with_write
+                            (java_with_copies
+                                 state
+                                 node
+                                 ((java_copies state node)(path := Some target)))
+                            node
+                            (Some (action, target))
+                            (java_remaining state node - {path})
+                            False) other
+             =
+              java_node state other"
+    by (simp add: java_node_with_write java_node_with_copies)
+next
+  have started: "java_started state node" by (rule java_pending_started) (simp add: pending)
+  have old: "derived_at state node" using ok unfolding derived_ok_def by blast
+  show "derived_at (java_with_write
+                        (java_with_copies state node ((java_copies state node)(path := Some target)))
+                        node
+                        (Some (action, target))
+                        (java_remaining state node - {path})
+                        False) node"
+  proof (cases "java_running state node \<and> node_role (java_memory state node) \<noteq> Coordinating_Only")
+    case False
+    then show ?thesis by (auto simp: derived_at_def)
+  next
+    case True
+    then have facts: "java_recorded state node = java_active state node"
+      "java_remaining state node \<noteq> {}" "java_remaining state node \<subseteq> java_active state node"
+      "\<forall>other\<in>java_remaining state node. path_disk (java_copies state node) other = java_disk state node"
+      using old pending unfolding derived_at_def java_unwritten_def by simp_all
+    have rest: "java_remaining state node - {path} \<noteq> {}" using path more by blast
+    have holds: "\<forall>other\<in>java_remaining state node - {path}.
+                   path_disk ((java_copies state node)(path := Some target)) other = java_disk state node"
+      using facts(4) by (auto simp: path_disk_def)
+    show ?thesis
+      using True facts(1,3) rest holds started
+      by (auto simp: derived_at_def java_unwritten_def)
+  qed
+qed
+
+text \<open>
+  The last step of a write. The call has returned (\<open>completed\<close>), the node has no write pending, and every path of the write holds
+  the target, which the node persists, and which are the recorded paths.
+\<close>
+
+lemma derived_ok_write_last:
+  assumes ok: "derived_ok state"
+  assumes started: "java_started completed node"
+  assumes others: "\<And>other. other \<noteq> node \<Longrightarrow> java_node completed other = java_node state other"
+  assumes active: "written = java_active completed node" "written \<noteq> {}"
+  assumes holds: "\<And>path. path \<in> written \<Longrightarrow> path_disk new_copies path = java_disk completed node"
+  shows "derived_ok (java_with_recorded
+                         (java_with_copies
+                              (java_with_write completed node None {} False)
+                              node
+                              new_copies)
+                         node
+                         written)"
+proof (rule derived_ok_update[OF ok, of node])
+  fix other
+  assume "other \<noteq> node"
+  then show "java_node (java_with_recorded
+                            (java_with_copies
+                                 (java_with_write completed node None {} False)
+                                 node
+                                 new_copies)
+                            node
+                            written) other
+             =
+              java_node state other"
+    using others by (simp add: java_node_with_recorded java_node_with_copies java_node_with_write)
+next
+  show "derived_at (java_with_recorded
+                        (java_with_copies
+                             (java_with_write completed node None {} False)
+                             node
+                             new_copies)
+                        node
+                        written) node"
+    using started active holds by (simp add: derived_at_def java_unwritten_def)
+qed
+
+lemma derived_ok_fails:
+  assumes ok: "derived_ok state" and started: "java_started state node"
+  shows "derived_ok (java_with_write
+                         state
+                         node
+                         (java_writing state node)
+                         (java_remaining state node)
+                         failed)"
+proof (rule derived_ok_update[OF ok, of node])
+  fix other
+  assume "other \<noteq> node"
+  then show "java_node (java_with_write
+                            state
+                            node
+                            (java_writing state node)
+                            (java_remaining state node)
+                            failed) other
+             =
+              java_node state other"
+    by (simp add: java_node_with_write)
+next
+  have old: "derived_at state node" using ok unfolding derived_ok_def by blast
+  show "derived_at (java_with_write
+                        state
+                        node
+                        (java_writing state node)
+                        (java_remaining state node)
+                        failed) node"
+  proof -
+    have unwritten: "java_unwritten (java_with_write
+                                         state
+                                         node
+                                         (java_writing state node)
+                                         (java_remaining state node)
+                                         failed) node
+                     =
+                      java_unwritten state node"
+      using started by (simp add: java_unwritten_def java_pending_writing)
+    show ?thesis using old started unfolding derived_at_def by (simp add: unwritten)
+  qed
+qed
+
+lemma derived_ok_decommission:
+  assumes ok: "derived_ok state"
+  shows "derived_ok (state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>)"
+proof (rule derived_ok_update[OF ok, of node])
+  fix other
+  assume "other \<noteq> node"
+  then show "java_node (state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>) other = java_node state other"
+    by simp
+next
+  show "derived_at (state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>) node"
+    by (simp add: derived_at_def java_running_def)
+qed
+
+
 locale copies_state = simulation +
   assumes copies: "copies_ok initial_configuration state"
   assumes recorded: "recorded_ok state"
@@ -606,6 +970,7 @@ locale copies_state = simulation +
   assumes progress: "writer_progress_ok state"
   assumes finite_copies: "copies_finite state"
   assumes published: "values_published state"
+  assumes derived: "derived_ok state"
   assumes nonstale: "initial_configuration \<noteq> stale_config"
 
 context copies_state
@@ -3630,6 +3995,259 @@ proof
           qed
         qed
       qed
+    qed
+  qed
+qed
+
+
+lemma writer_paths_nonstart: "\<not> is_start action \<Longrightarrow> writer_paths state action = java_active state (action_node action)"
+  by (cases action) simp_all
+
+lemma java_complete_active:
+  assumes wa: "write_action a"
+  shows "java_active (java_complete state a) (action_node a) = writer_paths state a"
+proof (cases "is_start a")
+  case True
+  then obtain node new_role paths disk where a_def: "a = Java_GatewayMetaState_start
+                                                             node
+                                                             new_role
+                                                             paths
+                                                             disk"
+    by (cases a) simp_all
+  then show ?thesis by (simp add: java_complete_start)
+next
+  case False
+  have nonstep: "\<not> write_step a" using wa by (cases a) simp_all
+  have not_decommission: "\<And>node. a \<noteq> Java_Decommission node" using wa by auto
+  have shape: "plain_shape state (java_call state a) (action_node a)"
+    by (rule plain_shape_call[OF nonstep False not_decommission])
+  show ?thesis using shape False unfolding plain_shape_def
+    by (auto simp: java_complete_nonstart writer_paths_nonstart)
+qed
+
+lemma derived_ok_plain_call:
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  assumes nonstep: "\<not> write_step action" "\<not> is_start action" "\<And>node. action \<noteq> Java_Decommission node"
+  shows "derived_ok (java_call state action)"
+  by (rule derived_ok_plain[OF derived plain_shape_call[OF nonstep]
+        plain_call_disk[OF contract nonstep] plain_call_role[OF nonstep]])
+
+lemma derived_ok_write_path:
+  assumes wa: "write_action action" "action_contract initial_configuration state action"
+  shows "derived_ok (java_call state (Java_Writer_completeCommit action path))"
+proof -
+  let ?node = "action_node action"
+  show ?thesis
+  proof (cases "java_pending state ?node = Some action
+                \<and> \<not> java_failed state ?node
+                \<and> path \<in> java_remaining state ?node")
+    case False
+    then have "java_call state (Java_Writer_completeCommit action path) = state" by (auto simp: Let_def)
+    then show ?thesis using derived by simp
+  next
+    case True
+    then have pending: "java_pending state ?node = Some action" by simp
+    have nf: "\<not> java_failed state ?node" and pa: "path \<in> java_remaining state ?node" using True by simp_all
+    have started: "java_started state ?node" by (rule java_pending_started) (simp add: pending)
+    show ?thesis
+    proof (cases "java_remaining state ?node = {path}")
+      case more: False
+      show ?thesis
+        using complete_commit_more[OF writer pending nf pa more] derived_ok_write_more[OF derived pending pa more]
+        by simp
+    next
+      case last: True
+      let ?completed = "java_complete state action"
+      let ?target = "java_disk ?completed ?node"
+      define new_copies where "new_copies = (java_copies ?completed ?node)(path := Some ?target)"
+      define written where "written = writer_paths state action"
+      have call: "java_call state (Java_Writer_completeCommit action path)
+                  = java_with_recorded
+                        (java_with_copies (java_with_write ?completed ?node None {} False) ?node new_copies)
+                        ?node
+                        written"
+        using complete_commit_last[OF writer pending nf pa last] by (simp add: new_copies_def written_def)
+      obtain stored where stored: "java_target state ?node = Some stored"
+        using java_pending_target[OF pending] by blast
+      have stored_eq: "stored = ?target"
+        using writer pending stored nf unfolding writer_target_ok_def writer_target_at_def by blast
+      have prog_sub: "java_remaining state ?node \<subseteq> writer_paths state action"
+        and prog_hold: "\<And>other_path. other_path \<in> writer_paths state action \<Longrightarrow>
+                          other_path \<notin> java_remaining state ?node \<Longrightarrow>
+                          java_copies state ?node other_path = Some ?target"
+        using progress pending stored stored_eq unfolding writer_progress_ok_def writer_progress_at_def by blast+
+      have completed_started: "java_started ?completed ?node"
+        by (rule java_complete_write_started[OF wa(1) started started])
+      have completed_active: "java_active ?completed ?node \<noteq> {}"
+        and completed_copies: "java_copies ?completed ?node = java_copies state ?node"
+        using java_complete_node[OF wa(1,2) started] by simp_all
+      have written_active: "written = java_active ?completed ?node"
+        unfolding written_def using java_complete_active[OF wa(1)] by simp
+      have written_ne: "written \<noteq> {}" using written_active completed_active by simp
+      have holds: "\<And>other_path. other_path \<in> written \<Longrightarrow> path_disk new_copies other_path = ?target"
+      proof -
+        fix other_path
+        assume in_written: "other_path \<in> written"
+        show "path_disk new_copies other_path = ?target"
+        proof (cases "other_path = path")
+          case True
+          then show ?thesis by (simp add: new_copies_def path_disk_def)
+        next
+          case False
+          then have "other_path \<notin> java_remaining state ?node" using last by simp
+          from prog_hold[OF in_written[unfolded written_def] this] False
+          show ?thesis by (simp add: new_copies_def completed_copies path_disk_def)
+        qed
+      qed
+      have others: "\<And>other. other \<noteq> ?node \<Longrightarrow> java_node ?completed other = java_node state other"
+        by (rule java_complete_other[OF wa(1)])
+      show ?thesis
+        unfolding call
+        by (rule derived_ok_write_last[OF derived completed_started others written_active written_ne holds])
+    qed
+  qed
+qed
+
+theorem derived_ok_call:
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  shows "derived_ok (java_call state action)"
+proof (cases "java_call state action = state")
+  case True
+  then show ?thesis using derived by simp
+next
+  case changed: False
+  with contract have cc: "caller_contract initial_configuration state action" by simp
+  show ?thesis
+  proof (cases "write_step action")
+    case False
+    have ac: "action_contract initial_configuration state action"
+      by (rule caller_contract_action[OF False cc copies recorded])
+    show ?thesis
+    proof (cases "is_start action")
+      case nonstart: False
+      show ?thesis
+      proof (cases action)
+        case (Java_Decommission node)
+        then show ?thesis using derived_ok_decommission[OF derived] by simp
+      qed (use derived_ok_plain_call[OF contract False nonstart] in simp_all)
+    next
+      case True
+      then obtain node new_role paths disk where action_def:
+        "action = Java_GatewayMetaState_start node new_role paths disk"
+        by (cases action) simp_all
+      show ?thesis
+      proof (cases "java_decommissioned state node")
+        case True
+        then show ?thesis using action_def derived by simp
+      next
+        case alive: False
+        from cc action_def have role: "new_role = Coordinating_Only \<or> \<not> java_started state node"
+          by (simp del: java_call.simps)
+        from ac action_def have target: "start_target initial_configuration state node disk"
+          and paths: "paths \<noteq> {}" by simp_all
+        have unstarted_read: "\<not> java_started state node \<Longrightarrow> disk = no_on_disk_state"
+          using target unfolding start_target_def by blast
+        have call: "java_call state action
+                    = java_start
+                          state
+                          node
+                          (if new_role = Coordinating_Only then java_disk state node else disk)
+                          ((memory_of_disk new_role disk)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                          paths
+                          (if new_role = Coordinating_Only then java_recorded state node else paths)"
+          using alive action_def by simp
+        show ?thesis
+          unfolding call
+        proof (rule derived_ok_java_start[OF derived])
+          assume "node_role ((memory_of_disk new_role disk)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                  \<noteq> Coordinating_Only"
+          then have "new_role \<noteq> Coordinating_Only" by (simp add: memory_of_disk_def)
+          with role have unstarted: "\<not> java_started state node" by simp
+          show "(if new_role = Coordinating_Only then java_recorded state node else paths) = paths
+                \<and> paths \<noteq> {}
+                \<and> \<not> java_started state node
+                \<and> (if new_role = Coordinating_Only then java_disk state node else disk) = no_on_disk_state"
+            using \<open>new_role \<noteq> Coordinating_Only\<close> paths unstarted unstarted_read[OF unstarted] by simp
+        qed
+      qed
+    qed
+  next
+    case True
+    then show ?thesis
+    proof (cases rule: write_step_cases)
+      case (Java_Writer_prepareCommit inner)
+      then have prepare_contract: "caller_contract
+                                       initial_configuration
+                                       state
+                                       (Java_Writer_prepareCommit inner)"
+        using cc by simp
+      have shape: "java_call state action = state
+                   \<or> (\<not> is_start inner
+                      \<and> java_started state (action_node inner)
+                      \<and> java_pending state (action_node inner) = None
+                      \<and> (\<exists>target. java_call state action
+                          = java_with_write
+                                state
+                                (action_node inner)
+                                (Some (inner, target))
+                                (writer_paths state inner)
+                                False))
+                   \<or> (is_start inner
+                      \<and> java_started state (action_node inner)
+                      \<and> java_call state action
+                        = java_to_starting
+                              state
+                              (action_node inner)
+                              inner
+                              (writer_paths state inner))"
+        using Java_Writer_prepareCommit by (auto simp: Let_def split: if_splits)
+      from shape show ?thesis
+      proof (elim disjE conjE)
+        assume "java_call state action = state"
+        then show ?thesis using derived by simp
+      next
+        assume nonstart: "\<not> is_start inner" and started: "java_started state (action_node inner)"
+          and none: "java_pending state (action_node inner) = None"
+          and "\<exists>target. java_call state action
+                = java_with_write
+                      state
+                      (action_node inner)
+                      (Some (inner, target))
+                      (writer_paths state inner)
+                      False"
+        then obtain target where "java_call state action
+                = java_with_write
+                      state
+                      (action_node inner)
+                      (Some (inner, target))
+                      (writer_paths state inner)
+                      False"
+          by blast
+        then show ?thesis
+          using derived_ok_prepare_write[OF derived started none, of inner target] writer_paths_nonstart[OF nonstart]
+          by simp
+      next
+        assume "is_start inner" and started: "java_started state (action_node inner)"
+          and call: "java_call state action
+                     = java_to_starting state (action_node inner) inner (writer_paths state inner)"
+        show ?thesis unfolding call by (rule derived_ok_to_starting[OF derived started])
+      qed
+    next
+      case (Java_Writer_completeCommit inner path)
+      then have wa: "write_action inner" and ac: "action_contract initial_configuration state inner"
+        using cc by simp_all
+      show ?thesis unfolding Java_Writer_completeCommit by (rule derived_ok_write_path[OF wa ac])
+    next
+      case (Java_Writer_completeCommit_fails inner)
+      then show ?thesis
+        using derived_ok_fails[OF derived] derived
+        by (auto simp: Let_def java_pending_started split: if_splits)
     qed
   qed
 qed
