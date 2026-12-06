@@ -305,7 +305,7 @@ final class Plugin extends EBPlugin {
       "status" -> (if (loading(buffer)) "busy" else "ready"))
 
   /** The most text that read_theory returns when the caller gives no limit; set with -Djedit_mcp.read_limit. */
-  private val defaultReadLimit: Int =
+  private lazy val defaultReadLimit: Int =
     Option(System.getProperty("jedit_mcp.read_limit")).flatMap(_.toIntOption).filter(_ >= 1).getOrElse(4000)
 
   private def decode(text: String): String = Symbol.decode(text)
