@@ -248,6 +248,26 @@ on-disk states, no tie-breaking, no canonical value.
   (from `guarantee_state_props`), `recorded_ok`, `writer_target_ok` (the target does not read the stored field of a coordinating-only or starting node), `stale_copies_ok`, `nonstale_agree_ok`, `completed_ok`, `messages_bounded_ok` (`lifecycle_mono_call`), `values_published` (the value is that of a copy),
   and `complete_commit_more`, whose result gets the extra layer (the sites in `Copies`, `Refinement`, `Caller_Contract`). (4) The simulation: the non-last step is `restart_catch_up_started` with `node_guarantee_state` as the read state, then the frame lemmas of `linked`.
 
+  **E4b1 (done): additive preparation, no change to any definition or semantics.** (0) Commit `MDP E4b1a`: `path_term` to `guarantee_position_iff` (with `position_le_pair`, `position_least_exists`), and the
+  definitions `node_guarantee`, `guarantee_state` and `node_guarantee_state` (not their theorems), moved from `Persisted_State` to `Data_Paths`, so `Model` can use them. `position_zero_least` and `on_disk_state_order_position_le` moved to
+  `Copies` (before the new block). Final statements, all over reachable states, in `Copies` (preservation, locale `copies_state_bounds = copies_state + meets + bounded`, so the old locale and its proofs are untouched) and
+  `Persisted_State` (consequences):
+  1. `copies_bounded_ok` (appended conjunct of `java_invariants`, `copies_bounded_ok_call`, `java_copies_bounded_ok`), per node: (i) a pending write is a start iff the node is not running; (ii) `store_bounded` of the copies on `writer_paths` of a pending write by
+     its target (term and position); (iii) for a running coordinating-only node with `startup_persisted = Some (t, p)` the copies on its active paths are at most `(t, p)`. **Deviation from the first statement:** the bound is on the active paths and
+     the paths of the write, not on every path of the node: a removed path keeps what it held, and a copy can legitimately have any term (`ahead_any`), so it can exceed everything the node has now. Running master-eligible and data nodes with no write pending need no
+     new bound: active copies are the persisted state (`derived_ok`) and the guarantee is the persisted state (`java_guarantee_running`; for a master-eligible node that is its in-memory term and position). The target at the last step is the
+     replacement for a coordinating-only node (`coord_write_target`: a write of a running coordinating-only node persists its old persisted state or `replaced_on_disk_state` of its startup state; the old one is at most the startup state by
+     `persisted_state_link`). Consequences: `java_guarantee_below_target` (guarantee at most the target of a pending write, pairwise `pair_below`) and `java_guarantee_below_startup` (at most the startup term and position).
+  2. `recorded_meets_ok` (appended conjunct, `recorded_meets_ok_call`, `java_recorded_meets_ok`): for a started node `java_recorded = {} \<or> java_recorded \<inter> java_active \<noteq> {}`, **and** while a write is pending
+     `java_recorded = {} \<or> java_recorded \<inter> writer_paths state action \<noteq> {}` (the second part is needed: for a start the paths of the write are the paths given, which are not the active paths of a `Starting` node, whose active and
+     recorded paths are those of the incarnation it replaces; the contract of a restart gives it at the first step, and nothing changes the recorded paths before the last step).
+  3. `node_guarantee_mono_call`, exported as `java_node_guarantee_mono`: for every reachable state and every call allowed by the caller contract, a node that is started before and after has `pair_below (node_guarantee state node) (node_guarantee next node)`
+     (term and position separately). Steps that are not writes keep copies and recorded paths (a start of a node that has started is a coordinating-only start, which keeps its recorded paths); a non-last step replaces one copy by the target, which is at least the
+     guarantee (item 1 and 2); the last step makes every path of the write hold the target and records them, so the guarantee is the target. True uniformly: no per-step-kind exceptions.
+  4. `java_restart_reads_guarantee` (`Persisted_State`): for a reachable state, a started node and `restart_contract state node paths read_state`, `ahead_ok init (java_messages state) (node_guarantee_state state node) read_state`. Proof:
+     `ahead_trans` from `java_guarantee_state` makes every copy legitimate for the guarantee state, and `restart_paths_ok_read` is applied with the guarantee state as the persisted state.
+  The proof shares one dispatcher, `call_shape` (the nine shapes of an allowed call, each with the facts that the invariants need), which the E4b2/E4b3 preservation proofs can reuse.
+
 * **E5: remove the stored field.** `java_persisted_state` of a coordinating-only node is `persisted_state_of memory`; what the
   paths guarantee is derived from the copies and used only by the link (name still to choose). A `Starting` node's
   memory is built from the pending target. Drop the persisted-state argument of `java_set` and `java_start`.

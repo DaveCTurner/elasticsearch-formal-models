@@ -481,14 +481,6 @@ proof -
   show ?thesis using eq chosen by blast
 qed
 
-lemma position_zero_least: "position_zero \<le> (position :: position)"
-  by (cases "position_term position = 0") (auto simp: position_le_iff)
-
-lemma on_disk_state_order_position_le:
-  assumes "on_disk_state_order first \<le> on_disk_state_order second"
-  shows "on_disk_position first \<le> on_disk_position second"
-  using assms unfolding on_disk_state_order_def by (auto simp: less_eq_prod_def less_le)
-
 text \<open>
   \<^bold>\<open>What the state is.\<close> If the paths hold copies that are legitimate for a persisted state \<open>persisted_state\<close> that is a lower bound of them (\<open>recorded_holds\<close>), then \<open>guarantee_state\<close> of the
   paths is ahead of \<open>persisted_state\<close> in the sense that a restart can read it (\<open>ahead_ok\<close>), is itself a lower bound of the copies in rank and in term (\<open>recorded_holds\<close>), and its term and
@@ -708,6 +700,167 @@ proof -
   show "node_guarantee state node
         = (on_disk_term (node_guarantee_state state node), on_disk_position (node_guarantee_state state node))"
     using p3 p4 unfolding node_guarantee_def node_guarantee_state_def guarantee_of_paths_def by simp
+qed
+
+section \<open>What the guarantee is at most, and that it does not fall\<close>
+
+text \<open>
+  \<^bold>\<open>The guarantee against the write that is pending and the startup state.\<close> The guarantee of a node (the least term and the least position of the copies on its recorded paths) is at most
+  the target of a write that the node is making, in term and in position (\<open>java_guarantee_below_target\<close>): some recorded path is a path of the write (\<open>recorded_meets_ok\<close>), and
+  a copy on a path of the write is at most the target (\<open>copies_bounded_ok\<close>). For a node that is running as a coordinating-only node and has not yet replaced
+  its persisted state, it is at most the term and position that the node read when it started (\<open>java_guarantee_below_startup\<close>): some recorded path is active, and a copy on an active path is at most
+  the startup term and position. These are the facts that the link needs of a stored persisted state that is raised to the guarantee: it stays at most the in-memory state of
+  a coordinating-only node (\<open>persisted_state_link\<close>), and at most the target of a write at the last step (\<open>lifecycle_mono_call\<close>). For a node that is running with
+  another role the guarantee is exactly its persisted state (\<open>java_guarantee_running\<close>), so there is nothing to add.
+\<close>
+
+theorem java_guarantee_below_target:
+  assumes reach: "java_reachable initial_configuration state"
+  assumes pending: "java_pending state node = Some action" "java_target state node = Some target"
+  shows "pair_below (node_guarantee state node) (on_disk_term target, on_disk_position target)"
+proof -
+  from java_invariants[OF reach] have inv: "recorded_meets_ok state" "copies_bounded_ok state" by blast+
+  have started: "java_started state node" by (rule java_pending_started) (simp add: pending)
+  have bounded: "store_bounded
+                     (java_copies state node)
+                     (writer_paths state action)
+                     (on_disk_term target)
+                     (on_disk_position target)"
+    using inv(2) pending unfolding copies_bounded_ok_def copies_bounded_at_def by blast
+  have meet: "java_recorded state node = {}
+              \<or> java_recorded state node \<inter> writer_paths state action \<noteq> {}"
+    using inv(1) started pending(1) unfolding recorded_meets_ok_def recorded_meets_at_def by blast
+  show ?thesis unfolding node_guarantee_def by (rule guarantee_below_bound[OF bounded meet])
+qed
+
+theorem java_guarantee_below_startup:
+  assumes reach: "java_reachable initial_configuration state"
+  assumes running: "java_running state node" and role: "node_role (java_memory state node) = Coordinating_Only"
+  assumes startup: "startup_persisted (java_memory state node) = Some (startup_term, startup_position)"
+  shows "pair_below (node_guarantee state node) (startup_term, startup_position)"
+proof -
+  from java_invariants[OF reach] have inv: "recorded_meets_ok state" "copies_bounded_ok state" by blast+
+  have bounded: "store_bounded
+                     (java_copies state node)
+                     (java_active state node)
+                     startup_term
+                     startup_position"
+    using inv(2) running role startup unfolding copies_bounded_ok_def copies_bounded_at_def by blast
+  have meet: "java_recorded state node = {} \<or> java_recorded state node \<inter> java_active state node \<noteq> {}"
+    using inv(1) running unfolding recorded_meets_ok_def recorded_meets_at_def by auto
+  show ?thesis unfolding node_guarantee_def by (rule guarantee_below_bound[OF bounded meet])
+qed
+
+text \<open>
+  \<^bold>\<open>The guarantee does not fall.\<close> For every reachable state and every call that the caller contract allows, the guarantee of a node that is started before and after the call is not below
+  what it was, in term and in position (\<open>pair_below\<close>, the two components compared separately). This generalises \<open>lifecycle_mono_call\<close> (the persisted state does not go
+  down) and \<open>java_guarantee_not_below\<close>. What holds per step: a call that is not a step of a write leaves the copies and the recorded paths of every node that stays started as they
+  were (a start of a node that is not new, which must be a start as a coordinating-only node, keeps the recorded paths); the first step of a write, a failure and the first step of a
+  start leave them too; a step of a write that is not the last replaces one copy on a path of the write with its target, and the guarantee is below the target (\<open>java_guarantee_below_target\<close>), so
+  it does not fall; the last step makes every path of the write hold the target and the recorded paths those paths, so the guarantee becomes the target, which is not below the old guarantee.
+\<close>
+
+theorem java_node_guarantee_mono:
+  assumes reach: "java_reachable initial_configuration state"
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  shows "java_started state node \<longrightarrow> java_started (java_call state action) node \<longrightarrow>
+         pair_below (node_guarantee state node) (node_guarantee (java_call state action) node)"
+proof -
+  from java_invariants[OF reach] obtain abstract_state where inv: "copies_ok initial_configuration state" "recorded_ok state"
+    "writer_target_ok state" "writer_progress_ok state" "values_published state"
+    and abstract_state: "abstract_model.abstract_reachable initial_configuration abstract_state"
+    "linked initial_configuration state abstract_state"
+    and finite_inv: "copies_finite state" and derived_inv: "derived_ok state" and stale_inv: "stale_copies_ok state"
+    and completed_inv: "completed_ok state" and agree_inv: "nonstale_agree_ok state"
+    and meets_inv: "recorded_meets_ok state" and copies_bounded_inv: "copies_bounded_ok state" by blast
+  have config: "initial_configuration \<subseteq> range ConfigNode" by (rule java_reachable_config[OF reach])
+  have nonempty: "initial_configuration \<noteq> {}"
+    using abstract_state(1) abstract_model.abstract_reachable_nonempty by blast
+  have nonstale: "initial_configuration \<noteq> stale_config" using config by (auto simp: stale_config_def)
+  interpret simulation initial_configuration state abstract_state by (unfold_locales; fact)
+  interpret copies_state initial_configuration state abstract_state
+    by (unfold_locales) (use inv finite_inv derived_inv stale_inv completed_inv agree_inv nonstale in simp_all)
+  interpret copies_state_bounds initial_configuration state abstract_state
+    by (unfold_locales) (use meets_inv copies_bounded_inv in simp_all)
+  show ?thesis by (rule node_guarantee_mono_call[OF contract])
+qed
+
+text \<open>
+  \<^bold>\<open>A restart reads at least the guarantee.\<close> A start that meets the contract of a restart (\<open>restart_contract\<close>: the paths meet the recorded paths, and what is read is what
+  \<open>loadBestOnDiskState\<close> reads from them) reads a state that is \<open>ahead_ok\<close> of the guarantee state of the node (\<open>node_guarantee_state\<close>), not only of its persisted state (\<open>start_target\<close>).
+  The guarantee state is \<open>ahead_ok\<close> of the persisted state (\<open>java_guarantee_state\<close>), so a copy that is legitimate for the persisted state is legitimate for it
+  (\<open>ahead_trans\<close>), and the argument that a restart given a recorded path reads a legitimate state not below what the recorded copies guarantee (\<open>restart_paths_ok_read\<close>) applies to it:
+  the guarantee state is a lower bound of the recorded copies in rank and in term (\<open>recorded_holds\<close>).
+\<close>
+
+theorem java_restart_reads_guarantee:
+  assumes reach: "java_reachable initial_configuration state"
+  assumes started: "java_started state node"
+  assumes restart: "restart_contract state node paths read_state"
+  shows "ahead_ok
+             initial_configuration
+             (java_messages state)
+             (node_guarantee_state state node)
+             read_state"
+proof -
+  from java_invariants[OF reach] have inv: "copies_ok initial_configuration state" "recorded_ok state" "values_published state" by blast+
+  from java_invariants[OF reach] obtain abstract_state where
+    abstract_state: "abstract_model.abstract_reachable initial_configuration abstract_state"
+    "linked initial_configuration state abstract_state" by blast
+  have config: "initial_configuration \<subseteq> range ConfigNode" by (rule java_reachable_config[OF reach])
+  have boot: "initial_configuration \<noteq> {}" using abstract_state(1) abstract_model.abstract_reachable_nonempty by blast
+  have nonstale: "initial_configuration \<noteq> stale_config" using config by (auto simp: stale_config_def)
+  have unique: "wire_unique (java_messages state)" by (rule linkedD(4)[OF abstract_state(2)])
+  have held: "claim_pair
+                  (java_messages state)
+                  (on_disk_position (java_persisted_state state node))
+                  (on_disk_value (java_persisted_state state node))"
+    using inv(3) started unfolding values_published_def by (blast intro: held_pair_claim)
+  have wf: "on_disk_state_wf (java_persisted_state state node)" using inv(1) started unfolding copies_ok_def by blast
+  note guarantee = java_guarantee_state[OF reach started]
+  have step: "persisted_state_step
+                  initial_configuration
+                  (java_messages state)
+                  (java_persisted_state state node)
+                  (node_guarantee_state state node)"
+    using guarantee(1) unfolding persisted_state_step_def by blast
+  have legit: "\<forall>path copy. java_copies state node path = Some copy \<longrightarrow>
+        on_disk_state_order copy < on_disk_state_order (node_guarantee_state state node)
+        \<or> ahead_any
+              initial_configuration
+              (java_messages state)
+              (node_guarantee_state state node)
+              copy"
+  proof (intro allI impI)
+    fix path copy
+    assume "java_copies state node path = Some copy"
+    then have "on_disk_state_order copy < on_disk_state_order (java_persisted_state state node)
+               \<or> ahead_any
+                     initial_configuration
+                     (java_messages state)
+                     (java_persisted_state state node)
+                     copy"
+      using inv(1) unfolding copies_ok_def by blast
+    from ahead_trans[OF unique boot nonstale held wf step this]
+    show
+      "on_disk_state_order copy < on_disk_state_order (node_guarantee_state state node)
+       \<or> ahead_any
+             initial_configuration
+             (java_messages state)
+             (node_guarantee_state state node)
+             copy" .
+  qed
+  have above: "\<forall>path copy. java_copies state node path = Some copy \<longrightarrow>
+                 \<not> on_disk_state_order copy < on_disk_state_order no_on_disk_state"
+    using inv(2) started unfolding recorded_ok_def by blast
+  from restart have paths_ok: "restart_paths_ok (java_recorded state node) paths"
+    and read: "load_best_on_disk_state (java_copies state node) paths read_state"
+    unfolding restart_contract_def by blast+
+  show ?thesis
+    by (rule restart_paths_ok_read[OF paths_ok guarantee(3) above legit read])
 qed
 
 end

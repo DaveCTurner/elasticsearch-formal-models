@@ -642,7 +642,9 @@ theorem java_invariants:
          \<and> stale_copies_ok state
          \<and> completed_ok state
          \<and> nonstale_agree_ok state
-         \<and> messages_bounded_ok state"
+         \<and> messages_bounded_ok state
+         \<and> recorded_meets_ok state
+         \<and> copies_bounded_ok state"
   using reach
 proof (induction rule: java_reachable.induct)
   case init
@@ -651,6 +653,7 @@ proof (induction rule: java_reachable.induct)
               values_published_initial
               copies_finite_java_initial derived_ok_initial stale_copies_ok_java_initial completed_ok_initial
               nonstale_agree_ok_java_initial messages_bounded_ok_java_initial
+              recorded_meets_ok_initial copies_bounded_ok_initial
               exI[of _ "abstract_model.bootstrapped initial_configuration"])
        (rule abstract_model.abstract_reachable.boot[OF init.hyps(2)], rule linked_initial)
 next
@@ -661,7 +664,8 @@ next
     "linked initial_configuration state abstract_state"
     and finite_inv: "copies_finite state" and derived_inv: "derived_ok state" and stale_inv: "stale_copies_ok state"
     and completed_inv: "completed_ok state" and agree_inv: "nonstale_agree_ok state"
-    and bounded_inv: "messages_bounded_ok state" by blast
+    and bounded_inv: "messages_bounded_ok state"
+    and meets_inv: "recorded_meets_ok state" and copies_bounded_inv: "copies_bounded_ok state" by blast
   have contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
                                                        initial_configuration
                                                        state
@@ -674,6 +678,8 @@ next
   interpret simulation initial_configuration state abstract_state by (unfold_locales; fact)
   interpret copies_state initial_configuration state abstract_state
     by (unfold_locales) (use inv finite_inv derived_inv stale_inv completed_inv agree_inv nonstale in simp_all)
+  interpret copies_state_bounds initial_configuration state abstract_state
+    by (unfold_locales) (use meets_inv copies_bounded_inv in simp_all)
   have finite_next: "copies_finite (java_call state action)" by (rule copies_finite_call[OF finite_inv])
   have copies_next: "copies_ok initial_configuration (java_call state action)"
     by (rule copies_ok_call[OF contract])
@@ -693,12 +699,18 @@ next
     by (rule nonstale_agree_ok_call[OF contract])
   have bounded_next: "messages_bounded_ok (java_call state action)"
     by (rule messages_bounded_ok_call[OF bounded_inv contract])
+  have meets_next: "recorded_meets_ok (java_call state action)"
+    by (rule recorded_meets_ok_call[OF contract])
+  have copies_bounded_next: "copies_bounded_ok (java_call state action)"
+    by (rule copies_bounded_ok_call[OF contract])
   have values_next: "values_published (java_call state action)"
     by (rule values_published_call[OF inv(5) contract inv(1) inv(2) inv(3) finite_inv])
   show ?case
   proof (cases "java_call state action = state")
     case True
-    then show ?thesis using inv abstract_state finite_inv derived_inv stale_inv completed_inv agree_inv bounded_inv by (intro conjI) (simp_all, blast)
+    then show ?thesis
+      using inv abstract_state finite_inv derived_inv stale_inv completed_inv agree_inv bounded_inv meets_inv copies_bounded_inv
+      by (intro conjI) (simp_all, blast)
   next
     case False
     from simulate_call[OF contract[rule_format, OF False] inv(1) inv(2) inv(3) finite_inv]
@@ -707,7 +719,7 @@ next
       and link: "linked initial_configuration (java_call state action) next_abstract_state" by blast
     have "abstract_model.abstract_reachable initial_configuration next_abstract_state"
       using abstract_state(1) step by (rule abstract_moves_reachable)
-    with link show ?thesis using copies_next recorded_next writer_next progress_next values_next finite_next derived_next stale_next completed_next agree_next bounded_next by blast
+    with link show ?thesis using copies_next recorded_next writer_next progress_next values_next finite_next derived_next stale_next completed_next agree_next bounded_next meets_next copies_bounded_next by blast
   qed
 qed
 
@@ -783,6 +795,22 @@ text \<open>
 theorem java_messages_bounded_ok:
   assumes reach: "java_reachable initial_configuration state"
   shows "messages_bounded_ok state"
+  using java_invariants[OF reach] by blast
+
+text \<open>
+  The recorded paths of a node that has started are empty or meet its active paths, and while it has a write pending they meet the paths of the
+  write (\<open>recorded_meets_ok\<close>). The copies on the paths of a pending write are at most its target, and the copies on the active paths of a running
+  coordinating-only node are at most the term and position that it read when it started (\<open>copies_bounded_ok\<close>).
+\<close>
+
+theorem java_recorded_meets_ok:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "recorded_meets_ok state"
+  using java_invariants[OF reach] by blast
+
+theorem java_copies_bounded_ok:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "copies_bounded_ok state"
   using java_invariants[OF reach] by blast
 
 theorem java_persisted_state_copy_agree:

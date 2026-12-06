@@ -6318,4 +6318,1350 @@ qed
 
 end
 
+section \<open>The recorded paths meet the active paths, and the copies on the paths of a write are bounded\<close>
+
+text \<open>
+  \<^bold>\<open>Why the paths guarantee anything to a coordinating-only or starting node.\<close> The guarantee of a node (\<open>node_guarantee\<close>) is the least term and the least
+  position of the copies on its recorded paths. The two invariants below say what it is at most, and the last results of this section
+  (\<open>node_guarantee_mono_call\<close>, \<open>java_restart_reads_guarantee\<close> in \<open>Persisted_State\<close>) what it is at least. They are used when the stored persisted state of a coordinating-only or
+  starting node follows the guarantee (the later steps of the plan in \<open>PLAN_recorded_paths.md\<close>).
+
+  \<open>recorded_meets_ok\<close>: for every node that has started the recorded paths are empty or meet its active paths, and, while a write is pending, they are empty or meet the paths of that
+  write (\<open>writer_paths\<close>: the active paths for an ordinary write, the paths that it is given for a start). A start meets them by the contract of a restart (\<open>restart_paths_ok\<close>); the last
+  step of a write makes them the paths of the write; no other step changes them or the active paths. A node that is starting up keeps the active paths and recorded
+  paths of the incarnation that it replaces, so the second part of the statement is what says that its start meets them.
+
+  \<open>copies_bounded_ok\<close>, per node, three statements. (1) A pending write is a start exactly when the node is starting up (not running). (2) The copies on the paths of a
+  pending write are at most its target, in term and in position (\<open>store_bounded\<close>). (3) For a node that is running as a coordinating-only node and still has the term and position that it read at its
+  start (\<open>startup_persisted = Some\<close>), the copies on its active paths are at most that term and position. These are the upper bounds that the guarantee needs:
+  with the previous invariant the guarantee is at most the target of a pending write (\<open>java_guarantee_below_target\<close>), and, for a coordinating-only node, at most the startup term and position (\<open>java_guarantee_below_startup\<close>).
+  For a node that is running with another role and has no write pending there is nothing more to say: every active path holds its persisted state (\<open>derived_ok\<close>), and the guarantee is the
+  persisted state (\<open>java_guarantee_running\<close>), which for a master-eligible node is its in-memory term and position.
+
+  The bound is on the active paths (or the paths of the write), not on every path that the node has: a path that the operator removed keeps what it held, and a copy is only legitimate with some term
+  (\<open>ahead_any\<close>), so a removed path can hold a term above anything that the node has now.
+\<close>
+
+definition recorded_meets_at :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
+  "recorded_meets_at state node \<longleftrightarrow>
+    (java_started state node \<longrightarrow>
+       (java_recorded state node = {} \<or> java_recorded state node \<inter> java_active state node \<noteq> {})
+       \<and> (\<forall>action. java_pending state node = Some action \<longrightarrow>
+            java_recorded state node = {}
+            \<or> java_recorded state node \<inter> writer_paths state action \<noteq> {}))"
+
+definition recorded_meets_ok :: "java_state \<Rightarrow> bool" where
+  "recorded_meets_ok state \<longleftrightarrow> (\<forall>node. recorded_meets_at state node)"
+
+definition store_bounded :: "path_store \<Rightarrow> data_path set \<Rightarrow> nat \<Rightarrow> position \<Rightarrow> bool" where
+  "store_bounded store paths bound_term bound_position \<longleftrightarrow>
+    (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow>
+       on_disk_term copy \<le> bound_term \<and> on_disk_position copy \<le> bound_position)"
+
+definition copies_bounded_at :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
+  "copies_bounded_at state node \<longleftrightarrow>
+    (\<forall>action. java_pending state node = Some action \<longrightarrow> (is_start action \<longleftrightarrow> \<not> java_running state node))
+    \<and> (\<forall>action target. java_pending state node = Some action \<longrightarrow> java_target state node = Some target \<longrightarrow>
+         store_bounded
+             (java_copies state node)
+             (writer_paths state action)
+             (on_disk_term target)
+             (on_disk_position target))
+    \<and> (java_running state node \<longrightarrow> node_role (java_memory state node) = Coordinating_Only \<longrightarrow>
+         (\<forall>startup_term startup_position.
+            startup_persisted (java_memory state node) = Some (startup_term, startup_position) \<longrightarrow>
+            store_bounded
+                (java_copies state node)
+                (java_active state node)
+                startup_term
+                startup_position))"
+
+definition copies_bounded_ok :: "java_state \<Rightarrow> bool" where
+  "copies_bounded_ok state \<longleftrightarrow> (\<forall>node. copies_bounded_at state node)"
+
+lemma recorded_meets_ok_initial: "recorded_meets_ok java_initial"
+  by (simp add: recorded_meets_ok_def recorded_meets_at_def java_started_def java_initial_def)
+
+lemma copies_bounded_ok_initial: "copies_bounded_ok java_initial"
+  by (simp add: copies_bounded_ok_def copies_bounded_at_def java_pending_def java_running_def java_initial_def)
+
+lemma position_zero_least: "position_zero \<le> (position :: position)"
+  by (cases "position_term position = 0") (auto simp: position_le_iff)
+
+lemma on_disk_state_order_position_le:
+  assumes "on_disk_state_order first \<le> on_disk_state_order second"
+  shows "on_disk_position first \<le> on_disk_position second"
+  using assms unfolding on_disk_state_order_def by (auto simp: less_eq_prod_def less_le)
+
+text \<open>
+  What a restart reads is at least every copy of the paths that it is given, in term and in position.
+\<close>
+
+lemma load_best_bounded:
+  assumes "load_best_on_disk_state store paths read_state"
+  shows "store_bounded store paths (on_disk_term read_state) (on_disk_position read_state)"
+  unfolding store_bounded_def
+proof (intro ballI allI impI)
+  fix path copy
+  assume path: "path \<in> paths" and copy: "store path = Some copy"
+  have in_copies: "copy \<in> path_copies store paths" using path copy unfolding path_copies_def by blast
+  from assms in_copies obtain best where best: "best \<in> path_copies store paths"
+    and rank: "\<forall>other\<in>path_copies store paths. on_disk_state_order other \<le> on_disk_state_order best"
+    and terms: "\<forall>other\<in>path_copies store paths. on_disk_term other \<le> on_disk_term read_state"
+    and read_eq: "read_state = best\<lparr>on_disk_term := on_disk_term read_state\<rparr>"
+    unfolding load_best_on_disk_state_def by auto
+  have "on_disk_position copy \<le> on_disk_position best"
+    by (rule on_disk_state_order_position_le) (use rank in_copies in blast)
+  moreover have "on_disk_position read_state = on_disk_position best" using read_eq by (metis on_disk_state.select_convs(2) on_disk_state.surjective on_disk_state.update_convs(1))
+  ultimately show "on_disk_term copy \<le> on_disk_term read_state
+                   \<and> on_disk_position copy \<le> on_disk_position read_state"
+    using terms in_copies by simp
+qed
+
+lemma write_call_running:
+  assumes "write_action a" "\<not> is_start a" "java_call state a \<noteq> state"
+  shows "java_running state (action_node a)"
+proof -
+  have nonstep: "\<not> write_step a" using assms(1) by (cases a) simp_all
+  have not_decommission: "\<And>node. a \<noteq> Java_Decommission node" using assms(1) by auto
+  have shape: "plain_shape state (java_call state a) (action_node a)"
+    by (rule plain_shape_call[OF nonstep assms(2) not_decommission])
+  then show ?thesis using assms(3) unfolding plain_shape_def by blast
+qed
+
+text \<open>
+  The guarantee of a set of paths is below any bound that one of them holds a copy below, and does not fall when a copy that is
+  not below it replaces another.
+\<close>
+
+definition pair_below :: "nat \<times> position \<Rightarrow> nat \<times> position \<Rightarrow> bool" where
+  "pair_below first second \<longleftrightarrow> fst first \<le> fst second \<and> snd first \<le> snd second"
+
+lemma guarantee_below_bound:
+  assumes bounded: "store_bounded store paths bound_term bound_position"
+  assumes meet: "recorded = {} \<or> recorded \<inter> paths \<noteq> {}"
+  shows "pair_below (guarantee_of_paths store recorded) (bound_term, bound_position)"
+proof (cases "recorded = {}")
+  case True
+  then show ?thesis
+    by (simp add: pair_below_def guarantee_of_paths_empty no_on_disk_state_def position_zero_least)
+next
+  case nonempty: False
+  with meet obtain path where path: "path \<in> recorded" "path \<in> paths" by blast
+  have term_le: "path_term store path \<le> bound_term"
+    using bounded path(2) unfolding store_bounded_def path_term_def path_on_disk_state_def
+    by (cases "store path") (auto simp: no_on_disk_state_def)
+  have position_le: "path_position store path \<le> bound_position"
+    using bounded path(2) unfolding store_bounded_def path_position_def path_on_disk_state_def
+    by (cases "store path") (auto simp: no_on_disk_state_def position_zero_least)
+  have "guarantee_term store recorded \<le> path_term store path" using guarantee_term_spec[OF nonempty] path(1) by blast
+  moreover have "guarantee_position store recorded \<le> path_position store path"
+    using guarantee_position_spec[OF nonempty] path(1) by blast
+  ultimately show ?thesis using term_le position_le unfolding pair_below_def by (auto intro: order_trans)
+qed
+
+lemma guarantee_update_mono:
+  assumes below: "pair_below (guarantee_of_paths store recorded) (on_disk_term new_copy, on_disk_position new_copy)"
+  shows "pair_below (guarantee_of_paths store recorded) (guarantee_of_paths (store(path \<mapsto> new_copy)) recorded)"
+proof (cases "recorded = {}")
+  case True
+  then show ?thesis by (simp add: pair_below_def guarantee_of_paths_def guarantee_term_def guarantee_position_def)
+next
+  case nonempty: False
+  note old_term = guarantee_term_spec[OF nonempty, of store]
+  note old_position = guarantee_position_spec[OF nonempty, of store]
+  note new_term = guarantee_term_spec[OF nonempty, of "store(path \<mapsto> new_copy)"]
+  note new_position = guarantee_position_spec[OF nonempty, of "store(path \<mapsto> new_copy)"]
+  from new_term obtain term_path where tp: "term_path \<in> recorded"
+    "path_term (store(path \<mapsto> new_copy)) term_path = guarantee_term (store(path \<mapsto> new_copy)) recorded" by blast
+  from new_position obtain position_path where pp: "position_path \<in> recorded"
+    "path_position (store(path \<mapsto> new_copy)) position_path = guarantee_position (store(path \<mapsto> new_copy)) recorded" by blast
+  have term_ok: "guarantee_term store recorded \<le> guarantee_term (store(path \<mapsto> new_copy)) recorded"
+  proof (cases "term_path = path")
+    case True
+    then have "path_term (store(path \<mapsto> new_copy)) term_path = on_disk_term new_copy"
+      by (simp add: path_term_def path_on_disk_state_def)
+    then show ?thesis using tp(2) below unfolding pair_below_def by simp
+  next
+    case False
+    then have "path_term (store(path \<mapsto> new_copy)) term_path = path_term store term_path"
+      by (simp add: path_term_def path_on_disk_state_def)
+    then show ?thesis using tp old_term by auto
+  qed
+  have position_ok: "guarantee_position store recorded \<le> guarantee_position (store(path \<mapsto> new_copy)) recorded"
+  proof (cases "position_path = path")
+    case True
+    then have "path_position (store(path \<mapsto> new_copy)) position_path = on_disk_position new_copy"
+      by (simp add: path_position_def path_on_disk_state_def)
+    then show ?thesis using pp(2) below unfolding pair_below_def by simp
+  next
+    case False
+    then have "path_position (store(path \<mapsto> new_copy)) position_path = path_position store position_path"
+      by (simp add: path_position_def path_on_disk_state_def)
+    then show ?thesis using pp old_position by auto
+  qed
+  show ?thesis using term_ok position_ok unfolding pair_below_def guarantee_of_paths_def by simp
+qed
+
+lemma pair_below_trans: "pair_below first second \<Longrightarrow> pair_below second third \<Longrightarrow> pair_below first third"
+  unfolding pair_below_def by (auto intro: order_trans)
+
+lemma pair_below_refl: "pair_below pair pair" by (simp add: pair_below_def)
+
+lemma writer_paths_nonstart_any: "\<not> is_start a \<Longrightarrow> writer_paths s a = java_active s (action_node a)"
+  by (cases a) simp_all
+
+locale copies_state_bounds = copies_state +
+  assumes meets: "recorded_meets_ok state"
+  assumes bounded: "copies_bounded_ok state"
+
+context copies_state_bounds
+begin
+
+text \<open>
+  A call that is not a step of a write, a start or a decommission leaves the startup state of the node that it updates as it was, or
+  clears it (the first commit of a coordinating-only node).
+\<close>
+
+lemma plain_call_startup:
+  assumes "\<not> write_step action" "\<not> is_start action" "\<And>node. action \<noteq> Java_Decommission node"
+  shows "startup_persisted (java_memory (java_call state action) (action_node action)) = None
+         \<or> startup_persisted (java_memory (java_call state action) (action_node action))
+           = startup_persisted (java_memory state (action_node action))"
+proof (cases action)
+  case (Java_Decommission node)
+  then show ?thesis using assms(3)[of node] by simp
+qed (use assms in \<open>simp_all add: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits\<close>)
+
+lemma java_with_write_keep_target:
+  "java_target (java_with_write state node (java_writing state node) remaining failed) node = java_target state node"
+proof (cases "java_started state node")
+  case True
+  then show ?thesis by (simp add: java_target_writing)
+next
+  case False
+  have none: "\<And>s. \<not> java_started s node \<Longrightarrow> java_target s node = None"
+  proof -
+    fix s
+    assume "\<not> java_started s node"
+    then show "java_target s node = None" by (cases "java_node s node") (simp_all add: java_target_def java_started_def)
+  qed
+  have "\<not> java_started (java_with_write state node (java_writing state node) remaining failed) node" using False by simp
+  from none[OF this] none[OF False] show ?thesis by simp
+qed
+
+lemma java_with_write_keep:
+  "java_pending (java_with_write state node (java_writing state node) remaining failed) node = java_pending state node"
+proof (cases "java_started state node")
+  case True
+  then show ?thesis by (simp add: java_pending_writing)
+next
+  case False
+  then have "java_pending state node = None" using java_pending_started by blast
+  moreover have "java_pending (java_with_write state node (java_writing state node) remaining failed) node = None"
+  proof (rule ccontr)
+    assume "java_pending (java_with_write state node (java_writing state node) remaining failed) node \<noteq> None"
+    then have "java_started (java_with_write state node (java_writing state node) remaining failed) node"
+      by (rule java_pending_started)
+    then show False using False by simp
+  qed
+  ultimately show ?thesis by simp
+qed
+
+text \<open>
+  \<^bold>\<open>The shapes of a call.\<close> Every call that the caller contract allows is of one of these shapes, and each shape has what the proofs of the invariants of a node
+  need: a call that changes nothing; a call that does not write, start or decommission (it keeps the role of the node, and its startup state or clears it); a
+  decommission; a start in one step; the first step of a write that is not a start, which stores the persisted state that the call returns as the target; the first
+  step of a start; a step of a write that is not the last, and the last step; and a failure.
+\<close>
+
+lemma call_shape:
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  obtains
+    (same) "java_call state action = state"
+  | (plain) "\<not> write_step action" "\<not> is_start action" "\<And>other. action \<noteq> Java_Decommission other"
+      "plain_shape state (java_call state action) (action_node action)"
+      "node_role (java_memory (java_call state action) (action_node action)) = node_role (java_memory state (action_node action))"
+      "startup_persisted (java_memory (java_call state action) (action_node action)) = None
+       \<or> startup_persisted (java_memory (java_call state action) (action_node action))
+         = startup_persisted (java_memory state (action_node action))"
+  | (decommission) node where "action = Java_Decommission node"
+  | (start) node new_role paths read_state where
+      "action = Java_GatewayMetaState_start node new_role paths read_state"
+      "\<not> java_decommissioned state node"
+      "restart_contract state node paths read_state"
+      "new_role = Coordinating_Only \<or> \<not> java_started state node"
+      "java_call state action
+       = java_start
+             state
+             node
+             (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+             ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+             paths
+             (if new_role = Coordinating_Only then java_recorded state node else paths)"
+  | (prepare) inner where
+      "action = Java_Writer_prepareCommit inner" "\<not> is_start inner" "write_action inner"
+      "action_contract initial_configuration state inner"
+      "java_started state (action_node inner)"
+      "java_pending state (action_node inner) = None"
+      "java_call state inner \<noteq> state"
+      "node_role (java_memory (java_call state inner) (action_node inner)) = Master_Eligible
+       \<or> java_persisted_state (java_call state inner) (action_node inner) \<noteq> java_persisted_state state (action_node inner)"
+      "java_call state action
+       = java_with_write
+             state
+             (action_node inner)
+             (Some (inner, java_persisted_state (java_call state inner) (action_node inner)))
+             (java_active state (action_node inner))
+             False"
+  | (prepare_start) inner node new_role paths read_state where
+      "action = Java_Writer_prepareCommit inner"
+      "inner = Java_GatewayMetaState_start node new_role paths read_state"
+      "write_action inner" "action_contract initial_configuration state inner"
+      "java_started state node" "restart_contract state node paths read_state"
+      "java_call state action = java_to_starting state node inner paths"
+  | (more) inner path where
+      "action = Java_Writer_completeCommit inner path"
+      "write_action inner" "action_contract initial_configuration state inner"
+      "java_started state (action_node inner)"
+      "java_pending state (action_node inner) = Some inner"
+      "\<not> java_failed state (action_node inner)"
+      "path \<in> java_remaining state (action_node inner)"
+      "java_remaining state (action_node inner) \<noteq> {path}"
+      "java_target state (action_node inner) = Some (java_persisted_state (java_complete state inner) (action_node inner))"
+      "java_call state action
+       = java_with_write
+             (java_with_copies
+                  state
+                  (action_node inner)
+                  ((java_copies state (action_node inner))
+                   (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
+             (action_node inner)
+             (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
+             (java_remaining state (action_node inner) - {path})
+             False"
+  | (last) inner path where
+      "action = Java_Writer_completeCommit inner path"
+      "write_action inner" "action_contract initial_configuration state inner"
+      "java_started state (action_node inner)"
+      "java_pending state (action_node inner) = Some inner"
+      "\<not> java_failed state (action_node inner)"
+      "path \<in> java_remaining state (action_node inner)"
+      "java_remaining state (action_node inner) = {path}"
+      "java_target state (action_node inner) = Some (java_persisted_state (java_complete state inner) (action_node inner))"
+      "java_call state action
+       = java_with_recorded
+             (java_with_copies
+                  (java_with_write (java_complete state inner) (action_node inner) None {} False)
+                  (action_node inner)
+                  ((java_copies (java_complete state inner) (action_node inner))
+                   (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
+             (action_node inner)
+             (writer_paths state inner)"
+  | (fails) inner where
+      "action = Java_Writer_completeCommit_fails inner"
+      "java_call state action
+       = java_with_write
+             state
+             (action_node inner)
+             (java_writing state (action_node inner))
+             (java_remaining state (action_node inner))
+             True"
+proof (cases "java_call state action = state")
+  case True
+  then show ?thesis by (rule same)
+next
+  case changed: False
+  with contract have cc: "caller_contract initial_configuration state action" by simp
+  show ?thesis
+  proof (cases "write_step action")
+    case nonwrite: False
+    show ?thesis
+    proof (cases "is_start action")
+      case nonstart: False
+      show ?thesis
+      proof (cases "\<exists>other. action = Java_Decommission other")
+        case True
+        then obtain other where "action = Java_Decommission other" by blast
+        then show ?thesis by (rule decommission)
+      next
+        case nodecom: False
+        then have notdecom: "\<And>other. action \<noteq> Java_Decommission other" by blast
+        show ?thesis
+          by (rule plain[OF nonwrite nonstart notdecom plain_shape_call[OF nonwrite nonstart notdecom]
+                plain_call_role[OF nonwrite nonstart notdecom] plain_call_startup[OF nonwrite nonstart notdecom]])
+      qed
+    next
+      case True
+      then obtain node new_role paths read_state where action_def:
+        "action = Java_GatewayMetaState_start node new_role paths read_state"
+        by (cases action) simp_all
+      show ?thesis
+      proof (cases "java_decommissioned state node")
+        case True
+        then show ?thesis using action_def changed by simp
+      next
+        case alive: False
+        from cc action_def have rc: "restart_contract state node paths read_state"
+          and role: "new_role = Coordinating_Only \<or> \<not> java_started state node"
+          by (simp_all del: java_call.simps)
+        have call: "java_call state action
+                    = java_start
+                          state
+                          node
+                          (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+                          ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                          paths
+                          (if new_role = Coordinating_Only then java_recorded state node else paths)"
+          using alive action_def by simp
+        show ?thesis by (rule start[OF action_def alive rc role call])
+      qed
+    qed
+  next
+    case True
+    then show ?thesis
+    proof (cases rule: write_step_cases)
+      case (Java_Writer_prepareCommit inner)
+      then have pc: "caller_contract initial_configuration state (Java_Writer_prepareCommit inner)" using cc by simp
+      from caller_contract_prepare[OF pc copies recorded]
+      have wa: "write_action inner" and ac: "action_contract initial_configuration state inner" by simp_all
+      from changed Java_Writer_prepareCommit
+      have cond: "java_started state (action_node inner)
+                  \<and> (is_start inner
+                     \<or> (java_pending state (action_node inner) = None
+                        \<and> (node_role (java_memory (java_call state inner) (action_node inner)) = Master_Eligible
+                           \<or> java_persisted_state (java_call state inner) (action_node inner)
+                             \<noteq> java_persisted_state state (action_node inner))
+                        \<and> java_call state inner \<noteq> state))"
+        using wa by (auto simp: Let_def split: if_splits)
+      show ?thesis
+      proof (cases "is_start inner")
+        case start_inner: True
+        then obtain node new_role paths read_state where inner_def:
+          "inner = Java_GatewayMetaState_start node new_role paths read_state"
+          by (cases inner) simp_all
+        have rc: "restart_contract state node paths read_state"
+          using pc inner_def Java_Writer_prepareCommit by (simp del: java_call.simps)
+        have call: "java_call state action = java_to_starting state node inner paths"
+          using cond start_inner inner_def Java_Writer_prepareCommit wa by (simp add: Let_def)
+        show ?thesis
+          by (rule prepare_start[OF Java_Writer_prepareCommit inner_def wa ac _ rc call]) (use cond inner_def in simp)
+      next
+        case nonstart: False
+        have call: "java_call state action
+                    = java_with_write
+                          state
+                          (action_node inner)
+                          (Some (inner, java_persisted_state (java_call state inner) (action_node inner)))
+                          (java_active state (action_node inner))
+                          False"
+          using cond nonstart wa Java_Writer_prepareCommit writer_paths_nonstart[OF nonstart]
+          by (simp add: Let_def)
+        show ?thesis
+          by (rule prepare[OF Java_Writer_prepareCommit nonstart wa ac _ _ _ _ call]) (use cond nonstart in auto)
+      qed
+    next
+      case (Java_Writer_completeCommit inner path)
+      then have wa: "write_action inner" and ac: "action_contract initial_configuration state inner"
+        using cc by simp_all
+      have guard: "java_pending state (action_node inner) = Some inner
+                   \<and> \<not> java_failed state (action_node inner)
+                   \<and> path \<in> java_remaining state (action_node inner)"
+      proof (rule ccontr)
+        assume "\<not> ?thesis"
+        then have "java_call state (Java_Writer_completeCommit inner path) = state" by (auto simp: Let_def)
+        then show False using changed Java_Writer_completeCommit by simp
+      qed
+      then have pending: "java_pending state (action_node inner) = Some inner"
+        and nf: "\<not> java_failed state (action_node inner)"
+        and pa: "path \<in> java_remaining state (action_node inner)" by simp_all
+      have started: "java_started state (action_node inner)" by (rule java_pending_started) (simp add: pending)
+      obtain stored where stored: "java_target state (action_node inner) = Some stored"
+        using java_pending_target[OF pending] by blast
+      have stored_eq: "stored = java_persisted_state (java_complete state inner) (action_node inner)"
+        using writer pending stored nf unfolding writer_target_ok_def writer_target_at_def by blast
+      have target: "java_target state (action_node inner) = Some (java_persisted_state (java_complete state inner) (action_node inner))"
+        using stored stored_eq by simp
+      show ?thesis
+      proof (cases "java_remaining state (action_node inner) = {path}")
+        case not_last: False
+        have call: "java_call state action
+              = java_with_write
+                    (java_with_copies
+                         state
+                         (action_node inner)
+                         ((java_copies state (action_node inner))
+                          (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
+                    (action_node inner)
+                    (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
+                    (java_remaining state (action_node inner) - {path})
+                    False"
+          using complete_commit_more[OF writer pending nf pa not_last] Java_Writer_completeCommit by simp
+        show ?thesis by (rule more[OF Java_Writer_completeCommit wa ac started pending nf pa not_last target call])
+      next
+        case last_path: True
+        have call: "java_call state action
+              = java_with_recorded
+                    (java_with_copies
+                         (java_with_write
+                              (java_complete state inner)
+                              (action_node inner)
+                              None
+                              {}
+                              False)
+                         (action_node inner)
+                         ((java_copies (java_complete state inner) (action_node inner))
+                          (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
+                    (action_node inner)
+                    (writer_paths state inner)"
+          using complete_commit_last[OF writer pending nf pa last_path] Java_Writer_completeCommit by simp
+        show ?thesis by (rule last[OF Java_Writer_completeCommit wa ac started pending nf pa last_path target call])
+      qed
+    next
+      case (Java_Writer_completeCommit_fails inner)
+      have "java_call state action
+            = java_with_write
+                  state
+                  (action_node inner)
+                  (java_writing state (action_node inner))
+                  (java_remaining state (action_node inner))
+                  True"
+        using changed Java_Writer_completeCommit_fails by (auto simp: Let_def split: if_splits)
+      then show ?thesis by (rule fails[OF Java_Writer_completeCommit_fails])
+    qed
+  qed
+qed
+
+text \<open>
+  \<^bold>\<open>The recorded paths meet the active paths (\<open>recorded_meets_ok\<close>).\<close> Preservation. The proofs of this and of the next invariant share a frame lemma, which says that a
+  node whose started flag, recorded paths, active paths and pending call are as they were is as it was, and an update lemma, which says that the nodes
+  that a call does not touch are as they were.
+\<close>
+
+lemma recorded_meets_at_fields:
+  assumes "java_started next_state node = java_started state node"
+    "java_recorded next_state node = java_recorded state node" "java_active next_state node = java_active state node"
+    "java_pending next_state node = java_pending state node"
+  shows "recorded_meets_at next_state node = recorded_meets_at state node"
+proof -
+  have paths: "\<And>action. java_pending state node = Some action \<Longrightarrow> writer_paths next_state action = writer_paths state action"
+  proof -
+    fix action
+    assume pending: "java_pending state node = Some action"
+    from pending obtain target where "java_target state node = Some target" using java_pending_target by blast
+    then have "action_node action = node"
+      using progress pending unfolding writer_progress_ok_def writer_progress_at_def by blast
+    then show "writer_paths next_state action = writer_paths state action"
+      by (intro writer_paths_same) (simp add: assms(3))
+  qed
+  show ?thesis unfolding recorded_meets_at_def using assms paths by auto
+qed
+
+lemma recorded_meets_ok_update:
+  assumes others: "\<And>other. other \<noteq> node \<Longrightarrow> java_node next_state other = java_node state other"
+  assumes node_ok: "recorded_meets_at next_state node"
+  shows "recorded_meets_ok next_state"
+  unfolding recorded_meets_ok_def
+proof
+  fix other
+  show "recorded_meets_at next_state other"
+  proof (cases "other = node")
+    case True
+    then show ?thesis using node_ok by simp
+  next
+    case False
+    have old: "recorded_meets_at state other" using meets unfolding recorded_meets_ok_def by blast
+    from others[OF False] have fields: "java_started next_state other = java_started state other"
+      "java_recorded next_state other = java_recorded state other" "java_active next_state other = java_active state other"
+      "java_pending next_state other = java_pending state other"
+      by (simp_all add: java_started_def java_recorded_def java_active_def java_pending_def)
+    show ?thesis using recorded_meets_at_fields[OF fields] old by simp
+  qed
+qed
+
+theorem recorded_meets_ok_call:
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  shows "recorded_meets_ok (java_call state action)"
+proof (rule recorded_meets_ok_update[where node = "action_node action"])
+  fix other
+  assume "other \<noteq> action_node action"
+  then show "java_node (java_call state action) other = java_node state other" by (rule java_call_other_node)
+next
+  have old: "recorded_meets_at state (action_node action)" using meets unfolding recorded_meets_ok_def by blast
+  show "recorded_meets_at (java_call state action) (action_node action)"
+    using contract
+  proof (cases rule: call_shape)
+    case same
+    then show ?thesis using old by simp
+  next
+    case plain
+    from plain(4) show ?thesis unfolding plain_shape_def
+    proof
+      assume "java_call state action = state"
+      then show ?thesis using old by simp
+    next
+      assume "java_running state (action_node action)
+              \<and> (\<exists>persisted_state memory messages.
+                   java_call state action = (java_set
+                                                 state
+                                                 (action_node action)
+                                                 persisted_state
+                                                 memory)\<lparr>java_messages := messages\<rparr>)"
+      then obtain persisted_state memory messages where running: "java_running state (action_node action)"
+        and eq: "java_call state action = (java_set
+                                               state
+                                               (action_node action)
+                                               persisted_state
+                                               memory)\<lparr>java_messages := messages\<rparr>"
+        by blast
+      have started: "java_started state (action_node action)" using running by simp
+      have fields: "java_started (java_call state action) (action_node action) = java_started state (action_node action)"
+        "java_recorded (java_call state action) (action_node action) = java_recorded state (action_node action)"
+        "java_active (java_call state action) (action_node action) = java_active state (action_node action)"
+        "java_pending (java_call state action) (action_node action) = java_pending state (action_node action)"
+        using started by (simp_all add: eq)
+      show ?thesis using recorded_meets_at_fields[OF fields] old by simp
+    qed
+  next
+    case (decommission node)
+    then show ?thesis by (simp add: recorded_meets_at_def java_started_def)
+  next
+    case (start node new_role paths read_state)
+    have paths_ne: "paths \<noteq> {}" and meet: "restart_paths_ok (java_recorded state node) paths"
+      using start(3) unfolding restart_contract_def by blast+
+    show ?thesis
+      using start paths_ne meet
+      by (cases "new_role = Coordinating_Only") (simp_all add: recorded_meets_at_def restart_paths_ok_def)
+  next
+    case (prepare inner)
+    have started: "java_started state (action_node inner)" using prepare(5) .
+    have old_inner: "recorded_meets_at state (action_node inner)" using old prepare(1) by simp
+    then have first: "java_recorded state (action_node inner) = {}
+                      \<or> java_recorded state (action_node inner) \<inter> java_active state (action_node inner) \<noteq> {}"
+      using started unfolding recorded_meets_at_def by blast
+    have n: "action_node action = action_node inner" using prepare(1) by simp
+    show ?thesis
+      using started first
+      by (simp add: recorded_meets_at_def n prepare(9) writer_paths_nonstart_any[OF prepare(2)])
+  next
+    case (prepare_start inner node new_role paths read_state)
+    have started: "java_started state node" using prepare_start(5) .
+    have first: "java_recorded state node = {}
+                 \<or> java_recorded state node \<inter> java_active state node \<noteq> {}"
+      using old started prepare_start(1,2) unfolding recorded_meets_at_def by simp
+    have meet: "restart_paths_ok (java_recorded state node) paths"
+      using prepare_start(6) unfolding restart_contract_def by blast
+    show ?thesis
+      using prepare_start(1,2,7) java_to_starting_same[OF started, of inner paths] first meet
+      by (simp add: recorded_meets_at_def restart_paths_ok_def)
+  next
+    case (more inner path)
+    have n: "action_node action = action_node inner" using more(1) by simp
+    have fields: "java_started (java_call state action) (action_node inner) = java_started state (action_node inner)"
+      "java_recorded (java_call state action) (action_node inner) = java_recorded state (action_node inner)"
+      "java_active (java_call state action) (action_node inner) = java_active state (action_node inner)"
+      "java_pending (java_call state action) (action_node inner) = java_pending state (action_node inner)"
+      using more(4,5,10) by (simp_all add: more(10))
+    show ?thesis unfolding n using recorded_meets_at_fields[OF fields] old[unfolded n] by simp
+  next
+    case (last inner path)
+    have n: "action_node action = action_node inner" using last(1) by simp
+    have started_complete: "java_started (java_complete state inner) (action_node inner)"
+      by (rule java_complete_write_started[OF last(2) last(4) last(4)])
+    have node_facts: "java_active (java_complete state inner) (action_node inner) \<noteq> {}"
+      using java_complete_node[OF last(2,3,4)] by blast
+    have active_eq: "java_active (java_complete state inner) (action_node inner) = writer_paths state inner"
+      by (rule java_complete_active[OF last(2)])
+    show ?thesis
+      unfolding n
+      using last(10) started_complete node_facts active_eq by (simp add: recorded_meets_at_def)
+  next
+    case (fails inner)
+    have n: "action_node action = action_node inner" using fails(1) by simp
+    have fields: "java_started (java_call state action) (action_node inner) = java_started state (action_node inner)"
+      "java_recorded (java_call state action) (action_node inner) = java_recorded state (action_node inner)"
+      "java_active (java_call state action) (action_node inner) = java_active state (action_node inner)"
+      "java_pending (java_call state action) (action_node inner) = java_pending state (action_node inner)"
+      using fails(2) by (simp_all add: java_with_write_keep)
+    show ?thesis unfolding n using recorded_meets_at_fields[OF fields] old[unfolded n] by simp
+  qed
+qed
+
+text \<open>
+  \<^bold>\<open>What a coordinating-only node can write.\<close> A call that writes, made by a node that is running as a coordinating-only node, persists what the node already
+  persisted, except that the first commit replaces it by the state that the node started with (\<open>replaced_on_disk_state\<close>).
+\<close>
+
+lemma coord_write_target:
+  assumes running: "java_running state (action_node a)"
+    and role: "node_role (java_memory state (action_node a)) = Coordinating_Only"
+    and wa: "write_action a" and nonstart: "\<not> is_start a"
+  shows "java_persisted_state (java_call state a) (action_node a) = java_persisted_state state (action_node a)
+         \<or> (\<exists>startup_term startup_position.
+               startup_persisted (java_memory state (action_node a)) = Some (startup_term, startup_position)
+               \<and> java_persisted_state (java_call state a) (action_node a)
+                 = replaced_on_disk_state startup_term startup_position)"
+  using wa
+proof (cases a)
+  case (Java_CoordinationState_setInitialState node initial_position new_value initial_accepted initial_committed)
+  have "java_persisted_state (java_call state a) node = java_persisted_state state node"
+    unfolding Java_CoordinationState_setInitialState java_call.simps Let_def
+    by (rule put_persisted_state_unchanged)
+       (use role Java_CoordinationState_setInitialState in \<open>simp_all add: persisted_state_of_def\<close>)
+  then show ?thesis using Java_CoordinationState_setInitialState by simp
+next
+  case (Java_CoordinationState_handleStartJoin voter candidate new_term)
+  have "java_persisted_state (java_call state a) voter = java_persisted_state state voter"
+    unfolding Java_CoordinationState_handleStartJoin java_call.simps Let_def
+    by (rule put_persisted_state_unchanged)
+       (use role Java_CoordinationState_handleStartJoin in \<open>simp_all add: persisted_state_of_def\<close>)
+  then show ?thesis using Java_CoordinationState_handleStartJoin by simp
+next
+  case (Java_CoordinationState_handlePublishRequest node request new_value)
+  have "java_persisted_state (java_call state a) node = java_persisted_state state node"
+    unfolding Java_CoordinationState_handlePublishRequest java_call.simps Let_def
+    by (rule put_persisted_state_unchanged)
+       (use role Java_CoordinationState_handlePublishRequest in \<open>simp_all add: persisted_state_of_def\<close>)
+  then show ?thesis using Java_CoordinationState_handlePublishRequest by simp
+next
+  case (Java_CoordinationState_handleCommit node leader position)
+  note a_def = Java_CoordinationState_handleCommit
+  have role_node: "node_role (java_memory state node) = Coordinating_Only" using role a_def by simp
+  have running_node: "java_running state node" using running a_def by simp
+  show ?thesis
+  proof (cases "startup_persisted (java_memory state node)")
+    case None
+    have "java_persisted_state (java_call state a) node = java_persisted_state state node"
+      unfolding a_def java_call.simps Let_def
+      by (simp add: None, rule put_persisted_state_unchanged) (use role_node in \<open>simp_all add: persisted_state_of_def\<close>)
+    then show ?thesis using a_def by simp
+  next
+    case (Some pair)
+    then obtain startup_term startup_position where some: "startup_persisted (java_memory state node) = Some (startup_term, startup_position)"
+      by (cases pair) simp
+    define pred where "pred = (\<lambda>x. x = java_persisted_state state node
+                                   \<or> x = replaced_on_disk_state startup_term startup_position)"
+    have "pred (java_persisted_state (java_call state a) node)"
+      unfolding a_def java_call.simps Let_def
+      by (simp add: some role_node, rule java_persist_target[where predicate = pred])
+         (simp_all add: pred_def role_node)
+    then show ?thesis using some a_def unfolding pred_def by auto
+  qed
+next
+  case (Java_AsyncPersistedState_doRun_setCurrentTerm node)
+  then show ?thesis using role by (simp add: java_persist_def)
+next
+  case (Java_AsyncPersistedState_doRun_setLastAcceptedState node)
+  then show ?thesis using role by (simp add: java_persist_def)
+qed (use wa nonstart in simp_all)
+
+lemma link_startup_bound:
+  assumes alive: "\<not> java_decommissioned state node"
+    and role: "node_role (java_memory state node) = Coordinating_Only"
+    and startup: "startup_persisted (java_memory state node) = Some (startup_term, startup_position)"
+  shows "on_disk_term (java_persisted_state state node) \<le> startup_term"
+    "on_disk_position (java_persisted_state state node) \<le> startup_position"
+  using linkedD(8)[OF link alive] role startup unfolding persisted_state_link_def by simp_all
+
+lemma store_bounded_update:
+  assumes "store_bounded store paths bound_term bound_position"
+    "on_disk_term new_copy \<le> bound_term" "on_disk_position new_copy \<le> bound_position"
+  shows "store_bounded (store(path \<mapsto> new_copy)) paths bound_term bound_position"
+  using assms unfolding store_bounded_def by auto
+
+lemma target_startup_bound:
+  assumes running: "java_running state (action_node inner)"
+    and role: "node_role (java_memory state (action_node inner)) = Coordinating_Only"
+    and startup: "startup_persisted (java_memory state (action_node inner)) = Some (startup_term, startup_position)"
+    and wa: "write_action inner" and nonstart: "\<not> is_start inner"
+  shows "on_disk_term (java_persisted_state (java_call state inner) (action_node inner)) \<le> startup_term"
+    "on_disk_position (java_persisted_state (java_call state inner) (action_node inner)) \<le> startup_position"
+proof -
+  have alive: "\<not> java_decommissioned state (action_node inner)" using running by simp
+  note bound = link_startup_bound[OF alive role startup]
+  from coord_write_target[OF running role wa nonstart]
+  have "(on_disk_term (java_persisted_state (java_call state inner) (action_node inner)) \<le> startup_term
+         \<and> on_disk_position (java_persisted_state (java_call state inner) (action_node inner)) \<le> startup_position)"
+  proof
+    assume "java_persisted_state (java_call state inner) (action_node inner) = java_persisted_state state (action_node inner)"
+    then show ?thesis using bound by simp
+  next
+    assume "\<exists>t p. startup_persisted (java_memory state (action_node inner)) = Some (t, p)
+                  \<and> java_persisted_state (java_call state inner) (action_node inner) = replaced_on_disk_state t p"
+    then show ?thesis using startup by (auto simp: replaced_on_disk_state_def)
+  qed
+  then show "on_disk_term (java_persisted_state (java_call state inner) (action_node inner)) \<le> startup_term"
+    "on_disk_position (java_persisted_state (java_call state inner) (action_node inner)) \<le> startup_position" by simp_all
+qed
+
+lemma writer_paths_pending_same:
+  assumes pending: "java_pending state node = Some action" and active: "java_active next_state node = java_active state node"
+  shows "writer_paths next_state action = writer_paths state action"
+proof -
+  from pending obtain target where "java_target state node = Some target" using java_pending_target by blast
+  then have "action_node action = node"
+    using progress pending unfolding writer_progress_ok_def writer_progress_at_def by blast
+  then show ?thesis by (intro writer_paths_same) (simp add: active)
+qed
+
+text \<open>
+  A call that leaves the running flag, the pending write, its target, the paths, the active paths and the role of a node as they were, and
+  does not give it a startup state that it did not have, keeps the invariant of the node.
+\<close>
+
+lemma copies_bounded_at_frame:
+  assumes old: "copies_bounded_at state node"
+  assumes "java_running next_state node = java_running state node"
+    "java_pending next_state node = java_pending state node"
+    "java_target next_state node = java_target state node"
+    "java_copies next_state node = java_copies state node"
+    "java_active next_state node = java_active state node"
+    "node_role (java_memory next_state node) = node_role (java_memory state node)"
+    "startup_persisted (java_memory next_state node) = None
+     \<or> startup_persisted (java_memory next_state node) = startup_persisted (java_memory state node)"
+  shows "copies_bounded_at next_state node"
+proof -
+  have paths: "\<And>action. java_pending state node = Some action \<Longrightarrow> writer_paths next_state action = writer_paths state action"
+    by (rule writer_paths_pending_same) (use assms in simp_all)
+  show ?thesis
+    using old assms(2-6) paths unfolding copies_bounded_at_def
+  proof (intro conjI allI impI)
+    fix action
+    assume "java_pending next_state node = Some action"
+    then show "is_start action = (\<not> java_running next_state node)" using old assms(2,3) unfolding copies_bounded_at_def by simp
+  next
+    fix action target
+    assume "java_pending next_state node = Some action" "java_target next_state node = Some target"
+    then show "store_bounded
+                   (java_copies next_state node)
+                   (writer_paths next_state action)
+                   (on_disk_term target)
+                   (on_disk_position target)"
+      using old assms(3,4,5) paths unfolding copies_bounded_at_def by simp
+  next
+    fix startup_term startup_position
+    assume run: "java_running next_state node" "node_role (java_memory next_state node) = Coordinating_Only"
+      and su: "startup_persisted (java_memory next_state node) = Some (startup_term, startup_position)"
+    from su assms(8) have "startup_persisted (java_memory state node) = Some (startup_term, startup_position)" by auto
+    then show "store_bounded
+                   (java_copies next_state node)
+                   (java_active next_state node)
+                   startup_term
+                   startup_position"
+      using old run assms(2,5,6,7,8) unfolding copies_bounded_at_def by simp
+  qed
+qed
+
+lemma copies_bounded_ok_update:
+  assumes others: "\<And>other. other \<noteq> node \<Longrightarrow> java_node next_state other = java_node state other"
+  assumes node_ok: "copies_bounded_at next_state node"
+  shows "copies_bounded_ok next_state"
+  unfolding copies_bounded_ok_def
+proof
+  fix other
+  show "copies_bounded_at next_state other"
+  proof (cases "other = node")
+    case True
+    then show ?thesis using node_ok by simp
+  next
+    case False
+    have old: "copies_bounded_at state other" using bounded unfolding copies_bounded_ok_def by blast
+    from others[OF False] show ?thesis
+      by (intro copies_bounded_at_frame[OF old])
+         (simp_all add: java_running_def java_pending_def java_target_def java_copies_def java_active_def java_memory_def)
+  qed
+qed
+
+theorem copies_bounded_ok_call:
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  shows "copies_bounded_ok (java_call state action)"
+proof (rule copies_bounded_ok_update[where node = "action_node action"])
+  fix other
+  assume "other \<noteq> action_node action"
+  then show "java_node (java_call state action) other = java_node state other" by (rule java_call_other_node)
+next
+  have old: "copies_bounded_at state (action_node action)" using bounded unfolding copies_bounded_ok_def by blast
+  show "copies_bounded_at (java_call state action) (action_node action)"
+    using contract
+  proof (cases rule: call_shape)
+    case same
+    then show ?thesis using old by simp
+  next
+    case plain
+    from plain(4) show ?thesis unfolding plain_shape_def
+    proof
+      assume "java_call state action = state"
+      then show ?thesis using old by simp
+    next
+      assume "java_running state (action_node action)
+              \<and> (\<exists>persisted_state memory messages.
+                   java_call state action = (java_set
+                                                 state
+                                                 (action_node action)
+                                                 persisted_state
+                                                 memory)\<lparr>java_messages := messages\<rparr>)"
+      then obtain persisted_state memory messages where running: "java_running state (action_node action)"
+        and eq: "java_call state action = (java_set
+                                               state
+                                               (action_node action)
+                                               persisted_state
+                                               memory)\<lparr>java_messages := messages\<rparr>"
+        by blast
+      have run_next: "java_running (java_call state action) (action_node action)"
+        by (simp add: eq java_running_def java_set_def)
+      show ?thesis
+        by (rule copies_bounded_at_frame[OF old])
+           (use running run_next plain(5,6) in \<open>simp_all add: eq\<close>)
+    qed
+  next
+    case (decommission node)
+    then show ?thesis by (simp add: copies_bounded_at_def java_pending_def java_running_def)
+  next
+    case (start node new_role paths read_state)
+    have lb: "load_best_on_disk_state (java_copies state node) paths read_state"
+      using start(3) unfolding restart_contract_def by blast
+    have n: "action_node action = node" using start(1) by simp
+    show ?thesis
+      unfolding n copies_bounded_at_def start(5)
+      using load_best_bounded[OF lb] by (simp add: memory_of_persisted_state_def)
+  next
+    case (prepare inner)
+    have n: "action_node action = action_node inner" using prepare(1) by simp
+    have running: "java_running state (action_node inner)" by (rule write_call_running[OF prepare(3,2,7)])
+    have nonstep: "\<not> write_step inner" using prepare(3) by (cases inner) simp_all
+    have notdecom: "\<And>other. inner \<noteq> Java_Decommission other" using prepare(3) by auto
+    have role_call: "node_role (java_memory (java_call state inner) (action_node inner)) = node_role (java_memory state (action_node inner))"
+      by (rule plain_call_role[OF nonstep prepare(2) notdecom])
+    have bound: "store_bounded
+                     (java_copies state (action_node inner))
+                     (java_active state (action_node inner))
+                     (on_disk_term (java_persisted_state (java_call state inner) (action_node inner)))
+                     (on_disk_position (java_persisted_state (java_call state inner) (action_node inner)))"
+    proof (cases "node_role (java_memory state (action_node inner)) = Coordinating_Only")
+      case coord: True
+      have changed: "java_persisted_state (java_call state inner) (action_node inner)
+                     \<noteq> java_persisted_state state (action_node inner)"
+        using prepare(8) role_call coord by simp
+      from coord_write_target[OF running coord prepare(3,2)] changed
+      obtain startup_term startup_position where
+        startup: "startup_persisted (java_memory state (action_node inner)) = Some (startup_term, startup_position)"
+        and target: "java_persisted_state (java_call state inner) (action_node inner)
+                     = replaced_on_disk_state startup_term startup_position"
+        by blast
+      have "store_bounded
+                (java_copies state (action_node inner))
+                (java_active state (action_node inner))
+                startup_term
+                startup_position"
+        using old running coord startup n unfolding copies_bounded_at_def by simp
+      then show ?thesis using target by (simp add: replaced_on_disk_state_def)
+    next
+      case noncoord: False
+      have derived_node: "derived_at state (action_node inner)" using derived unfolding derived_ok_def by blast
+      have facts: "\<forall>path\<in>java_active state (action_node inner).
+                     path_on_disk_state (java_copies state (action_node inner)) path = java_persisted_state state (action_node inner)"
+        using derived_node running noncoord prepare(6) unfolding derived_at_def java_unwritten_def by simp
+      have target: "ahead_ok
+                        initial_configuration
+                        (java_messages state)
+                        (java_persisted_state state (action_node inner))
+                        (java_persisted_state (java_call state inner) (action_node inner))"
+        using write_target[OF prepare(3,4,5)] by blast
+      note le = persisted_le_ahead_ok[OF target]
+      show ?thesis
+        unfolding store_bounded_def
+      proof (intro ballI allI impI)
+        fix path copy
+        assume path: "path \<in> java_active state (action_node inner)" and copy: "java_copies
+                                                                                   state
+                                                                                   (action_node inner)
+                                                                                   path
+                                                                               =
+                                                                                Some copy"
+        have "path_on_disk_state (java_copies state (action_node inner)) path = java_persisted_state state (action_node inner)"
+          using facts path by blast
+        then have "copy = java_persisted_state state (action_node inner)" using copy by (simp add: path_on_disk_state_def)
+        then show "on_disk_term copy \<le> on_disk_term (java_persisted_state (java_call state inner) (action_node inner))
+                   \<and> on_disk_position copy \<le> on_disk_position (java_persisted_state (java_call state inner) (action_node inner))"
+          using le unfolding persisted_le_def by simp
+      qed
+    qed
+    show ?thesis
+      unfolding n copies_bounded_at_def prepare(9)
+      using bound old[unfolded copies_bounded_at_def] prepare(2,5) running n
+      by (simp add: writer_paths_nonstart_any[OF prepare(2)])
+  next
+    case (prepare_start inner node new_role paths read_state)
+    have n: "action_node action = node" using prepare_start(1,2) by simp
+    have lb: "load_best_on_disk_state (java_copies state node) paths read_state"
+      using prepare_start(6) unfolding restart_contract_def by blast
+    show ?thesis
+      unfolding n copies_bounded_at_def prepare_start(7)
+      using java_to_starting_same[OF prepare_start(5), of inner paths] load_best_bounded[OF lb] prepare_start(2)
+      by simp
+  next
+    case (more inner path)
+    have n: "action_node action = action_node inner" using more(1) by simp
+    let ?target = "java_persisted_state (java_complete state inner) (action_node inner)"
+    have old_c1: "java_pending state (action_node inner) = Some inner \<longrightarrow>
+                  (is_start inner = (\<not> java_running state (action_node inner)))"
+      using old unfolding n copies_bounded_at_def by blast
+    have old_c2: "store_bounded
+                      (java_copies state (action_node inner))
+                      (writer_paths state inner)
+                      (on_disk_term ?target)
+                      (on_disk_position ?target)"
+      using old more(5,9) unfolding n copies_bounded_at_def by blast
+    have old_c3: "java_running state (action_node inner) \<longrightarrow> node_role (java_memory state (action_node inner)) = Coordinating_Only \<longrightarrow>
+                  (\<forall>startup_term startup_position.
+                     startup_persisted (java_memory state (action_node inner)) = Some (startup_term, startup_position) \<longrightarrow>
+                     store_bounded
+                         (java_copies state (action_node inner))
+                         (java_active state (action_node inner))
+                         startup_term
+                         startup_position)"
+      using old unfolding n copies_bounded_at_def by blast
+    have fields: "java_running (java_call state action) (action_node inner) = java_running state (action_node inner)"
+      "java_pending (java_call state action) (action_node inner) = Some inner"
+      "java_target (java_call state action) (action_node inner) = Some ?target"
+      "java_copies (java_call state action) (action_node inner) = (java_copies state (action_node inner))(path \<mapsto> ?target)"
+      "java_active (java_call state action) (action_node inner) = java_active state (action_node inner)"
+      "java_memory (java_call state action) (action_node inner) = java_memory state (action_node inner)"
+      using more(4) by (simp_all add: more(10))
+    have wp: "writer_paths (java_call state action) inner = writer_paths state inner"
+      by (rule writer_paths_pending_same[OF more(5)]) (simp add: fields(5))
+    have new_c2: "store_bounded
+                      ((java_copies state (action_node inner))(path \<mapsto> ?target))
+                      (writer_paths state inner)
+                      (on_disk_term ?target)
+                      (on_disk_position ?target)"
+      by (rule store_bounded_update[OF old_c2]) simp_all
+    have target_bound: "\<And>startup_term startup_position.
+        java_running state (action_node inner) \<Longrightarrow> node_role (java_memory state (action_node inner)) = Coordinating_Only \<Longrightarrow>
+        startup_persisted (java_memory state (action_node inner)) = Some (startup_term, startup_position) \<Longrightarrow>
+        on_disk_term ?target \<le> startup_term \<and> on_disk_position ?target \<le> startup_position"
+    proof -
+      fix startup_term startup_position
+      assume run: "java_running state (action_node inner)" "node_role (java_memory state (action_node inner)) = Coordinating_Only"
+        "startup_persisted (java_memory state (action_node inner)) = Some (startup_term, startup_position)"
+      have nonstart: "\<not> is_start inner" using old_c1 more(5) run(1) by auto
+      have "?target = java_persisted_state (java_call state inner) (action_node inner)"
+        by (simp add: java_complete_nonstart[OF nonstart])
+      then show "on_disk_term ?target \<le> startup_term \<and> on_disk_position ?target \<le> startup_position"
+        using target_startup_bound[OF run more(2) nonstart] by simp
+    qed
+    show ?thesis
+      unfolding n copies_bounded_at_def
+    proof (intro conjI allI impI)
+      fix pending_action
+      assume "java_pending (java_call state action) (action_node inner) = Some pending_action"
+      then have "pending_action = inner" using fields(2) by simp
+      then show "is_start pending_action = (\<not> java_running (java_call state action) (action_node inner))"
+        using old_c1 more(5) fields(1) by simp
+    next
+      fix pending_action target
+      assume "java_pending (java_call state action) (action_node inner) = Some pending_action"
+        "java_target (java_call state action) (action_node inner) = Some target"
+      then have "pending_action = inner" "target = ?target" using fields(2,3) by simp_all
+      then show "store_bounded
+                     (java_copies (java_call state action) (action_node inner))
+                     (writer_paths (java_call state action) pending_action)
+                     (on_disk_term target)
+                     (on_disk_position target)"
+        using new_c2 wp fields(4) by simp
+    next
+      fix startup_term startup_position
+      assume run: "java_running (java_call state action) (action_node inner)"
+        and role: "node_role (java_memory (java_call state action) (action_node inner)) = Coordinating_Only"
+        and su: "startup_persisted (java_memory (java_call state action) (action_node inner)) = Some (startup_term, startup_position)"
+      have run': "java_running state (action_node inner)" using run fields(1) by simp
+      have role': "node_role (java_memory state (action_node inner)) = Coordinating_Only" using role fields(6) by simp
+      have su': "startup_persisted (java_memory state (action_node inner)) = Some (startup_term, startup_position)"
+        using su fields(6) by simp
+      have bound_old: "store_bounded
+                           (java_copies state (action_node inner))
+                           (java_active state (action_node inner))
+                           startup_term
+                           startup_position"
+        using old_c3 run' role' su' by blast
+      show "store_bounded
+                (java_copies (java_call state action) (action_node inner))
+                (java_active (java_call state action) (action_node inner))
+                startup_term
+                startup_position"
+        unfolding fields(4,5)
+        by (rule store_bounded_update[OF bound_old]) (use target_bound[OF run' role' su'] in simp_all)
+    qed
+  next
+    case (last inner path)
+    have n: "action_node action = action_node inner" using last(1) by simp
+    have started_complete: "java_started (java_complete state inner) (action_node inner)"
+      by (rule java_complete_write_started[OF last(2) last(4) last(4)])
+    let ?target = "java_persisted_state (java_complete state inner) (action_node inner)"
+    have old_c1: "java_pending state (action_node inner) = Some inner \<longrightarrow>
+                  (is_start inner = (\<not> java_running state (action_node inner)))"
+      using old unfolding n copies_bounded_at_def by blast
+    have old_c3: "java_running state (action_node inner) \<longrightarrow> node_role (java_memory state (action_node inner)) = Coordinating_Only \<longrightarrow>
+                  (\<forall>startup_term startup_position.
+                     startup_persisted (java_memory state (action_node inner)) = Some (startup_term, startup_position) \<longrightarrow>
+                     store_bounded
+                         (java_copies state (action_node inner))
+                         (java_active state (action_node inner))
+                         startup_term
+                         startup_position)"
+      using old unfolding n copies_bounded_at_def by blast
+    have fields: "java_running (java_call state action) (action_node inner) = java_running (java_complete state inner) (action_node inner)"
+      "java_pending (java_call state action) (action_node inner) = None"
+      "java_memory (java_call state action) (action_node inner) = java_memory (java_complete state inner) (action_node inner)"
+      "java_copies (java_call state action) (action_node inner)
+       = (java_copies (java_complete state inner) (action_node inner))(path \<mapsto> ?target)"
+      "java_active (java_call state action) (action_node inner) = java_active (java_complete state inner) (action_node inner)"
+      using started_complete by (simp_all add: last(10))
+    show ?thesis
+      unfolding n copies_bounded_at_def
+    proof (intro conjI allI impI)
+      fix pending_action
+      assume "java_pending (java_call state action) (action_node inner) = Some pending_action"
+      then show "is_start pending_action = (\<not> java_running (java_call state action) (action_node inner))" using fields(2) by simp
+    next
+      fix pending_action and target :: on_disk_state
+      assume "java_pending (java_call state action) (action_node inner) = Some pending_action"
+      then show "store_bounded
+                     (java_copies (java_call state action) (action_node inner))
+                     (writer_paths (java_call state action) pending_action)
+                     (on_disk_term target)
+                     (on_disk_position target)"
+        using fields(2) by simp
+    next
+      fix startup_term startup_position
+      assume run: "java_running (java_call state action) (action_node inner)"
+        and role: "node_role (java_memory (java_call state action) (action_node inner)) = Coordinating_Only"
+        and su: "startup_persisted (java_memory (java_call state action) (action_node inner)) = Some (startup_term, startup_position)"
+      show "store_bounded
+                (java_copies (java_call state action) (action_node inner))
+                (java_active (java_call state action) (action_node inner))
+                startup_term
+                startup_position"
+      proof (cases "is_start inner")
+        case True
+        then obtain node new_role paths read_state where inner_def:
+          "inner = Java_GatewayMetaState_start node new_role paths read_state" by (cases inner) simp_all
+        have "new_role \<noteq> Coordinating_Only" using last(2) inner_def by simp
+        moreover have "node_role (java_memory (java_complete state inner) (action_node inner)) = new_role"
+          using inner_def by (simp add: java_complete_start memory_of_persisted_state_def)
+        ultimately show ?thesis using role fields(3) by simp
+      next
+        case nonstart: False
+        have run_old: "java_running state (action_node inner)" using old_c1 last(5) nonstart by auto
+        have nonstep: "\<not> write_step inner" using last(2) by (cases inner) simp_all
+        have notdecom: "\<And>other. inner \<noteq> Java_Decommission other" using last(2) by auto
+        have complete_eq: "java_complete state inner = java_call state inner" by (rule java_complete_nonstart[OF nonstart])
+        have role_eq: "node_role (java_memory (java_call state inner) (action_node inner)) = node_role (java_memory state (action_node inner))"
+          by (rule plain_call_role[OF nonstep nonstart notdecom])
+        have su_old: "startup_persisted (java_memory state (action_node inner)) = Some (startup_term, startup_position)"
+          using plain_call_startup[OF nonstep nonstart notdecom] su fields(3) complete_eq by auto
+        have role_old: "node_role (java_memory state (action_node inner)) = Coordinating_Only"
+          using role fields(3) complete_eq role_eq by simp
+        have bound_old: "store_bounded
+                             (java_copies state (action_node inner))
+                             (java_active state (action_node inner))
+                             startup_term
+                             startup_position"
+          using old_c3 run_old role_old su_old by blast
+        have copies_eq: "java_copies (java_complete state inner) (action_node inner) = java_copies state (action_node inner)"
+          using java_complete_node[OF last(2,3,4)] by blast
+        have active_eq: "java_active (java_complete state inner) (action_node inner) = java_active state (action_node inner)"
+          using java_complete_active[OF last(2)] writer_paths_nonstart_any[OF nonstart] by simp
+        show ?thesis
+          unfolding fields(4,5) copies_eq active_eq
+          by (rule store_bounded_update[OF bound_old])
+             (use target_startup_bound[OF run_old role_old su_old last(2) nonstart] complete_eq in simp_all)
+      qed
+    qed
+  next
+    case (fails inner)
+    have n: "action_node action = action_node inner" using fails(1) by simp
+    show ?thesis
+      unfolding n
+      by (rule copies_bounded_at_frame[OF old[unfolded n]]) (use fails(2) in \<open>simp_all add: java_with_write_keep java_with_write_keep_target\<close>)
+  qed
+qed
+
+text \<open>
+  \<^bold>\<open>The guarantee of a node does not fall.\<close> The paths of a node that has started change only in the steps of a write, and its recorded paths only
+  in the last step (and at the start of a node that has never started). A step that writes the target to one path replaces a copy with the target,
+  and the guarantee of the recorded paths is below the target (the recorded paths meet the paths of the write, \<open>recorded_meets_ok\<close>, and a copy of the paths of a write is
+  below its target, \<open>copies_bounded_ok\<close>), so the least term and the least position do not fall. The last step makes every path of the write hold the
+  target, and the recorded paths are those, so the guarantee is the target, which is not below the old guarantee.
+\<close>
+
+lemma node_guarantee_same:
+  assumes "java_copies next_state node = java_copies state node" "java_recorded next_state node = java_recorded state node"
+  shows "node_guarantee next_state node = node_guarantee state node"
+  using assms by (simp add: node_guarantee_def)
+
+theorem node_guarantee_mono_call:
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  shows "java_started state node \<longrightarrow> java_started (java_call state action) node \<longrightarrow>
+         pair_below (node_guarantee state node) (node_guarantee (java_call state action) node)"
+proof (cases "node = action_node action")
+  case other: False
+  have "java_node (java_call state action) node = java_node state node" by (rule java_call_other_node) (use other in simp)
+  then have "node_guarantee (java_call state action) node = node_guarantee state node"
+    by (intro node_guarantee_same) (simp_all add: java_copies_def java_recorded_def)
+  then show ?thesis by (simp add: pair_below_refl)
+next
+  case True
+  show ?thesis
+    using contract
+  proof (cases rule: call_shape)
+    case same
+    then show ?thesis by (simp add: pair_below_refl)
+  next
+    case plain
+    from plain(4) show ?thesis unfolding plain_shape_def
+    proof
+      assume "java_call state action = state"
+      then show ?thesis by (simp add: pair_below_refl)
+    next
+      assume "java_running state (action_node action)
+              \<and> (\<exists>persisted_state memory messages.
+                   java_call state action = (java_set
+                                                 state
+                                                 (action_node action)
+                                                 persisted_state
+                                                 memory)\<lparr>java_messages := messages\<rparr>)"
+      then obtain persisted_state memory messages where
+        eq: "java_call state action = (java_set state (action_node action) persisted_state memory)\<lparr>java_messages := messages\<rparr>" by blast
+      have "node_guarantee (java_call state action) node = node_guarantee state node"
+        using True by (intro node_guarantee_same) (simp_all add: eq)
+      then show ?thesis by (simp add: pair_below_refl)
+    qed
+  next
+    case (decommission other)
+    then show ?thesis using True by (simp add: java_started_def)
+  next
+    case (start other new_role paths read_state)
+    have n: "node = other" using True start(1) by simp
+    show ?thesis
+    proof (cases "java_started state node")
+      case started: True
+      then have coord: "new_role = Coordinating_Only" using start(4) n by simp
+      have "node_guarantee (java_call state action) node = node_guarantee state node"
+        using n coord by (intro node_guarantee_same) (simp_all add: start(5))
+      then show ?thesis by (simp add: pair_below_refl)
+    next
+      case False
+      then show ?thesis by simp
+    qed
+  next
+    case (prepare inner)
+    have n: "node = action_node inner" using True prepare(1) by simp
+    have "node_guarantee (java_call state action) node = node_guarantee state node"
+      unfolding n by (intro node_guarantee_same) (simp_all add: prepare(9))
+    then show ?thesis by (simp add: pair_below_refl)
+  next
+    case (prepare_start inner other new_role paths read_state)
+    have n: "node = other" using True prepare_start(1,2) by simp
+    have "node_guarantee (java_call state action) node = node_guarantee state node"
+      using n by (intro node_guarantee_same) (simp_all add: prepare_start(7))
+    then show ?thesis by (simp add: pair_below_refl)
+  next
+    case (fails inner)
+    have n: "node = action_node inner" using True fails(1) by simp
+    have "node_guarantee (java_call state action) node = node_guarantee state node"
+      unfolding n by (intro node_guarantee_same) (simp_all add: fails(2))
+    then show ?thesis by (simp add: pair_below_refl)
+  next
+    case (more inner path)
+    have n: "node = action_node inner" using True more(1) by simp
+    let ?target = "java_persisted_state (java_complete state inner) (action_node inner)"
+    have old_c2: "store_bounded
+                      (java_copies state (action_node inner))
+                      (writer_paths state inner)
+                      (on_disk_term ?target)
+                      (on_disk_position ?target)"
+      using bounded more(5,9) unfolding copies_bounded_ok_def copies_bounded_at_def by blast
+    have old_meet: "java_recorded state (action_node inner) = {}
+                    \<or> java_recorded state (action_node inner) \<inter> writer_paths state inner \<noteq> {}"
+      using meets more(4,5) unfolding recorded_meets_ok_def recorded_meets_at_def by blast
+    have below: "pair_below (node_guarantee state (action_node inner)) (on_disk_term ?target, on_disk_position ?target)"
+      unfolding node_guarantee_def by (rule guarantee_below_bound[OF old_c2 old_meet])
+    have copies_eq: "java_copies (java_call state action) (action_node inner)
+                     = (java_copies state (action_node inner))(path \<mapsto> ?target)"
+      using more(4) by (simp add: more(10))
+    have recorded_eq: "java_recorded (java_call state action) (action_node inner) = java_recorded state (action_node inner)"
+      using more(4) by (simp add: more(10))
+    have "pair_below (node_guarantee state (action_node inner)) (node_guarantee (java_call state action) (action_node inner))"
+      unfolding node_guarantee_def copies_eq recorded_eq
+      by (rule guarantee_update_mono) (use below in \<open>simp add: node_guarantee_def\<close>)
+    then show ?thesis using n by simp
+  next
+    case (last inner path)
+    have n: "node = action_node inner" using True last(1) by simp
+    let ?target = "java_persisted_state (java_complete state inner) (action_node inner)"
+    have old_c2: "store_bounded
+                      (java_copies state (action_node inner))
+                      (writer_paths state inner)
+                      (on_disk_term ?target)
+                      (on_disk_position ?target)"
+      using bounded last(5,9) unfolding copies_bounded_ok_def copies_bounded_at_def by blast
+    have old_meet: "java_recorded state (action_node inner) = {}
+                    \<or> java_recorded state (action_node inner) \<inter> writer_paths state inner \<noteq> {}"
+      using meets last(4,5) unfolding recorded_meets_ok_def recorded_meets_at_def by blast
+    have below: "pair_below (node_guarantee state (action_node inner)) (on_disk_term ?target, on_disk_position ?target)"
+      unfolding node_guarantee_def by (rule guarantee_below_bound[OF old_c2 old_meet])
+    have started_complete: "java_started (java_complete state inner) (action_node inner)"
+      by (rule java_complete_write_started[OF last(2) last(4) last(4)])
+    have complete_facts: "java_active (java_complete state inner) (action_node inner) \<noteq> {}
+                          \<and> java_copies (java_complete state inner) (action_node inner) = java_copies state (action_node inner)"
+      using java_complete_node[OF last(2,3,4)] .
+    have active_eq: "java_active (java_complete state inner) (action_node inner) = writer_paths state inner"
+      by (rule java_complete_active[OF last(2)])
+    have progress_facts: "\<And>other_path. other_path \<in> writer_paths state inner \<Longrightarrow>
+                            other_path \<notin> java_remaining state (action_node inner) \<Longrightarrow>
+                            java_copies state (action_node inner) other_path = Some ?target"
+      using progress last(5,9) unfolding writer_progress_ok_def writer_progress_at_def by blast
+    have recorded_eq: "java_recorded (java_call state action) (action_node inner) = writer_paths state inner"
+      using started_complete by (simp add: last(10))
+    have copies_eq: "java_copies (java_call state action) (action_node inner)
+                     = (java_copies state (action_node inner))(path \<mapsto> ?target)"
+      using started_complete complete_facts by (simp add: last(10))
+    have same: "\<And>other_path. other_path \<in> writer_paths state inner \<Longrightarrow>
+                  path_on_disk_state ((java_copies state (action_node inner))(path \<mapsto> ?target)) other_path = ?target"
+    proof -
+      fix other_path
+      assume in_paths: "other_path \<in> writer_paths state inner"
+      show "path_on_disk_state ((java_copies state (action_node inner))(path \<mapsto> ?target)) other_path = ?target"
+      proof (cases "other_path = path")
+        case True
+        then show ?thesis by (simp add: path_on_disk_state_def)
+      next
+        case False
+        then have "other_path \<notin> java_remaining state (action_node inner)" using last(8) by simp
+        from progress_facts[OF in_paths this] False
+        show ?thesis by (simp add: path_on_disk_state_def)
+      qed
+    qed
+    have nonempty: "writer_paths state inner \<noteq> {}" using complete_facts active_eq by simp
+    have "node_guarantee (java_call state action) (action_node inner) = (on_disk_term ?target, on_disk_position ?target)"
+      unfolding node_guarantee_def recorded_eq copies_eq by (rule guarantee_of_paths_const[OF nonempty same])
+    then show ?thesis using below n by (simp add: pair_below_def)
+  qed
+qed
+
+end
+
 end
