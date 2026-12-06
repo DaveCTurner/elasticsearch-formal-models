@@ -987,36 +987,25 @@ lemma catch_up_stutter:
 
 lemma simulate_restart_reads:
   assumes target: "start_target initial_configuration state node disk"
+  assumes alive: "\<not> java_decommissioned state node"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_GatewayMetaState_start
-                                                           node
-                                                           new_role
-                                                           paths
-                                                           disk))
+                                     (java_start
+                                          state
+                                          node
+                                          disk
+                                          ((memory_of_disk new_role disk)\<lparr>ephemeral_id := ephemeral\<rparr>)
+                                          paths)
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
-proof (cases "java_decommissioned state node")
-  case True
-  then have "java_call state (Java_GatewayMetaState_start node new_role paths disk) = state" by simp
-  then show ?thesis using link by (intro exI[of _ abstract_state]) simp
-next
-  case alive: False
+proof -
   have unstarted_read: "\<not> java_started state node \<Longrightarrow> disk = no_on_disk_state"
     using target unfolding start_target_def by blast
   let ?old_disk = "disk"
-  let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
-  have call_result: "java_call state (Java_GatewayMetaState_start node new_role paths disk)
-                     = java_start state node ?old_disk ?new_memory paths"
-    using alive by simp
-  obtain new_state where new_state_def: "new_state = java_call state (Java_GatewayMetaState_start
-                                                                          node
-                                                                          new_role
-                                                                          paths
-                                                                          disk)" by simp
-  have new_state_eq: "new_state = java_start state node ?old_disk ?new_memory paths"
-    using call_result new_state_def by simp
+  let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := ephemeral\<rparr>"
+  obtain new_state where new_state_def: "new_state = java_start state node ?old_disk ?new_memory paths" by simp
+  have new_state_eq: "new_state = java_start state node ?old_disk ?new_memory paths" by (rule new_state_def)
   have cu_acked: "java_started state node \<Longrightarrow> disk_catch_up
                                                 initial_configuration
                                                 abstract_state
@@ -1498,7 +1487,43 @@ lemma simulate_restart_node:
                                                            disk))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
-  using simulate_restart_reads[of node disk new_role paths] contract by simp
+proof (cases "java_decommissioned state node")
+  case True
+  then have "java_call state (Java_GatewayMetaState_start node new_role paths disk) = state" by simp
+  then show ?thesis using link by (intro exI[of _ abstract_state]) simp
+next
+  case alive: False
+  have "start_target initial_configuration state node disk" using contract by simp
+  from simulate_restart_reads[OF this alive, where new_role = new_role and ephemeral = "Suc (java_ephemeral_id state node)" and paths = paths]
+  show ?thesis using alive by simp
+qed
+
+text \<open>
+  The last step of the start of a node that has been writing its paths: the node finishes starting up, with the ephemeral ID that it
+  was given when it started up. It reads the disk in the same way as a start that does not write.
+\<close>
+
+lemma simulate_restart_complete:
+  assumes contract: "action_contract
+                         initial_configuration
+                         state
+                         (Java_GatewayMetaState_start node new_role paths disk)"
+  assumes alive: "\<not> java_decommissioned state node"
+  shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
+                               \<and> linked
+                                     initial_configuration
+                                     (java_complete state (Java_GatewayMetaState_start
+                                                               node
+                                                               new_role
+                                                               paths
+                                                               disk))
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
+proof -
+  have "start_target initial_configuration state node disk" using contract by simp
+  from simulate_restart_reads[OF this alive, where new_role = new_role and ephemeral = "java_ephemeral_id state node" and paths = paths]
+  show ?thesis by (simp add: java_complete_start)
+qed
 
 text \<open>
   The steps of one run of the worker of a data node that is not master-eligible. The abstract node of

@@ -297,6 +297,23 @@ text \<open>
   \<open>VoteCollection.addVote\<close>.
 \<close>
 
+text \<open>
+  What the last step of a write does, given what the call does (\<open>called\<close>). Every write returns the call, except a start:
+  the node has been starting up since the first step, so it only finishes starting (\<open>java_finish_start\<close>), which is the
+  second half of the call that a start that does not write makes (see \<open>java_call\<close> below).
+\<close>
+
+definition java_completed :: "java_state \<Rightarrow> java_state \<Rightarrow> java_action \<Rightarrow> java_state" where
+  "java_completed called state action =
+    (case action of
+       Java_GatewayMetaState_start node new_role paths disk \<Rightarrow> java_finish_start
+                                                                  state
+                                                                  node
+                                                                  new_role
+                                                                  disk
+                                                                  paths
+     | _ \<Rightarrow> called)"
+
 fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state" where
   "java_call
        state
@@ -480,10 +497,12 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    The first step (Java_Writer_prepareCommit) is the restart of the process, so it makes the node Starting (java_to_starting): its
    previous incarnation, with its in-memory state, is gone, and the node is not running, which is to say that none of its calls
    does anything (java_put and java_persist), because the transport does not deliver to it and the Coordinator has not started.
-   What it keeps is what its paths hold, the disk that its previous incarnation acknowledged, and that incarnation's ephemeral ID,
-   which is dead, so a message that is addressed to it is delivered to no one. java_call below is what happens when
-   the last write returns, when every one of those paths has been written: the node is Started, with the in-memory state that it
-   read, and its new ephemeral ID, which nothing could have addressed before then. If a write fails, then the start throws, the
+   What it keeps is what its paths hold and the disk that its previous incarnation acknowledged. It also has its new ephemeral ID,
+   which Java makes before it writes anything, so this first step bumps it (and a restart that interrupts the start bumps it
+   again): its address is the new one from then on, but nothing is handled at it until the node runs. The last write (java_completed)
+   is the second half: the node finishes starting (java_finish_start), and is Started, with the in-memory state that it read and
+   the ephemeral ID that it already has. A start that has nothing to write, that of a coordinating-only node or of a node that has never
+   started, is these two steps one straight after the other, which is what java_call does. If a write fails, then the start throws, the
    node stays Starting, and does nothing until it is started again: the paths that were reached hold the disk that was read, and the
    others hold what they held. A node that has never started reads an empty disk, and its start writes nothing, for the same reason
    as the empty state of a coordinating-only node: a failure while writing an empty state to some paths leaves them as good as
@@ -491,11 +510,15 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
 | "java_call state (Java_GatewayMetaState_start node new_role paths disk) =
     (if java_decommissioned state node
      then state
-     else java_start
-              state
+     else java_finish_start
+              (java_to_starting
+                   state
+                   node
+                   (Java_GatewayMetaState_start node new_role paths disk)
+                   paths)
               node
+              new_role
               disk
-              ((memory_of_disk new_role disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)
               paths)"
 (* A call of a master-eligible node that writes its persisted state to the data paths (write_action) is made of
    several steps. The writer prepares its commit on every path, which writes nothing that a restart reads: if it
@@ -552,15 +575,16 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
         else state)"
 | "java_call state (Java_Writer_completeCommit action path) =
     (let node = action_node action;
-         target = java_disk (java_call state action) node
+         completed = java_completed (java_call state action) state action;
+         target = java_disk completed node
      in if java_pending state node = Some action
            \<and> \<not> java_failed state node
            \<and> path \<in> java_remaining state node
         then (if java_remaining state node = {path}
               then java_with_copies
-                       (java_with_write (java_call state action) node None {} False)
+                       (java_with_write completed node None {} False)
                        node
-                       ((java_copies (java_call state action) node)(path := Some target))
+                       ((java_copies completed node)(path := Some target))
               else java_with_write
                        (java_with_copies state node ((java_copies state node)(path := Some target)))
                        node
@@ -653,8 +677,37 @@ text \<open>
   call does, and the node is no longer writing.
 \<close>
 
+definition java_complete :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state" where
+  "java_complete state action = java_completed (java_call state action) state action"
+
+lemma java_completed_call[simp]: "java_completed (java_call state action) state action = java_complete state action"
+  by (simp add: java_complete_def)
+
+lemma java_complete_nonstart: "\<not> is_start action \<Longrightarrow> java_complete state action = java_call state action"
+  by (cases action) (simp_all add: java_complete_def java_completed_def)
+
+lemma java_complete_start:
+  "java_complete state (Java_GatewayMetaState_start node new_role paths disk)
+   = java_start
+         state
+         node
+         disk
+         ((memory_of_disk new_role disk)\<lparr>ephemeral_id := java_ephemeral_id state node\<rparr>)
+         paths"
+  by (simp add: java_complete_def java_completed_def java_finish_start_def)
+
+lemma java_complete_messages[simp]: "java_messages (java_complete state action) = java_messages (java_call state action)"
+proof (cases "is_start action")
+  case True
+  then show ?thesis
+    by (cases action) (simp_all add: java_complete_start)
+next
+  case False
+  then show ?thesis by (simp add: java_complete_nonstart)
+qed
+
 definition java_return :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state" where
   "java_return state action
-   = java_with_write (java_call state action) (action_node action) None {} False"
+   = java_with_write (java_complete state action) (action_node action) None {} False"
 
 end

@@ -1373,14 +1373,14 @@ proof -
                       ((memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := ephemeral\<rparr>)
                       paths"
   have same: "java_memory (java_to_starting state node action remaining) node
-              = (memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := ephemeral_id (java_memory state node)\<rparr>"
+              = (memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
     "java_disk (java_to_starting state node action remaining) node = java_disk state node"
     "\<not> java_decommissioned (java_to_starting state node action remaining) node"
     using java_to_starting_same[OF started, of action remaining] by simp_all
   have "linked initial_configuration (java_to_starting state node action remaining) abstract_state
         = linked initial_configuration ?started abstract_state"
   proof (rule linked_same_except_ephemeral
-             [where eph = "\<lambda>other. if other = node then ephemeral_id (java_memory state node)
+             [where eph = "\<lambda>other. if other = node then Suc (ephemeral_id (java_memory state node))
                                       else ephemeral_id (java_memory state other)"])
     show "java_messages (java_to_starting state node action remaining) = java_messages ?started" by simp
   next
@@ -1394,13 +1394,13 @@ proof -
   next
     fix n
     show "java_memory (java_to_starting state node action remaining) n
-          = (java_memory ?started n)\<lparr>ephemeral_id := if n = node then ephemeral_id (java_memory state node)
+          = (java_memory ?started n)\<lparr>ephemeral_id := if n = node then Suc (ephemeral_id (java_memory state node))
                                                          else ephemeral_id (java_memory state n)\<rparr>"
       using same by (cases "n = node") simp_all
   next
     fix n
     assume "node_role (java_memory ?started n) = Master_Eligible"
-    then show "(if n = node then ephemeral_id (java_memory state node) else ephemeral_id (java_memory state n))
+    then show "(if n = node then Suc (ephemeral_id (java_memory state node)) else ephemeral_id (java_memory state n))
                = java_ephemeral_id ?started n"
       by (cases "n = node") (simp_all add: memory_of_disk_def)
   qed

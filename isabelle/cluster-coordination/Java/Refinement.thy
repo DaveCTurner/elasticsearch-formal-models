@@ -294,6 +294,43 @@ proof -
 qed
 
 text \<open>
+  The last step of a write returns the call, except that a start, which has been starting up since its first step, only finishes
+  starting (\<open>java_complete\<close>). The abstract node catches up with the disk that the start read, as it does for a restart.
+\<close>
+
+lemma simulate_complete:
+  assumes inner_write: "write_action inner"
+  assumes inner_contract: "action_contract initial_configuration state inner"
+  assumes started: "java_started state (action_node inner)"
+  assumes copies: "copies_ok initial_configuration state"
+  assumes finite_copies: "copies_finite state"
+  shows "\<exists>next_abstract_state.
+           abstract_moves initial_configuration abstract_state next_abstract_state
+           \<and> linked
+                 initial_configuration
+                 (java_with_write (java_complete state inner) node None {} False)
+                 next_abstract_state
+           \<and> publications_sent next_abstract_state = publications_sent abstract_state"
+proof (cases "is_start inner")
+  case False
+  then have "java_complete state inner = java_call state inner" by (rule java_complete_nonstart)
+  then show ?thesis using simulate_return[OF inner_write inner_contract copies finite_copies, of node] by simp
+next
+  case True
+  then obtain start_node new_role paths disk where inner_def:
+    "inner = Java_GatewayMetaState_start start_node new_role paths disk" by (cases inner) simp_all
+  have alive: "\<not> java_decommissioned state start_node" using started inner_def by simp
+  from simulate_restart_complete[OF inner_contract[unfolded inner_def] alive]
+  obtain next_abstract_state
+    where silent: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state"
+      and next_link: "linked initial_configuration (java_complete state inner) next_abstract_state"
+      and sent: "publications_sent next_abstract_state = publications_sent abstract_state"
+    unfolding inner_def by blast
+  show ?thesis
+    by (rule exI[of _ next_abstract_state]) (use silent next_link sent in \<open>auto simp: abstract_moves_def\<close>)
+qed
+
+text \<open>
   A step of a write that does not return the call changes only what the paths of the node hold, which path the write
   has still to reach, and whether it has failed, none of which the link describes, so it is a stutter. The step that
   writes the last path, or the preparation of a write on a node with no active path, returns the call, and is
@@ -372,6 +409,7 @@ next
                           (writer_paths state inner)
                           False
                   \<or> (is_start inner
+                     \<and> java_started state (action_node inner)
                      \<and> java_call state action
                        = java_to_starting state (action_node inner) inner (writer_paths state inner))
                   \<or> java_call state action
@@ -392,6 +430,7 @@ next
       then show ?thesis by (intro stutter) blast
     next
       assume starting: "is_start inner
+                        \<and> java_started state (action_node inner)
                         \<and> java_call state action
                           = java_to_starting
                                 state
@@ -405,14 +444,8 @@ next
                                                                          disk"
         by (cases inner) simp_all
       show ?thesis
-      proof (cases "java_started state node")
-        case False
-        have "java_call state action = java_to_starting state node inner (writer_paths state inner)"
-          using starting inner_def by simp
-        with java_to_starting_unstarted[OF False] have "java_call state action = state" by simp
-        then show ?thesis by (intro stutter) simp
-      next
-        case started: True
+      proof -
+        have started: "java_started state node" using starting inner_def by simp
         have target: "action_contract
                           initial_configuration
                           state
@@ -463,8 +496,10 @@ next
     case (Java_Writer_completeCommit inner path)
     from contract have inner_write: "write_action inner"
       and inner_contract: "action_contract initial_configuration state inner"
+      and pending: "java_pending state (action_node inner) = Some inner"
       using Java_Writer_completeCommit by simp_all
-    from simulate_return[OF inner_write inner_contract copies finite_copies, of "action_node inner"]
+    have started: "java_started state (action_node inner)" by (rule java_pending_started) (simp add: pending)
+    from simulate_complete[OF inner_write inner_contract started copies finite_copies, of "action_node inner"]
     obtain abstract_after where moves_after: "abstract_moves
                                                   initial_configuration
                                                   abstract_state
@@ -472,7 +507,7 @@ next
       and linked_after: "linked
                              initial_configuration
                              (java_with_write
-                                  (java_call state inner)
+                                  (java_complete state inner)
                                   (action_node inner)
                                   None
                                   {}
@@ -486,7 +521,7 @@ next
                                   state
                                   (action_node inner)
                                   ((java_copies state (action_node inner))
-                                   (path \<mapsto> java_disk (java_call state inner) (action_node inner))))
+                                   (path \<mapsto> java_disk (java_complete state inner) (action_node inner))))
                              (action_node inner)
                              (Some inner)
                              remaining
@@ -494,7 +529,7 @@ next
                   \<or> (\<exists>written. java_call state action
                        = java_with_copies
                              (java_with_write
-                                  (java_call state inner)
+                                  (java_complete state inner)
                                   (action_node inner)
                                   None
                                   {}
@@ -514,7 +549,7 @@ next
                          state
                          (action_node inner)
                          ((java_copies state (action_node inner))
-                          (path \<mapsto> java_disk (java_call state inner) (action_node inner))))
+                          (path \<mapsto> java_disk (java_complete state inner) (action_node inner))))
                     (action_node inner)
                     (Some inner)
                     remaining
@@ -525,7 +560,7 @@ next
       fix written
       assume "java_call state action
               = java_with_copies
-                    (java_with_write (java_call state inner) (action_node inner) None {} False)
+                    (java_with_write (java_complete state inner) (action_node inner) None {} False)
                     (action_node inner)
                     written"
       then have "linked initial_configuration (java_call state action) abstract_after" using linked_after by simp

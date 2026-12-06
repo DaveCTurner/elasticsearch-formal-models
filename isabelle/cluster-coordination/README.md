@@ -25,8 +25,9 @@ its paths when it starts (until its first commit). Any other node that has start
 (`prepareCommit` with the paths that it starts with as those it has still to reach, `completeCommit`, and the call, which makes the node
 start, returns after the last), so a start can fail part way and leave some paths written, and a restart that follows reads them.
 The first step of such a start makes the node `Starting` (a `node_lifecycle` state, next to `Started`): the process has restarted, so its
-in-memory state is gone, and the lifecycle state keeps only the paths, the disk that the previous incarnation acknowledged and its (dead)
-ephemeral ID. A node that is starting up is not running (`java_running`): none of its calls does anything (`java_put` and `java_persist`
+in-memory state is gone, and the lifecycle state keeps only the paths, the disk that the previous incarnation acknowledged and the node's
+new ephemeral ID, which this first step bumps (Java makes it before anything is written; a start that interrupts another bumps it again). A
+start that has nothing to write is the same two steps (`java_to_starting`, then `java_finish_start`) one straight after the other. A node that is starting up is not running (`java_running`): none of its calls does anything (`java_put` and `java_persist`
 reject them), because the transport does not deliver to it and the `Coordinator` has not started. It becomes `Started`, with the in-memory
 state that it read and its next ephemeral ID, when the last path has been written, and stays `Starting` if a write fails, until a restart.
 `java_memory` of a `Starting` node is that of a coordinating-only node that has read its acknowledged disk, which is what the link to the

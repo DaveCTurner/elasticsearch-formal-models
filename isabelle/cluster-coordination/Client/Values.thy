@@ -299,14 +299,11 @@ lemma values_published_with_copies[simp]:
 
 lemma values_published_to_starting:
   assumes ok: "values_published state"
+  assumes started: "java_started state node"
   shows "values_published (java_to_starting state node action remaining)"
-proof (cases "java_started state node")
-  case False
-  then show ?thesis using ok java_to_starting_unstarted by simp
-next
-  case started: True
+proof -
   have memory: "java_memory (java_to_starting state node action remaining) node
-                = (memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := ephemeral_id (java_memory state node)\<rparr>"
+                = (memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
     and disk: "java_disk (java_to_starting state node action remaining) node = java_disk state node"
     using java_to_starting_same[OF started, of action remaining] by simp_all
   have old: "held_pair
@@ -363,15 +360,16 @@ text \<open>
   values published.
 \<close>
 
-lemma values_published_restart_reads:
+lemma values_published_start_reads:
   assumes ok: "values_published state"
     and target: "start_target initial_configuration state node disk"
-  shows "values_published (java_call state (Java_GatewayMetaState_start node new_role paths disk))"
-proof (cases "java_decommissioned state node")
-  case True
-  then show ?thesis using ok by simp
-next
-  case alive: False
+  shows "values_published (java_start
+                               state
+                               node
+                               disk
+                               ((memory_of_disk new_role disk)\<lparr>ephemeral_id := ephemeral\<rparr>)
+                               paths)"
+proof -
   let ?old_disk = "disk"
   have old: "java_started state node \<Longrightarrow> held_pair
                                            (java_messages state)
@@ -484,13 +482,28 @@ next
       show ?thesis using claim unfolding claim_pair_def held_pair_def by (auto simp: old_eq base_eq)
     qed
   qed
-  have eq: "java_call state (Java_GatewayMetaState_start node new_role paths disk) = java_start state node ?old_disk
-      ((memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>) paths"
-    using alive by simp
-  show ?thesis unfolding eq
+  show ?thesis
     by (rule values_published_start[OF ok _ old_pair])
        (use old_pair in \<open>simp_all add: memory_of_disk_def\<close>)
 qed
+
+lemma values_published_restart_reads:
+  assumes ok: "values_published state"
+    and target: "start_target initial_configuration state node disk"
+  shows "values_published (java_call state (Java_GatewayMetaState_start node new_role paths disk))"
+proof (cases "java_decommissioned state node")
+  case True
+  then show ?thesis using ok by simp
+next
+  case alive: False
+  then show ?thesis using values_published_start_reads[OF ok target] by simp
+qed
+
+lemma values_published_complete_reads:
+  assumes ok: "values_published state"
+    and target: "start_target initial_configuration state node disk"
+  shows "values_published (java_complete state (Java_GatewayMetaState_start node new_role paths disk))"
+  using values_published_start_reads[OF ok target] by (simp add: java_complete_start)
 
 lemma values_published_plain_call:
   assumes ok: "values_published state"
@@ -752,6 +765,28 @@ proof -
   then show ?thesis by simp
 qed
 
+lemma values_published_complete:
+  assumes ok: "values_published state"
+  assumes inner_write: "write_action inner"
+  assumes inner_contract: "action_contract initial_configuration state inner"
+  assumes started: "java_started state (action_node inner)"
+  assumes copies: "copies_ok initial_configuration state"
+  assumes finite_copies: "copies_finite state"
+  shows "values_published (java_with_write (java_complete state inner) node None {} False)"
+proof (cases "is_start inner")
+  case False
+  then show ?thesis
+    using values_published_return[OF ok inner_write inner_contract copies finite_copies, of node]
+    by (simp add: java_complete_nonstart)
+next
+  case True
+  then obtain start_node new_role paths disk where inner_def:
+    "inner = Java_GatewayMetaState_start start_node new_role paths disk" by (cases inner) simp_all
+  have target: "start_target initial_configuration state start_node disk"
+    using inner_contract inner_def by simp
+  show ?thesis using values_published_complete_reads[OF ok target] inner_def by simp
+qed
+
 lemma values_published_call:
   assumes ok: "values_published state"
   assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
@@ -805,8 +840,14 @@ next
                              (Some inner)
                              (writer_paths state inner)
                              False
-                     \<or> java_call state action
-                       = java_to_starting state (action_node inner) inner (writer_paths state inner)
+                     \<or> (is_start inner
+                        \<and> java_started state (action_node inner)
+                        \<and> java_call state action
+                          = java_to_starting
+                                state
+                                (action_node inner)
+                                inner
+                                (writer_paths state inner))
                      \<or> java_call state action
                        = java_with_write (java_call state inner) (action_node inner) None {} False"
         using Java_Writer_prepareCommit by (auto simp: Let_def split: if_splits)
@@ -817,14 +858,16 @@ next
                                                                               initial_configuration
                                                                               state
                                                                               inner"
+        and pending: "java_pending state (action_node inner) = Some inner"
         using Java_Writer_completeCommit by simp_all
+      have started: "java_started state (action_node inner)" by (rule java_pending_started) (simp add: pending)
       have "values_published (java_with_write
-                                  (java_call state inner)
+                                  (java_complete state inner)
                                   (action_node inner)
                                   None
                                   {}
                                   False)"
-        by (rule values_published_return[OF ok inner_write inner_contract copies finite_copies])
+        by (rule values_published_complete[OF ok inner_write inner_contract started copies finite_copies])
       moreover have "java_call state action = state
                      \<or> (\<exists>pending remaining.
                           java_call state action
@@ -832,7 +875,7 @@ next
                                 (java_with_copies
                                      state
                                      (action_node inner)
-                                     ((java_copies state (action_node inner))(path \<mapsto> java_disk (java_call state inner) (action_node inner))))
+                                     ((java_copies state (action_node inner))(path \<mapsto> java_disk (java_complete state inner) (action_node inner))))
                                 (action_node inner)
                                 (Some inner)
                                 remaining
@@ -840,7 +883,7 @@ next
                      \<or> (\<exists>copies. java_call state action
                           = java_with_copies
                                 (java_with_write
-                                     (java_call state inner)
+                                     (java_complete state inner)
                                      (action_node inner)
                                      None
                                      {}
