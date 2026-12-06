@@ -348,19 +348,6 @@ text \<open>
   so a step that only raises the term keeps the rank of the disk.
 \<close>
 
-lemma on_disk_state_order_term[simp]: "on_disk_state_order (disk\<lparr>disk_term := new_term\<rparr>) = on_disk_state_order disk"
-  by (simp add: on_disk_state_order_def)
-
-lemma on_disk_state_order_less:
-  assumes "normalized (disk_position first) < normalized (disk_position second)"
-  shows "on_disk_state_order first < on_disk_state_order second"
-  using assms unfolding on_disk_state_order_def by simp
-
-lemma normalized_less_positive:
-  assumes "first < second" "0 < position_term second"
-  shows "normalized first < normalized second"
-  using assms by (cases first; cases second) (auto simp: normalized_def position_less_iff)
-
 lemma less_of_normalized_positive:
   assumes "normalized first < second" "0 < position_term second"
   shows "first < second"
@@ -379,61 +366,6 @@ next
   with assms(1) have "normalized (disk_position first) = normalized (disk_position second)" by simp
   then show ?thesis using assms(2,3,4) unfolding on_disk_state_order_def by (auto simp: less_le)
 qed
-
-lemma on_disk_state_order_le_stale:
-  assumes "normalized (disk_position first) \<le> normalized (disk_position second)"
-    "disk_accepted_configuration second = stale_config" "disk_committed_configuration second = stale_config"
-  shows "on_disk_state_order first \<le> on_disk_state_order second"
-proof (cases "normalized (disk_position first) < normalized (disk_position second)")
-  case True
-  then show ?thesis by (intro less_imp_le on_disk_state_order_less)
-next
-  case False
-  with assms(1) have "normalized (disk_position first) = normalized (disk_position second)" by simp
-  then show ?thesis using assms(2,3) unfolding on_disk_state_order_def by (auto simp: less_eq_prod_def less_le)
-qed
-
-lemma ahead_base_cases:
-  assumes "ahead_base initial_configuration messages acked base"
-  obtains
-    (same) "base = acked"
-  | (publish) sender destination request payload where
-      "Publish_Msg sender destination request payload \<in> messages"
-      "position_term (publication_position request) \<le> disk_term acked"
-      "disk_position acked < publication_position request"
-      "base = \<lparr>
-        disk_term                    = disk_term acked,
-        disk_position                = publication_position request,
-        disk_value                   = payload,
-        disk_accepted_configuration  = publication_config request,
-        disk_committed_configuration = publication_previous_config request
-      \<rparr>"
-      "0 < position_term (publication_position request)"
-      "publication_config request \<noteq> stale_config"
-  | (commit) leader destination commit_position where
-      "Commit_Msg leader destination commit_position \<in> messages"
-      "commit_position = disk_position acked"
-      "position_term commit_position \<le> disk_term acked"
-      "disk_accepted_configuration acked \<noteq> {}"
-      "disk_accepted_configuration acked \<noteq> stale_config"
-      "base = acked\<lparr>disk_committed_configuration := disk_accepted_configuration acked\<rparr>"
-  | (bootstrap) "disk_accepted_configuration acked = {}" "position_term (disk_position acked) = 0"
-      "base = acked\<lparr>
-        disk_value                   := initial_value,
-        disk_accepted_configuration  := initial_configuration,
-        disk_committed_configuration := initial_configuration
-      \<rparr>"
-  | (stale_write) other_position other_value where
-      "position_term other_position \<le> disk_term acked"
-      "normalized (disk_position acked) \<le> normalized other_position"
-      "claim_pair messages other_position other_value"
-      "base = acked\<lparr>
-        disk_position                := other_position,
-        disk_value                   := other_value,
-        disk_accepted_configuration  := stale_config,
-        disk_committed_configuration := stale_config
-      \<rparr>"
-  using assms unfolding ahead_base_def by (elim disjE exE conjE) (blast intro: that)
 
 text \<open>
   A disk that is ahead of an acknowledged disk (\<open>ahead_ok\<close>), whose position is no later than its term, is not behind it in term
@@ -599,38 +531,6 @@ proof -
         rule exI[of _ payload]) (use assms in auto)
   moreover have "copy = ?base\<lparr>disk_term := other\<rparr>" using assms(6) by simp
   ultimately show ?thesis unfolding ahead_any_def by blast
-qed
-
-lemma ahead_base_rank_le:
-  assumes nonempty: "initial_configuration \<noteq> {}"
-  assumes "ahead_base initial_configuration messages acked base"
-  shows "on_disk_state_order acked \<le> on_disk_state_order base"
-  using assms(2)
-proof (cases rule: ahead_base_cases)
-  case same
-  then show ?thesis by simp
-next
-  case (publish sender destination request payload)
-  then show ?thesis
-    by (intro less_imp_le on_disk_state_order_less)
-       (use normalized_less_positive[of "disk_position acked" "publication_position request"] in simp)
-next
-  case (commit leader destination commit_position)
-  show ?thesis
-  proof (cases "disk_committed_configuration acked = disk_accepted_configuration acked")
-    case True
-    then have "base = acked" using commit(6) by simp
-    then show ?thesis by simp
-  next
-    case False
-    then show ?thesis using commit(6) unfolding on_disk_state_order_def by simp
-  qed
-next
-  case bootstrap
-  then show ?thesis using nonempty unfolding on_disk_state_order_def by simp
-next
-  case (stale_write other_position other_value)
-  then show ?thesis by (intro on_disk_state_order_le_stale) simp_all
 qed
 
 text \<open>
@@ -1011,7 +911,7 @@ next
     and acked_le: "disk_term acked \<le> later" and next_eq: "next_disk = base\<lparr>disk_term := later\<rparr>"
     unfolding ahead_ok_def by blast
   have rank_next: "on_disk_state_order next_disk = on_disk_state_order base" using next_eq by simp
-  have rank_le: "on_disk_state_order acked \<le> on_disk_state_order base" by (rule ahead_base_rank_le[OF nonempty hb])
+  have rank_le: "on_disk_state_order acked \<le> on_disk_state_order base" by (rule ahead_base_rank_le[OF hb])
   show ?thesis
   proof (cases "on_disk_state_order copy < on_disk_state_order acked")
     case True

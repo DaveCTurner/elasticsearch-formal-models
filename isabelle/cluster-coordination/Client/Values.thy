@@ -842,12 +842,13 @@ lemma values_published_call:
                                                           state
                                                           action"
   assumes copies: "copies_ok initial_configuration state"
+  assumes recorded: "recorded_ok state"
   assumes finite_copies: "copies_finite state"
   shows "values_published (java_call state action)"
 proof (cases "write_step action")
   case False
   have "java_call state action \<noteq> state \<longrightarrow> action_contract initial_configuration state action"
-    using contract False caller_contract_action[OF False _ copies] by blast
+    using contract False caller_contract_action[OF False _ copies recorded] by blast
   then show ?thesis by (rule values_published_plain_call[OF ok _ False copies finite_copies])
 next
   case step: True
@@ -867,7 +868,7 @@ next
                                           state
                                           (Java_Writer_prepareCommit inner)"
         using Java_Writer_prepareCommit by simp
-      from caller_contract_prepare[OF prepare_contract copies]
+      from caller_contract_prepare[OF prepare_contract copies recorded]
       have inner_write: "write_action inner" and inner_contract: "action_contract
                                                                       initial_configuration
                                                                       state

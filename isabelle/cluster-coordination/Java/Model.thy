@@ -57,7 +57,8 @@ text \<open>
     model, which starts, restarts (with a different set of paths, or a different role) and removes nodes.
   \<^item> \<open>copies_ok\<close>, \<open>ahead_ok\<close>, \<open>ahead_any\<close>, \<open>ahead_base\<close>, \<open>disk_step\<close>, \<open>stale_step\<close>, \<open>published_pair\<close> and
     \<open>claim_pair\<close> (in \<open>Data_Paths\<close>) describe what the paths of a node can hold. They are proved to hold in every
-    reachable state (\<open>Copies\<close>), so the only contract of a restart is \<open>restart_paths_ok\<close>.
+    reachable state (\<open>Copies\<close>), so the only contract of a restart is \<open>restart_paths_ok\<close>: the paths that it is given
+    include one of the recorded paths of the node (\<open>paths_recorded\<close>, \<open>recorded_ok\<close>), and at least one data path.
   \<^item> Three changes to Elasticsearch are assumed, each described where it is used: a writer whose
     \<open>completeCommit\<close> failed stays failed until the node restarts (\<open>Java_Writer_completeCommit_fails\<close>); a restart keeps
     the best copy and raises its current term to the greatest on any path, where \<open>loadBestOnDiskState\<close> throws a
@@ -509,7 +510,8 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    node stays Starting, and does nothing until it is started again: the paths that were reached hold the disk that was read, and the
    others hold what they held. A node that has never started reads an empty disk, and its start writes nothing, for the same reason
    as the empty state of a coordinating-only node: a failure while writing an empty state to some paths leaves them as good as
-   empty. (The contract of a restart accounts for this, see restart_paths_ok.) *)
+   empty. (The contract of a restart accounts for this: such a node has recorded no path until its first write, and any
+   paths do, see restart_paths_ok. A start that does not write records the paths that it is given only in this case.) *)
 | "java_call state (Java_GatewayMetaState_start node new_role paths disk) =
     (if java_decommissioned state node
      then state

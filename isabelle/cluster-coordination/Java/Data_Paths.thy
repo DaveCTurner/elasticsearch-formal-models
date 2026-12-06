@@ -29,7 +29,7 @@ text \<open>
   would return the best \<open>OnDiskState\<close> with its current term replaced by the maximum that it saw, and the
   restart writes that state to every path, as it does today. A greater current term on a path only records a term that
   the node joined, which a node may always join, so nothing is lost. What stays an error is a path that holds a state
-  that the model does not follow (see \<open>restart_paths_ok\<close>).
+  that the model does not follow (every copy is one that a write of the node could have left, \<open>copies_ok\<close>).
 \<close>
 
 text \<open>
@@ -57,7 +57,7 @@ text \<open>
   strictly earlier than the acknowledged disk in the order of copies, or ahead of it in one of the ways below, with any
   term, because a path that was left out while the node joined a later term keeps the term that it had (\<open>ahead_any\<close>).
   That every path of every reachable state is like this is proved (\<open>copies_ok\<close>), so the only contract of a restart is
-  \<open>restart_paths_ok\<close>.
+  that it is given one of the paths that the node recorded (\<open>restart_paths_ok\<close>, \<open>recorded_ok\<close>).
 
   \<open>ahead_ok\<close> says that a copy is a base disk, with a term that is not behind the term of \<open>acked\<close> (the restart catches the
   term up). A base disk is one of the following (\<open>ahead_base\<close>).
@@ -76,8 +76,8 @@ text \<open>
     value of a disk with stale configurations is of no consequence: the node can never win an election from it.
 
   A copy that a restart reads is simulated by the abstract node catching up with it (\<open>Disk\<close>), as it does with the disk of a
-  node that is not master-eligible. The caller may not remove every path that holds the acknowledged disk, which loses
-  what the node acknowledged.
+  node that is not master-eligible. The caller may not remove every recorded path, which could lose what the node
+  acknowledged.
 \<close>
 
 text \<open>
@@ -176,6 +176,125 @@ definition ahead_ok ::
        \<and> copy = base\<lparr>disk_term := later\<rparr>)"
 
 text \<open>
+  \<^bold>\<open>Copies that are ahead of a disk are not below it.\<close> The order of copies of \<open>ahead_base\<close> disks:
+  a disk that is ahead of \<open>acked\<close> in any of the ways of \<open>ahead_base\<close> ranks at least as high as \<open>acked\<close>
+  (\<open>ahead_base_rank_le\<close>), and the term is not in the order (\<open>on_disk_state_order_term\<close>), so a copy that is
+  \<open>ahead_any\<close> of \<open>acked\<close> is not below it (\<open>ahead_any_rank_le\<close>).
+\<close>
+
+lemma on_disk_state_order_term[simp]: "on_disk_state_order (disk\<lparr>disk_term := new_term\<rparr>) = on_disk_state_order disk"
+  by (simp add: on_disk_state_order_def)
+
+lemma on_disk_state_order_less:
+  assumes "normalized (disk_position first) < normalized (disk_position second)"
+  shows "on_disk_state_order first < on_disk_state_order second"
+  using assms unfolding on_disk_state_order_def by simp
+
+lemma normalized_less_positive:
+  assumes "first < second" "0 < position_term second"
+  shows "normalized first < normalized second"
+  using assms by (cases first; cases second) (auto simp: normalized_def position_less_iff)
+
+
+lemma on_disk_state_order_le_stale:
+  assumes "normalized (disk_position first) \<le> normalized (disk_position second)"
+    "disk_accepted_configuration second = stale_config" "disk_committed_configuration second = stale_config"
+  shows "on_disk_state_order first \<le> on_disk_state_order second"
+proof (cases "normalized (disk_position first) < normalized (disk_position second)")
+  case True
+  then show ?thesis by (intro less_imp_le on_disk_state_order_less)
+next
+  case False
+  with assms(1) have "normalized (disk_position first) = normalized (disk_position second)" by simp
+  then show ?thesis using assms(2,3) unfolding on_disk_state_order_def by (auto simp: less_eq_prod_def less_le)
+qed
+
+lemma ahead_base_cases:
+  assumes "ahead_base initial_configuration messages acked base"
+  obtains
+    (same) "base = acked"
+  | (publish) sender destination request payload where
+      "Publish_Msg sender destination request payload \<in> messages"
+      "position_term (publication_position request) \<le> disk_term acked"
+      "disk_position acked < publication_position request"
+      "base = \<lparr>
+        disk_term                    = disk_term acked,
+        disk_position                = publication_position request,
+        disk_value                   = payload,
+        disk_accepted_configuration  = publication_config request,
+        disk_committed_configuration = publication_previous_config request
+      \<rparr>"
+      "0 < position_term (publication_position request)"
+      "publication_config request \<noteq> stale_config"
+  | (commit) leader destination commit_position where
+      "Commit_Msg leader destination commit_position \<in> messages"
+      "commit_position = disk_position acked"
+      "position_term commit_position \<le> disk_term acked"
+      "disk_accepted_configuration acked \<noteq> {}"
+      "disk_accepted_configuration acked \<noteq> stale_config"
+      "base = acked\<lparr>disk_committed_configuration := disk_accepted_configuration acked\<rparr>"
+  | (bootstrap) "disk_accepted_configuration acked = {}" "position_term (disk_position acked) = 0"
+      "base = acked\<lparr>
+        disk_value                   := initial_value,
+        disk_accepted_configuration  := initial_configuration,
+        disk_committed_configuration := initial_configuration
+      \<rparr>"
+  | (stale_write) other_position other_value where
+      "position_term other_position \<le> disk_term acked"
+      "normalized (disk_position acked) \<le> normalized other_position"
+      "claim_pair messages other_position other_value"
+      "base = acked\<lparr>
+        disk_position                := other_position,
+        disk_value                   := other_value,
+        disk_accepted_configuration  := stale_config,
+        disk_committed_configuration := stale_config
+      \<rparr>"
+  using assms unfolding ahead_base_def by (elim disjE exE conjE) (blast intro: that)
+
+
+lemma ahead_base_rank_le:
+  assumes "ahead_base initial_configuration messages acked base"
+  shows "on_disk_state_order acked \<le> on_disk_state_order base"
+  using assms
+proof (cases rule: ahead_base_cases)
+  case same
+  then show ?thesis by simp
+next
+  case (publish sender destination request payload)
+  then show ?thesis
+    by (intro less_imp_le on_disk_state_order_less)
+       (use normalized_less_positive[of "disk_position acked" "publication_position request"] in simp)
+next
+  case (commit leader destination commit_position)
+  show ?thesis
+  proof (cases "disk_committed_configuration acked = disk_accepted_configuration acked")
+    case True
+    then have "base = acked" using commit(6) by simp
+    then show ?thesis by simp
+  next
+    case False
+    then show ?thesis using commit(6) unfolding on_disk_state_order_def by simp
+  qed
+next
+  case bootstrap
+  then show ?thesis unfolding on_disk_state_order_def by (auto simp: less_eq_prod_def stale_config_def)
+next
+  case (stale_write other_position other_value)
+  then show ?thesis by (intro on_disk_state_order_le_stale) simp_all
+qed
+
+
+lemma ahead_any_rank_le:
+  assumes "ahead_any initial_configuration messages acked copy"
+  shows "on_disk_state_order acked \<le> on_disk_state_order copy"
+proof -
+  from assms obtain base later where "ahead_base initial_configuration messages acked base"
+    and "copy = base\<lparr>disk_term := later\<rparr>"
+    unfolding ahead_any_def by blast
+  then show ?thesis using ahead_base_rank_le by simp
+qed
+
+text \<open>
   A step that only the node can take, which does not leave anything on the paths that a restart could read: the stale write
   of the worker of a data node, and the replacement of the disk of a coordinating-only node. The new disk has stale
   configurations and a position and a term that are not behind those of the old one. \<open>disk_step\<close> is a step that the
@@ -200,7 +319,8 @@ text \<open>
   committed one (\<open>disk_wf\<close>), and the term of its position is not later than its term: no write makes a disk that does not. \<open>copies_ok initial_configuration state\<close> says that
   every started node has such a disk, and that a coordinating-only node that has not replaced its disk
   remembers a position that was published, and that every copy that a path holds, whether the path is active or was left
-  out of a restart, is strictly earlier than the acknowledged disk of the node in the order of copies, or is ahead of
+  out of a restart, is strictly earlier than the persisted disk of the node (the disk that it last wrote to every active path, or
+  that it read at a start that writes nothing) in the order of copies, or is ahead of
   it in a way that a write of the node could have left (\<open>ahead_any\<close>). It holds in every reachable state
   (\<open>java_invariants\<close> in \<open>Refinement\<close>), so the contract of a restart does not have to ask for it.
 \<close>
@@ -222,25 +342,47 @@ definition copies_ok :: "config \<Rightarrow> java_state \<Rightarrow> bool" whe
          \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy)"
 
 text \<open>
-  The contract of a restart, which is what the operator chooses: some path that is given holds the disk that the node
-  acknowledged, so a restart does not lose it.
+  \<^bold>\<open>The recorded paths, and the contract of a restart.\<close> The paths that held the disk of the node when its last write completed
+  are its \<^emph>\<open>recorded\<close> paths (\<open>paths_recorded\<close>). A node writes its paths one at a time, so when a write fails some of its
+  paths are ahead of the disk that the node has acknowledged and the rest are not; but every path that it wrote
+  successfully holds a copy that is not below the disk that it acknowledged. The contract of a restart is therefore that the
+  paths that it is given include one of the recorded paths (\<open>restart_paths_ok\<close>), which is weaker than asking for a path that
+  holds the acknowledged disk exactly: another path may hold a later copy, and the restart reads that. A node that has
+  recorded nothing, because it has never written any path, may be given any paths: what it acknowledged is the empty disk,
+  which every copy is at least as good as (\<open>recorded_ok\<close>).
+
+  \<open>recorded_holds store recorded acked\<close> says what every recorded path holds: a copy that is not below \<open>acked\<close> in the order
+  of copies and whose term is not below its term, or nothing, if \<open>acked\<close> is the empty disk; and if no path is recorded, \<open>acked\<close>
+  is the empty disk. \<open>recorded_ok\<close> says that it holds of every node that has started, that every copy of its paths
+  is at least as good as the empty disk (no write leaves one that is not), and that it has an active path (a node has at
+  least one data path). It holds in every reachable state: this is proved with \<open>copies_ok\<close> in \<open>Copies\<close>.
 \<close>
+
+definition recorded_holds :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state \<Rightarrow> bool" where
+  "recorded_holds store recorded acked \<longleftrightarrow>
+    (recorded = {} \<longrightarrow> acked = no_on_disk_state)
+    \<and> (\<forall>path\<in>recorded.
+         (\<exists>copy. store path = Some copy
+                 \<and> \<not> on_disk_state_order copy < on_disk_state_order acked
+                 \<and> disk_term acked \<le> disk_term copy)
+         \<or> (store path = None \<and> acked = no_on_disk_state))"
+
+definition recorded_ok :: "java_state \<Rightarrow> bool" where
+  "recorded_ok state \<longleftrightarrow>
+    (\<forall>node. java_started state node \<longrightarrow>
+       java_active state node \<noteq> {}
+       \<and> recorded_holds (java_copies state node) (java_recorded state node) (java_disk state node)
+       \<and> \<not> on_disk_state_order (java_disk state node) < on_disk_state_order no_on_disk_state
+       \<and> (\<forall>path copy. java_copies state node path = Some copy \<longrightarrow>
+            \<not> on_disk_state_order copy < on_disk_state_order no_on_disk_state))"
 
 text \<open>
-  The contract of a restart, which is what the operator chooses: some path that is given holds the disk that the node
-  acknowledged, so a restart does not lose it. The exception is the empty disk, which a node that has never started
-  acknowledges without having written it to any path, since its start writes nothing (an empty disk is read in the same way
-  as no disk): then the restart may be given any paths, provided that no copy on them is below the empty disk in the order
-  of copies. (This is a condition on the caller, not something that is proved: a copy below the empty disk would have a committed
-  configuration that is not its accepted one, at the zero position with an empty accepted configuration, and no write of the
-  model leaves one.)
+  The contract of a restart, which is what the operator chooses: the paths that it is given include one of the recorded
+  paths of the node, so a restart does not lose what the node acknowledged, or the node has recorded nothing.
 \<close>
 
-definition restart_paths_ok :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state \<Rightarrow> bool" where
-  "restart_paths_ok store paths acked \<longleftrightarrow>
-    (\<exists>path\<in>paths. store path = Some acked)
-    \<or> (acked = no_on_disk_state
-       \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow> \<not> on_disk_state_order copy < on_disk_state_order acked))"
+definition restart_paths_ok :: "data_path set \<Rightarrow> data_path set \<Rightarrow> bool" where
+  "restart_paths_ok recorded paths \<longleftrightarrow> recorded = {} \<or> recorded \<inter> paths \<noteq> {}"
 
 lemma ahead_ok_acked: "ahead_ok initial_configuration messages acked acked"
 proof -
@@ -249,59 +391,85 @@ proof -
   ultimately show ?thesis unfolding ahead_ok_def by blast
 qed
 
+text \<open>
+  A restart that is given paths that meet the recorded paths reads a disk that is ahead of the acknowledged one
+  (\<open>ahead_ok\<close>), whatever the other paths hold, as long as every copy is legitimate and none is below the empty disk. The
+  best copy that it reads is at least as good as the copy on the recorded path, which is not below the acknowledged
+  disk, so it is not strictly below it, so it is ahead of it; and the restart raises its term to the greatest that a path
+  holds, which is not below that of the acknowledged disk.
+\<close>
+
 lemma restart_paths_ok_read:
-  assumes ok: "restart_paths_ok store paths acked"
+  assumes ok: "restart_paths_ok recorded paths"
+  assumes holds: "recorded_holds store recorded acked"
+  assumes above: "\<forall>path copy. store path = Some copy \<longrightarrow>
+                    \<not> on_disk_state_order copy < on_disk_state_order no_on_disk_state"
   assumes copies: "\<forall>path copy. store path = Some copy \<longrightarrow>
                     on_disk_state_order copy < on_disk_state_order acked
                     \<or> ahead_any initial_configuration messages acked copy"
   assumes read: "load_best_on_disk_state store paths disk"
   shows "ahead_ok initial_configuration messages acked disk"
-proof (cases "\<exists>home\<in>paths. store home = Some acked")
-  case True
-  then obtain home where home: "home \<in> paths" "store home = Some acked" by blast
-  then have acked_in: "acked \<in> path_copies store paths" unfolding path_copies_def by blast
-  from read acked_in obtain best where best_in: "best \<in> path_copies store paths"
-    and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> on_disk_state_order other \<le> on_disk_state_order best"
-    and disk_eq: "disk = best\<lparr>disk_term := disk_term disk\<rparr>"
-    and term_ge: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_term other \<le> disk_term disk"
-    unfolding load_best_on_disk_state_def by auto
-  have ge: "on_disk_state_order acked \<le> on_disk_state_order best" by (rule best_max[OF acked_in])
-  from best_in obtain path where "path \<in> paths" "store path = Some best" unfolding path_copies_def by blast
-  with copies have "on_disk_state_order best < on_disk_state_order acked
-                    \<or> ahead_any initial_configuration messages acked best"
-    by blast
-  with ge have "ahead_any initial_configuration messages acked best" by auto
-  then obtain base later where base: "ahead_base initial_configuration messages acked base"
-    and best_eq: "best = base\<lparr>disk_term := later\<rparr>"
-    unfolding ahead_any_def by blast
-  have acked_le: "disk_term acked \<le> disk_term disk" by (rule term_ge[OF acked_in])
-  moreover have "disk = base\<lparr>disk_term := disk_term disk\<rparr>" using disk_eq best_eq by simp
-  ultimately show ?thesis using base unfolding ahead_ok_def by blast
-next
-  case no_home: False
-  with ok have empty_acked: "acked = no_on_disk_state"
-    and not_below: "\<And>path copy. path \<in> paths \<Longrightarrow> store path = Some copy \<Longrightarrow>
-                       \<not> on_disk_state_order copy < on_disk_state_order acked"
-    unfolding restart_paths_ok_def by blast+
+proof -
+  have home: "(\<exists>path\<in>paths. \<exists>copy. store path = Some copy
+                                   \<and> \<not> on_disk_state_order copy < on_disk_state_order acked
+                                   \<and> disk_term acked \<le> disk_term copy)
+              \<or> acked = no_on_disk_state"
+  proof (cases "recorded = {}")
+    case True
+    then show ?thesis using holds unfolding recorded_holds_def by blast
+  next
+    case False
+    with ok obtain path where in_both: "path \<in> recorded" "path \<in> paths" unfolding restart_paths_ok_def by blast
+    from holds in_both(1) show ?thesis unfolding recorded_holds_def using in_both(2) by blast
+  qed
   show ?thesis
   proof (cases "path_copies store paths = {}")
     case True
-    with read have "disk = no_on_disk_state" unfolding load_best_on_disk_state_def by simp
-    then show ?thesis using empty_acked by (simp add: ahead_ok_acked)
+    with read have disk_empty: "disk = no_on_disk_state" unfolding load_best_on_disk_state_def by simp
+    have "acked = no_on_disk_state"
+      using home True unfolding path_copies_def by blast
+    then show ?thesis using disk_empty by (simp add: ahead_ok_acked)
   next
     case nonempty: False
     with read obtain best where best_in: "best \<in> path_copies store paths"
       and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> on_disk_state_order other \<le> on_disk_state_order best"
+      and term_ge: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_term other \<le> disk_term disk"
       and disk_eq: "disk = best\<lparr>disk_term := disk_term disk\<rparr>"
       unfolding load_best_on_disk_state_def by auto
-    from best_in obtain path where path: "path \<in> paths" "store path = Some best" unfolding path_copies_def by blast
-    from copies path(2) have "on_disk_state_order best < on_disk_state_order acked
-                              \<or> ahead_any initial_configuration messages acked best" by blast
-    with not_below[OF path] have "ahead_any initial_configuration messages acked best" by blast
+    from best_in obtain best_path where best_path: "best_path \<in> paths" "store best_path = Some best"
+      unfolding path_copies_def by blast
+    have not_below: "\<not> on_disk_state_order best < on_disk_state_order acked"
+      using home
+    proof
+      assume "\<exists>path\<in>paths. \<exists>copy. store path = Some copy
+                                  \<and> \<not> on_disk_state_order copy < on_disk_state_order acked
+                                  \<and> disk_term acked \<le> disk_term copy"
+      then obtain path copy where copy: "path \<in> paths" "store path = Some copy"
+        "\<not> on_disk_state_order copy < on_disk_state_order acked" by blast
+      then have "copy \<in> path_copies store paths" unfolding path_copies_def by blast
+      from best_max[OF this] copy(3) show ?thesis by simp
+    next
+      assume "acked = no_on_disk_state"
+      then show ?thesis using above best_path(2) by blast
+    qed
+    from copies best_path(2) not_below have "ahead_any initial_configuration messages acked best" by blast
     then obtain base later where base: "ahead_base initial_configuration messages acked base"
       and best_eq: "best = base\<lparr>disk_term := later\<rparr>"
       unfolding ahead_any_def by blast
-    have "disk_term acked \<le> disk_term disk" using empty_acked by (simp add: no_on_disk_state_def)
+    have acked_term: "disk_term acked \<le> disk_term disk"
+      using home
+    proof
+      assume "\<exists>path\<in>paths. \<exists>copy. store path = Some copy
+                                  \<and> \<not> on_disk_state_order copy < on_disk_state_order acked
+                                  \<and> disk_term acked \<le> disk_term copy"
+      then obtain path copy where copy: "path \<in> paths" "store path = Some copy" "disk_term acked \<le> disk_term copy"
+        by blast
+      then have "copy \<in> path_copies store paths" unfolding path_copies_def by blast
+      from term_ge[OF this] copy(3) show ?thesis by simp
+    next
+      assume "acked = no_on_disk_state"
+      then show ?thesis by (simp add: no_on_disk_state_def)
+    qed
     moreover have "disk = base\<lparr>disk_term := disk_term disk\<rparr>" using disk_eq best_eq by simp
     ultimately show ?thesis using base unfolding ahead_ok_def by blast
   qed
@@ -310,10 +478,10 @@ qed
 text \<open>
   \<^bold>\<open>The contract of a start.\<close> \<open>restart_contract state node paths disk\<close> is what the operator and the read promise when \<open>node\<close> is
   started with the paths \<open>paths\<close>, having read \<open>disk\<close>: \<open>disk\<close> is what \<open>loadBestOnDiskState\<close> reads from the paths
-  (\<open>load_best_on_disk_state\<close>), and some path that is given holds the disk that the node acknowledged
-  (\<open>restart_paths_ok\<close>), so the start does not lose it. It is a condition on the state in which the start begins, because
-  the writes of the start can overwrite the path that holds the acknowledged disk. What the rest of the model needs of a
-  start in every state that the start passes through is \<open>start_target\<close>: the disk that was read is one that a write of
+  (\<open>load_best_on_disk_state\<close>), the paths include at least one data path (a node has a data path), and they meet the recorded
+  paths of the node (\<open>restart_paths_ok\<close>), so the start does not lose what the node acknowledged. It is a condition on the state in
+  which the start begins, because the writes of the start can overwrite the recorded paths. What the rest of the model needs
+  of a start in every state that the start passes through is \<open>start_target\<close>: the disk that was read is one that a write of
   the node could have left behind (\<open>ahead_ok\<close>), or the empty disk for a node that has nothing on any path. The node does
   not acknowledge anything until the start returns, so \<open>start_target\<close> keeps holding while the start writes the paths.
 \<close>
@@ -321,10 +489,8 @@ text \<open>
 definition restart_contract :: "java_state \<Rightarrow> node \<Rightarrow> data_path set \<Rightarrow> on_disk_state \<Rightarrow> bool" where
   "restart_contract state node paths disk \<longleftrightarrow>
     load_best_on_disk_state (java_copies state node) paths disk
-    \<and> (java_started state node \<longrightarrow> restart_paths_ok
-                                     (java_copies state node)
-                                     paths
-                                     (java_disk state node))"
+    \<and> paths \<noteq> {}
+    \<and> restart_paths_ok (java_recorded state node) paths"
 
 definition start_target :: "config \<Rightarrow> java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> bool" where
   "start_target initial_configuration state node disk \<longleftrightarrow>
@@ -335,22 +501,82 @@ definition start_target :: "config \<Rightarrow> java_state \<Rightarrow> node \
                                    disk)
     \<and> (\<not> java_started state node \<longrightarrow> disk = no_on_disk_state)"
 
+lemma ahead_ok_rank_term:
+  assumes "ahead_ok initial_configuration messages acked copy"
+  shows "on_disk_state_order acked \<le> on_disk_state_order copy" "disk_term acked \<le> disk_term copy"
+proof -
+  from assms obtain base later where hb: "ahead_base initial_configuration messages acked base"
+    and le: "disk_term acked \<le> later" and copy_eq: "copy = base\<lparr>disk_term := later\<rparr>"
+    unfolding ahead_ok_def by blast
+  show "on_disk_state_order acked \<le> on_disk_state_order copy"
+    using ahead_base_rank_le[OF hb] copy_eq by simp
+  show "disk_term acked \<le> disk_term copy" using le copy_eq by simp
+qed
+
+lemma unstarted_disk_eq: "unstarted_disk = no_on_disk_state"
+  by (simp add: unstarted_disk_def no_on_disk_state_def)
+
+text \<open>
+  A step that leaves the active paths, the recorded paths, the copies and the disk of every node that it leaves started as they
+  were keeps \<open>recorded_ok\<close>.
+\<close>
+
+lemma recorded_ok_same:
+  assumes ok: "recorded_ok state"
+  assumes started: "\<And>node. java_started next_state node \<Longrightarrow> java_started state node"
+  assumes same: "\<And>node. java_started next_state node \<Longrightarrow>
+                    java_active next_state node = java_active state node
+                    \<and> java_copies next_state node = java_copies state node
+                    \<and> java_recorded next_state node = java_recorded state node
+                    \<and> java_disk next_state node = java_disk state node"
+  shows "recorded_ok next_state"
+  unfolding recorded_ok_def
+proof (intro allI impI)
+  fix node
+  assume next_started: "java_started next_state node"
+  from same[OF next_started] have eqs: "java_active next_state node = java_active state node"
+    "java_copies next_state node = java_copies state node"
+    "java_recorded next_state node = java_recorded state node"
+    "java_disk next_state node = java_disk state node" by simp_all
+  from ok started[OF next_started] show
+    "java_active next_state node \<noteq> {}
+     \<and> recorded_holds
+           (java_copies next_state node)
+           (java_recorded next_state node)
+           (java_disk next_state node)
+     \<and> \<not> on_disk_state_order (java_disk next_state node) < on_disk_state_order no_on_disk_state
+     \<and> (\<forall>path copy. java_copies next_state node path = Some copy \<longrightarrow>
+          \<not> on_disk_state_order copy < on_disk_state_order no_on_disk_state)"
+    unfolding eqs recorded_ok_def by blast
+qed
+
+lemma restart_contract_paths: "restart_contract state node paths disk \<Longrightarrow> paths \<noteq> {}"
+  unfolding restart_contract_def by blast
+
 lemma start_target_of_restart_contract:
   assumes ok: "restart_contract state node paths disk"
   assumes copies: "copies_ok initial_configuration state"
+  assumes recorded: "recorded_ok state"
   shows "start_target initial_configuration state node disk"
   unfolding start_target_def
 proof (intro conjI impI)
   assume started: "java_started state node"
   from ok have read: "load_best_on_disk_state (java_copies state node) paths disk"
-    and paths_ok: "restart_paths_ok (java_copies state node) paths (java_disk state node)"
-    using started unfolding restart_contract_def by blast+
+    and paths_ok: "restart_paths_ok (java_recorded state node) paths"
+    unfolding restart_contract_def by blast+
   have all_legit: "\<forall>path copy. java_copies state node path = Some copy \<longrightarrow>
           on_disk_state_order copy < on_disk_state_order (java_disk state node)
           \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy"
     using copies unfolding copies_ok_def by blast
+  from recorded started have holds: "recorded_holds
+                                         (java_copies state node)
+                                         (java_recorded state node)
+                                         (java_disk state node)"
+    and above: "\<forall>path copy. java_copies state node path = Some copy \<longrightarrow>
+                  \<not> on_disk_state_order copy < on_disk_state_order no_on_disk_state"
+    unfolding recorded_ok_def by blast+
   show "ahead_ok initial_configuration (java_messages state) (java_disk state node) disk"
-    by (rule restart_paths_ok_read[OF paths_ok all_legit read])
+    by (rule restart_paths_ok_read[OF paths_ok holds above all_legit read])
 next
   assume unstarted: "\<not> java_started state node"
   then have never: "java_copies state node = (\<lambda>_. None)"

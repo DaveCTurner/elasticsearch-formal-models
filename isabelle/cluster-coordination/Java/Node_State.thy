@@ -31,8 +31,8 @@ text \<open>
   state that it read to the data paths, one path at a time, and nothing else of the node runs (the transport does not
   deliver to it, and the \<open>Coordinator\<close> has not started), so none of its calls does anything (\<open>java_running\<close>). If a
   write fails then the start throws, and the node stays in this state until it is started again. What it keeps is
-  the data paths and what the previous incarnation acknowledged (\<open>node_paths\<close>), which the paths still have to be able to
-  give back, and its new ephemeral ID, which Java makes before it writes anything: the ID is bumped when the node starts
+  the data paths, what the previous incarnation acknowledged and the paths that it recorded (\<open>node_paths\<close>), which the
+  paths still have to be able to give back, and its new ephemeral ID, which Java makes before it writes anything: the ID is bumped when the node starts
   up, and not when the start returns (a restart that interrupts the start gives yet another one). A message that is
   addressed to the node is not handled until it is running, because none of its calls does anything. A start that has nothing to write is
   the same two steps, one straight after the other. A node that is starting up has no in-memory state:

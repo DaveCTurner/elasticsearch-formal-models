@@ -136,7 +136,7 @@ fun action_contract ::
        state
        (Java_GatewayMetaState_start node new_role paths disk)
    =
-    start_target initial_configuration state node disk"
+    (start_target initial_configuration state node disk \<and> paths \<noteq> {})"
 | "action_contract initial_configuration state (Java_Writer_prepareCommit action) = True"
 | "action_contract initial_configuration state (Java_Writer_completeCommit action path) = True"
 | "action_contract initial_configuration state (Java_Writer_completeCommit_fails action) = True"
@@ -164,11 +164,13 @@ text \<open>
   write, a coordinating-only node or one that has never started, is made in one step.
 
   The first step of a start, and a start in one step, must respect \<open>restart_contract\<close>, which is a condition on the paths
-  that the operator gives and on what was read from them. It is not a condition of the later steps, because those steps can
-  overwrite the path that holds the acknowledged disk; they respect \<open>action_contract\<close>, which says only that the disk that
-  was read is one that a restart can read (\<open>start_target\<close>). This holds of every state that a caller reaches after the first step: the
+  that the operator gives (at least one data path, including one of the recorded paths of the node, \<open>restart_paths_ok\<close>) and on
+  what was read from them. It is not a condition of the later steps, because those steps can
+  overwrite the recorded paths; they respect \<open>action_contract\<close>, which says only that the disk that
+  was read is one that a restart can read (\<open>start_target\<close>) and that the node has a data path. This holds of every state that a caller reaches after the first step: the
   node does not acknowledge anything while its start is writing, and a message that is sent only adds to the messages.
-  The first step's contract implies that of the later ones (\<open>start_target_of_restart_contract\<close>), in every state that has \<open>copies_ok\<close>.
+  The first step's contract implies that of the later ones (\<open>start_target_of_restart_contract\<close>, \<open>restart_contract_paths\<close>), in every
+  state that has \<open>copies_ok\<close> and \<open>recorded_ok\<close>.
 \<close>
 
 fun caller_contract ::
@@ -211,12 +213,15 @@ fun caller_contract ::
 lemma caller_contract_action:
   assumes "\<not> write_step action" "caller_contract initial_configuration state action"
   assumes copies: "copies_ok initial_configuration state"
+  assumes recorded: "recorded_ok state"
   shows "action_contract initial_configuration state action"
   using assms
 proof (cases action)
   case (Java_GatewayMetaState_start node new_role paths disk)
-  then show ?thesis
-    using assms start_target_of_restart_contract by (auto simp del: java_call.simps)
+  then have rc: "restart_contract state node paths disk" using assms by (simp del: java_call.simps)
+  show ?thesis
+    using start_target_of_restart_contract[OF rc copies recorded] restart_contract_paths[OF rc]
+    unfolding Java_GatewayMetaState_start by simp
 qed (simp_all del: java_call.simps)
 
 text \<open>
@@ -227,11 +232,14 @@ text \<open>
 lemma caller_contract_prepare:
   assumes "caller_contract initial_configuration state (Java_Writer_prepareCommit inner)"
   assumes "copies_ok initial_configuration state"
+  assumes "recorded_ok state"
   shows "write_action inner \<and> action_contract initial_configuration state inner"
 proof (cases inner)
   case (Java_GatewayMetaState_start node new_role paths disk)
-  then show ?thesis
-    using assms start_target_of_restart_contract by (auto simp del: java_call.simps)
+  then have rc: "restart_contract state node paths disk" using assms by (simp del: java_call.simps)
+  have "start_target initial_configuration state node disk \<and> paths \<noteq> {}"
+    using start_target_of_restart_contract[OF rc assms(2,3)] restart_contract_paths[OF rc] by simp
+  then show ?thesis using Java_GatewayMetaState_start assms by (simp del: java_call.simps)
 qed (use assms in \<open>simp_all del: java_call.simps\<close>)
 
 text \<open>

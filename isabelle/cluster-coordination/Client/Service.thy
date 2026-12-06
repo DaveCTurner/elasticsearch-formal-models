@@ -905,6 +905,7 @@ next
   interpret simulation initial_configuration "service_java service" "service_abstract service"
     by (unfold_locales) (use abstract_reachable_nonempty[OF reach_abstract] reach_abstract link in auto)
   from simulate_call[OF contract[rule_format, OF False] java_copies_ok[OF service_java_reachable[OF running]]
+    java_recorded_ok[OF service_java_reachable[OF running]]
     java_copies_finite[OF service_java_reachable[OF running]]]
   obtain next_abstract where
     all: "abstract_moves initial_configuration (service_abstract service) next_abstract
@@ -982,7 +983,8 @@ proof -
     by (unfold_locales) (use abstract_reachable_nonempty[OF reach_abstract] reach_abstract link in auto)
   have not_step: "\<not> write_step action" unfolding action by simp
   have contract_action: "action_contract initial_configuration (service_java service) action"
-    by (rule caller_contract_action[OF not_step contract java_copies_ok[OF service_java_reachable[OF running]]])
+    by (rule caller_contract_action[OF not_step contract java_copies_ok[OF service_java_reachable[OF running]]
+          java_recorded_ok[OF service_java_reachable[OF running]]])
   from simulate_handle_client_value[OF contract_action[unfolded action]] changed action
   obtain next_abstract new_history where
     step: "next_abstract = service_abstract service
@@ -1174,6 +1176,7 @@ lemma value_invariant_respond:
 
 lemma value_invariant_move:
   assumes copies: "copies_ok initial_configuration (service_java service)"
+  assumes recorded: "recorded_ok (service_java service)"
   assumes finite_copies: "copies_finite (service_java service)"
   assumes inv: "service_invariant service"
   assumes value_inv: "value_invariant service"
@@ -1207,7 +1210,7 @@ proof -
                                               service
                                               (java_call (service_java service) action)
                                               next_abstract))"
-      using values_published_call[OF published contract copies finite_copies] by simp
+      using values_published_call[OF published contract copies recorded finite_copies] by simp
     show "service_value_at (service_move
                                 service
                                 (java_call (service_java service) action)
@@ -1286,6 +1289,7 @@ qed
 
 lemma value_invariant_publish:
   assumes copies: "copies_ok initial_configuration (service_java service)"
+  assumes recorded: "recorded_ok (service_java service)"
   assumes finite_copies: "copies_finite (service_java service)"
   assumes inv: "service_invariant service"
   assumes value_inv: "value_invariant service"
@@ -1393,7 +1397,7 @@ proof -
   show ?thesis unfolding value_invariant_def
   proof (intro conjI)
     show "values_published (service_java ?next)"
-      using values_published_call[OF published _ copies finite_copies, of action] contract by simp
+      using values_published_call[OF published _ copies recorded finite_copies, of action] contract by simp
     show "service_value_at ?next position_zero = initial_value" using zero not_zero by simp
     show "message_values ?next" unfolding message_values_def
     proof (intro allI impI)
@@ -1526,6 +1530,7 @@ next
   case (call_other service action next_abstract)
   show ?case
     by (rule value_invariant_move[OF java_copies_ok[OF service_java_reachable[OF call_other.hyps(1)]]
+          java_recorded_ok[OF service_java_reachable[OF call_other.hyps(1)]]
           java_copies_finite[OF service_java_reachable[OF call_other.hyps(1)]]
           service_reachable_invariant[OF call_other.hyps(1)] call_other.IH
           call_other.hyps(2) call_other.hyps(3) call_other.hyps(5)])
@@ -1533,6 +1538,7 @@ next
   case (call_publish service action leader new_term version new_value new_config previous_config next_abstract new_history task)
   show ?case
     by (rule value_invariant_publish[OF java_copies_ok[OF service_java_reachable[OF call_publish.hyps(1)]]
+          java_recorded_ok[OF service_java_reachable[OF call_publish.hyps(1)]]
           java_copies_finite[OF service_java_reachable[OF call_publish.hyps(1)]]
           service_reachable_invariant[OF call_publish.hyps(1)] call_publish.IH
           call_publish.hyps(2,3,4,5,6,7,8,9)])

@@ -49,9 +49,19 @@ abstract node then catches up with it (`catch_up_via`, `catch_up_lower` and `cat
 `Java/Simulation/Disk`). The abstract `apply_commit` is allowed when the accepted tip is from an earlier term than the
 current one, for the same reason.
 
-The contract of a restart is what the operator chooses: some path that is given holds the
-acknowledged disk (`restart_paths_ok`; or the acknowledged disk is the empty one of a node that has never written anything, whose first start writes no path), and the disk is what was read from them (`restart_contract`), which only the first step of the start must meet. Every other fact about what the paths hold is proved. `copies_ok` in
-`Java/Model` says that every copy on a path is earlier than the acknowledged disk in the order of copies, or ahead of
+The contract of a restart is what the operator chooses: the paths that it is given include at least one data path, and at least one
+of the node's *recorded paths* (`restart_paths_ok`), or the node has recorded none, and the disk is what was read from them
+(`restart_contract`), which only the first step of the start must meet. The recorded paths (`paths_recorded` in
+`node_paths`, `java_recorded`) are the paths that held the node's disk when its last write completed: the last step of a write
+(`completeCommit` of the last remaining path) sets them to the path that it writes and the active paths that hold the disk that
+the write has written (every active path, since all have been written; the model computes the set from what the paths hold rather
+than taking `java_active`, so that it needs no invariant about the progress of a write), a start that writes nothing and has
+never started records the paths that it is given (which hold nothing, with the empty disk persisted), and a coordinating-only
+start keeps them. A recorded path holds a copy that is not below the persisted disk (in rank and in term), or nothing if the persisted
+disk is the empty disk (`recorded_holds`, `recorded_ok` in `Java/Data_Paths`, proved for every reachable state by
+`recorded_ok_call` in `Java/Copies`, and in `java_invariants`), so a restart that meets the recorded paths reads a disk that is
+ahead of the persisted one (`restart_paths_ok_read`). That is weaker than asking for a path that holds the acknowledged disk exactly. Every other fact about what the paths hold is proved. `copies_ok` in
+`Java/Data_Paths` says that every copy on a path is earlier than the acknowledged disk in the order of copies, or ahead of
 it in one of the ways above (`ahead_any`, which allows any term, because a path that was left out keeps the term that
 it had). `Java/Copies` shows that every call preserves it (`copies_ok_call`), from the link to the abstract state, the
 values of the nodes (`Client/Values`) and `ahead_trans` in `Java/Link`: a legitimate step of the acknowledged disk
