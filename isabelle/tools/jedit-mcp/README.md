@@ -51,7 +51,7 @@ trust with editing and evaluating Isabelle theory text in your editor session.
 | `open_theory(path, include_text?)` | Open or select a theory in jEdit, and wait for its buffer to load. The reply has `path`, `revision`, `length`, `dirty` and `status`, and the revision is the one to edit. **The reply no longer includes the text by default**; pass `include_text: true` for the old behaviour, or call `read_theory`. |
 | `read_theory(path, offset?, limit?, find?, max_matches?)` | Read the current unsaved text, revision, dirty flag and `length`. `offset` and `limit` read part of the text. **Without `limit` the reply holds at most 4000 UTF-16 units from `offset`** (set the JVM property `jedit_mcp.read_limit` to change this); when there is more, it has `truncated: true` and a `hint`, and `length` is the total. Pass `limit` for more (an explicit `limit` is not capped). `find` returns the offsets and lines where a string occurs, without the text, and the cap does not apply to it. |
 | `reload_theory(path)` | Discard the buffer, including unsaved edits, without asking, and reload the file from disk. Use it after the file changed outside jEdit, for example after the formatter. |
-| `apply_edit(path, revision, edits? , whole_text?)` | Change the shared buffer. Each edit is `{start, end, text}`, or `{old_text, new_text}` for the one place where `old_text` occurs. `whole_text` replaces the whole buffer. |
+| `apply_edit(path, revision, edits? , whole_text?, check?, offset?, slow_ms?, wait_ms?, warnings?, diagnostics?, max_diagnostics?, summary?)` | Change the shared buffer. Each edit is `{start, end, text}`, or `{old_text, new_text}` for the one place where `old_text` occurs. `whole_text` replaces the whole buffer. **With `check: true`** it then checks the new revision in the same call (see "Edit and check in one call" below). Without `check` the reply and behaviour are unchanged, and the check options are ignored. |
 | `check(path, revision, offset?, slow_ms?, wait_ms?, warnings?, diagnostics?, max_diagnostics?, summary?)` | Read diagnostics and running steps, and wait for the outcome (see below). An offset selects the command to check. Omitting it marks the theory **Required** in jEdit so the whole theory is processed. **The default for warnings changed: `diagnostics` no longer lists warnings unless `warnings: true`**; the reply always has the `warnings` count. See "Diagnostics in `check`" below. |
 | `clear_required_theories()` | Clear every loaded theory’s **Required** flag in the shared session. Returns the paths in `cleared`. |
 | `proof_state(path, revision, offset, at)` | Read the rendered proof state before or after the selected command. `at` is `before` or `after`. |
@@ -77,6 +77,19 @@ or a running step has been running for `slow_ms` (default 5000), or when
 inspect it, then wait again or `cancel` it. `wait_ms: 0` looks once and
 returns. Other requests on the connection wait while `check` waits, so a slow
 step ends the wait early enough to send `cancel`.
+
+### Edit and check in one call
+
+`apply_edit` with `check: true` applies the edits and then runs `check` on the
+new revision, with the same options (`offset`, `slow_ms`, `wait_ms`, `warnings`,
+`diagnostics`, `max_diagnostics`, `summary`). `offset`, if given, is in the
+buffer after the edit. The reply is the `check` reply, with the new `revision`,
+plus `applied: true`; it has no separate apply part. If the revision conflicts
+(or the buffer is still loading) nothing is edited and the reply is the one
+`apply_edit` gives today, without `applied`. Invalid check options are refused
+before the buffer is changed. If the edit itself is refused (for example
+`old_text` is missing) the error is the same as without `check`. The check
+blocks other requests while it waits, as `check` does.
 
 ### Diagnostics in `check`
 

@@ -224,6 +224,30 @@ def test(endpoint, theory, test_clear_required):
         replace(fixed, tool("read_theory"))
         print("Reported the first failing proof in full, with later errors counted and warnings on request.", flush=True)
 
+        # apply_edit with check: the new revision is checked in the same call, with the diagnostics of check.
+        stale_revision = tool("read_theory")["revision"]
+        refused = tool("apply_edit", revision="no-such-revision", edits=[{"old_text": "lemma smoke", "new_text": "lemma smoke"}],
+                       check=True)
+        assert refused["status"] == "conflict" and "applied" not in refused, refused
+        broken = tool("apply_edit", revision=stale_revision, check=True, warnings=True, whole_text=multi)
+        assert broken["applied"] is True and broken["revision"] != stale_revision, broken
+        assert broken["status"] == "failed" and broken["reason"] == "failed", broken
+        assert broken["later_errors"] == 1 and broken["warnings"] == 1, broken
+        assert broken["diagnostics"][0]["role"] == "primary", broken
+        assert tool("read_theory")["revision"] == broken["revision"]
+        assert tool("read_theory")["text"] == multi
+        compact = tool("apply_edit", revision=broken["revision"], check=True, summary=True,
+                       edits=[{"old_text": "lemma two: \"False\"\n  by simp", "new_text": "lemma two: \"True\"\n  by simp"}],
+                       offset=multi.index("lemma two"))
+        assert compact["applied"] is True and compact["revision"] != broken["revision"], compact
+        assert compact["status"] == "checked" and "diagnostics" not in compact, compact
+        invalid = tool("apply_edit", revision=compact["revision"], check=True, diagnostics="bogus", whole_text=fixed)
+        assert "diagnostics" in invalid["message"], invalid
+        assert tool("read_theory")["revision"] == compact["revision"], "refused options must not edit"
+        plain = tool("apply_edit", revision=compact["revision"], whole_text=fixed)
+        assert "applied" not in plain and "later_errors" not in plain, plain
+        print("Applied edits and checked the new revision in one call.", flush=True)
+
         unsaved = replace(fixed.replace("by simp", "by auto"), tool("read_theory"))
         external = fixed + "\n"
         time.sleep(0.02)

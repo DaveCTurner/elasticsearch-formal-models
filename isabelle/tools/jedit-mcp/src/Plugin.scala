@@ -33,6 +33,22 @@ final class Plugin extends EBPlugin {
         "old_text" -> string, "new_text" -> string),
       "additionalProperties" -> false))
 
+  private val checkOptions: List[(String, Obj)] = List(
+    "slow_ms" -> obj("type" -> "integer", "minimum" -> 0,
+      "description" -> "A running step this old ends the wait. Default 5000"),
+    "wait_ms" -> obj("type" -> "integer", "minimum" -> 0,
+      "description" -> "Longest wait. Default 20000. Zero returns at once"),
+    "warnings" -> obj("type" -> "boolean",
+      "description" -> "List warnings in diagnostics. Default false. The reply always has the warnings count"),
+    "diagnostics" -> obj("type" -> "string", "enum" -> List("all", "errors_only", "none"),
+      "description" -> "Which diagnostics to list. Default all (errors, and warnings if warnings is true)"),
+    "max_diagnostics" -> obj("type" -> "integer", "minimum" -> 0,
+      "description" -> ("List at most this many diagnostics. The reply then has truncated and " +
+        "total_diagnostics")),
+    "summary" -> obj("type" -> "boolean",
+      "description" -> ("Reply with counts, the first error (first_error) and the other errors of its " +
+        "proof (proof_errors), and only the slow running steps. No warnings are listed. Default false")))
+
   private val tools = List(
     tool("list_theories", "List the open local .thy buffers in jEdit. With prefix, only the buffers whose " +
       "path starts with it. With paths_only, the reply is {paths: [...]} instead of {theories: [...]}.",
@@ -59,9 +75,14 @@ final class Plugin extends EBPlugin {
       "Use it after the file changed outside jEdit, for example after running the formatter.",
       List("path"), "path" -> path),
     tool("apply_edit", "Change the buffer in the given revision as one jEdit undo action. Give edits, " +
-      "or whole_text to replace the whole buffer.",
-      List("path", "revision"), "path" -> path, "revision" -> string, "edits" -> edits,
-      "whole_text" -> obj("type" -> "string", "description" -> "Replace the whole buffer with this text")),
+      "or whole_text to replace the whole buffer. With check: true, then check the new revision in the same " +
+      "call, as check does, and reply with the check reply (which has the new revision) and applied: true. " +
+      "A conflict is refused without editing. offset, in the new buffer, selects one command to check.",
+      List("path", "revision"), (List("path" -> path, "revision" -> string, "edits" -> edits,
+        "whole_text" -> obj("type" -> "string", "description" -> "Replace the whole buffer with this text"),
+        "check" -> obj("type" -> "boolean",
+          "description" -> "Check the new revision after the edit, with the options of check. Default false"),
+        "offset" -> offset) ++ checkOptions)*),
     tool("check", "Report diagnostics and proof progress for a revision. Without offset, " +
       "mark the theory Required in jEdit and check the whole theory. Waits until the check is complete, " +
       "a step fails or a step has run for slow_ms, and then returns with the reason, " +
@@ -69,21 +90,8 @@ final class Plugin extends EBPlugin {
       "failing top-level proof to finish, and lists every error in that proof (the first is primary: fix it " +
       "first; the rest are secondary and may be cascades) with the proof each belongs to. Errors in later " +
       "proofs are only counted in later_errors. Warnings are listed only if warnings is true.",
-      List("path", "revision"), "path" -> path, "revision" -> string, "offset" -> offset,
-      "slow_ms" -> obj("type" -> "integer", "minimum" -> 0,
-        "description" -> "A running step this old ends the wait. Default 5000"),
-      "wait_ms" -> obj("type" -> "integer", "minimum" -> 0,
-        "description" -> "Longest wait. Default 20000. Zero returns at once"),
-      "warnings" -> obj("type" -> "boolean",
-        "description" -> "List warnings in diagnostics. Default false. The reply always has the warnings count"),
-      "diagnostics" -> obj("type" -> "string", "enum" -> List("all", "errors_only", "none"),
-        "description" -> "Which diagnostics to list. Default all (errors, and warnings if warnings is true)"),
-      "max_diagnostics" -> obj("type" -> "integer", "minimum" -> 0,
-        "description" -> ("List at most this many diagnostics. The reply then has truncated and " +
-          "total_diagnostics")),
-      "summary" -> obj("type" -> "boolean",
-        "description" -> ("Reply with counts, the first error (first_error) and the other errors of its " +
-          "proof (proof_errors), and only the slow running steps. No warnings are listed. Default false"))),
+      List("path", "revision"),
+      (List("path" -> path, "revision" -> string, "offset" -> offset) ++ checkOptions)*),
     tool("clear_required_theories", "Clear the Required flag on every loaded theory in jEdit, " +
       "including theories without open buffers. Return the theory paths whose flags were cleared.", Nil),
     tool("proof_state", "Show proof state before or after the command at offset for this revision.",
@@ -197,6 +205,7 @@ final class Plugin extends EBPlugin {
   private def call(name: String, arguments: Obj): Obj = {
     if (name == "proof_state") proofState(arguments)
     else if (name == "check") checkWaiting(arguments)
+    else if (name == "apply_edit" && JSON.bool(arguments, "check").getOrElse(false)) applyAndCheck(arguments)
     else if (name == "open_theory") openTheory(arguments)
     else if (name == "read_theory") readTheory(arguments)
     else if (name == "reload_theory") reloadTheory(arguments)
@@ -411,6 +420,30 @@ final class Plugin extends EBPlugin {
       }
     }
     result(bufferInfo(buffer))
+  }
+
+  /** `apply_edit` with `check`. The edit runs on the event dispatch thread. The check then waits off it,
+    * on the new revision. The reply is the check reply with `applied: true`. If nothing was applied (a
+    * conflict or a loading buffer), the reply is the one of `apply_edit` without `check`. */
+  private def applyAndCheck(arguments: Obj): Obj = {
+    // Refuse bad check options before changing the buffer.
+    diagnosticOptions(arguments)
+    for (name <- List("slow_ms", "wait_ms"); if arguments.contains(name))
+      require(argument(JSON.int(arguments, name), name) >= 0, s"$name must be nonnegative")
+    val (reply, revision) = GUI_Thread.now {
+      revisionBuffer(arguments) match {
+        case Left(refused) => (refused, None)
+        case Right((buffer, entry)) =>
+          val applied = applyEdit(buffer, arguments)
+          (applied, Some(entry.revision))
+      }
+    }
+    revision match {
+      case None => reply
+      case Some(fresh) =>
+        val checked = checkWaiting(arguments + ("revision" -> fresh))
+        result(content(checked) + ("applied" -> true), failed = checked.get("isError").contains(true))
+    }
   }
 
   private def validBoundary(text: String, offset: Int): Boolean =

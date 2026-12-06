@@ -37,7 +37,9 @@ and check that the running jEdit instance is configured for the model.
    and `length` say whether there is more), so for a long theory use `find`, or
    `offset` and `limit`. The revision is in every reply. Send changes with `apply_edit` against that revision. Edit the shared
    buffer through MCP to preserve any edits already in jEdit. If the revision
-   conflicts, reread the buffer and recompute the edits.
+   conflicts, reread the buffer and recompute the edits. `apply_edit` with
+   `check: true` also checks the new revision (step 3) and returns the `check`
+   reply with `applied: true`, which saves a round trip.
 3. Call `check` for the edited theory's new revision. It waits, and returns
    at the first failing proof or slow step. After a failure it waits for that
    proof to finish and lists every error in it: fix the `primary` error first,
