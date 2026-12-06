@@ -346,8 +346,8 @@ lemma copy_legit:
   using copies assms unfolding copies_ok_def by blast
 
 text \<open>
-  The state after a call in which one node acknowledges a new disk, and the paths of the node in \<open>active\<close> are written with
-  it. Everything else is as it was, except that there may be more messages.
+  The state after a call in which one node acknowledges a new disk, which writes no path. Everything else is as it was,
+  except that there may be more messages.
 \<close>
 
 lemma copies_ok_next:
@@ -362,8 +362,7 @@ lemma copies_ok_next:
       startup_persisted (java_memory next_state node) = Some (startup_term, startup_position) \<Longrightarrow>
       published_position (java_messages next_state) startup_position"
   assumes disk_next: "java_disk next_state node = next_disk"
-  assumes copies_next: "java_copies next_state node
-                        = write_paths (java_copies state node) active next_disk"
+  assumes copies_next: "java_copies next_state node = java_copies state node"
   assumes step: "java_started state node \<Longrightarrow>
       next_disk = java_disk state node
       \<or> disk_step initial_configuration (java_messages state) (java_disk state node) next_disk"
@@ -416,48 +415,30 @@ next
   next
     case True
     then have node_eq: "other = node" .
-    show ?thesis
-    proof (cases "path \<in> active")
-      case True
-      then have "copy = next_disk" using copy copies_next node_eq by (simp add: write_paths_def)
-      then have "ahead_any initial_configuration (java_messages next_state) next_disk copy"
-        by (intro ahead_any_same[where later = "disk_term next_disk"]) simp
-      then show ?thesis using disk_next node_eq by simp
+    have old: "java_copies state node path = Some copy"
+      using copy copies_next node_eq by simp
+    then have started: "java_started state node" using unstarted_copies by fastforce
+    from copy_legit[OF old] have legit:
+      "on_disk_state_order copy < on_disk_state_order (java_disk state node)
+       \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy" .
+    from step[OF started] show ?thesis
+    proof
+      assume "next_disk = java_disk state node"
+      with legit show ?thesis using disk_next node_eq ahead_any_mono[OF _ messages] by auto
     next
-      case False
-      then have old: "java_copies state node path = Some copy"
-        using copy copies_next node_eq by (simp add: write_paths_def)
-      then have started: "java_started state node" using unstarted_copies by fastforce
-      from copy_legit[OF old] have legit:
-        "on_disk_state_order copy < on_disk_state_order (java_disk state node)
-         \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy" .
-      from step[OF started] show ?thesis
-      proof
-        assume "next_disk = java_disk state node"
-        with legit show ?thesis using disk_next node_eq ahead_any_mono[OF _ messages] by auto
-      next
-        assume "disk_step
-                    initial_configuration
-                    (java_messages state)
-                    (java_disk state node)
-                    next_disk"
-        note stepped = this
-        from copies started have wf_old: "disk_wf (java_disk state node)" unfolding copies_ok_def by blast
-        from ahead_trans[OF unique boot nonstale held[OF started] wf_old stepped legit]
-        show ?thesis using disk_next node_eq ahead_any_mono[OF _ messages] by auto
-      qed
+      assume "disk_step initial_configuration (java_messages state) (java_disk state node) next_disk"
+      note stepped = this
+      from copies started have wf_old: "disk_wf (java_disk state node)" unfolding copies_ok_def by blast
+      from ahead_trans[OF unique boot nonstale held[OF started] wf_old stepped legit]
+      show ?thesis using disk_next node_eq ahead_any_mono[OF _ messages] by auto
     qed
   qed
 qed
-
 
 text \<open>
   Calls that change the state of one node, and so possibly the disk that it acknowledges, leave the paths of the node as
   \<open>copies_ok_next\<close> says.
 \<close>
-
-lemma write_paths_empty[simp]: "write_paths store {} disk = store"
-  by (rule ext) (simp add: write_paths_def)
 
 lemma disk_wf_state: "disk_wf (java_disk state node)"
 proof (cases "java_started state node")
@@ -525,8 +506,7 @@ next
       by (rule published_position_mono) blast
   qed
   show ?thesis using step[OF started] unfolding next_disk_def[symmetric] put
-    by (intro copies_ok_next[where node = node and next_disk = next_disk
-                               and active = "if next_disk = java_disk state node then {} else java_active state node"])
+    by (intro copies_ok_next[where node = node and next_disk = next_disk])
        (auto split: if_splits intro: startup_ok)
 qed
 
@@ -559,8 +539,7 @@ next
       using copies started unfolding copies_ok_def by blast
   qed
   show ?thesis using step[OF started cond] unfolding persist
-    by (intro copies_ok_next[where node = node and next_disk = next_disk
-                               and active = "if next_disk = java_disk state node then {} else java_active state node"])
+    by (intro copies_ok_next[where node = node and next_disk = next_disk])
        (auto split: if_splits intro: startup_ok)
 qed
 
@@ -1564,7 +1543,7 @@ next
                                                               new_role
                                                               paths
                                                               disk))" unfolding eq
-    by (rule copies_ok_next[where node = node and next_disk = disk and active = "{}"])
+    by (rule copies_ok_next[where node = node and next_disk = disk])
        (use reads wf disk_step_ahead_ok published_old startup_ok in \<open>simp_all\<close>)
 qed
 

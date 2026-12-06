@@ -273,11 +273,12 @@ text \<open>
   in-memory state is replaced and the messages are added to the messages set. Otherwise nothing
   changes: this is a call that \<open>CoordinationState\<close> rejects with a
   \<open>CoordinationStateRejectedException\<close>. A master-eligible node's persisted state writes through
-  to the disk before the call returns. Each call below passes the conditions that it checks, which
+  to the disk before the call returns: the disk that the node acknowledges is the new one, and its paths are written
+  by the steps of the write that precede the return (\<open>Java_Writer_completeCommit\<close>), never by \<open>java_put\<close> itself. Each call below passes the conditions that it checks, which
   exclude the Java assertions. The caller contract states those assertions that constrain the
   caller. \<open>java_persist\<close> is a write to the disk of a node that is not master-eligible: a step of the
   worker of an \<open>AsyncPersistedState\<close>, or the replacement of the disk of a coordinating-only node (see
-  \<open>replaced_disk\<close>). It changes the disk and the in-memory state, and adds no messages.
+  \<open>replaced_disk\<close>). It changes the acknowledged disk and the in-memory state, and adds no messages. Neither writes any path.
 \<close>
 
 definition java_put ::

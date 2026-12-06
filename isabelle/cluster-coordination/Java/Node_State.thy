@@ -141,10 +141,10 @@ text \<open>
   never started has nothing to write, because the empty disk that it reads is read in the same way as no disk.
 
   \<open>java_set state node disk memory\<close> acknowledges \<open>disk\<close> and replaces the in-memory state of \<open>node\<close>, which keeps its
-  active paths and the write that is in progress, or that has failed. If \<open>disk\<close> is not the disk that the node
-  already had, then the paths are written with it, as the writer of a node that is not master-eligible does, and as
-  the steps of a write of a master-eligible node have already done. If it is, then the paths keep what they hold,
-  so that what a failed write left behind survives the calls of the node that do not write.
+  active paths and the write that is in progress, or that has failed. It writes no path: the paths keep what they hold.
+  A call that changes the disk that a node acknowledges is made through the steps of a write, which write the paths one
+  at a time before the call returns (see \<open>Java_Writer_completeCommit\<close>), so what a failed write left behind survives the
+  calls of the node that do not write.
 \<close>
 
 text \<open>
@@ -175,9 +175,7 @@ definition java_set ::
     state\<lparr>java_node := (java_node state)(node := Started
       \<lparr>
         paths_acked     = disk,
-        paths_copies    = (if disk = java_disk state node
-                           then java_copies state node
-                           else write_paths (java_copies state node) (java_active state node) disk),
+        paths_copies    = java_copies state node,
         paths_active    = java_active state node,
         paths_pending   = java_pending state node,
         paths_remaining = java_remaining state node,
@@ -221,10 +219,7 @@ lemma java_set_simps[simp]:
   "other \<noteq> node \<Longrightarrow> java_decommissioned (java_set state node disk memory) other = java_decommissioned state other"
   "other \<noteq> node \<Longrightarrow> java_node (java_set state node disk memory) other = java_node state other"
   "java_active (java_set state node disk memory) node = java_active state node"
-  "java_copies (java_set state node disk memory) node
-   = (if disk = java_disk state node
-      then java_copies state node
-      else write_paths (java_copies state node) (java_active state node) disk)"
+  "java_copies (java_set state node disk memory) node = java_copies state node"
   "other \<noteq> node \<Longrightarrow> java_active (java_set state node disk memory) other = java_active state other"
   "other \<noteq> node \<Longrightarrow> java_copies (java_set state node disk memory) other = java_copies state other"
   "java_pending (java_set state node disk memory) node = java_pending state node"

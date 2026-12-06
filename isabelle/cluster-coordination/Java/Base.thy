@@ -196,8 +196,9 @@ text \<open>
   \<^bold>\<open>Data paths.\<close> A node has a set of data paths, and \<open>PersistedClusterStateService\<close> keeps a copy of the
   persisted state under each of them. A write (\<open>Writer.writeFullStateAndCommit\<close>,
   \<open>writeIncrementalStateAndCommit\<close> or \<open>writeIncrementalTermUpdateAndCommit\<close>) goes to every path that the
-  node uses, and a node that starts writes its state to every path that it uses before it does anything else
-  (the constructor of \<open>LucenePersistedState\<close>), so the paths that a running node uses all hold the same state.
+  node uses, one path at a time, and a node that starts writes its state to every path that it uses before it does anything
+  else (the constructor of \<open>LucenePersistedState\<close>), so the paths that a running node uses all hold the same state
+  unless a write failed part way. The model has no operation that writes several paths at once.
   A restart reads the paths that it is given and keeps the best copy (\<open>loadBestOnDiskState\<close>). The operator can
   change the set of paths at a restart. A path that is removed keeps what it held, and a path that is added may
   hold an older copy, or nothing.
@@ -217,16 +218,8 @@ typedecl data_path
 
 type_synonym path_store = "data_path \<Rightarrow> on_disk_state option"
 
-definition write_paths :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state \<Rightarrow> path_store" where
-  "write_paths store paths disk = (\<lambda>path. if path \<in> paths then Some disk else store path)"
-
 definition path_copies :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state set" where
   "path_copies store paths = {disk. \<exists>path\<in>paths. store path = Some disk}"
-
-lemma path_copies_write_paths:
-  "path_copies (write_paths store written disk) paths
-    = {other. \<exists>path\<in>paths. (if path \<in> written then Some disk else store path) = Some other}"
-  unfolding path_copies_def write_paths_def by simp
 
 text \<open>
   The abstract model gives a node with no history the position \<open>position_zero\<close>, whereas the position of a node at

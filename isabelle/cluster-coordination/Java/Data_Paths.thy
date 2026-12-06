@@ -395,15 +395,8 @@ text \<open>
 definition copies_finite :: "java_state \<Rightarrow> bool" where
   "copies_finite state \<longleftrightarrow> (\<forall>node. finite (ran (java_copies state node)))"
 
-lemma ran_write_paths: "ran (write_paths store paths disk) \<subseteq> insert disk (ran store)"
-  unfolding write_paths_def ran_def by auto
-
 lemma ran_update_some: "ran (store(path := Some disk)) \<subseteq> insert disk (ran store)"
   unfolding ran_def by auto
-
-lemma finite_ran_write_paths:
-  "finite (ran store) \<Longrightarrow> finite (ran (write_paths store paths disk))"
-  by (rule finite_subset[OF ran_write_paths]) simp
 
 lemma finite_ran_update_some:
   "finite (ran store) \<Longrightarrow> finite (ran (store(path := Some disk)))"
@@ -416,13 +409,7 @@ lemma copies_finite_set:
 proof
   fix other
   show "finite (ran (java_copies (java_set state node disk memory) other))"
-  proof (cases "other = node")
-    case True
-    then show ?thesis using assms finite_ran_write_paths unfolding copies_finite_def by auto
-  next
-    case False
-    then show ?thesis using assms unfolding copies_finite_def by simp
-  qed
+    using assms unfolding copies_finite_def by (cases "other = node") simp_all
 qed
 
 lemma copies_finite_start:
@@ -432,13 +419,7 @@ lemma copies_finite_start:
 proof
   fix other
   show "finite (ran (java_copies (java_start state node disk memory paths) other))"
-  proof (cases "other = node")
-    case True
-    then show ?thesis using assms finite_ran_write_paths unfolding copies_finite_def by auto
-  next
-    case False
-    then show ?thesis using assms unfolding copies_finite_def by simp
-  qed
+    using assms unfolding copies_finite_def by (cases "other = node") simp_all
 qed
 
 lemma copies_finite_with_copies:
