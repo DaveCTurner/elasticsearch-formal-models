@@ -95,7 +95,7 @@ persisted state is only a lower bound of the recorded copies (`derived_not_below
 has reached every recorded path (`java_derived_covered`). The same, as a term and a position only, is `node_guarantee` (`guarantee_of_paths`: the least term and the least position of the recorded copies):
 it is never below the persisted state (`java_guarantee_not_below`), equals it for a running node that is not coordinating-only (`java_guarantee_running`), and is strictly above it in a component
 exactly when every recorded copy is strictly above in that component (`java_guarantee_holder`), which happens only for a starting node or a running coordinating-only node (`java_guarantee_gap_node`).
-The state that a replacement of the stored persisted state by the guarantee would use is `node_guarantee_state` (`guarantee_state`: a copy of least rank on the recorded paths, with the least term): it is `ahead_ok` of the
+The definitions of the guarantee (`guarantee_term`, `guarantee_position`, `guarantee_of_paths`, `guarantee_state`, `node_guarantee`, `node_guarantee_state`, with `no_on_disk_state`, `path_on_disk_state` and their spec lemmas) are in `Java/Node_State`, so that `lifecycle_to_starting` can use them. The state that a replacement of the stored persisted state by the guarantee would use is `node_guarantee_state` (`guarantee_state`: a copy of least rank on the recorded paths, with the least term): it is `ahead_ok` of the
 persisted state, a lower bound of the recorded copies in rank and term, and has the term and position of `node_guarantee` (`java_guarantee_state`). A term and a position alone would not do, because the
 persisted state must stay a lower bound of the recorded copies in the full order of copies (`PLAN_recorded_paths.md`, E4a).
 
