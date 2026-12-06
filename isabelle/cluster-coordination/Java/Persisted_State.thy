@@ -581,5 +581,289 @@ proof -
     using java_guarantee_not_below[OF reach started] by simp_all
 qed
 
-end
+section \<open>The guarantee as an on-disk state\<close>
 
+text \<open>
+  \<^bold>\<open>A term and a position are not enough.\<close> The stored persisted state of a coordinating-only or starting node must, when the guarantee of the recorded paths rises, be replaced by a state
+  that has the guaranteed term and position. It cannot be a stale state with that term and position and nothing else, because the persisted state of a node is a lower bound of every
+  recorded copy in the order of copies (\<open>recorded_holds\<close>), and that order sees more than the position: whether the accepted configuration is empty, whether the state is committed, and
+  whether it is stale (\<open>on_disk_state_order\<close>). Recorded copies at the guaranteed position can differ in these (a copy that has the commit and a copy that does not, a copy that is stale and
+  one that is not), and a restart that is given only the lower copies reads one of them, and reads a state that is below a stale persisted state, which is not \<open>ahead_ok\<close> of it, so the
+  contract of a restart (\<open>start_target\<close>) would not hold. The state must be below every recorded copy in rank, and it must be a state that a restart could have read from the copies
+  (\<open>ahead_ok\<close> of the old persisted state), or the simulation of the rise by a silent catch-up of the abstract node (\<open>restart_catch_up_started\<close>) would not apply.
+
+  \<open>guarantee_state store paths\<close> is that state: a copy on \<open>paths\<close> of least rank, whose term is the least term of the copies on \<open>paths\<close> (\<open>guarantee_term\<close>), and the empty on-disk state if no path is given
+  or some path holds nothing. Its position is therefore the least position (\<open>guarantee_position\<close>, rank begins with the position), and its term is the guaranteed term, so
+  the pair of the guarantee is its term and position. Which copy of least rank it is does not matter: copies of one rank at one position can differ only in the value of a stale copy,
+  and in the term, which is replaced (\<open>nonstale_agree_ok\<close>). The value is a value that a node holds in some copy, so it is a published one.
+
+  It needs the copies to be finite (a least rank among infinitely many is not known to exist), which holds in every reachable state (\<open>copies_finite\<close>).
+\<close>
+
+definition guarantee_state :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state" where
+  "guarantee_state store paths =
+    (if paths = {} \<or> (\<exists>path\<in>paths. store path = None) then no_on_disk_state
+     else (SOME best. (\<exists>path\<in>paths. store path = Some best)
+           \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow> on_disk_state_order best \<le> on_disk_state_order copy))
+          \<lparr>on_disk_term := guarantee_term store paths\<rparr>)"
+
+lemma guarantee_state_best:
+  assumes nonempty: "paths \<noteq> {}" and some: "\<And>path. path \<in> paths \<Longrightarrow> store path \<noteq> None" and fin: "finite (ran store)"
+  shows "\<exists>best. guarantee_state store paths = best\<lparr>on_disk_term := guarantee_term store paths\<rparr>
+                \<and> (\<exists>path\<in>paths. store path = Some best)
+                \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow> on_disk_state_order best \<le> on_disk_state_order copy)"
+proof -
+  let ?candidates = "{copy. \<exists>path\<in>paths. store path = Some copy}"
+  have fin_candidates: "finite ?candidates" by (rule finite_subset[OF _ fin]) (auto simp: ran_def)
+  have candidates_nonempty: "?candidates \<noteq> {}"
+  proof -
+    obtain path where path: "path \<in> paths" using nonempty by blast
+    obtain copy where "store path = Some copy" using some[OF path] by (cases "store path") auto
+    then show ?thesis using path by blast
+  qed
+  obtain selected where selected: "selected \<in> ?candidates"
+    and least: "\<And>other. other \<in> ?candidates \<Longrightarrow> on_disk_state_order selected \<le> on_disk_state_order other"
+    by (rule position_minimum[OF fin_candidates candidates_nonempty, where rank = on_disk_state_order]) blast
+  let ?property = "\<lambda>best. (\<exists>path\<in>paths. store path = Some best)
+                          \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow> on_disk_state_order best \<le> on_disk_state_order copy)"
+  have exists: "\<exists>best. ?property best" using selected least by blast
+  have chosen: "?property (SOME best. ?property best)" by (rule someI_ex[OF exists])
+  have not_special: "\<not> (paths = {} \<or> (\<exists>path\<in>paths. store path = None))" using nonempty some by blast
+  have eq: "guarantee_state store paths = (SOME best. ?property best)\<lparr>on_disk_term := guarantee_term store paths\<rparr>"
+    unfolding guarantee_state_def by (rule if_not_P[OF not_special])
+  show ?thesis using eq chosen by blast
+qed
+
+lemma position_zero_least: "position_zero \<le> (position :: position)"
+  by (cases "position_term position = 0") (auto simp: position_le_iff)
+
+lemma on_disk_state_order_position_le:
+  assumes "on_disk_state_order first \<le> on_disk_state_order second"
+  shows "on_disk_position first \<le> on_disk_position second"
+  using assms unfolding on_disk_state_order_def by (auto simp: less_eq_prod_def less_le)
+
+text \<open>
+  \<^bold>\<open>What the state is.\<close> If the paths hold copies that are legitimate for a persisted state \<open>persisted_state\<close> that is a lower bound of them (\<open>recorded_holds\<close>), then \<open>guarantee_state\<close> of the
+  paths is ahead of \<open>persisted_state\<close> in the sense that a restart can read it (\<open>ahead_ok\<close>), is itself a lower bound of the copies in rank and in term (\<open>recorded_holds\<close>), and its term and
+  position are the guarantee of the paths. The first makes the replacement of \<open>persisted_state\<close> by it a step that the persisted state of a node can take (\<open>persisted_state_step\<close>, so every copy
+  stays legitimate, \<open>ahead_trans\<close>) and a restart of the abstract node (\<open>restart_catch_up_started\<close>), the second keeps \<open>recorded_ok\<close> and the contract of a restart.
+\<close>
+
+lemma guarantee_state_props_special:
+  assumes holds: "recorded_holds store paths persisted_state"
+  assumes special: "paths = {} \<or> (\<exists>path\<in>paths. store path = None)"
+  shows "guarantee_state store paths = no_on_disk_state" "persisted_state = no_on_disk_state"
+    "on_disk_term (guarantee_state store paths) = guarantee_term store paths"
+    "on_disk_position (guarantee_state store paths) = guarantee_position store paths"
+proof -
+  show empty: "persisted_state = no_on_disk_state"
+    using special holds unfolding recorded_holds_def by auto
+  show state: "guarantee_state store paths = no_on_disk_state" using special by (simp add: guarantee_state_def)
+  from special show "on_disk_term (guarantee_state store paths) = guarantee_term store paths"
+  proof
+    assume "paths = {}"
+    then show ?thesis using state by (simp add: guarantee_term_def no_on_disk_state_def)
+  next
+    assume "\<exists>path\<in>paths. store path = None"
+    then obtain path where path: "path \<in> paths" "store path = None" by blast
+    then have nonempty: "paths \<noteq> {}" by blast
+    have lower: "\<And>other. other \<in> paths \<Longrightarrow> 0 \<le> path_term store other" by simp
+    have exists: "\<exists>other\<in>paths. path_term store other = 0"
+      by (rule bexI[of _ path]) (use path in \<open>simp_all add: path_term_def path_on_disk_state_def no_on_disk_state_def\<close>)
+    have "guarantee_term store paths = 0" by (rule iffD2[OF guarantee_term_iff[OF nonempty lower] exists])
+    then show ?thesis using state by (simp add: no_on_disk_state_def)
+  qed
+  from special show "on_disk_position (guarantee_state store paths) = guarantee_position store paths"
+  proof
+    assume "paths = {}"
+    then show ?thesis using state by (simp add: guarantee_position_def no_on_disk_state_def)
+  next
+    assume "\<exists>path\<in>paths. store path = None"
+    then obtain path where path: "path \<in> paths" "store path = None" by blast
+    then have nonempty: "paths \<noteq> {}" by blast
+    have lower: "\<And>other. other \<in> paths \<Longrightarrow> position_zero \<le> path_position store other" by (rule position_zero_least)
+    have exists: "\<exists>other\<in>paths. path_position store other = position_zero"
+      by (rule bexI[of _ path]) (use path in \<open>simp_all add: path_position_def path_on_disk_state_def no_on_disk_state_def\<close>)
+    have "guarantee_position store paths = position_zero" by (rule iffD2[OF guarantee_position_iff[OF nonempty lower] exists])
+    then show ?thesis using state by (simp add: no_on_disk_state_def)
+  qed
+qed
+
+lemma guarantee_state_props_normal:
+  assumes holds: "recorded_holds store paths persisted_state"
+  assumes legit: "\<forall>path copy. store path = Some copy \<longrightarrow>
+      on_disk_state_order copy < on_disk_state_order persisted_state
+      \<or> ahead_any initial_configuration messages persisted_state copy"
+  assumes fin: "finite (ran store)"
+  assumes normal: "\<not> (paths = {} \<or> (\<exists>path\<in>paths. store path = None))"
+  shows "ahead_ok initial_configuration messages persisted_state (guarantee_state store paths)"
+    "recorded_holds store paths (guarantee_state store paths)"
+    "on_disk_term (guarantee_state store paths) = guarantee_term store paths"
+    "on_disk_position (guarantee_state store paths) = guarantee_position store paths"
+proof -
+  from normal have nonempty: "paths \<noteq> {}" and some: "\<And>path. path \<in> paths \<Longrightarrow> store path \<noteq> None" by auto
+  obtain best where chosen: "guarantee_state store paths = best\<lparr>on_disk_term := guarantee_term store paths\<rparr>"
+    and holder: "\<exists>path\<in>paths. store path = Some best"
+    and least: "\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow> on_disk_state_order best \<le> on_disk_state_order copy"
+    using guarantee_state_best[OF nonempty some fin] by blast
+  have copy_holds: "\<And>path copy. path \<in> paths \<Longrightarrow> store path = Some copy \<Longrightarrow>
+      \<not> on_disk_state_order copy < on_disk_state_order persisted_state
+      \<and> on_disk_term persisted_state \<le> on_disk_term copy"
+    using holds unfolding recorded_holds_def by force
+  obtain holder_path where holder_path: "holder_path \<in> paths" "store holder_path = Some best" using holder by blast
+  have term_lower: "on_disk_term persisted_state \<le> guarantee_term store paths"
+  proof -
+    obtain term_path where term_path: "term_path \<in> paths" "path_term store term_path = guarantee_term store paths"
+      using guarantee_term_spec[OF nonempty] by blast
+    obtain copy where copy: "store term_path = Some copy" using some[OF term_path(1)] by blast
+    show ?thesis using copy_holds[OF term_path(1) copy] term_path(2) copy by (simp add: path_term_def path_on_disk_state_def)
+  qed
+  have best_ahead: "ahead_any initial_configuration messages persisted_state best"
+    using legit[rule_format, OF holder_path(2)] copy_holds[OF holder_path] by blast
+  then obtain base later where base: "ahead_base initial_configuration messages persisted_state base"
+    and best_eq: "best = base\<lparr>on_disk_term := later\<rparr>" unfolding ahead_any_def by blast
+  show "ahead_ok initial_configuration messages persisted_state (guarantee_state store paths)"
+    unfolding ahead_ok_def chosen best_eq using base term_lower by auto
+  show "recorded_holds store paths (guarantee_state store paths)"
+    unfolding recorded_holds_def chosen
+  proof (rule conjI)
+    show "paths = {} \<longrightarrow> best\<lparr>on_disk_term := guarantee_term store paths\<rparr> = no_on_disk_state" using nonempty by blast
+  next
+    show "\<forall>path\<in>paths.
+            (\<exists>copy. store path = Some copy
+                    \<and> \<not> on_disk_state_order copy < on_disk_state_order (best\<lparr>on_disk_term := guarantee_term store paths\<rparr>)
+                    \<and> on_disk_term (best\<lparr>on_disk_term := guarantee_term store paths\<rparr>) \<le> on_disk_term copy)
+            \<or> (store path = None
+               \<and> best\<lparr>on_disk_term := guarantee_term store paths\<rparr> = no_on_disk_state)"
+    proof (intro ballI)
+      fix path
+      assume path: "path \<in> paths"
+      obtain copy where copy: "store path = Some copy" using some[OF path] by blast
+      have "guarantee_term store paths \<le> on_disk_term copy"
+        using guarantee_term_spec[OF nonempty, of store] path copy by (force simp: path_term_def path_on_disk_state_def)
+      moreover have "\<not> on_disk_state_order copy < on_disk_state_order best" using least path copy by auto
+      ultimately show "(\<exists>copy. store path = Some copy
+                               \<and> \<not> on_disk_state_order copy < on_disk_state_order (best\<lparr>on_disk_term := guarantee_term store paths\<rparr>)
+                               \<and> on_disk_term (best\<lparr>on_disk_term := guarantee_term store paths\<rparr>) \<le> on_disk_term copy)
+                       \<or> (store path = None
+                          \<and> best\<lparr>on_disk_term := guarantee_term store paths\<rparr> = no_on_disk_state)"
+        using copy by auto
+    qed
+  qed
+  show "on_disk_term (guarantee_state store paths) = guarantee_term store paths" using chosen by simp
+  show "on_disk_position (guarantee_state store paths) = guarantee_position store paths"
+  proof -
+    have lower: "\<And>path. path \<in> paths \<Longrightarrow> on_disk_position best \<le> path_position store path"
+    proof -
+      fix path
+      assume path: "path \<in> paths"
+      obtain copy where copy: "store path = Some copy" using some[OF path] by blast
+      show "on_disk_position best \<le> path_position store path"
+        using on_disk_state_order_position_le[OF bspec[OF least path, rule_format, OF copy]] copy
+        by (simp add: path_position_def path_on_disk_state_def)
+    qed
+    have exists: "\<exists>path\<in>paths. path_position store path = on_disk_position best"
+      by (rule bexI[of _ holder_path]) (use holder_path in \<open>simp_all add: path_position_def path_on_disk_state_def\<close>)
+    have "guarantee_position store paths = on_disk_position best" by (rule iffD2[OF guarantee_position_iff[OF nonempty lower] exists])
+    then show ?thesis using chosen by simp
+  qed
+qed
+
+lemma guarantee_state_props:
+  assumes holds: "recorded_holds store paths persisted_state"
+  assumes legit: "\<forall>path copy. store path = Some copy \<longrightarrow>
+      on_disk_state_order copy < on_disk_state_order persisted_state
+      \<or> ahead_any initial_configuration messages persisted_state copy"
+  assumes fin: "finite (ran store)"
+  shows "ahead_ok initial_configuration messages persisted_state (guarantee_state store paths)
+         \<and> recorded_holds store paths (guarantee_state store paths)
+         \<and> on_disk_term (guarantee_state store paths) = guarantee_term store paths
+         \<and> on_disk_position (guarantee_state store paths) = guarantee_position store paths"
+proof (cases "paths = {} \<or> (\<exists>path\<in>paths. store path = None)")
+  case special: True
+  note facts = guarantee_state_props_special[OF holds special]
+  have "ahead_ok initial_configuration messages persisted_state (guarantee_state store paths)"
+    unfolding facts(1,2) by (rule ahead_ok_persisted_state)
+  moreover have "recorded_holds store paths (guarantee_state store paths)" using holds facts(1,2) by simp
+  ultimately show ?thesis using facts(3,4) by blast
+next
+  case normal: False
+  show ?thesis using guarantee_state_props_normal[OF holds legit fin normal] by blast
+qed
+
+text \<open>
+  \<^bold>\<open>The guarantee state of a node.\<close> \<open>node_guarantee_state state node\<close> is \<open>guarantee_state\<close> of the recorded paths of \<open>node\<close>. For every node that has started, in every reachable state,
+  it is ahead of the persisted state of the node (\<open>ahead_ok\<close>), well-formed, a lower bound of the recorded copies in rank and in term, and its term and position are the guarantee
+  of the node (\<open>node_guarantee\<close>). This is the state that the stored persisted state of a coordinating-only or starting node takes when the guarantee of its recorded paths rises.
+\<close>
+
+definition node_guarantee_state :: "java_state \<Rightarrow> node \<Rightarrow> on_disk_state" where
+  "node_guarantee_state state node = guarantee_state (java_copies state node) (java_recorded state node)"
+
+theorem java_guarantee_state:
+  assumes reach: "java_reachable initial_configuration state" and started: "java_started state node"
+  shows "ahead_ok
+             initial_configuration
+             (java_messages state)
+             (java_persisted_state state node)
+             (node_guarantee_state state node)"
+    "on_disk_state_wf (node_guarantee_state state node)"
+    "recorded_holds
+         (java_copies state node)
+         (java_recorded state node)
+         (node_guarantee_state state node)"
+    "node_guarantee state node
+     = (on_disk_term (node_guarantee_state state node), on_disk_position (node_guarantee_state state node))"
+proof -
+  from java_invariants[OF reach] have inv: "copies_ok initial_configuration state" "recorded_ok state" "copies_finite state" by blast+
+  have holds: "recorded_holds
+                   (java_copies state node)
+                   (java_recorded state node)
+                   (java_persisted_state state node)"
+    using inv(2) started unfolding recorded_ok_def by blast
+  have legit: "\<forall>path copy. java_copies state node path = Some copy \<longrightarrow>
+      on_disk_state_order copy < on_disk_state_order (java_persisted_state state node)
+      \<or> ahead_any initial_configuration (java_messages state) (java_persisted_state state node) copy"
+    using inv(1) unfolding copies_ok_def by blast
+  have fin: "finite (ran (java_copies state node))" using inv(3) unfolding copies_finite_def by blast
+  note props = guarantee_state_props[OF holds legit fin]
+  have p1: "ahead_ok
+                initial_configuration
+                (java_messages state)
+                (java_persisted_state state node)
+                (guarantee_state (java_copies state node) (java_recorded state node))"
+    and p2: "recorded_holds
+                 (java_copies state node)
+                 (java_recorded state node)
+                 (guarantee_state (java_copies state node) (java_recorded state node))"
+    and p3: "on_disk_term (guarantee_state (java_copies state node) (java_recorded state node)) = guarantee_term (java_copies state node) (java_recorded state node)"
+    and p4: "on_disk_position (guarantee_state (java_copies state node) (java_recorded state node)) = guarantee_position (java_copies state node) (java_recorded state node)"
+    using props by blast+
+  show ahead: "ahead_ok
+                   initial_configuration
+                   (java_messages state)
+                   (java_persisted_state state node)
+                   (node_guarantee_state state node)"
+    using p1 unfolding node_guarantee_state_def .
+  have wf: "on_disk_state_wf (java_persisted_state state node)" using inv(1) started unfolding copies_ok_def by blast
+  show "on_disk_state_wf (node_guarantee_state state node)"
+  proof -
+    have "persisted_state_step
+              initial_configuration
+              (java_messages state)
+              (java_persisted_state state node)
+              (node_guarantee_state state node)"
+      using ahead unfolding persisted_state_step_def by blast
+    then show ?thesis by (rule on_disk_state_wf_persisted_state_step[OF wf])
+  qed
+  show "recorded_holds
+            (java_copies state node)
+            (java_recorded state node)
+            (node_guarantee_state state node)"
+    using p2 unfolding node_guarantee_state_def .
+  show "node_guarantee state node
+        = (on_disk_term (node_guarantee_state state node), on_disk_position (node_guarantee_state state node))"
+    using p3 p4 unfolding node_guarantee_def node_guarantee_state_def guarantee_of_paths_def by simp
+qed
+
+end

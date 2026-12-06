@@ -228,6 +228,26 @@ on-disk states, no tie-breaking, no canonical value.
   a silent catch-up (value and configuration are irrelevant, being stale). Every invariant that mentions the persisted state gets a
   new case, and `complete_commit_more` becomes conditional. This is the risky step and is also the fallback ("E-lite"):
   the stored field is then a function of the copies. If E5 stalls, stop at E4.
+  **E4a (done): the state that the stored field takes, and why a pair is not enough.** The first statement of E4 (replace the stored state by a stale state with the guaranteed term and
+  position, value and configurations irrelevant) is wrong, and the form that holds is below. The stored persisted state of a node must stay a lower bound of every recorded copy in the full order of
+  copies (`recorded_holds`), because the contract of a restart (`restart_paths_ok_read`, `start_target`: the state that a restart reads is `ahead_ok` of the persisted state) is derived from it. That order sees, at
+  one position, whether the accepted configuration is non-empty, whether the state is committed and whether it is stale. Recorded copies at the guaranteed position can differ in these (a copy that has the
+  commit and one that does not; a stale copy and a publish copy), and a restart given only the lower one reads a state that is strictly below a stale persisted state, so `start_target` would fail; and the
+  persisted state is not `ahead_ok` of the old one by any kind of `ahead_base` unless it is the base of one of the copies, so `restart_catch_up_started` (the silent catch-up of the abstract node) would not apply either.
+  So the replacement must be a copy of least rank on the recorded paths with the least term of the recorded copies: `guarantee_state store paths` (and `node_guarantee_state`), in `Persisted_State`. Proved for every started node
+  of a reachable state (`java_guarantee_state`): it is `ahead_ok` of the persisted state (so the replacement is a `persisted_state_step`, every copy stays legitimate by `ahead_trans`, and the abstract node catches up with it by
+  `restart_catch_up_started`, exactly like a restart that reads it), well-formed, a lower bound of the recorded copies in rank and term (`recorded_holds`, so `recorded_ok` and the contract of a restart are kept),
+  and its term and position are those of `node_guarantee` (the position is the least position because the rank begins with the position). It uses `Some` copy of least rank and so needs `copies_finite`. No new invariant; no change to the model yet.
+
+  **E4b (not done): the update rule in the model.** What remains, found by the analysis behind E4a: (1) a `java_with_guarantee` step applied after the copies change in the non-last `Java_Writer_completeCommit` step, for a
+  `Starting` node and a started coordinating-only node, with the stored field set to `guarantee_state` of the new copies (the last step needs no change: for a coordinating-only node the target is the new guarantee, and a start finishes as a node
+  whose persisted state is not stored); `java_set`, `java_start` and `lifecycle_to_starting` keep the stored field, which is then the guarantee; the definitions of `Persisted_State` (`path_term` to `guarantee_position_iff`) have to move to `Data_Paths`
+  so that `Model` can use them. (2) New invariants: `stored = guarantee_state` for a started coordinating-only and a `Starting` node (E3's gap exceptions disappear); for a coordinating-only node with `startup_persisted = Some`, every copy on an active path is at most the
+  startup term and position (read-time fact from `restart_contract`, kept by the one write, whose target is the startup state) and a recorded path is active (`restart_paths_ok`), so the guarantee is at most the startup state and the in-memory state, which is what
+  `persisted_state_link` needs of a raised stored state; for a pending write, the copies on its paths are at most its target and one recorded path is among them, so the guarantee never exceeds the target and `lifecycle_mono_call` holds at the last step. (3) The new case in `copies_ok`
+  (from `guarantee_state_props`), `recorded_ok`, `writer_target_ok` (the target does not read the stored field of a coordinating-only or starting node), `stale_copies_ok`, `nonstale_agree_ok`, `completed_ok`, `messages_bounded_ok` (`lifecycle_mono_call`), `values_published` (the value is that of a copy),
+  and `complete_commit_more`, whose result gets the extra layer (the sites in `Copies`, `Refinement`, `Caller_Contract`). (4) The simulation: the non-last step is `restart_catch_up_started` with `node_guarantee_state` as the read state, then the frame lemmas of `linked`.
+
 * **E5: remove the stored field.** `java_persisted_state` of a coordinating-only node is `persisted_state_of memory`; what the
   paths guarantee is derived from the copies and used only by the link (name still to choose). A `Starting` node's
   memory is built from the pending target. Drop the persisted-state argument of `java_set` and `java_start`.
