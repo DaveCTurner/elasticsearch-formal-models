@@ -30,9 +30,28 @@ text \<open>
   \<^item> A commit that reaches a leader late, for a version other than its last
     published one, is only supplied if it would change nothing, because the leader's
     last committed configuration already equals its last accepted configuration.
-    Otherwise the caller must deliver the leader's own commit before it starts
-    another publication. Without this, \<open>handleCommit\<close> would make a configuration
-    committed that no transition of the abstract model commits.
+    Without this, \<open>handleCommit\<close> would make a configuration committed that no
+    transition of the abstract model commits. \<open>Coordinator\<close> guarantees it, so it is not an
+    assumption about the caller:
+    \<^item> The leader's own commit is sent once, to the leader itself, so a commit does not reach the leader again after
+      the publication that it belongs to.
+    \<^item> A leader starts a publication only when it has none in progress
+      (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/Coordinator.java#L1688\<close>).
+    \<^item> A publication that has committed does not end until the leader's own target has acknowledged. A cancelled
+      publication completes at once, but \<open>onCompletion\<close> then waits for \<open>localNodeAckEvent\<close>, and the
+      publication stays in progress until it resolves
+      (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/Publication.java#L100\<close>,
+      \<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/Coordinator.java#L2103\<close>).
+      The target acknowledges only after the leader's \<open>handleCommit\<close> has returned, or after it has failed, in
+      which case no commit is applied and the leader becomes a candidate.
+    \<^item> A publication that ends before it commits sends no commit at all.
+    \<^item> A leader that becomes a candidate cannot lead again in the same term, because it becomes the leader only when
+      \<open>electionWon\<close> changes from false to true
+      (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/Coordinator.java#L920\<close>),
+      and only \<open>handleStartJoin\<close> clears it, which moves to a new term. A commit of an earlier term is rejected.
+
+  So the leader has applied its commit for a publication before it starts the next, and the clause only
+  excludes the redelivery of a commit, which the model allows and Java never makes.
 \<close>
 
 fun action_contract ::
