@@ -42,7 +42,10 @@ start that has nothing to write is the same two steps (`java_to_starting`, then 
 reject them), because the transport does not deliver to it and the `Coordinator` has not started. It becomes `Started`, with the in-memory
 state that it read and its next ephemeral ID, when the last path has been written, and stays `Starting` if a write fails, until a restart.
 `java_memory` of a `Starting` node is that of a coordinating-only node that has read its persisted state, which is what the link to the
-abstract model needs of it (`linked_to_starting`).
+abstract model needs of it (`linked_to_starting`). The persisted state of a node that is running and master-eligible is the one in its memory
+(`persisted_state_of memory`, the `PersistedState` of `CoordinationState`), which is what `java_persisted_state` reads for it; the stored field
+`paths_persisted_state` is read for every other node, and is copied from the memory when a running master-eligible node starts up again
+(`java_to_starting`).
 The set of paths can change at a restart. It also catches the current term up to the greatest that any path holds, where
 Elasticsearch today throws a `CorruptStateException` (a change to `loadBestOnDiskState`, described at
 `restart_read`). A path can hold a copy that is ahead of the node's persisted state, if a write of the node left it: a vote, the

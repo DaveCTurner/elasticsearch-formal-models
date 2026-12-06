@@ -1068,9 +1068,6 @@ definition memory_link :: "abstract_state \<Rightarrow> node \<Rightarrow> node_
     \<and> (normalized (last_accepted_position memory_node) = position_of_tip_of (publications_accepted abstract_state node)
        \<or> current_term_of abstract_state node \<le> position_term (last_accepted_position memory_node))"
 
-lemma persisted_state_of_memory_of_persisted_state[simp]: "persisted_state_of (memory_of_persisted_state role on_disk_state) = on_disk_state"
-  by (cases on_disk_state) (simp add: persisted_state_of_def memory_of_persisted_state_def)
-
 text \<open>
   How the persisted state of a node that is not master-eligible may differ from the abstract node of the node:
   \<open>persisted_state_catch_up initial_configuration abstract_state node node_persisted_state\<close>. The restart simulation makes the
@@ -1199,9 +1196,6 @@ lemma ephemeral_id_fields[simp]:
   "node_role (memory\<lparr>ephemeral_id := i\<rparr>) = node_role memory"
   by simp_all
 
-lemma persisted_state_of_ephemeral_id[simp]: "persisted_state_of (memory\<lparr>ephemeral_id := i\<rparr>) = persisted_state_of memory"
-  by (simp add: persisted_state_of_def)
-
 lemma memory_persisted_state_link_ephemeral_id[simp]:
   "memory_persisted_state_link initial_configuration abstract_state node (memory\<lparr>ephemeral_id := i\<rparr>)
    = memory_persisted_state_link initial_configuration abstract_state node memory"
@@ -1251,7 +1245,9 @@ text \<open>
   nothing more about it. The conjuncts are, in order:
   \<^item> A master-eligible node is linked to the abstract node (\<open>node_link\<close>).
   \<^item> A master-eligible node's publish votes were responses, which are in the messages.
-  \<^item> A master-eligible node's persisted state is what its in-memory state writes through to it.
+  \<^item> A master-eligible node's persisted state is what its in-memory state writes through to it. This now holds by the
+    definition of \<open>java_persisted_state\<close> (a running master-eligible node's persisted state is \<open>persisted_state_of\<close> its memory), so
+    the conjunct is trivial.
   \<^item> A data node's in-memory state is linked to the abstract node (\<open>memory_link\<close>).
   \<^item> A node that is not master-eligible has not won an election, and has no votes.
   \<^item> Every message is linked to the abstract state (\<open>wire_link\<close>), and publish requests are unique

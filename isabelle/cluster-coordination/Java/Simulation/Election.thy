@@ -197,7 +197,7 @@ next
           have "persisted_state_link initial_configuration abstract_state voter ?new_voter_state (java_persisted_state state voter)"
             by (rule persisted_state_link_memory_update[OF old_persisted_state_link])
                (use newer_term coordinating_position in \<open>auto simp: queue_term_def\<close>)
-          then show ?thesis by simp
+          then show ?thesis using not_master by simp
         qed
         show "java_messages state \<subseteq> java_messages ?new_state" by auto
         show "\<And>message. message \<in> java_messages ?new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>

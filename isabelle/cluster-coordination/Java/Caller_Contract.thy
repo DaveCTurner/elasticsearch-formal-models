@@ -419,7 +419,9 @@ lemma java_put_persisted_state:
 
 lemma java_persist_persisted_state:
   "java_persisted_state (java_persist state node condition memory on_disk) node
-   = (if java_running state node \<and> condition then on_disk else java_persisted_state state node)"
+   = (if java_running state node \<and> condition
+      then (if node_role memory = Master_Eligible then persisted_state_of memory else on_disk)
+      else java_persisted_state state node)"
   by (simp add: java_persist_def)
 
 lemma java_complete_persisted_state_local:

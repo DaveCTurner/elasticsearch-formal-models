@@ -145,7 +145,6 @@ lemma memory_of_persisted_state_fields[simp]:
   "last_accepted_value (memory_of_persisted_state role on_disk_state) = on_disk_value on_disk_state"
   "last_accepted_configuration (memory_of_persisted_state role on_disk_state) = on_disk_accepted_configuration on_disk_state"
   "last_committed_configuration (memory_of_persisted_state role on_disk_state) = on_disk_committed_configuration on_disk_state"
-  "node_role (memory_of_persisted_state role on_disk_state) = role"
   "startup_persisted (memory_of_persisted_state role on_disk_state) =
     (if role = Coordinating_Only then Some (on_disk_term on_disk_state, on_disk_position on_disk_state) else None)"
   "join_votes (memory_of_persisted_state role on_disk_state) = {}"
@@ -1059,9 +1058,6 @@ text \<open>
   A node that is restarted, or that reads its state back from disk, has the role that it was
   started with. This is a proof aid with no Java counterpart.
 \<close>
-
-lemma memory_of_persisted_state_role[simp]: "node_role (memory_of_persisted_state role on_disk_state) = role"
-  by (simp add: memory_of_persisted_state_def)
 
 text \<open>
   \<open>memory_persisted_state_link\<close> only looks at the fields that are persisted, so it cannot tell apart two

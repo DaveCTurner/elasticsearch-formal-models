@@ -211,7 +211,7 @@ proof (intro allI impI)
               claim_pair (java_messages (java_set state node persisted_state memory)) position value)"
   proof (cases "other = node")
     case True
-    then show ?thesis using memory persisted_state claims by simp
+    then show ?thesis using memory persisted_state claims by (simp add: persisted_state_of_def)
   next
     case False
     with started have "java_started state other" by simp
@@ -299,7 +299,7 @@ proof (intro allI impI)
                   value)"
   proof (cases "other = node")
     case True
-    then show ?thesis using memory persisted_state claims by simp
+    then show ?thesis using memory persisted_state claims by (simp add: persisted_state_of_def)
   next
     case False
     with started have "java_started state other" by simp

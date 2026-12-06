@@ -500,6 +500,8 @@ lemma recorded_ok_start:
   assumes paths: "paths \<noteq> {}"
   assumes unstarted_read: "\<not> java_started state node \<Longrightarrow> read_state = no_on_disk_state"
   assumes role: "new_role = Coordinating_Only \<or> \<not> java_started state node"
+  assumes master: "node_role memory = Master_Eligible \<Longrightarrow>
+                     persisted_state_of memory = (if new_role = Coordinating_Only then java_persisted_state state node else read_state)"
   shows "recorded_ok (java_start
                           state
                           node
@@ -577,7 +579,7 @@ proof (rule recorded_ok_def[THEN iffD2], intro allI impI)
       case started_before: True
       with role have coordinating: "new_role = Coordinating_Only" by simp
       from ok started_before show ?thesis
-        unfolding recorded_ok_def using True coordinating paths by simp
+        unfolding recorded_ok_def using True coordinating paths master by simp
     next
       case unstarted: False
       then have copies: "java_copies state node = (\<lambda>_. None)"
@@ -589,7 +591,7 @@ proof (rule recorded_ok_def[THEN iffD2], intro allI impI)
         by (cases "java_node state node") (simp_all add: java_persisted_state_def java_started_def unstarted_persisted_state_eq)
       have read_empty: "read_state = no_on_disk_state" by (rule unstarted_read[OF unstarted])
       show ?thesis
-        using True paths copies recorded_none persisted_state_none read_empty
+        using True paths copies recorded_none persisted_state_none read_empty master
         by (cases "new_role = Coordinating_Only") (simp_all add: recorded_holds_def)
     qed
   qed
@@ -762,6 +764,7 @@ lemma derived_ok_java_start:
                    \<and> paths \<noteq> {}
                    \<and> \<not> java_started state node
                    \<and> persisted_state = no_on_disk_state"
+  assumes master: "node_role memory = Master_Eligible \<Longrightarrow> persisted_state_of memory = persisted_state"
   shows "derived_ok (java_start state node persisted_state memory paths recorded)"
 proof (rule derived_ok_update[OF ok, of node])
   fix other
@@ -779,7 +782,7 @@ next
     have copies: "java_copies state node = (\<lambda>_. None)"
       using facts(3) by (cases "java_node state node") (simp_all add: java_copies_def java_started_def)
     show ?thesis
-      using facts copies False
+      using facts copies False master
       by (simp add: derived_at_def java_unwritten_def path_on_disk_state_def)
   qed
 qed
@@ -1220,6 +1223,7 @@ lemma java_put_target:
 lemma java_persist_target:
   assumes "java_started state node \<Longrightarrow> cond \<Longrightarrow> predicate next_persisted_state"
   assumes "predicate (java_persisted_state state node)"
+  assumes "java_started state node \<Longrightarrow> cond \<Longrightarrow> node_role mem \<noteq> Master_Eligible"
   shows "predicate (java_persisted_state (java_persist state node cond mem next_persisted_state) node)"
   using assms by (cases "java_started state node \<and> cond") (auto simp: java_persist_def)
 
@@ -1258,9 +1262,9 @@ next
     then show "published_position (java_messages state \<union> msgs) startup_position"
       by (rule published_position_mono) blast
   qed
-  show ?thesis using step[OF started] unfolding next_persisted_state_def[symmetric] put
-    by (intro copies_ok_next[where node = node and next_persisted_state = next_persisted_state])
-       (auto split: if_splits intro: startup_ok)
+  show ?thesis using step[OF started]
+    by (intro copies_ok_next[where node = node and next_persisted_state = "java_persisted_state new_state node"])
+       (auto simp: put split: if_splits intro: startup_ok)
 qed
 
 lemma copies_ok_persist:
@@ -1275,6 +1279,7 @@ lemma copies_ok_persist:
     \<and> on_disk_state_wf next_persisted_state"
   assumes startup: "startup_persisted mem = None
                     \<or> startup_persisted mem = startup_persisted (java_memory state node)"
+  assumes nonmaster: "java_started state node \<Longrightarrow> cond \<Longrightarrow> node_role mem \<noteq> Master_Eligible"
   shows "copies_ok initial_configuration new_state"
 proof (cases "java_running state node \<and> cond")
   case False
@@ -1295,7 +1300,7 @@ next
     then show "published_position (java_messages state) startup_position"
       using copies started unfolding copies_ok_def by blast
   qed
-  show ?thesis using step[OF started cond] unfolding persist
+  show ?thesis using step[OF started cond] nonmaster[OF started cond] unfolding persist
     by (intro copies_ok_next[where node = node and next_persisted_state = next_persisted_state])
        (auto split: if_splits intro: startup_ok)
 qed
@@ -2071,6 +2076,9 @@ proof -
           show "startup_persisted (?new_memory\<lparr>startup_persisted := None\<rparr>) = None
                 \<or> startup_persisted (?new_memory\<lparr>startup_persisted := None\<rparr>) = startup_persisted ?memory"
             by simp
+        next
+          show "java_started state node \<Longrightarrow> ?accepted \<Longrightarrow> node_role (?new_memory\<lparr>startup_persisted := None\<rparr>) \<noteq> Master_Eligible"
+            using coordinating by (simp add: queue_state_def)
         qed
       qed
     qed
@@ -2153,6 +2161,11 @@ proof -
     show "startup_persisted (?memory\<lparr>claimed_term := None\<rparr>) = None
           \<or> startup_persisted (?memory\<lparr>claimed_term := None\<rparr>) = startup_persisted ?memory"
       by simp
+  next
+    show "java_started state node \<Longrightarrow>
+          node_role ?memory = Data_Only \<and> claimed_term ?memory \<noteq> None \<Longrightarrow>
+          node_role (?memory\<lparr>claimed_term := None\<rparr>) \<noteq> Master_Eligible"
+      by simp
   qed
 qed
 
@@ -2221,6 +2234,11 @@ proof -
   next
     show "startup_persisted (?memory\<lparr>claimed_state := None\<rparr>) = None
           \<or> startup_persisted (?memory\<lparr>claimed_state := None\<rparr>) = startup_persisted ?memory"
+      by simp
+  next
+    show "java_started state node \<Longrightarrow>
+          node_role ?memory = Data_Only \<and> claimed_term ?memory = None \<and> claimed_state ?memory \<noteq> None \<Longrightarrow>
+          node_role (?memory\<lparr>claimed_state := None\<rparr>) \<noteq> Master_Eligible"
       by simp
   qed
 qed
@@ -2483,6 +2501,9 @@ next
                   (java_persisted_state state node)
               \<and> on_disk_state_wf (java_persisted_state state node)"
           using ahead_ok_persisted_state on_disk_state_wf_state by blast
+      next
+        show "java_started state node \<Longrightarrow> ?accepted \<Longrightarrow> node_role (?new_memory\<lparr>startup_persisted := None\<rparr>) \<noteq> Master_Eligible"
+          using coordinating by (simp add: queue_state_def)
       qed
     qed
   qed
@@ -2543,6 +2564,11 @@ proof -
               (java_persisted_state state node)
           \<and> on_disk_state_wf (java_persisted_state state node)"
       using ahead_ok_persisted_state on_disk_state_wf_state by blast
+  next
+    show "java_started state node \<Longrightarrow>
+          node_role ?memory = Data_Only \<and> claimed_term ?memory \<noteq> None \<Longrightarrow>
+          node_role (?memory\<lparr>claimed_term := None\<rparr>) \<noteq> Master_Eligible"
+      by simp
   qed
 qed
 
@@ -2630,6 +2656,11 @@ proof -
               (java_persisted_state state node)
           \<and> on_disk_state_wf (java_persisted_state state node)"
       using ahead_ok_persisted_state on_disk_state_wf_state by blast
+  next
+    show "java_started state node \<Longrightarrow>
+          node_role ?memory = Data_Only \<and> claimed_term ?memory = None \<and> claimed_state ?memory \<noteq> None \<Longrightarrow>
+          node_role (?memory\<lparr>claimed_state := None\<rparr>) \<noteq> Master_Eligible"
+      by simp
   qed
 qed
 
@@ -3403,8 +3434,13 @@ next
           and paths: "paths \<noteq> {}" by simp_all
         have unstarted_read: "\<not> java_started state node \<Longrightarrow> read_state = no_on_disk_state"
           using target unfolding start_target_def by blast
+        have master: "node_role ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                      = Master_Eligible \<Longrightarrow>
+                      persisted_state_of ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                      = (if new_role = Coordinating_Only then java_persisted_state state node else read_state)"
+          by simp
         show ?thesis
-          using recorded_ok_start[OF recorded paths unstarted_read role] alive Java_GatewayMetaState_start by simp
+          using recorded_ok_start[OF recorded paths unstarted_read role master] alive Java_GatewayMetaState_start by simp
       qed
     next
       case (Java_Writer_prepareCommit inner)
@@ -4333,6 +4369,14 @@ next
                 \<and> \<not> java_started state node
                 \<and> (if new_role = Coordinating_Only then java_persisted_state state node else read_state) = no_on_disk_state"
             using \<open>new_role \<noteq> Coordinating_Only\<close> paths unstarted unstarted_read[OF unstarted] by simp
+        next
+          assume "node_role ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                  = Master_Eligible"
+          then have "new_role \<noteq> Coordinating_Only" by (simp add: memory_of_persisted_state_def)
+          with role have unstarted: "\<not> java_started state node" by simp
+          show "persisted_state_of ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                = (if new_role = Coordinating_Only then java_persisted_state state node else read_state)"
+            using \<open>new_role \<noteq> Coordinating_Only\<close> by simp
         qed
       qed
     qed
