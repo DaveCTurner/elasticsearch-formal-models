@@ -140,3 +140,47 @@ blocks it. Do not force it.
   nodes that are not Coordinating_Only (stale ties: canonical value; coherence for non-stale copies); (C..) S3.2: replace the stored persisted
   persisted state by the derivation (running master: `persisted_state_of memory`; data node and Starting: derived), the rise of the derived persisted state at a
   completeCommit step of a Starting or coordinating-only node is simulated as a silent catch-up.
+
+## Decisions after S3.5 (from the user)
+
+Order: S3.5c, S3.5d, term-zero cleanup, then E1..E5. Every step ends green and committed, with the rules above.
+
+* **S3.5a/b (done)**: a running master-eligible node's persisted state is the one in memory; the data node gets the
+  additive field `completed_persisted_state` (the `AsyncPersistedState` delegate's in-memory state).
+* **S3.5c**: a running data node's `java_persisted_state` reads `completed_persisted_state`; `java_set` and
+  `java_with_persisted_state` stop writing the stored field for it; `lifecycle_to_starting` copies the value into the stored field.
+* **S3.5d**: `java_start` stops storing the persisted state for running master and data nodes.
+* **Term-zero cleanup** (Java guarantees term-zero positions are (0,0): `CoordinationState.setInitialState` asserts it,
+  `GatewayMetaState.start` uses `onDiskState.lastAcceptedVersion`, and a fresh coordinating-only node writes version 0):
+  fix `initial_position` at `position_zero` in the caller contract, drop `normalized` and use the raw position in
+  `on_disk_state_order`, simplify the term-zero branches of `ahead_base`, `stale_tie` and `position_less_tie`, and add an
+  invariant that a node with an empty configuration has the zero position.
+* **Stale copies**: a stale copy's value and configuration are irrelevant; its term and position stay relevant. A data
+  node writes stale-marked states and never lowers the term or position at which an earlier (possibly master) incarnation stopped.
+
+### Step E: what the paths guarantee for coordinating-only and `Starting` nodes, then remove the stored field
+
+A coordinating-only or `Starting` node does have an in-memory persisted state (what `loadBestOnDiskState()` loaded). What
+the paths guarantee is a different thing: the restart contract only requires the restart's paths to meet the recorded
+set, so the guarantee is the minimum over the recorded paths. Because stale copies' value and configuration are irrelevant, the
+guarantee need only be the minimum (term, position) pair over the recorded paths (a function on a total order). No greatest lower bound of full
+on-disk states, no tie-breaking, no canonical value.
+
+* **E1: non-stale agreement.** Add the invariant that non-stale copies at equal term and position have equal value
+  and configurations. Purely additive (in `java_invariants`), from `stale_copy_ok` and the existing facts.
+* **E2: message bound.** Add the invariant that the stored persisted state's term and position are at least those of every
+  message the node emitted under a master role (stated over `java_messages`; no new state). Additive.
+* **E3: the pair-valued guarantee.** Define the minimum (term, position) over the recorded paths. Prove that, for started
+  coordinating-only and `Starting` nodes, the stored persisted state's term and position are that minimum
+  (replaces the full-state `derived_ok`; removes nothing yet).
+* **E4: update the stored field at covering steps.** A covering `Java_Writer_completeCommit` step, including a non-last
+  step, updates the stored persisted state to the new minimum; the simulation moves the abstract term and position by
+  a silent catch-up (value and configuration are irrelevant, being stale). Every invariant that mentions the persisted state gets a
+  new case, and `complete_commit_more` becomes conditional. This is the risky step and is also the fallback ("E-lite"):
+  the stored field is then a function of the copies. If E5 stalls, stop at E4.
+* **E5: remove the stored field.** `java_persisted_state` of a coordinating-only node is `persisted_state_of memory`; what the
+  paths guarantee is derived from the copies and used only by the link (name still to choose). A `Starting` node's
+  memory is built from the pending target. Drop the persisted-state argument of `java_set` and `java_start`.
+
+Stop rule for E4 and E5 as for S3: if after a serious attempt the link cannot be stated without a stored persisted state,
+leave the tree green at the last committed step and report precisely what blocks it.
