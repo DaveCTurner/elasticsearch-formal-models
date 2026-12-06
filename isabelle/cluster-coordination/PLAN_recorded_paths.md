@@ -124,3 +124,19 @@ blocks it. Do not force it.
 * Update the doc comments that describe what you changed (`Model`, `Node_State`, `Link`, `Data_Paths`, `Caller_Contract`, README).
 * No `sorry`, no `quick_and_dirty`. Fidelity to the Java code is a requirement: say so in the report where the model diverges.
 * Report: what changed, commits, anything unproved or surprising, and the check results per theory.
+
+## Decisions after S2 (from the user)
+
+* Store the write target with the pending write (the Java `Writer` holds the state it is writing; this is not a ghost
+  disk and not the persisted disk). The completeCommit steps write the stored target and no longer recompute it.
+* The last write step must not rely on a precondition that "every active path has been written". Prove, as an invariant of
+  all reachable states, that the paths of a pending write that are no longer remaining hold the stored target, so that at the
+  last step every path of the write holds it. With that, the last step sets `recorded := writer_paths` (= the active paths for
+  an ordinary write, the paths of the start for a start); S2's workaround rule (`insert path {p in active | copy p = target}`)
+  goes away.
+* `paths /= {}` is an explicit precondition of a start (caller contract).
+* S3 is split into sessions: (A) stored target, progress invariant, simplified last-step rule, `paths /= {}`;
+  (B) S3.1: the invariant that the persisted disk is the greatest lower bound over the recorded copies, for started
+  nodes that are not Coordinating_Only (stale ties: canonical value; coherence for non-stale copies); (C..) S3.2: replace the stored persisted
+  disk by the derivation (running master: `disk_of memory`; data node and Starting: derived), the rise of the derived disk at a
+  completeCommit step of a Starting or coordinating-only node is simulated as a silent catch-up.
