@@ -47,7 +47,7 @@ trust with editing and evaluating Isabelle theory text in your editor session.
 
 | Tool | Use |
 | --- | --- |
-| `list_theories` | List open local theory buffers. |
+| `list_theories(prefix?, paths_only?)` | List open local theory buffers. `prefix` keeps only the buffers whose path starts with it. With `paths_only: true` the reply is `{paths: [...]}` instead of `{theories: [...]}`, without revision, length, dirty and status. Without them the reply is unchanged. |
 | `open_theory(path, include_text?)` | Open or select a theory in jEdit, and wait for its buffer to load. The reply has `path`, `revision`, `length`, `dirty` and `status`, and the revision is the one to edit. **The reply no longer includes the text by default**; pass `include_text: true` for the old behaviour, or call `read_theory`. |
 | `read_theory(path, offset?, limit?, find?, max_matches?)` | Read the current unsaved text, revision, dirty flag and `length`. `offset` and `limit` read part of the text. **Without `limit` the reply holds at most 4000 UTF-16 units from `offset`** (set the JVM property `jedit_mcp.read_limit` to change this); when there is more, it has `truncated: true` and a `hint`, and `length` is the total. Pass `limit` for more (an explicit `limit` is not capped). `find` returns the offsets and lines where a string occurs, without the text, and the cap does not apply to it. |
 | `reload_theory(path)` | Discard the buffer, including unsaved edits, without asking, and reload the file from disk. Use it after the file changed outside jEdit, for example after the formatter. |

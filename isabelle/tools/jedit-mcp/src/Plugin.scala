@@ -34,7 +34,12 @@ final class Plugin extends EBPlugin {
       "additionalProperties" -> false))
 
   private val tools = List(
-    tool("list_theories", "List the open local .thy buffers in jEdit.", Nil),
+    tool("list_theories", "List the open local .thy buffers in jEdit. With prefix, only the buffers whose " +
+      "path starts with it. With paths_only, the reply is {paths: [...]} instead of {theories: [...]}.",
+      Nil,
+      "prefix" -> obj("type" -> "string", "description" -> "Only list buffers whose path starts with this string"),
+      "paths_only" -> obj("type" -> "boolean",
+        "description" -> "Return just the paths, as paths, without revision, length, dirty and status. Default false")),
     tool("open_theory", "Open or select a local theory in jEdit and wait until its buffer has loaded, " +
       "so that the revision in the reply is the one to edit. The reply has path, revision, length, dirty and " +
       "status, and no text unless include_text is true.",
@@ -185,9 +190,12 @@ final class Plugin extends EBPlugin {
     else GUI_Thread.now {
       name match {
         case "list_theories" =>
-          result(obj("theories" -> jEdit.getBufferManager.getBuffers.asScala.toList
-            .filter(buffer => localTheory(buffer.getPath) && !buffer.isClosed)
-            .map(buffer => bufferInfo(buffer))))
+          val prefix = JSON.string(arguments, "prefix").getOrElse("")
+          val buffers = jEdit.getBufferManager.getBuffers.asScala.toList
+            .filter(buffer => localTheory(buffer.getPath) && !buffer.isClosed && buffer.getPath.startsWith(prefix))
+          if (JSON.bool(arguments, "paths_only").getOrElse(false))
+            result(obj("paths" -> buffers.map(_.getPath)))
+          else result(obj("theories" -> buffers.map(buffer => bufferInfo(buffer))))
 
         case "apply_edit" => withRevision(arguments)((buffer, _) => applyEdit(buffer, arguments))
 

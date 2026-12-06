@@ -95,6 +95,17 @@ def test(endpoint, theory, test_clear_required):
         assert found["matches"][0]["line"] == 5 and not found["truncated"], found
         assert any(pathlib.Path(item["path"]).resolve() == theory
                    for item in tool("list_theories")["theories"])
+        listed = tool("list_theories")["theories"]
+        mine = [item for item in listed if pathlib.Path(item["path"]).resolve() == theory]
+        assert len(mine) == 1 and set(mine[0]) >= {"path", "revision", "length", "dirty", "status"}, mine
+        opened_path = mine[0]["path"]
+        assert tool("list_theories", prefix=opened_path)["theories"] == mine
+        assert tool("list_theories", prefix=opened_path + "-no-such")["theories"] == []
+        assert tool("list_theories", prefix=str(pathlib.Path(opened_path).parent))["theories"] == [
+            item for item in listed if item["path"].startswith(str(pathlib.Path(opened_path).parent))]
+        only = tool("list_theories", paths_only=True)
+        assert set(only) == {"paths"} and only["paths"] == [item["path"] for item in listed], only
+        assert tool("list_theories", prefix=opened_path, paths_only=True)["paths"] == [opened_path]
         revision = initial["revision"]
         failed = tool("check", revision=revision)
         assert failed["status"] == "failed" and failed["reason"] == "failed", failed
