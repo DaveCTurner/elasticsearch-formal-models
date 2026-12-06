@@ -187,8 +187,7 @@ fun caller_contract ::
           Java_GatewayMetaState_start node new_role paths read_state \<Rightarrow>
             restart_contract state node paths read_state
         | _ \<Rightarrow>
-            (node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible
-             \<or> java_persisted_state (java_call state action) (action_node action) \<noteq> java_persisted_state state (action_node action))
+            java_call_target state action \<noteq> None
           \<and> java_pending state (action_node action) = None
           \<and> action_contract initial_configuration state action))"
 | "caller_contract initial_configuration state (Java_Writer_completeCommit action path) =
@@ -212,9 +211,7 @@ fun caller_contract ::
      \<and> (java_pending state (action_node action) = None
         \<or> java_failed state (action_node action)
         \<or> (\<exists>pending. java_pending state (action_node action) = Some pending \<and> worker_action pending))
-     \<and> \<not> (write_action action
-          \<and> (node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible
-             \<or> java_persisted_state (java_call state action) (action_node action) \<noteq> java_persisted_state state (action_node action))))"
+     \<and> \<not> (write_action action \<and> java_call_target state action \<noteq> None))"
 
 lemma caller_contract_action:
   assumes "\<not> write_step action" "caller_contract initial_configuration state action"
@@ -248,6 +245,126 @@ proof (cases inner)
   then show ?thesis using Java_GatewayMetaState_start assms by (simp del: java_call.simps)
 qed (use assms in \<open>simp_all del: java_call.simps\<close>)
 
+lemma java_put_persisted_state:
+  "java_persisted_state (java_put state node condition memory messages) node
+   = (if java_running state node \<and> condition
+      then (if node_role memory = Master_Eligible then persisted_state_of memory
+            else if node_role memory = Data_Only
+            then (case completed_persisted_state memory of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_persisted_state state node)
+            else java_persisted_state state node)
+      else java_persisted_state state node)"
+  by (simp add: java_put_def running_persisted_state_def)
+
+lemma java_persist_persisted_state:
+  "java_persisted_state (java_persist state node condition memory on_disk) node
+   = (if java_running state node \<and> condition
+      then (if node_role memory = Master_Eligible then persisted_state_of memory
+            else if node_role memory = Data_Only
+            then (case completed_persisted_state memory of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_persisted_state state node)
+            else on_disk)
+      else java_persisted_state state node)"
+  by (simp add: java_persist_def running_persisted_state_def)
+
+text \<open>
+  \<^bold>\<open>What the target function says about the calls that write.\<close> A call that writes, on a node that is running as a coordinating-only node, either has no target and leaves the persisted state
+  of the node as it was, or is the first commit (\<open>handleCommit\<close> of a node that still remembers the state that it started with, at the position that it accepted), whose target is the
+  replaced on-disk state \<open>replaced_on_disk_state startup_term startup_position\<close>, which is also the persisted state that the call returns. This is the only place that reads the
+  persisted state of such a call, and it is the stored persisted state (\<open>java_persisted_state\<close>) that it reads: the target does not.
+\<close>
+
+lemma java_put_coord:
+  assumes role: "node_role (java_memory state node) = Coordinating_Only" "node_role mem = Coordinating_Only"
+    and startup: "startup_persisted mem = startup_persisted (java_memory state node)"
+  shows "java_write_target state (java_put state node cond mem msgs) node = None"
+    "java_persisted_state (java_put state node cond mem msgs) node = java_persisted_state state node"
+proof -
+  show "java_persisted_state (java_put state node cond mem msgs) node = java_persisted_state state node"
+    using role by (simp add: java_put_persisted_state)
+  show "java_write_target state (java_put state node cond mem msgs) node = None"
+  proof (cases "java_running state node \<and> cond")
+    case True
+    then show ?thesis
+      using role startup by (cases "startup_persisted (java_memory state node)") (simp_all add: java_put_def java_write_target_def)
+  next
+    case False
+    then have "java_put state node cond mem msgs = state" by (simp only: java_put_def if_not_P[OF False] if_False)
+    then show ?thesis using role by (cases "startup_persisted (java_memory state node)") (simp_all add: java_write_target_def)
+  qed
+qed
+
+lemma coord_call_cases:
+  assumes role: "node_role (java_memory state (action_node a)) = Coordinating_Only"
+    and wa: "write_action a" and nonstart: "\<not> is_start a"
+  shows "(java_call_target state a = None
+          \<and> java_persisted_state (java_call state a) (action_node a) = java_persisted_state state (action_node a))
+         \<or> (\<exists>leader position startup_term startup_position.
+               a = Java_CoordinationState_handleCommit (action_node a) leader position
+               \<and> startup_persisted (java_memory state (action_node a)) = Some (startup_term, startup_position)
+               \<and> position_term position = current_term (java_memory state (action_node a))
+               \<and> position = last_accepted_position (java_memory state (action_node a))
+               \<and> java_call_target state a = Some (replaced_on_disk_state startup_term startup_position)
+               \<and> java_persisted_state (java_call state a) (action_node a) = replaced_on_disk_state startup_term startup_position)"
+  using wa
+proof (cases a)
+  case (Java_CoordinationState_setInitialState node initial_position new_value initial_accepted initial_committed)
+  then show ?thesis using role nonstart
+    by (intro disjI1) (simp add: Let_def java_put_coord)
+next
+  case (Java_CoordinationState_handleStartJoin voter candidate new_term)
+  then show ?thesis using role
+    by (intro disjI1) (simp add: Let_def java_put_coord)
+next
+  case (Java_CoordinationState_handlePublishRequest node request new_value)
+  then show ?thesis using role
+    by (intro disjI1) (simp add: Let_def java_put_coord)
+next
+  case (Java_CoordinationState_handleCommit node leader position)
+  note a_def = Java_CoordinationState_handleCommit
+  have role_node: "node_role (java_memory state node) = Coordinating_Only" using role a_def by simp
+  show ?thesis
+  proof (cases "startup_persisted (java_memory state node)")
+    case None
+    then show ?thesis using role_node a_def
+      by (intro disjI1) (simp add: Let_def java_put_coord)
+  next
+    case (Some pair)
+    then obtain startup_term startup_position where some: "startup_persisted (java_memory state node) = Some (startup_term, startup_position)"
+      by (cases pair) simp
+    show ?thesis
+    proof (cases "java_running state node
+                  \<and> position_term position = current_term (java_memory state node)
+                  \<and> position = last_accepted_position (java_memory state node)")
+      case True
+      then show ?thesis
+        using a_def some role_node
+        by (intro disjI2)
+           (auto simp: Let_def java_persist_def java_write_target_def java_persist_persisted_state)
+    next
+      case False
+      then have "java_persist
+                     state
+                     node
+                     (position_term position = current_term (java_memory state node)
+                      \<and> position = last_accepted_position (java_memory state node))
+                     mem
+                     on_disk
+                 =
+                  state" for mem on_disk
+        by (auto simp: java_persist_def)
+      then show ?thesis using a_def some role_node
+        by (intro disjI1) (cases "startup_persisted (java_memory state node)"; simp add: Let_def java_write_target_def)
+    qed
+  qed
+next
+  case (Java_AsyncPersistedState_doRun_setCurrentTerm node)
+  then show ?thesis using role
+    by (intro disjI1) (cases "startup_persisted (java_memory state node)"; simp add: java_persist_def java_write_target_def split: prod.splits)
+next
+  case (Java_AsyncPersistedState_doRun_setLastAcceptedState node)
+  then show ?thesis using role
+    by (intro disjI1) (cases "startup_persisted (java_memory state node)"; simp add: java_persist_def java_write_target_def split: prod.splits)
+qed (use wa nonstart in simp_all)
+
 text \<open>
   \<^bold>\<open>The target of a write.\<close> The first step of a write stores the persisted state that the write is making (\<open>java_target\<close>), and every
   later step writes that on-disk state to its path. This holds of every reachable state: the target is the persisted state that the call computes
@@ -256,6 +373,10 @@ text \<open>
   in \<open>Copies\<close> (\<open>writer_target_ok_call\<close>) from the caller contract. It says that the write that a node is making is a call
   that writes, of that node; that the target of a write that has not failed is the persisted state that the call returns, which is the persisted state
   that the node persists when the call returns; and that the write of a worker changes the persisted state that the node persists.
+
+  The target is stated with \<open>java_call_target\<close> (\<open>java_write_target\<close> of the hypothetical call, in \<open>Model\<close>), which for a coordinating-only node reads the memory of the node and not its stored persisted state:
+  a start has the on-disk state that it read, and any other call has \<open>java_call_target state action = Some target\<close>. That the target is also the persisted state that the call returns is a consequence
+  (\<open>writer_target_persisted\<close>, from \<open>java_call_target_persisted\<close>); proofs that still use the persisted state of the call use it.
 \<close>
 
 definition writer_target_at :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
@@ -265,7 +386,8 @@ definition writer_target_at :: "java_state \<Rightarrow> node \<Rightarrow> bool
        write_action action
        \<and> action_node action = node
        \<and> (\<not> java_failed state node \<longrightarrow>
-            target = java_persisted_state (java_complete state action) node
+            (is_start action \<longrightarrow> target = java_persisted_state (java_complete state action) node)
+            \<and> (\<not> is_start action \<longrightarrow> java_call_target state action = Some target)
             \<and> (worker_action action \<longrightarrow> target \<noteq> java_persisted_state state node)))"
 
 definition writer_target_ok :: "java_state \<Rightarrow> bool" where
@@ -273,6 +395,68 @@ definition writer_target_ok :: "java_state \<Rightarrow> bool" where
 
 lemma writer_target_ok_initial: "writer_target_ok java_initial"
   by (simp add: writer_target_ok_def writer_target_at_def java_pending_def java_initial_def)
+
+lemma write_call_role:
+  assumes "write_action a" "\<not> is_start a"
+  shows "node_role (java_memory (java_call state a) (action_node a)) = node_role (java_memory state (action_node a))"
+  using assms
+  by (cases a) (simp_all add: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+
+text \<open>
+  The target of a call that writes is the persisted state that the call returns, and a call that has no target leaves the persisted state of the node as it was. (For a coordinating-only node this
+  uses the stored persisted state of the model, which is what \<open>java_persisted_state\<close> reads; the target itself does not.)
+\<close>
+
+lemma java_call_target_persisted:
+  assumes wa: "write_action a" and nonstart: "\<not> is_start a" and target: "java_call_target state a = Some target"
+  shows "target = java_persisted_state (java_call state a) (action_node a)"
+proof (cases "node_role (java_memory state (action_node a))")
+  case Master_Eligible
+  then show ?thesis using target write_call_role[OF wa nonstart] by (simp add: java_write_target_def)
+next
+  case Data_Only
+  then show ?thesis using target write_call_role[OF wa nonstart] by (simp add: java_write_target_def split: if_splits)
+next
+  case Coordinating_Only
+  from coord_call_cases[OF Coordinating_Only wa nonstart] target
+  show ?thesis by auto
+qed
+
+lemma java_call_target_none_persisted:
+  assumes wa: "write_action a" and nonstart: "\<not> is_start a" and target: "java_call_target state a = None"
+  shows "java_persisted_state (java_call state a) (action_node a) = java_persisted_state state (action_node a)"
+proof (cases "node_role (java_memory state (action_node a))")
+  case Master_Eligible
+  then show ?thesis using target write_call_role[OF wa nonstart] by (simp add: java_write_target_def)
+next
+  case Data_Only
+  then show ?thesis using target write_call_role[OF wa nonstart] by (simp add: java_write_target_def split: if_splits)
+next
+  case Coordinating_Only
+  from coord_call_cases[OF Coordinating_Only wa nonstart] target
+  show ?thesis by auto
+qed
+
+lemma writer_target_persisted:
+  assumes writer: "writer_target_ok state"
+  assumes pending: "java_pending state node = Some action" "java_target state node = Some target"
+    "\<not> java_failed state node"
+  shows "target = java_persisted_state (java_complete state action) node"
+proof -
+  have "write_action action" "action_node action = node"
+    and rest: "(is_start action \<longrightarrow> target = java_persisted_state (java_complete state action) node)"
+              "(\<not> is_start action \<longrightarrow> java_call_target state action = Some target)"
+    using writer pending unfolding writer_target_ok_def writer_target_at_def by blast+
+  then show ?thesis
+    using java_call_target_persisted[of action state target] by (cases "is_start action") (simp_all add: java_complete_nonstart)
+qed
+
+lemma writer_target_call:
+  assumes writer: "writer_target_ok state"
+  assumes pending: "java_pending state node = Some action" "java_target state node = Some target"
+    "\<not> java_failed state node" and nonstart: "\<not> is_start action"
+  shows "java_call_target state action = Some target"
+  using writer pending nonstart unfolding writer_target_ok_def writer_target_at_def by blast
 
 text \<open>
   With the target of the write that a node is making, the steps of the write are as follows. A step that writes a path
@@ -302,7 +486,7 @@ proof -
   obtain target where target: "java_target state (action_node inner) = Some target"
     using java_pending_target[OF pending(1)] by blast
   have "target = java_persisted_state (java_complete state inner) (action_node inner)"
-    using writer pending target unfolding writer_target_ok_def writer_target_at_def by blast
+    using writer_target_persisted[OF writer pending(1) target pending(2)] .
   then show ?thesis using pending path more target by (simp add: Let_def)
 qed
 
@@ -362,7 +546,7 @@ proof -
   obtain target where target: "java_target state (action_node inner) = Some target"
     using java_pending_target[OF pending(1)] by blast
   have "target = java_persisted_state (java_complete state inner) (action_node inner)"
-    using writer pending target unfolding writer_target_ok_def writer_target_at_def by blast
+    using writer_target_persisted[OF writer pending(1) target pending(2)] .
   then show ?thesis
     using pending path last target by (simp add: Let_def java_with_persisted_state_idem)
 qed
@@ -450,16 +634,6 @@ text \<open>
   the on-disk state that it read, and for any other call it is what the call computes. A worker's write depends on less.
 \<close>
 
-lemma java_put_persisted_state:
-  "java_persisted_state (java_put state node condition memory messages) node
-   = (if java_running state node \<and> condition
-      then (if node_role memory = Master_Eligible then persisted_state_of memory
-            else if node_role memory = Data_Only
-            then (case completed_persisted_state memory of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_persisted_state state node)
-            else java_persisted_state state node)
-      else java_persisted_state state node)"
-  by (simp add: java_put_def running_persisted_state_def)
-
 text \<open>
   A call that replaces the in-memory state of a running node that is not master-eligible by one that has its role and its \<open>completed_persisted_state\<close>
   leaves the persisted state of the node as it is: a data node's persisted state is the completed one in memory, and a coordinating-only node's is the stored one.
@@ -490,16 +664,6 @@ proof -
     using nonmaster fields
     by (cases "node_role memory") (simp_all add: running_persisted_state_def)
 qed
-
-lemma java_persist_persisted_state:
-  "java_persisted_state (java_persist state node condition memory on_disk) node
-   = (if java_running state node \<and> condition
-      then (if node_role memory = Master_Eligible then persisted_state_of memory
-            else if node_role memory = Data_Only
-            then (case completed_persisted_state memory of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_persisted_state state node)
-            else on_disk)
-      else java_persisted_state state node)"
-  by (simp add: java_persist_def running_persisted_state_def)
 
 lemma java_complete_persisted_state_local:
   assumes "write_action action" "action_node action = node"
@@ -550,6 +714,107 @@ next
     by (cases "claimed_state (java_memory other node)") (simp_all add: Let_def java_persist_def running_persisted_state_def)
 qed (use assms(1) in simp_all)
 
+lemma java_put_memory:
+  "java_memory (java_put state node cond mem msgs) node = (if java_running state node \<and> cond then mem else java_memory state node)"
+  by (simp add: java_put_def)
+
+lemma java_persist_memory:
+  "java_memory (java_persist state node cond mem on_disk) node = (if java_running state node \<and> cond then mem else java_memory state node)"
+  by (simp add: java_persist_def)
+
+lemma java_call_memory_local:
+  assumes wa: "write_action a" and nonstart: "\<not> is_start a"
+  assumes run: "java_running state (action_node a) = java_running other (action_node a)"
+    and mem: "java_memory state (action_node a) = java_memory other (action_node a)"
+    and persisted: "node_role (java_memory state (action_node a)) \<noteq> Data_Only
+                    \<or> java_persisted_state state (action_node a) = java_persisted_state other (action_node a)"
+  shows "java_memory (java_call state a) (action_node a) = java_memory (java_call other a) (action_node a)"
+  using wa
+proof (cases a)
+  case (Java_CoordinationState_setInitialState node initial_position new_value initial_accepted initial_committed)
+  then show ?thesis using run mem by (simp add: Let_def java_put_memory split: if_splits)
+next
+  case (Java_CoordinationState_handleStartJoin voter candidate new_term)
+  then show ?thesis using run mem by (simp add: Let_def java_put_memory split: if_splits)
+next
+  case (Java_CoordinationState_handlePublishRequest node request new_value)
+  then show ?thesis using run mem by (auto simp: Let_def java_put_memory split: if_splits)
+next
+  case (Java_CoordinationState_handleCommit node leader position)
+  then show ?thesis
+    using run mem
+    by (cases "startup_persisted (java_memory other node)")
+       (auto simp: Let_def java_put_memory java_persist_memory split: prod.splits if_splits)
+next
+  case (Java_AsyncPersistedState_doRun_setCurrentTerm node)
+  note run' = run[unfolded Java_AsyncPersistedState_doRun_setCurrentTerm action_node.simps]
+    and mem' = mem[unfolded Java_AsyncPersistedState_doRun_setCurrentTerm action_node.simps]
+    and persisted' = persisted[unfolded Java_AsyncPersistedState_doRun_setCurrentTerm action_node.simps]
+  show ?thesis
+  proof (cases "node_role (java_memory other node) = Data_Only")
+    case True
+    then have pe: "java_persisted_state state node = java_persisted_state other node"
+      using persisted' mem' by simp
+    show ?thesis
+      by (simp only: Java_AsyncPersistedState_doRun_setCurrentTerm java_call.simps action_node.simps Let_def java_persist_memory run' mem' pe)
+  next
+    case False
+    then show ?thesis
+      using Java_AsyncPersistedState_doRun_setCurrentTerm run' mem' by (simp add: Let_def java_persist_memory)
+  qed
+next
+  case (Java_AsyncPersistedState_doRun_setLastAcceptedState node)
+  note run' = run[unfolded Java_AsyncPersistedState_doRun_setLastAcceptedState action_node.simps]
+    and mem' = mem[unfolded Java_AsyncPersistedState_doRun_setLastAcceptedState action_node.simps]
+    and persisted' = persisted[unfolded Java_AsyncPersistedState_doRun_setLastAcceptedState action_node.simps]
+  show ?thesis
+  proof (cases "node_role (java_memory other node) = Data_Only")
+    case True
+    then have pe: "java_persisted_state state node = java_persisted_state other node"
+      using persisted' mem' by simp
+    show ?thesis
+      by (simp only: Java_AsyncPersistedState_doRun_setLastAcceptedState java_call.simps action_node.simps Let_def java_persist_memory run' mem' pe)
+  next
+    case False
+    then show ?thesis
+      using Java_AsyncPersistedState_doRun_setLastAcceptedState run' mem' by (simp add: Let_def java_persist_memory)
+  qed
+qed (use wa nonstart in simp_all)
+
+text \<open>
+  The target of a call depends on the node's own fields only: whether it is running, its in-memory state, and, for a node that is not coordinating-only, its persisted state. The target of a call
+  of a coordinating-only node depends on the in-memory state alone.
+\<close>
+
+lemma java_call_target_local:
+  assumes wa: "write_action a" and nonstart: "\<not> is_start a"
+  assumes "java_running state (action_node a) = java_running other (action_node a)"
+    "java_memory state (action_node a) = java_memory other (action_node a)"
+    "java_persisted_state state (action_node a) = java_persisted_state other (action_node a)"
+    "java_stored_persisted_state state (action_node a) = java_stored_persisted_state other (action_node a)"
+  shows "java_call_target state a = java_call_target other a"
+proof -
+  have mem: "java_memory (java_call state a) (action_node a) = java_memory (java_call other a) (action_node a)"
+    by (rule java_call_memory_local[OF wa nonstart assms(3,4)]) (use assms(5) in simp)
+  have per: "java_persisted_state (java_call state a) (action_node a) = java_persisted_state (java_call other a) (action_node a)"
+    using java_complete_persisted_state_local[OF wa refl assms(3-6)] nonstart by (simp add: java_complete_nonstart)
+  show ?thesis unfolding java_write_target_def mem per assms(4,5) ..
+qed
+
+lemma java_call_target_local_coord:
+  assumes wa: "write_action a" and nonstart: "\<not> is_start a"
+  assumes "node_role (java_memory state (action_node a)) = Coordinating_Only"
+    "java_running state (action_node a) = java_running other (action_node a)"
+    "java_memory state (action_node a) = java_memory other (action_node a)"
+  shows "java_call_target state a = java_call_target other a"
+proof -
+  have mem: "java_memory (java_call state a) (action_node a) = java_memory (java_call other a) (action_node a)"
+    by (rule java_call_memory_local[OF wa nonstart assms(4,5)]) (use assms(3) in simp)
+  have role: "node_role (java_memory (java_call state a) (action_node a)) = Coordinating_Only"
+    using write_call_role[OF wa nonstart] assms(3) by simp
+  show ?thesis unfolding java_write_target_def using mem role assms(3,5) by simp
+qed
+
 lemma writer_target_at_frame:
   assumes same: "java_node other node = java_node state node"
   assumes ok: "writer_target_at state node"
@@ -564,18 +829,26 @@ proof (intro allI impI)
     using same by (simp_all add: java_pending_def java_target_def java_failed_def java_persisted_state_def java_running_def
                      java_memory_def)
   from ok pending fields(1,2) have old: "write_action action" "action_node action = node"
-    "\<not> java_failed state node \<Longrightarrow> target = java_persisted_state (java_complete state action) node
-                                \<and> (worker_action action \<longrightarrow> target \<noteq> java_persisted_state state node)"
+    "\<not> java_failed state node \<Longrightarrow>
+       (is_start action \<longrightarrow> target = java_persisted_state (java_complete state action) node)
+       \<and> (\<not> is_start action \<longrightarrow> java_call_target state action = Some target)
+       \<and> (worker_action action \<longrightarrow> target \<noteq> java_persisted_state state node)"
     unfolding writer_target_at_def by auto
-  have "java_persisted_state (java_complete other action) node = java_persisted_state (java_complete state action) node"
-    by (rule java_complete_persisted_state_local[OF old(1,2)])
-       (simp_all add: fields java_stored_persisted_state_def java_persisted_state_def same)
-  then show "write_action action
-             \<and> action_node action = node
-             \<and> (\<not> java_failed other node \<longrightarrow>
-                  target = java_persisted_state (java_complete other action) node
-                  \<and> (worker_action action \<longrightarrow> target \<noteq> java_persisted_state other node))"
-    using old fields by auto
+  have loc: "java_running state node = java_running other node" "java_memory state node = java_memory other node"
+    "java_persisted_state state node = java_persisted_state other node"
+    "java_stored_persisted_state state node = java_stored_persisted_state other node"
+    using fields same by (simp_all add: java_stored_persisted_state_def)
+  have complete: "java_persisted_state (java_complete other action) node = java_persisted_state (java_complete state action) node"
+    by (rule java_complete_persisted_state_local[OF old(1,2)]) (use loc in simp_all)
+  have call: "\<not> is_start action \<Longrightarrow> java_call_target other action = java_call_target state action"
+    by (rule sym, rule java_call_target_local[OF old(1)]) (use loc old(2) in simp_all)
+  show "write_action action
+        \<and> action_node action = node
+        \<and> (\<not> java_failed other node \<longrightarrow>
+             (is_start action \<longrightarrow> target = java_persisted_state (java_complete other action) node)
+             \<and> (\<not> is_start action \<longrightarrow> java_call_target other action = Some target)
+             \<and> (worker_action action \<longrightarrow> target \<noteq> java_persisted_state other node))"
+    using old fields complete call by auto
 qed
 
 lemma java_with_write_none_pending[simp]:
@@ -639,17 +912,17 @@ proof -
       assume a: "action = Java_AsyncPersistedState_doRun_claim action_node_arg"
       show False
         using target changed contract worker(2) plain(1) p a
-        by (auto simp: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+        by (auto simp: Let_def java_put_def java_persist_def java_write_target_def split: if_splits option.splits prod.splits)
     next
       assume a: "action = Java_AsyncPersistedState_doRun_setCurrentTerm action_node_arg"
       show False
         using target changed contract worker(2) plain(1) p a
-        by (auto simp: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+        by (auto simp: Let_def java_put_def java_persist_def java_write_target_def split: if_splits option.splits prod.splits)
     next
       assume a: "action = Java_AsyncPersistedState_doRun_setLastAcceptedState action_node_arg"
       show False
         using target changed contract worker(2) plain(1) p a
-        by (auto simp: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+        by (auto simp: Let_def java_put_def java_persist_def java_write_target_def split: if_splits option.splits prod.splits)
     qed
   next
     assume p: "pending = Java_AsyncPersistedState_doRun_setLastAcceptedState pending_node"
@@ -658,17 +931,17 @@ proof -
       assume a: "action = Java_AsyncPersistedState_doRun_claim action_node_arg"
       show False
         using target changed contract worker(2) plain(1) p a
-        by (auto simp: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+        by (auto simp: Let_def java_put_def java_persist_def java_write_target_def split: if_splits option.splits prod.splits)
     next
       assume a: "action = Java_AsyncPersistedState_doRun_setCurrentTerm action_node_arg"
       show False
         using target changed contract worker(2) plain(1) p a
-        by (auto simp: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+        by (auto simp: Let_def java_put_def java_persist_def java_write_target_def split: if_splits option.splits prod.splits)
     next
       assume a: "action = Java_AsyncPersistedState_doRun_setLastAcceptedState action_node_arg"
       show False
         using target changed contract worker(2) plain(1) p a
-        by (auto simp: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+        by (auto simp: Let_def java_put_def java_persist_def java_write_target_def split: if_splits option.splits prod.splits)
     qed
   qed
 qed
@@ -691,24 +964,60 @@ lemma worker_call_not_master:
      (auto simp: Let_def java_persist_def split: if_splits)
 
 text \<open>
+  The target of a call of a worker. The worker is that of a data node, so what it writes is the persisted state that the call returns, and it writes it exactly when that changes the persisted state
+  that the node persists.
+\<close>
+
+lemma worker_call_target:
+  assumes worker: "worker_action a" and changed: "java_call state a \<noteq> state"
+  shows "java_call_target state a = (if java_persisted_state (java_call state a) (action_node a) \<noteq> java_persisted_state state (action_node a)
+                                     then Some (java_persisted_state (java_call state a) (action_node a)) else None)"
+proof -
+  have wa: "write_action a" "\<not> is_start a" using worker by (cases a; simp)+
+  have not_master: "node_role (java_memory (java_call state a) (action_node a)) \<noteq> Master_Eligible"
+    by (rule worker_call_not_master[OF worker changed])
+  have role: "node_role (java_memory (java_call state a) (action_node a)) = node_role (java_memory state (action_node a))"
+    by (rule write_call_role[OF wa])
+  show ?thesis
+  proof (cases "node_role (java_memory state (action_node a))")
+    case Master_Eligible
+    then show ?thesis using not_master role by simp
+  next
+    case Data_Only
+    then show ?thesis using role by (simp add: java_write_target_def)
+  next
+    case Coordinating_Only
+    from coord_call_cases[OF Coordinating_Only wa]
+    show ?thesis
+    proof (elim disjE exE conjE)
+      assume "java_call_target state a = None" "java_persisted_state (java_call state a) (action_node a) = java_persisted_state state (action_node a)"
+      then show ?thesis by simp
+    next
+      fix leader position startup_term startup_position
+      assume "a = Java_CoordinationState_handleCommit (action_node a) leader position"
+      then show ?thesis using worker by (cases a) simp_all
+    qed
+  qed
+qed
+
+text \<open>
   The first step of a write.
 \<close>
 
 lemma prepare_shape:
   "java_call state (Java_Writer_prepareCommit inner) = state
-   \<or> (\<not> is_start inner
-      \<and> write_action inner
-      \<and> java_started state (action_node inner)
-      \<and> (node_role (java_memory (java_call state inner) (action_node inner)) \<noteq> Master_Eligible
-         \<longrightarrow> java_persisted_state (java_call state inner) (action_node inner) \<noteq> java_persisted_state state (action_node inner))
-      \<and> java_call state inner \<noteq> state
-      \<and> java_call state (Java_Writer_prepareCommit inner)
-        = java_with_write
-              state
-              (action_node inner)
-              (Some (inner, java_persisted_state (java_call state inner) (action_node inner)))
-              (writer_paths state inner)
-              False)
+   \<or> (\<exists>target. \<not> is_start inner
+               \<and> write_action inner
+               \<and> java_started state (action_node inner)
+               \<and> java_call_target state inner = Some target
+               \<and> java_call state inner \<noteq> state
+               \<and> java_call state (Java_Writer_prepareCommit inner)
+                 = java_with_write
+                       state
+                       (action_node inner)
+                       (Some (inner, target))
+                       (writer_paths state inner)
+                       False)
    \<or> (is_start inner
       \<and> write_action inner
       \<and> java_started state (action_node inner)

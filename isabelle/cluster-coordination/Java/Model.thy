@@ -285,6 +285,27 @@ lemma java_persist_changed:
   by (cases "java_running state node \<and> condition") (simp_all add: java_persist_def)
 
 text \<open>
+  \<^bold>\<open>The target of a write.\<close> \<open>java_write_target state result node\<close> is what the first step of a write that is not a start makes, if the call makes one: \<open>result\<close> is the state that the
+  call returns, as computed from \<open>state\<close> (the hypothetical call, \<open>java_call_target\<close> below), and the answer is the persisted state that the write is making, or \<open>None\<close> if the call does
+  not write the paths of the node. A master-eligible node writes whenever the call is a call that writes, and writes the persisted state that the call returns. A data node writes if the
+  call changes the persisted state that it persists (a write of its worker), and writes that state. A coordinating-only node writes
+  once: at its first commit, which replaces the persisted state that it started with (\<open>replaced_on_disk_state\<close>, see above) and forgets
+  the term and the position that it started with (\<open>startup_persisted\<close> goes from \<open>Some (startup_term, startup_position)\<close> to \<open>None\<close>). The target of that write does not
+  depend on the persisted state that the model stores for a coordinating-only node (\<open>paths_persisted_state\<close>), only on the memory of the node.
+\<close>
+
+definition java_write_target :: "java_state \<Rightarrow> java_state \<Rightarrow> node \<Rightarrow> on_disk_state option" where
+  "java_write_target state result node =
+    (case node_role (java_memory result node) of
+       Master_Eligible \<Rightarrow> Some (java_persisted_state result node)
+     | Data_Only \<Rightarrow> (if java_persisted_state result node \<noteq> java_persisted_state state node
+                    then Some (java_persisted_state result node) else None)
+     | Coordinating_Only \<Rightarrow>
+         (case (startup_persisted (java_memory state node), startup_persisted (java_memory result node)) of
+            (Some (startup_term, startup_position), None) \<Rightarrow> Some (replaced_on_disk_state startup_term startup_position)
+          | _ \<Rightarrow> None))"
+
+text \<open>
   Initially no node has started.
 \<close>
 
@@ -546,6 +567,14 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    the call returns (so the target is the persisted state that the call computes when it returns: writer_target_ok in Caller_Contract
    says this of every reachable state). The call is only a call of the node that the paths belong to and that changes its state.
 
+   WHETHER THE FIRST STEP WRITES, AND TO WHAT, is decided by java_write_target (above), not by comparing the persisted state that the hypothetical call returns with the
+   current one: a master-eligible node writes whenever the call is a write_action, a data node (its worker) writes the persisted state that the call returns if
+   that changes the persisted state that it persists, and a coordinating-only node writes replaced_on_disk_state startup_term startup_position exactly when the call takes its
+   startup_persisted from Some (startup_term, startup_position) to None (its first commit), and otherwise does not write. In Java the first commit of a
+   CoordinatingOnlyPersistedState always writes its stateForPersistence, so a first commit whose replaced state equals the persisted state is a write here too (an earlier
+   version of the model saw no write, because it compared persisted states). The target of a coordinating-only node no longer reads the stored persisted state
+   (paths_persisted_state).
+
    THE STORED PERSISTED STATE OF A NODE THAT IS STARTING OR COORDINATING-ONLY. The persisted state of a node that is running and master-eligible or
    data is in memory, and no step of a write changes it. The persisted state of a node that is starting up, or running as a coordinating-only
    node, is the stored persisted state (java_persisted_state), which is bookkeeping of the model for what the paths guarantee a restart that is given
@@ -584,20 +613,20 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    call. A restart that is itself a write is dropped in the same way by the next restart: a node that is Starting is
    not running, so unlike a failed write of a node that is running, it does not go on with its calls. *)
 | "java_call state (Java_Writer_prepareCommit action) =
-    (let node = action_node action
+    (let node = action_node action;
+         target = java_write_target state (java_call state action) node
      in if write_action action
            \<and> java_started state node
            \<and> (is_start action
               \<or> (java_pending state node = None
-                 \<and> (node_role (java_memory (java_call state action) node) = Master_Eligible
-                    \<or> java_persisted_state (java_call state action) node \<noteq> java_persisted_state state node)
+                 \<and> target \<noteq> None
                  \<and> java_call state action \<noteq> state))
         then (if is_start action
               then java_to_starting state node action (writer_paths state action)
               else java_with_write
                        state
                        node
-                       (Some (action, java_persisted_state (java_call state action) node))
+                       (Some (action, the target))
                        (writer_paths state action)
                        False)
         else state)"
@@ -762,6 +791,17 @@ next
   case False
   then show ?thesis by (simp add: java_complete_nonstart)
 qed
+
+text \<open>
+  The target of the write that the call \<open>action\<close> would make in \<open>state\<close> (\<open>None\<close> if it makes none). The caller contract and the first step of a write (\<open>Java_Writer_prepareCommit\<close>) use it, and no
+  longer compare the persisted state that the call returns with the current one.
+\<close>
+
+abbreviation java_call_target :: "java_state \<Rightarrow> java_action \<Rightarrow> on_disk_state option" where
+  "java_call_target state action \<equiv> java_write_target
+                                       state
+                                       (java_call state action)
+                                       (action_node action)"
 
 definition java_return :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state" where
   "java_return state action

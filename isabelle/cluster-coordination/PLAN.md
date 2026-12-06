@@ -60,23 +60,15 @@ S3.3a/b `f60fae5`, `82ff90d`; S3.4a (rename `disk` to `persisted_state`) `04d48b
 memory `9a95fa7`; S3.5d `java_start` stores the persisted state only for coordinating-only `76d50d6`; term-zero cleanup TZ1 `fc37478`,
 TZ2 `9abdb01`; E1 non-stale agreement `3400149`; E2 message bound `96c79c2`; E3 pair guarantee `acefe10`; E4a `guarantee_state`
 `7d3dca5`; E4b1 additive invariants `ddb445f`, `bdc276c`; E4b2 update rule and rise simulation `33d64b7`; E5a move
-definitions `59cd9bf`; E5b stored field equals `node_guarantee_state` `30a9e57`.
+definitions `59cd9bf`; E5b stored field equals `node_guarantee_state` `30a9e57`; E5c explicit write target `java_write_target` `HASH`.
 
 ## Remaining
 
-### E5c: an explicit write target
+### E5c: an explicit write target (done)
 
-`Java_Writer_prepareCommit` (`Model.thy`, around the lines that compare `java_persisted_state (java_call state action) node`
-with the current one) decides "is this a write?" and takes the target from the persisted state of the hypothetical call. For a
-coordinating-only node that only changes because `java_set` stores the `persisted_state` argument; the one real write is the
-first-commit `replaced_on_disk_state startup_term startup_position`. Once `java_persisted_state` is derived from the copies
-(E5d), `java_call` cannot carry the target. So: introduce an explicit function for the target of a call (for a master or data node, the persisted state of the
-hypothetical call as today; for a coordinating-only node `replaced_on_disk_state t p` iff `startup_persisted` goes from `Some (t, p)` to
-`None`, else no write; `coord_write_target` in `Copies` proves these are the only two outcomes) and switch `prepareCommit`,
-`writer_target_ok`, `coord_write_target`, `lifecycle_mono`, `messages_bounded_ok`, `copies_bounded_ok` and `pending_shape_ok`
-(it may become redundant) to it. The field is still present and still read, so this step is green on its own. Stop rule: if it
-needs more than about two new invariants, or the restated `writer_target_ok` cannot be proved from `coord_write_target` without
-the stored field, stop and take the cheap variant below.
+Done: `java_write_target` and `java_call_target` (`Model`); `prepareCommit`, `caller_contract`, `writer_target_at` and `prepare_shape` use it (`Caller_Contract`); `coord_call_cases`, `coord_write_target`, `coord_write_commit`, `target_startup_bound` read it
+(`Copies`). Left for E5d: `writer_target_persisted` and `java_call_target_persisted` still derive the persisted state of the call from the target (many proofs use `java_persisted_state (java_complete ..)` as the target; for a coordinating-only node this is
+the stored field and must go), and `pending_shape_ok` is kept (only its first clause is still used; it can be folded into `writer_target_at` and removed). See `PLAN_recorded_paths.md`.
 
 ### E5d: remove the field (one flag day)
 
