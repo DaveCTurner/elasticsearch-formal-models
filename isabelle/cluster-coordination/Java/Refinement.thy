@@ -641,7 +641,8 @@ theorem java_invariants:
          \<and> derived_ok state
          \<and> stale_copies_ok state
          \<and> completed_ok state
-         \<and> nonstale_agree_ok state"
+         \<and> nonstale_agree_ok state
+         \<and> messages_bounded_ok state"
   using reach
 proof (induction rule: java_reachable.induct)
   case init
@@ -649,7 +650,7 @@ proof (induction rule: java_reachable.induct)
     by (intro conjI copies_ok_initial recorded_ok_java_initial writer_target_ok_initial writer_progress_ok_initial
               values_published_initial
               copies_finite_java_initial derived_ok_initial stale_copies_ok_java_initial completed_ok_initial
-              nonstale_agree_ok_java_initial
+              nonstale_agree_ok_java_initial messages_bounded_ok_java_initial
               exI[of _ "abstract_model.bootstrapped initial_configuration"])
        (rule abstract_model.abstract_reachable.boot[OF init.hyps(2)], rule linked_initial)
 next
@@ -659,7 +660,8 @@ next
     and abstract_state: "abstract_model.abstract_reachable initial_configuration abstract_state"
     "linked initial_configuration state abstract_state"
     and finite_inv: "copies_finite state" and derived_inv: "derived_ok state" and stale_inv: "stale_copies_ok state"
-    and completed_inv: "completed_ok state" and agree_inv: "nonstale_agree_ok state" by blast
+    and completed_inv: "completed_ok state" and agree_inv: "nonstale_agree_ok state"
+    and bounded_inv: "messages_bounded_ok state" by blast
   have contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
                                                        initial_configuration
                                                        state
@@ -689,12 +691,14 @@ next
     by (rule completed_ok_call[OF contract])
   have agree_next: "nonstale_agree_ok (java_call state action)"
     by (rule nonstale_agree_ok_call[OF contract])
+  have bounded_next: "messages_bounded_ok (java_call state action)"
+    by (rule messages_bounded_ok_call[OF bounded_inv contract])
   have values_next: "values_published (java_call state action)"
     by (rule values_published_call[OF inv(5) contract inv(1) inv(2) inv(3) finite_inv])
   show ?case
   proof (cases "java_call state action = state")
     case True
-    then show ?thesis using inv abstract_state finite_inv derived_inv stale_inv completed_inv agree_inv by (intro conjI) (simp_all, blast)
+    then show ?thesis using inv abstract_state finite_inv derived_inv stale_inv completed_inv agree_inv bounded_inv by (intro conjI) (simp_all, blast)
   next
     case False
     from simulate_call[OF contract[rule_format, OF False] inv(1) inv(2) inv(3) finite_inv]
@@ -703,7 +707,7 @@ next
       and link: "linked initial_configuration (java_call state action) next_abstract_state" by blast
     have "abstract_model.abstract_reachable initial_configuration next_abstract_state"
       using abstract_state(1) step by (rule abstract_moves_reachable)
-    with link show ?thesis using copies_next recorded_next writer_next progress_next values_next finite_next derived_next stale_next completed_next agree_next by blast
+    with link show ?thesis using copies_next recorded_next writer_next progress_next values_next finite_next derived_next stale_next completed_next agree_next bounded_next by blast
   qed
 qed
 
@@ -767,6 +771,18 @@ text \<open>
 theorem java_nonstale_agree_ok:
   assumes reach: "java_reachable initial_configuration state"
   shows "nonstale_agree_ok state"
+  using java_invariants[OF reach] by blast
+
+text \<open>
+  What a node emitted under a master role is bounded by what it has persisted (\<open>messages_bounded_ok\<close>): every vote (\<open>Join_Msg\<close>) and
+  every response to a publish request (\<open>Response_Msg\<close>) in the message soup that a node sent with the role \<open>Master_Eligible\<close>
+  carries a term and a position that are at most the term and the position of \<open>java_persisted_state\<close> of the node, for as long as the
+  node has not been decommissioned, whatever role it has been restarted into. Publish requests and commits are not bounded.
+\<close>
+
+theorem java_messages_bounded_ok:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "messages_bounded_ok state"
   using java_invariants[OF reach] by blast
 
 theorem java_persisted_state_copy_agree:

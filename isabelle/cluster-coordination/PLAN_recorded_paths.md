@@ -189,6 +189,21 @@ on-disk states, no tie-breaking, no canonical value.
   `ahead_any_agree`). `copies_state` has the new assumption `agree`.
 * **E2: message bound.** Add the invariant that the stored persisted state's term and position are at least those of every
   message the node emitted under a master role (stated over `java_messages`; no new state). Additive.
+  **Done (E2).** Final form, in `Copies` and as the last conjunct of `java_invariants` (exported `java_messages_bounded_ok`):
+  `messages_bounded_ok state` says that for every message in `java_messages` with `master_bound_of message = Some (node, t, p)`
+  (a `Join_Msg` or a `Response_Msg` sent with the role `Master_Eligible`: for a vote `t` is the joined term and `p` the sender's
+  last accepted position, for a response `p` is the accepted position and `t` its term), the node has started or is decommissioned,
+  and, while started, `t <= on_disk_term` and `p <= on_disk_position` of `java_persisted_state state node` (the accessor; term and position
+  are compared separately, which is stronger than comparing the pair by term first). Deviations from the first statement: only vote and
+  response messages are bounded (a `Publish_Msg` carries the position of a state the leader has not accepted, a `Commit_Msg` the position
+  of a publication a quorum accepted, which the leader need not hold); only messages sent with the role `Master_Eligible` (a data node's persisted state lags
+  its memory); a decommissioned node is exempt (its accessor is the empty state by definition); and the invariant also says that a sender
+  has started or is decommissioned, because a node that has never started has sent nothing, which the monotonicity step needs. Proof:
+  `lifecycle_mono_call` (the persisted state of a started node never goes down in term or position: plain calls leave it, the last step of a
+  write is `ahead_ok` by `write_target_complete`, a start reads a state that is `ahead_ok` of it by `start_target`, a coordinating-only start keeps it),
+  `emitted_bound_call` (a master's persisted state is its memory, which has the vote's or response's term and position when the call returns;
+  `call_messages_other` says no other call sends such a message), `step_emission` (a write step sends only in its last step), assembled in
+  `messages_bounded_ok_call`. No assumption was added to `copies_state`.
 * **E3: the pair-valued guarantee.** Define the minimum (term, position) over the recorded paths. Prove that, for started
   coordinating-only and `Starting` nodes, the stored persisted state's term and position are that minimum
   (replaces the full-state `derived_ok`; removes nothing yet).

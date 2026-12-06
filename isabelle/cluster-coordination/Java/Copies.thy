@@ -1568,6 +1568,116 @@ lemma persisted_state_copy_agree:
   using copies_agree_sym[OF legit_copy_agree[OF unique boot legit
                             ahead_ok_ahead_any[OF ahead_ok_persisted_state]]] .
 
+text \<open>
+  \<^bold>\<open>What a master-eligible node has emitted is bounded by what it has persisted.\<close> A message that a node sends under a master role
+  carries a term and a position that the node held, and persisted, when it sent the message: a vote (\<open>Join_Msg\<close>, made by
+  \<open>handleStartJoin\<close>) carries the term that the node has just joined and the position of its last accepted state, and the response to
+  a publish request (\<open>Response_Msg\<close>, made by \<open>handlePublishRequest\<close>) carries the position that the node has just accepted, in the
+  term that it is in. \<open>master_bound_of message\<close> is, for a message of this kind that a node sends with the role \<open>Master_Eligible\<close>, the
+  node that sent it, the term and the position that it carries. A message of any other kind, or sent with another role, has none.
+  The two kinds are the only ones that carry a term and a position from the persisted state of the sender. A publish request
+  carries the term that the leader is in, but the position of the state that it is publishing, which the leader has not
+  accepted yet; a commit carries the position of a publication that a quorum has accepted, which the leader need not be a
+  member of. Neither is bounded by the persisted state of the sender. A node that is not master-eligible is not bounded either: its
+  persisted state is what its worker has written, which lags what it has sent.
+\<close>
+
+fun master_bound_of :: "message \<Rightarrow> (node \<times> nat \<times> position) option" where
+  "master_bound_of (Join_Msg voter Master_Eligible candidate join_term voter_position) = Some (voter, join_term, voter_position)"
+| "master_bound_of (Response_Msg node Master_Eligible sender response_position)
+     = Some (node, position_term response_position, response_position)"
+| "master_bound_of message = None"
+
+text \<open>
+  \<open>messages_bounded_ok state\<close> says that, for every message in the message soup that a node sent under a master role (\<open>master_bound_of\<close>),
+  the node has started, or it is decommissioned (a decommissioned node is gone, and its persisted state means nothing), and, while it has
+  started, \<open>java_persisted_state\<close> of the node (the accessor: the in-memory state of a running master-eligible node, the completed state of
+  a running data node, and the stored state of a coordinating-only, a starting and a stopped node) has a term and a position that are at
+  least the term and the position that the message carries. The term and the position are compared separately, each in its own order
+  (the position by term and then version), which is stronger than comparing the pair by term first. A node that has never started has sent nothing.
+
+  It is an invariant of every reachable state (\<open>messages_bounded_ok_call\<close>): the persisted state of a node that has started never goes
+  down in either component (\<open>lifecycle_mono_call\<close>: a write is an \<open>ahead_ok\<close> step from the persisted state, a restart reads a state that is
+  \<open>ahead_ok\<close> of it by the restart contract (\<open>start_target\<close>), and no other call changes it), and the persisted state of a master-eligible
+  node is its in-memory state, which already has the term and the position that the message carries when the call that sends the
+  message returns (\<open>emitted_bound_call\<close>). It is not a statement about the paths: it says what the node has promised, not what a restart reads.
+\<close>
+
+definition messages_bounded_ok :: "java_state \<Rightarrow> bool" where
+  "messages_bounded_ok state \<longleftrightarrow>
+    (\<forall>message\<in>java_messages state.
+       \<forall>node message_term message_position.
+         master_bound_of message = Some (node, message_term, message_position) \<longrightarrow>
+           (java_started state node \<or> java_decommissioned state node)
+           \<and> (java_started state node \<longrightarrow>
+                 message_term \<le> on_disk_term (java_persisted_state state node)
+                 \<and> message_position \<le> on_disk_position (java_persisted_state state node)))"
+
+lemma messages_bounded_ok_java_initial: "messages_bounded_ok java_initial"
+  by (simp add: messages_bounded_ok_def java_initial_def)
+
+text \<open>
+  The persisted state does not go down: neither its term nor its position.
+\<close>
+
+definition persisted_le :: "on_disk_state \<Rightarrow> on_disk_state \<Rightarrow> bool" where
+  "persisted_le old_state new_state \<longleftrightarrow>
+    on_disk_term old_state \<le> on_disk_term new_state
+    \<and> on_disk_position old_state \<le> on_disk_position new_state"
+
+lemma persisted_le_refl: "persisted_le on_disk_state on_disk_state"
+  by (simp add: persisted_le_def)
+
+lemma ahead_base_position_le:
+  assumes "ahead_base initial_configuration messages persisted_state base"
+  shows "on_disk_position persisted_state \<le> on_disk_position base"
+  using assms by (cases rule: ahead_base_cases) auto
+
+lemma persisted_le_ahead_ok:
+  assumes "ahead_ok initial_configuration messages persisted_state next_persisted_state"
+  shows "persisted_le persisted_state next_persisted_state"
+proof -
+  from assms obtain base later where hb: "ahead_base
+                                              initial_configuration
+                                              messages
+                                              persisted_state
+                                              base"
+    and le: "on_disk_term persisted_state \<le> later" and next_eq: "next_persisted_state = base\<lparr>on_disk_term := later\<rparr>"
+    unfolding ahead_ok_def by blast
+  show ?thesis using ahead_base_position_le[OF hb] le next_eq unfolding persisted_le_def by simp
+qed
+
+text \<open>
+  What one call does to one node, as far as the bound is concerned: a node that has started, or is decommissioned, still has; a
+  decommissioned node still is; and the persisted state of a node that is started before and after the call has not gone down.
+\<close>
+
+definition lifecycle_mono :: "java_state \<Rightarrow> java_state \<Rightarrow> node \<Rightarrow> bool" where
+  "lifecycle_mono state next_state node \<longleftrightarrow>
+    ((java_started state node \<or> java_decommissioned state node) \<longrightarrow>
+       java_started next_state node \<or> java_decommissioned next_state node)
+    \<and> (java_decommissioned state node \<longrightarrow> java_decommissioned next_state node)
+    \<and> (java_started state node \<longrightarrow> java_started next_state node \<longrightarrow>
+         persisted_le (java_persisted_state state node) (java_persisted_state next_state node))"
+
+lemma lifecycle_mono_refl: "lifecycle_mono state state node"
+  by (simp add: lifecycle_mono_def persisted_le_refl)
+
+lemma lifecycle_mono_same:
+  assumes "java_started next_state node = java_started state node"
+    "java_decommissioned next_state node = java_decommissioned state node"
+    "java_persisted_state next_state node = java_persisted_state state node"
+  shows "lifecycle_mono state next_state node"
+  using assms by (simp add: lifecycle_mono_def persisted_le_refl)
+
+lemma lifecycle_mono_transfer:
+  assumes "lifecycle_mono state middle node"
+    "java_started next_state node = java_started middle node"
+    "java_decommissioned next_state node = java_decommissioned middle node"
+    "java_persisted_state next_state node = java_persisted_state middle node"
+  shows "lifecycle_mono state next_state node"
+  using assms unfolding lifecycle_mono_def by simp
+
 locale copies_state = simulation +
   assumes copies: "copies_ok initial_configuration state"
   assumes recorded: "recorded_ok state"
@@ -5633,6 +5743,575 @@ next
     next
       case (Java_Writer_completeCommit_fails inner)
       then show ?thesis using completed by (auto simp: Let_def split: if_splits)
+    qed
+  qed
+qed
+
+text \<open>
+  \<^bold>\<open>The persisted state of a node that has started does not go down.\<close> A call that is not a step of a write, a start or a decommission
+  leaves the persisted state of the node that it updates as it was (\<open>plain_call_persisted_state\<close>) and does not touch the other nodes. A
+  step of a write changes the persisted state only in its last step, which returns the call, and that is an \<open>ahead_ok\<close> step from the
+  persisted state (\<open>write_target_complete\<close>). A start reads a state that is \<open>ahead_ok\<close> of the persisted state, by the restart contract
+  (\<open>start_target\<close>), and a coordinating-only node keeps its persisted state when it starts.
+\<close>
+
+lemma lifecycle_mono_plain:
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  assumes nonstep: "\<not> write_step action" "\<not> is_start action" "\<And>other. action \<noteq> Java_Decommission other"
+  shows "lifecycle_mono state (java_call state action) node"
+proof -
+  have shape: "plain_shape state (java_call state action) (action_node action)"
+    by (rule plain_shape_call[OF nonstep])
+  have same_ps: "java_persisted_state (java_call state action) (action_node action)
+                 = java_persisted_state state (action_node action)"
+    by (rule plain_call_persisted_state[OF contract nonstep])
+  from shape show ?thesis unfolding plain_shape_def
+  proof
+    assume "java_call state action = state"
+    then show ?thesis by (simp add: lifecycle_mono_refl)
+  next
+    assume "java_running state (action_node action)
+            \<and> (\<exists>persisted_state memory messages.
+                 java_call state action
+                 = (java_set state (action_node action) persisted_state memory)\<lparr>java_messages := messages\<rparr>)"
+    then obtain persisted_state memory messages where running: "java_running state (action_node action)"
+      and eq: "java_call state action
+               = (java_set state (action_node action) persisted_state memory)\<lparr>java_messages := messages\<rparr>"
+      by blast
+    show ?thesis
+    proof (cases "node = action_node action")
+      case True
+      have started: "java_started state node" using running True by simp
+      then have alive: "\<not> java_decommissioned state node" by (rule started_alive)
+      have s1: "java_started (java_call state action) node = java_started state node" using started True by (simp add: eq)
+      have s2: "java_decommissioned (java_call state action) node = java_decommissioned state node"
+        using alive True by (simp add: eq)
+      have s3: "java_persisted_state (java_call state action) node = java_persisted_state state node"
+        using same_ps True by simp
+      show ?thesis by (rule lifecycle_mono_same[OF s1 s2 s3])
+    next
+      case False
+      then show ?thesis by (intro lifecycle_mono_same) (simp_all add: eq)
+    qed
+  qed
+qed
+
+lemma lifecycle_mono_complete:
+  assumes wa: "write_action inner" and ac: "action_contract initial_configuration state inner"
+  assumes started: "java_started state (action_node inner)"
+  shows "lifecycle_mono state (java_complete state inner) node"
+proof (cases "node = action_node inner")
+  case True
+  have ok: "java_started (java_complete state inner) node"
+    using java_complete_write_started[OF wa started started] True by simp
+  have target: "ahead_ok
+                    initial_configuration
+                    (java_messages state)
+                    (java_persisted_state state node)
+                    (java_persisted_state (java_complete state inner) node)"
+    using write_target_complete[OF wa ac started] True by simp
+  have alive: "\<not> java_decommissioned state node" using started True by (simp)
+  show ?thesis using ok alive persisted_le_ahead_ok[OF target] unfolding lifecycle_mono_def by simp
+next
+  case False
+  have jn: "java_node (java_complete state inner) node = java_node state node"
+    using java_complete_other[OF wa False] .
+  show ?thesis
+    by (intro lifecycle_mono_same) (simp_all add: java_started_def java_decommissioned_def java_persisted_state_def jn)
+qed
+
+lemma lifecycle_mono_call:
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  shows "lifecycle_mono state (java_call state action) node"
+proof (cases "java_call state action = state")
+  case True
+  then show ?thesis by (simp add: lifecycle_mono_refl)
+next
+  case changed: False
+  with contract have cc: "caller_contract initial_configuration state action" by simp
+  show ?thesis
+  proof (cases "write_step action")
+    case nonwrite: False
+    show ?thesis
+    proof (cases "is_start action")
+      case nonstart: False
+      show ?thesis
+      proof (cases "\<exists>other. action = Java_Decommission other")
+        case True
+        then obtain other where action: "action = Java_Decommission other" by blast
+        show ?thesis
+        proof (cases "node = other")
+          case True
+          then show ?thesis using action by (simp add: lifecycle_mono_def java_started_def java_decommissioned_def)
+        next
+          case False
+          then show ?thesis using action
+            by (intro lifecycle_mono_same) (simp_all add: java_started_def java_decommissioned_def java_persisted_state_def)
+        qed
+      next
+        case nodecom: False
+        then have notdecom: "\<And>other. action \<noteq> Java_Decommission other" by blast
+        show ?thesis by (rule lifecycle_mono_plain[OF contract nonwrite nonstart notdecom])
+      qed
+    next
+      case True
+      then obtain start_node new_role paths read_state where action_def:
+        "action = Java_GatewayMetaState_start start_node new_role paths read_state"
+        by (cases action) simp_all
+      show ?thesis
+      proof (cases "java_decommissioned state start_node")
+        case True
+        then show ?thesis using action_def changed by simp
+      next
+        case alive: False
+        have ac: "action_contract initial_configuration state action"
+          by (rule caller_contract_action[OF nonwrite cc copies recorded])
+        then have target_ok: "start_target initial_configuration state start_node read_state"
+          using action_def by simp
+        have call: "java_call state action
+                    = java_start
+                          state
+                          start_node
+                          (if new_role = Coordinating_Only then java_persisted_state state start_node else read_state)
+                          ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state start_node)\<rparr>)
+                          paths
+                          (if new_role = Coordinating_Only then java_recorded state start_node else paths)"
+          using alive action_def by simp
+        show ?thesis
+        proof (cases "node = start_node")
+          case True
+          have target: "java_started state start_node \<Longrightarrow>
+              ahead_ok
+                  initial_configuration
+                  (java_messages state)
+                  (java_persisted_state state start_node)
+                  read_state"
+            using target_ok unfolding start_target_def by blast
+          show ?thesis
+          proof (cases "new_role = Coordinating_Only")
+            case coordinating: True
+            show ?thesis using alive coordinating True persisted_le_refl by (simp add: lifecycle_mono_def call)
+          next
+            case other_role: False
+            have "java_started state start_node \<longrightarrow> persisted_le (java_persisted_state state start_node) read_state"
+              using target persisted_le_ahead_ok by blast
+            then show ?thesis using alive other_role True by (simp add: lifecycle_mono_def call)
+          qed
+        next
+          case False
+          then show ?thesis by (intro lifecycle_mono_same) (simp_all add: call)
+        qed
+      qed
+    qed
+  next
+    case True
+    then show ?thesis
+    proof (cases rule: write_step_cases)
+      case (Java_Writer_prepareCommit inner)
+      have shape: "java_call state action = state
+                   \<or> (java_started state (action_node inner)
+                      \<and> (\<exists>pending. java_call state action
+                          = java_with_write
+                                state
+                                (action_node inner)
+                                pending
+                                (writer_paths state inner)
+                                False))
+                   \<or> (java_started state (action_node inner)
+                      \<and> java_call state action
+                        = java_to_starting
+                              state
+                              (action_node inner)
+                              inner
+                              (writer_paths state inner))"
+        using Java_Writer_prepareCommit by (auto simp: Let_def split: if_splits)
+      from shape show ?thesis
+      proof (elim disjE conjE exE)
+        assume "java_call state action = state"
+        then show ?thesis by (simp add: lifecycle_mono_refl)
+      next
+        fix pending
+        assume "java_call state action
+                = java_with_write state (action_node inner) pending (writer_paths state inner) False"
+        then show ?thesis by (intro lifecycle_mono_same) simp_all
+      next
+        assume started: "java_started state (action_node inner)"
+          and call: "java_call state action
+                     = java_to_starting state (action_node inner) inner (writer_paths state inner)"
+        show ?thesis
+        proof (cases "node = action_node inner")
+          case True
+          have alive: "\<not> java_decommissioned state node" using started True by (simp)
+          show ?thesis
+            using java_to_starting_same[OF started, of inner "writer_paths state inner"] alive True started
+            by (intro lifecycle_mono_same) (simp_all add: call)
+        next
+          case False
+          then show ?thesis by (intro lifecycle_mono_same) (simp_all add: call)
+        qed
+      qed
+    next
+      case (Java_Writer_completeCommit inner path)
+      then have wa: "write_action inner" and ac: "action_contract initial_configuration state inner"
+        using cc by simp_all
+      have goal: "lifecycle_mono
+                      state
+                      (java_call state (Java_Writer_completeCommit inner path))
+                      node"
+      proof (cases "java_pending state (action_node inner) = Some inner
+                    \<and> \<not> java_failed state (action_node inner)
+                    \<and> path \<in> java_remaining state (action_node inner)")
+        case False
+        then have "java_call state (Java_Writer_completeCommit inner path) = state" by (auto simp: Let_def)
+        then show ?thesis by (simp add: lifecycle_mono_refl)
+      next
+        case True
+        then have pending: "java_pending state (action_node inner) = Some inner"
+          and nf: "\<not> java_failed state (action_node inner)"
+          and pa: "path \<in> java_remaining state (action_node inner)" by simp_all
+        have started: "java_started state (action_node inner)" by (rule java_pending_started) (simp add: pending)
+        show ?thesis
+        proof (cases "java_remaining state (action_node inner) = {path}")
+          case more: False
+          show ?thesis using complete_commit_more[OF writer pending nf pa more] by (intro lifecycle_mono_same) simp_all
+        next
+          case last: True
+          have complete: "lifecycle_mono state (java_complete state inner) node"
+            by (rule lifecycle_mono_complete[OF wa ac started])
+          show ?thesis
+            using complete_commit_last[OF writer pending nf pa last] by (intro lifecycle_mono_transfer[OF complete]) simp_all
+        qed
+      qed
+      show ?thesis using goal Java_Writer_completeCommit by simp
+    next
+      case (Java_Writer_completeCommit_fails inner)
+      then show ?thesis
+        by (auto simp: Let_def lifecycle_mono_refl intro!: lifecycle_mono_same split: if_splits)
+    qed
+  qed
+qed
+
+text \<open>
+  \<^bold>\<open>A call sends a message of a master only from its own state.\<close> A step of a write sends a message only in its last step, which
+  returns the call (\<open>step_emission\<close>). The calls that send a message with a term and a position of the persisted state of a master-eligible
+  node are \<open>handleStartJoin\<close> and \<open>handlePublishRequest\<close>, and a master-eligible node writes through to its persisted state in the same call
+  (\<open>java_put\<close>), so the persisted state that the call returns has the term and the position that the message carries
+  (\<open>emitted_bound_call\<close>). No other call sends such a message (\<open>call_messages_other\<close>).
+\<close>
+
+lemma call_messages_other:
+  assumes nonstep: "\<not> write_step action"
+  assumes notjoin: "\<And>voter candidate new_term. action \<noteq> Java_CoordinationState_handleStartJoin
+                                                            voter
+                                                            candidate
+                                                            new_term"
+  assumes notrequest: "\<And>other request new_value. action \<noteq> Java_CoordinationState_handlePublishRequest
+                                                              other
+                                                              request
+                                                              new_value"
+  assumes new: "message \<in> java_messages (java_call state action)" "message \<notin> java_messages state"
+  shows "master_bound_of message = None"
+  using nonstep notjoin notrequest new
+  by (cases action)
+     (auto simp: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+
+lemma emitted_bound_call:
+  assumes nonstep: "\<not> write_step action"
+  assumes new: "message \<in> java_messages (java_call state action)" "message \<notin> java_messages state"
+  assumes issued: "master_bound_of message = Some (node, message_term, message_position)"
+  shows "\<not> is_start action
+         \<and> java_started (java_call state action) node
+         \<and> message_term \<le> on_disk_term (java_persisted_state (java_call state action) node)
+         \<and> message_position \<le> on_disk_position (java_persisted_state (java_call state action) node)"
+proof (cases "\<exists>voter candidate new_term. action = Java_CoordinationState_handleStartJoin
+                                                      voter
+                                                      candidate
+                                                      new_term")
+  case True
+  then obtain voter candidate new_term where action: "action = Java_CoordinationState_handleStartJoin
+                                                                   voter
+                                                                   candidate
+                                                                   new_term"
+    by blast
+  let ?voter_state = "java_memory state voter"
+  let ?new_memory = "queue_term (?voter_state\<lparr>
+    current_term                   := new_term,
+    join_votes                     := {},
+    election_won                   := False,
+    last_published_version         := 0,
+    last_published_configuration   := last_accepted_configuration ?voter_state,
+    publish_votes                  := {},
+    started_join_since_last_reboot := True
+  \<rparr>)"
+  have call: "java_call state action
+              = java_put state voter (current_term ?voter_state < new_term) ?new_memory
+                  {Join_Msg
+                       voter
+                       (node_role ?voter_state)
+                       candidate
+                       new_term
+                       (last_accepted_position ?voter_state)}"
+    unfolding action by (simp add: Let_def)
+  have ran: "java_running state voter \<and> current_term ?voter_state < new_term"
+  proof (rule ccontr)
+    assume not_ran: "\<not> (java_running state voter \<and> current_term ?voter_state < new_term)"
+    then have "java_put state voter (current_term ?voter_state < new_term) ?new_memory
+                 {Join_Msg
+                      voter
+                      (node_role ?voter_state)
+                      candidate
+                      new_term
+                      (last_accepted_position ?voter_state)}
+               =
+                state"
+      by (simp only: java_put_def if_not_P[OF not_ran] if_False)
+    then show False using new call by simp
+  qed
+  have msg: "message = Join_Msg
+                           voter
+                           (node_role ?voter_state)
+                           candidate
+                           new_term
+                           (last_accepted_position ?voter_state)"
+    using new call ran by (auto simp: java_put_def)
+  have role: "node_role ?voter_state = Master_Eligible"
+    using issued msg by (cases "node_role ?voter_state") simp_all
+  have issued_eq: "master_bound_of message = Some (voter, new_term, last_accepted_position ?voter_state)"
+    using msg role by simp
+  have tuple: "(voter, new_term, last_accepted_position ?voter_state) = (node, message_term, message_position)"
+    using issued_eq issued by (metis option.inject)
+  then have both: "voter = node
+                   \<and> new_term = message_term
+                   \<and> last_accepted_position ?voter_state = message_position"
+    by (metis Pair_inject)
+  then have f1: "node = voter" and f2: "message_term = new_term" and f3: "message_position = last_accepted_position ?voter_state"
+    by blast+
+  have ps: "java_persisted_state (java_call state action) voter = persisted_state_of ?new_memory"
+    using ran role unfolding call by (simp add: java_put_def)
+  have st: "java_started (java_call state action) voter" using ran unfolding call by (simp add: java_put_def)
+  have nostart: "\<not> is_start action" by (simp add: action)
+  have b: "new_term \<le> on_disk_term (persisted_state_of ?new_memory)
+           \<and> last_accepted_position ?voter_state \<le> on_disk_position (persisted_state_of ?new_memory)"
+    by (simp add: persisted_state_of_def queue_term_def)
+  show ?thesis using nostart st b by (simp add: f1 f2 f3 ps)
+next
+  case notjoin: False
+  show ?thesis
+  proof (cases "\<exists>other request new_value. action = Java_CoordinationState_handlePublishRequest
+                                                       other
+                                                       request
+                                                       new_value")
+    case True
+    then obtain other request new_value where action: "action = Java_CoordinationState_handlePublishRequest
+                                                                    other
+                                                                    request
+                                                                    new_value"
+      by blast
+    let ?memory = "java_memory state other"
+    let ?new_memory = "queue_state (?memory\<lparr>
+      last_accepted_position       := publication_position request,
+      last_accepted_value          := new_value,
+      last_accepted_configuration  := publication_config request,
+      last_committed_configuration := publication_previous_config request
+    \<rparr>)"
+    let ?cond = "position_term (publication_position request) = current_term ?memory
+                 \<and> \<not> (position_term (publication_position request) = position_term (last_accepted_position ?memory)
+                      \<and> position_version (publication_position request) \<le> position_version (last_accepted_position ?memory))"
+    let ?sent = "{Response_Msg other (node_role ?memory) sender (publication_position request)
+                  | sender. Publish_Msg sender (address_of state other) request new_value \<in> java_messages state
+                    \<and> address_node sender = publication_owner request}"
+    have call: "java_call state action = java_put state other ?cond ?new_memory ?sent"
+      unfolding action by (simp add: Let_def)
+    have ran: "java_running state other \<and> ?cond"
+    proof (rule ccontr)
+      assume not_ran: "\<not> (java_running state other \<and> ?cond)"
+      then have "java_put state other ?cond ?new_memory ?sent = state" by (simp only: java_put_def if_not_P[OF not_ran] if_False)
+      then show False using new call by simp
+    qed
+    have msg: "\<exists>sender. message = Response_Msg
+                                      other
+                                      (node_role ?memory)
+                                      sender
+                                      (publication_position request)"
+      using new call ran by (auto simp: java_put_def)
+    then obtain sender where msg_eq: "message = Response_Msg
+                                                    other
+                                                    (node_role ?memory)
+                                                    sender
+                                                    (publication_position request)"
+      by blast
+    have role: "node_role ?memory = Master_Eligible"
+      using issued msg_eq by (cases "node_role ?memory") simp_all
+    have issued_eq: "master_bound_of message
+                      = Some (other, position_term (publication_position request), publication_position request)"
+      using msg_eq role by simp
+    have tuple: "(other, position_term (publication_position request), publication_position request)
+                 = (node, message_term, message_position)"
+      using issued_eq issued by (metis option.inject)
+    then have both: "other = node
+                     \<and> position_term (publication_position request) = message_term
+                     \<and> publication_position request = message_position"
+      by (metis Pair_inject)
+    then have f1: "node = other" and f2: "message_term = position_term (publication_position request)"
+      and f3: "message_position = publication_position request"
+      by blast+
+    have ps: "java_persisted_state (java_call state action) other = persisted_state_of ?new_memory"
+      using ran role unfolding call by (simp add: java_put_def)
+    have st: "java_started (java_call state action) other" using ran unfolding call by (simp add: java_put_def)
+    have nostart: "\<not> is_start action" by (simp add: action)
+    have b: "position_term (publication_position request) \<le> on_disk_term (persisted_state_of ?new_memory)
+             \<and> publication_position request \<le> on_disk_position (persisted_state_of ?new_memory)"
+      using ran by (simp add: persisted_state_of_def queue_state_def)
+    show ?thesis using nostart st b by (simp add: f1 f2 f3 ps)
+  next
+    case False
+    have "master_bound_of message = None"
+      by (rule call_messages_other[OF nonstep _ _ new]) (use notjoin False in blast)+
+    then show ?thesis using issued by simp
+  qed
+qed
+
+lemma step_emission:
+  assumes cc: "caller_contract initial_configuration state action" and step: "write_step action"
+  shows "java_messages (java_call state action) = java_messages state
+         \<or> (\<exists>inner. write_action inner
+                    \<and> java_messages (java_call state action) = java_messages (java_call state inner)
+                    \<and> java_started (java_call state action) node = java_started (java_complete state inner) node
+                    \<and> java_persisted_state (java_call state action) node = java_persisted_state (java_complete state inner) node)"
+  using step
+proof (cases rule: write_step_cases)
+  case (Java_Writer_prepareCommit inner)
+  then show ?thesis by (auto simp: Let_def split: if_splits)
+next
+  case (Java_Writer_completeCommit inner path)
+  then have wa: "write_action inner" using cc by simp
+  have call_eq: "java_call state action = java_call state (Java_Writer_completeCommit inner path)"
+    using Java_Writer_completeCommit by simp
+  show ?thesis
+  proof (cases "java_pending state (action_node inner) = Some inner
+                \<and> \<not> java_failed state (action_node inner)
+                \<and> path \<in> java_remaining state (action_node inner)")
+    case False
+    then have "java_call state (Java_Writer_completeCommit inner path) = state" by (auto simp: Let_def)
+    then show ?thesis using call_eq by simp
+  next
+    case True
+    then have pending: "java_pending state (action_node inner) = Some inner"
+      and nf: "\<not> java_failed state (action_node inner)"
+      and pa: "path \<in> java_remaining state (action_node inner)" by simp_all
+    show ?thesis
+    proof (cases "java_remaining state (action_node inner) = {path}")
+      case more: False
+      show ?thesis using call_eq complete_commit_more[OF writer pending nf pa more] by simp
+    next
+      case last: True
+      show ?thesis
+        using call_eq complete_commit_last[OF writer pending nf pa last] wa
+        by (intro disjI2 exI[of _ inner] conjI) simp_all
+    qed
+  qed
+next
+  case (Java_Writer_completeCommit_fails inner)
+  then show ?thesis by (auto simp: Let_def split: if_splits)
+qed
+
+theorem messages_bounded_ok_call:
+  assumes bounded: "messages_bounded_ok state"
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  shows "messages_bounded_ok (java_call state action)"
+  unfolding messages_bounded_ok_def
+proof (intro ballI allI impI)
+  fix message node message_term message_position
+  assume in_next: "message \<in> java_messages (java_call state action)"
+    and issued: "master_bound_of message = Some (node, message_term, message_position)"
+  have mono: "lifecycle_mono state (java_call state action) node" by (rule lifecycle_mono_call[OF contract])
+  show "(java_started (java_call state action) node
+         \<or> java_decommissioned (java_call state action) node)
+        \<and> (java_started (java_call state action) node \<longrightarrow>
+             message_term \<le> on_disk_term (java_persisted_state (java_call state action) node)
+             \<and> message_position \<le> on_disk_position (java_persisted_state (java_call state action) node))"
+  proof (cases "message \<in> java_messages state")
+    case old: True
+    from bounded old issued have ob: "(java_started state node \<or> java_decommissioned state node)
+                                      \<and> (java_started state node \<longrightarrow>
+                                           message_term \<le> on_disk_term (java_persisted_state state node)
+                                           \<and> message_position \<le> on_disk_position (java_persisted_state state node))"
+      unfolding messages_bounded_ok_def by blast
+    show ?thesis
+    proof (cases "java_started state node")
+      case started: True
+      then have bound: "message_term \<le> on_disk_term (java_persisted_state state node)
+                        \<and> message_position \<le> on_disk_position (java_persisted_state state node)"
+        using ob by simp
+      have touched: "java_started (java_call state action) node
+                     \<or> java_decommissioned (java_call state action) node"
+        using mono started unfolding lifecycle_mono_def by blast
+      have kept: "java_started (java_call state action) node \<Longrightarrow>
+          persisted_le (java_persisted_state state node) (java_persisted_state (java_call state action) node)"
+        using mono started unfolding lifecycle_mono_def by blast
+      show ?thesis
+      proof (rule conjI[OF touched], rule impI)
+        assume next_started: "java_started (java_call state action) node"
+        from kept[OF next_started] bound show
+          "message_term \<le> on_disk_term (java_persisted_state (java_call state action) node)
+           \<and> message_position \<le> on_disk_position (java_persisted_state (java_call state action) node)"
+          unfolding persisted_le_def by (blast intro: order_trans)
+      qed
+    next
+      case not_started: False
+      with ob have decommissioned: "java_decommissioned state node" by blast
+      then have dn: "java_decommissioned (java_call state action) node" using mono unfolding lifecycle_mono_def by blast
+      then have ns: "\<not> java_started (java_call state action) node" using started_alive by blast
+      show ?thesis using dn ns by blast
+    qed
+  next
+    case new: False
+    show ?thesis
+    proof (cases "write_step action")
+      case nonwrite: False
+      from emitted_bound_call[OF nonwrite in_next new issued]
+      show ?thesis by blast
+    next
+      case True
+      have cc: "caller_contract initial_configuration state action"
+      proof (rule ccontr)
+        assume "\<not> caller_contract initial_configuration state action"
+        with contract have "java_call state action = state" by blast
+        then show False using in_next new by simp
+      qed
+      from step_emission[OF cc True, of node] show ?thesis
+      proof
+        assume "java_messages (java_call state action) = java_messages state"
+        then show ?thesis using in_next new by simp
+      next
+        assume "\<exists>inner. write_action inner
+                        \<and> java_messages (java_call state action) = java_messages (java_call state inner)
+                        \<and> java_started (java_call state action) node = java_started (java_complete state inner) node
+                        \<and> java_persisted_state (java_call state action) node = java_persisted_state (java_complete state inner) node"
+        then obtain inner where wa: "write_action inner"
+          and msgs: "java_messages (java_call state action) = java_messages (java_call state inner)"
+          and started_eq: "java_started (java_call state action) node = java_started (java_complete state inner) node"
+          and ps_eq: "java_persisted_state (java_call state action) node = java_persisted_state (java_complete state inner) node"
+          by blast
+        have inner_nonstep: "\<not> write_step inner" using wa by (cases inner) simp_all
+        from emitted_bound_call[OF inner_nonstep _ new issued] in_next msgs
+        have emitted: "\<not> is_start inner
+                       \<and> java_started (java_call state inner) node
+                       \<and> message_term \<le> on_disk_term (java_persisted_state (java_call state inner) node)
+                       \<and> message_position \<le> on_disk_position (java_persisted_state (java_call state inner) node)"
+          by simp
+        then have "java_complete state inner = java_call state inner" by (simp add: java_complete_nonstart)
+        then show ?thesis using emitted started_eq ps_eq by simp
+      qed
     qed
   qed
 qed
