@@ -653,7 +653,7 @@ proof -
     next
       assume "\<exists>other_position other_value.
                  position_term other_position \<le> on_disk_term (java_persisted_state state node)
-                 \<and> normalized (on_disk_position (java_persisted_state state node)) \<le> normalized other_position
+                 \<and> on_disk_position (java_persisted_state state node) \<le> other_position
                  \<and> claim_pair (java_messages state) other_position other_value
                  \<and> base = (java_persisted_state state node)\<lparr>
                    on_disk_position                := other_position,

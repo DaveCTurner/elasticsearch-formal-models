@@ -152,7 +152,7 @@ definition ahead_base ::
        \<rparr>)
     \<or> (\<exists>other_position other_value.
          position_term other_position \<le> on_disk_term persisted_state
-         \<and> normalized (on_disk_position persisted_state) \<le> normalized other_position
+         \<and> on_disk_position persisted_state \<le> other_position
          \<and> claim_pair messages other_position other_value
          \<and> base = persisted_state\<lparr>
            on_disk_position                := other_position,
@@ -187,26 +187,20 @@ lemma on_disk_state_order_term[simp]: "on_disk_state_order (on_disk_state\<lparr
   by (simp add: on_disk_state_order_def)
 
 lemma on_disk_state_order_less:
-  assumes "normalized (on_disk_position first) < normalized (on_disk_position second)"
+  assumes "on_disk_position first < on_disk_position second"
   shows "on_disk_state_order first < on_disk_state_order second"
   using assms unfolding on_disk_state_order_def by simp
 
-lemma normalized_less_positive:
-  assumes "first < second" "0 < position_term second"
-  shows "normalized first < normalized second"
-  using assms by (cases first; cases second) (auto simp: normalized_def position_less_iff)
-
-
 lemma on_disk_state_order_le_stale:
-  assumes "normalized (on_disk_position first) \<le> normalized (on_disk_position second)"
+  assumes "on_disk_position first \<le> on_disk_position second"
     "on_disk_accepted_configuration second = stale_config" "on_disk_committed_configuration second = stale_config"
   shows "on_disk_state_order first \<le> on_disk_state_order second"
-proof (cases "normalized (on_disk_position first) < normalized (on_disk_position second)")
+proof (cases "on_disk_position first < on_disk_position second")
   case True
   then show ?thesis by (intro less_imp_le on_disk_state_order_less)
 next
   case False
-  with assms(1) have "normalized (on_disk_position first) = normalized (on_disk_position second)" by simp
+  with assms(1) have "on_disk_position first = on_disk_position second" by simp
   then show ?thesis using assms(2,3) unfolding on_disk_state_order_def by (auto simp: less_eq_prod_def less_le)
 qed
 
@@ -242,7 +236,7 @@ lemma ahead_base_cases:
       \<rparr>"
   | (stale_write) other_position other_value where
       "position_term other_position \<le> on_disk_term persisted_state"
-      "normalized (on_disk_position persisted_state) \<le> normalized other_position"
+      "on_disk_position persisted_state \<le> other_position"
       "claim_pair messages other_position other_value"
       "base = persisted_state\<lparr>
         on_disk_position                := other_position,
@@ -263,8 +257,7 @@ proof (cases rule: ahead_base_cases)
 next
   case (publish sender destination request payload)
   then show ?thesis
-    by (intro less_imp_le on_disk_state_order_less)
-       (use normalized_less_positive[of "on_disk_position persisted_state" "publication_position request"] in simp)
+    by (intro less_imp_le on_disk_state_order_less) (use publish(3) in simp)
 next
   case (commit leader destination commit_position)
   show ?thesis
@@ -306,7 +299,7 @@ definition stale_step :: "on_disk_state \<Rightarrow> on_disk_state \<Rightarrow
   "stale_step persisted_state next_persisted_state \<longleftrightarrow>
     on_disk_accepted_configuration next_persisted_state = stale_config
     \<and> on_disk_committed_configuration next_persisted_state = stale_config
-    \<and> normalized (on_disk_position persisted_state) \<le> normalized (on_disk_position next_persisted_state)
+    \<and> on_disk_position persisted_state \<le> on_disk_position next_persisted_state
     \<and> on_disk_term persisted_state \<le> on_disk_term next_persisted_state
     \<and> position_term (on_disk_position next_persisted_state) \<le> on_disk_term next_persisted_state"
 
@@ -804,11 +797,10 @@ lemma recorded_ok_below:
 
 text \<open>
   \<^bold>\<open>Ties.\<close> Two copies that tie in the order of copies (\<open>on_disk_state_order\<close>) and in the term can still differ in what the order
-  does not see: the value, the unnormalized position at term zero, and the contents of the configurations. A copy that is
+  does not see: the value and the contents of the configurations. A copy that is
   \<open>ahead_any\<close> of the persisted state, and ranks no higher than it, is the persisted state up to its term, with one exception, which
   is a stale persisted state: a stale write keeps the configurations of a persisted state that already has the stale marker, and takes the
-  position (normalized, the same) and the value of a claimed state, so the value and the unnormalized position can
-  differ. The configurations and the normalized position are the same in every case.
+  position and the value of a claimed state, so the value can differ. The configurations and the position are the same in every case, because the order sees the position.
 \<close>
 
 lemma ahead_any_tie:
@@ -817,7 +809,7 @@ lemma ahead_any_tie:
   assumes tie: "on_disk_state_order copy \<le> on_disk_state_order persisted_state"
   shows "on_disk_accepted_configuration copy = on_disk_accepted_configuration persisted_state
          \<and> on_disk_committed_configuration copy = on_disk_committed_configuration persisted_state
-         \<and> normalized (on_disk_position copy) = normalized (on_disk_position persisted_state)
+         \<and> on_disk_position copy = on_disk_position persisted_state
          \<and> (on_disk_accepted_configuration persisted_state \<noteq> stale_config
             \<longrightarrow> copy = persisted_state\<lparr>on_disk_term := on_disk_term copy\<rparr>)"
 proof -
@@ -836,8 +828,8 @@ proof -
     then show ?thesis using copy_eq by simp
   next
     case (publish sender destination request payload)
-    have "normalized (on_disk_position persisted_state) < normalized (on_disk_position base)"
-      using publish(2,3,4,5) normalized_less_positive[of "on_disk_position persisted_state" "publication_position request"] by simp
+    have "on_disk_position persisted_state < on_disk_position base"
+      using publish(3,4) by simp
     then have "on_disk_state_order persisted_state < on_disk_state_order base" by (rule on_disk_state_order_less)
     with heq show ?thesis by simp
   next
@@ -855,7 +847,7 @@ proof -
     then show ?thesis using bootstrap(1,3) boot by simp
   next
     case (stale_write other_position other_value)
-    from heq have parts: "normalized (on_disk_position base) = normalized (on_disk_position persisted_state)"
+    from heq have parts: "on_disk_position base = on_disk_position persisted_state"
       "(on_disk_accepted_configuration base \<noteq> {}) = (on_disk_accepted_configuration persisted_state \<noteq> {})"
       "(on_disk_committed_configuration base = on_disk_accepted_configuration base)
        = (on_disk_committed_configuration persisted_state = on_disk_accepted_configuration persisted_state)"
@@ -871,8 +863,8 @@ qed
 text \<open>
   \<^bold>\<open>A greatest lower bound is unique up to ties.\<close> If \<open>persisted_state\<close> and \<open>derived\<close> are both greatest lower bounds of the
   recorded copies, and \<open>persisted_state\<close> is the persisted state of a node that has \<open>copies_ok\<close>, they have the same rank and the same term, the
-  same configurations and the same normalized position, and if the persisted state is not stale they are equal. A stale persisted state is the one case
-  where two greatest lower bounds can differ, and only in \<open>on_disk_value\<close> and in the unnormalized position at term zero.
+  same configurations and the same position, and if the persisted state is not stale they are equal. A stale persisted state is the one case
+  where two greatest lower bounds can differ, and only in \<open>on_disk_value\<close>.
   The model says that the value of a stale on-disk state is of no consequence (the link never reads \<open>on_disk_value\<close> of a stale persisted state), so \<open>derived_persisted_state\<close>
   below, which picks any greatest lower bound, is the persisted state up to this tie.
 \<close>
@@ -889,7 +881,7 @@ lemma glb_tie:
          \<and> on_disk_term other = on_disk_term persisted_state
          \<and> on_disk_accepted_configuration other = on_disk_accepted_configuration persisted_state
          \<and> on_disk_committed_configuration other = on_disk_committed_configuration persisted_state
-         \<and> normalized (on_disk_position other) = normalized (on_disk_position persisted_state)
+         \<and> on_disk_position other = on_disk_position persisted_state
          \<and> (on_disk_accepted_configuration persisted_state \<noteq> stale_config \<longrightarrow> other = persisted_state)"
 proof -
   from glb_other obtain other_path where other_path: "other_path \<in> recorded" "path_on_disk_state store other_path = other"
@@ -918,7 +910,7 @@ proof -
     from ahead_any_tie[OF this boot] rank other_eq
     have tie: "on_disk_accepted_configuration other = on_disk_accepted_configuration persisted_state
                \<and> on_disk_committed_configuration other = on_disk_committed_configuration persisted_state
-               \<and> normalized (on_disk_position other) = normalized (on_disk_position persisted_state)
+               \<and> on_disk_position other = on_disk_position persisted_state
                \<and> (on_disk_accepted_configuration persisted_state \<noteq> stale_config
                    \<longrightarrow> other = persisted_state\<lparr>on_disk_term := on_disk_term other\<rparr>)"
       by simp
@@ -934,14 +926,14 @@ text \<open>
   \<^bold>\<open>How it is canonicalised, and why no use depends on the choice.\<close> The choice is not canonical: it is a function of the copies and the \<^emph>\<open>set\<close>
   of paths (not of an order of the paths, which a fixed choice would add), and among the greatest lower bounds it picks an arbitrary one. What
   is canonical is the \<^emph>\<open>class\<close> of the result. Any two greatest lower bounds are a \<open>stale_tie\<close> (\<open>glb_stale_tie\<close>, \<open>derived_persisted_state_stale_tie\<close>, given
-  \<open>stale_copies_ok\<close> of the copies): they have the same rank, term, configurations and normalized position, and they are equal unless the
-  persisted state is stale, in which case \<open>on_disk_value\<close> and the unnormalized position at term zero can differ, and both claim their pair and are
+  \<open>stale_copies_ok\<close> of the copies): they have the same rank, term, configurations and position, and they are equal unless the
+  persisted state is stale, in which case \<open>on_disk_value\<close> can differ, and both claim their pair and are
   well-formed. Every use of the persisted state that the model makes is insensitive to a stale tie: the order of copies, the term,
   \<open>recorded_holds\<close> (\<open>recorded_holds_stale_tie\<close>), the legitimacy of a copy (\<open>copy_legit_stale_tie\<close>, \<open>ahead_any_stale_tie\<close>), the targets of a
   write and of a start (\<open>ahead_ok_stale_tie\<close>, \<open>start_target_stale_tie\<close>), and the steps of a node (\<open>persisted_state_step_stale_tie\<close>); the link reads
-  only terms and normalized positions and, for a stale on-disk state, nothing else (the claim and the well-formedness are what the link needs of a stale
+  only terms and positions and, for a stale on-disk state, nothing else (the claim and the well-formedness are what the link needs of a stale
   on-disk state, and a tie has them: \<open>stale_tie\<close>). In particular the comparison of the publish case of \<open>ahead_base\<close> is not changed by a tie
-  (\<open>position_less_tie\<close>). No statement of the model distinguishes the members of a class, so a proof that depends on the class holds
+  (the tie has the same position). No statement of the model distinguishes the members of a class, so a proof that depends on the class holds
   for the result of the choice.
 \<close>
 
@@ -966,10 +958,10 @@ section \<open>Stale ties: on-disk states that the model cannot tell apart\<clos
 
 text \<open>
   \<^bold>\<open>What a tie is.\<close> Two greatest lower bounds of the copies of a set of paths (\<open>glb_of_paths\<close>) have the same rank and the same term. By
-  \<open>glb_tie\<close> they then agree in the configurations and in the normalized position, and they are equal unless the persisted state is stale. Two stale
-  persisted states can differ in \<open>on_disk_value\<close> and in the unnormalized position at term zero (a stale write takes the position and the value of a
-  claimed state, whose normalized position is all that the order of copies reads). \<open>stale_tie messages first second\<close> says that
-  \<open>first\<close> and \<open>second\<close> are such persisted states: the same rank, term, configurations and normalized position; if they are stale, both are
+  \<open>glb_tie\<close> they then agree in the configurations and in the position, and they are equal unless the persisted state is stale. Two stale
+  persisted states can differ in \<open>on_disk_value\<close> (a stale write takes the position and the value of a
+  claimed state, and the order of copies reads only the position). \<open>stale_tie messages first second\<close> says that
+  \<open>first\<close> and \<open>second\<close> are such persisted states: the same rank, term, configurations and position; if they are stale, both are
   well-formed (\<open>on_disk_state_wf\<close>) and both hold a position and a value that a worker could claim (\<open>claim_pair\<close>); and if they are not stale,
   they are equal. It is symmetric and reflexive on a persisted state that is \<open>stale_copy_ok\<close>.
 
@@ -995,7 +987,7 @@ definition stale_tie :: "message set \<Rightarrow> on_disk_state \<Rightarrow> o
     \<and> on_disk_term first = on_disk_term second
     \<and> on_disk_accepted_configuration first = on_disk_accepted_configuration second
     \<and> on_disk_committed_configuration first = on_disk_committed_configuration second
-    \<and> normalized (on_disk_position first) = normalized (on_disk_position second)
+    \<and> on_disk_position first = on_disk_position second
     \<and> (on_disk_accepted_configuration first = stale_config \<longrightarrow>
          claim_pair messages (on_disk_position first) (on_disk_value first)
          \<and> claim_pair messages (on_disk_position second) (on_disk_value second)
@@ -1020,23 +1012,10 @@ lemma stale_copy_ok_mono:
   using assms unfolding stale_copy_ok_def claim_pair_def published_pair_def published_position_def by blast
 
 text \<open>
-  \<^bold>\<open>The position comparison of a publication.\<close> The publish case of \<open>ahead_base\<close> compares the \<^emph>\<open>unnormalized\<close> position of the
-  persisted state with the position of a publish request: \<open>on_disk_position persisted_state < publication_position request\<close>. A tie does not
-  change the result. The request has a term above zero (\<open>ahead_base\<close> requires it). A position at term zero is below every such
-  position, whatever its version, and normalized positions that are equal are equal positions unless the term is zero.
-\<close>
-
-lemma position_less_tie:
-  fixes first second :: position
-  assumes "normalized first = normalized second" "first < request_position" "0 < position_term request_position"
-  shows "second < request_position"
-  using assms by (cases first; cases second; cases request_position) (auto simp: normalized_def position_less_iff split: if_splits)
-
-text \<open>
   \<^bold>\<open>Ahead of a stale tie.\<close> A persisted state that is ahead of \<open>first\<close> is ahead of \<open>second\<close> in the same way, when \<open>first\<close> and \<open>second\<close> are a stale tie,
   and it is the same persisted state. The \<open>same\<close> case is the one where the persisted state differs from \<open>second\<close>: it is then the stale write of the position and
   the value of \<open>first\<close>, which \<open>second\<close> may do because \<open>first\<close> claims them. The publish case reads the persisted state only through its
-  term and the comparison of positions (\<open>position_less_tie\<close>). The commit and the bootstrap case need a persisted state that is not stale, so for a stale tie
+  term and the comparison of positions (a tie has the same position). The commit and the bootstrap case need a persisted state that is not stale, so for a stale tie
   they do not occur.
 \<close>
 
@@ -1052,7 +1031,7 @@ next
   case stale: True
   from tie stale have facts:
     "on_disk_term first = on_disk_term second"
-    "normalized (on_disk_position first) = normalized (on_disk_position second)"
+    "on_disk_position first = on_disk_position second"
     "on_disk_accepted_configuration second = stale_config"
     "on_disk_committed_configuration first = on_disk_committed_configuration second"
     "claim_pair messages (on_disk_position first) (on_disk_value first)"
@@ -1062,21 +1041,24 @@ next
   from base show ?thesis
   proof (cases rule: ahead_base_cases)
     case same
-    have "base = second\<lparr>
+    have base_eq: "base = second\<lparr>
       on_disk_position                := on_disk_position first,
       on_disk_value                   := on_disk_value first,
       on_disk_accepted_configuration  := stale_config,
       on_disk_committed_configuration := stale_config
     \<rparr>"
-      using same facts comm_first stale by (cases first; cases second) simp
-    moreover have "position_term (on_disk_position first) \<le> on_disk_term second"
+      by (rule on_disk_state.equality) (use same facts comm_first stale in simp_all)
+    have pos_term: "position_term (on_disk_position first) \<le> on_disk_term second"
       using facts(6) facts(1) unfolding on_disk_state_wf_def by simp
-    ultimately show ?thesis
-      unfolding ahead_base_def using facts(2,5) by (auto intro!: exI[where x = "on_disk_position first"] exI[where x = "on_disk_value first"])
+    show ?thesis
+      unfolding ahead_base_def
+      by (rule disjI2, rule disjI2, rule disjI2, rule disjI2, rule exI[of _ "on_disk_position first"],
+          rule exI[of _ "on_disk_value first"])
+         (use base_eq pos_term facts(2,5) in simp)
   next
     case (publish sender destination request payload)
     have less: "on_disk_position second < publication_position request"
-      using position_less_tie[OF facts(2) publish(3) publish(5)] .
+      using facts(2) publish(3) by simp
     show ?thesis
       unfolding ahead_base_def
       by (intro disjI2 disjI1 exI[of _ sender] exI[of _ destination] exI[of _ request] exI[of _ payload] conjI)
@@ -1119,7 +1101,7 @@ proof -
 qed
 
 text \<open>
-  The other statements that use the persisted state read it through its rank, its term and its normalized position, so a tie does not
+  The other statements that use the persisted state read it through its rank, its term and its position, so a tie does not
   change them: a copy that ranks below the persisted state, a step of the persisted state (\<open>persisted_state_step\<close>, \<open>stale_step\<close>), the legitimacy of a copy
   (the disjunction of \<open>copies_ok\<close>), and the target of a start.
 \<close>
@@ -1163,9 +1145,9 @@ proof -
   have order: "on_disk_state_order first = on_disk_state_order second" "on_disk_term first = on_disk_term second"
     using assms(1) unfolding stale_tie_def by simp_all
   have empty: "first = no_on_disk_state \<Longrightarrow> second = no_on_disk_state"
-    using assms(1) unfolding stale_tie_def by (simp add: no_on_disk_state_def)
+    using assms(1) unfolding stale_tie_def by (auto simp: no_on_disk_state_def)
   have empty_back: "second = no_on_disk_state \<Longrightarrow> first = no_on_disk_state"
-    using assms(1) unfolding stale_tie_def by (simp add: no_on_disk_state_def)
+    using assms(1) unfolding stale_tie_def by (auto simp: no_on_disk_state_def)
   show ?thesis using assms(2) unfolding recorded_holds_def by (auto simp: order dest: empty_back empty)
 qed
 
@@ -1207,7 +1189,7 @@ proof -
               \<and> on_disk_term other = on_disk_term persisted_state
               \<and> on_disk_accepted_configuration other = on_disk_accepted_configuration persisted_state
               \<and> on_disk_committed_configuration other = on_disk_committed_configuration persisted_state
-              \<and> normalized (on_disk_position other) = normalized (on_disk_position persisted_state)
+              \<and> on_disk_position other = on_disk_position persisted_state
               \<and> (on_disk_accepted_configuration persisted_state \<noteq> stale_config \<longrightarrow> other = persisted_state)"
     by (rule glb_tie[OF boot legit holds glb_persisted_state glb_other])
   have ok_persisted_state: "stale_copy_ok messages persisted_state" by (rule glb_stale_copy_ok[OF glb_persisted_state stale])

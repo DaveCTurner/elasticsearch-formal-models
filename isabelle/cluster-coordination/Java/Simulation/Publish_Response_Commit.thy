@@ -312,7 +312,7 @@ next
           have pos: "0 < position_term position" using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach] single_state.published_terms_positive_invariant[OF reach] pub] hk by simp
           have term_matches: "position_term position = current_term_of abstract_state node" using t0 node_linkD(1)[OF nl] by simp
           have match: "position_of_tip_of ?accepted_history = position"
-            using node_linkD(4)[OF nl] position pos unfolding normalized_def by simp
+            using node_linkD(4)[OF nl] position pos by simp
           have mem: "?accepted_history \<in> publications_sent abstract_state" using single_state.accepted_history_published[OF single_state.accepted_history_published_invariant[OF reach], of node] match pos by auto
           have same_h: "?accepted_history = committed_history" by (rule single_state.unique_publication[OF reach mem pub]) (simp add: hk match)
           have ack: "?accepted_history \<in> publications_committed abstract_state" using same_h committed by simp
@@ -451,10 +451,10 @@ next
           unfolding java_call.simps Let_def
           using started True t0' sp coord by (simp add: java_persist_def)
         have bounds: "on_disk_term (java_persisted_state state node) \<le> t"
-          "normalized (on_disk_position (java_persisted_state state node)) \<le> normalized p"
+          "on_disk_position (java_persisted_state state node) \<le> p"
           "position_term p \<le> on_disk_term (java_persisted_state state node)"
           "t \<le> current_term ?node_state"
-          "normalized p \<le> normalized (last_accepted_position ?node_state)"
+          "p \<le> last_accepted_position ?node_state"
           "position_term (last_accepted_position ?node_state) \<le> current_term ?node_state"
           using old_link coord sp unfolding persisted_state_link_def by simp_all
         have cu: "persisted_state_catch_up

@@ -245,22 +245,13 @@ definition path_copies :: "path_store \<Rightarrow> data_path set \<Rightarrow> 
   "path_copies store paths = {on_disk_state. \<exists>path\<in>paths. store path = Some on_disk_state}"
 
 text \<open>
-  The abstract model gives a node with no history the position \<open>position_zero\<close>, whereas the position of a node at
-  term zero carries the node's initial version. \<open>normalized\<close> maps every position at term zero to
-  \<open>position_zero\<close>.
-\<close>
-
-definition normalized :: "position \<Rightarrow> position" where
-  "normalized position = (if position_term position = 0 then position_zero else position)"
-
-text \<open>
   \<^bold>\<open>The order in which a restart compares copies.\<close> A restart keeps the copy that is greatest in this order
   among those that it reads, and then raises the current term of that copy to the greatest current term that any
   path that it reads holds (see \<open>load_best_on_disk_state\<close>). The order is lexicographic in the following keys.
 
   \<^enum> The last accepted position, which is the term and the version of the last accepted state. A position at term zero
-    is that of a node that has accepted nothing, whatever its initial version, so the order uses the normalized
-    position.
+    is that of a node that has accepted nothing, and Java gives it the version zero, so it is the zero position
+    (\<open>Copies\<close> proves this of the positions that a node holds).
   \<^enum> Whether the accepted configuration is non-empty (the node was bootstrapped).
   \<^enum> Whether the last committed configuration is the last accepted configuration (the accepted state is
     committed).
@@ -292,7 +283,7 @@ text \<open>
 
 definition on_disk_state_order :: "on_disk_state \<Rightarrow> position \<times> bool \<times> bool \<times> bool" where
   "on_disk_state_order on_disk_state =
-    (normalized (on_disk_position on_disk_state),
+    (on_disk_position on_disk_state,
      on_disk_accepted_configuration on_disk_state \<noteq> {},
      on_disk_committed_configuration on_disk_state = on_disk_accepted_configuration on_disk_state,
      on_disk_accepted_configuration on_disk_state = stale_config)"

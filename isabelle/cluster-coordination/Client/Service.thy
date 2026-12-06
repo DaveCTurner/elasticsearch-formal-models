@@ -1066,7 +1066,7 @@ proof -
   then have alive: "\<not> java_decommissioned java node" by simp
   have node_link: "node_link initial_configuration abstract_state node ?memory"
     by (rule linkedD(1)[OF link alive master])
-  have tip: "normalized (last_accepted_position ?memory) = position_of_tip_of ?accepted"
+  have tip: "last_accepted_position ?memory = position_of_tip_of ?accepted"
     by (rule node_linkD(4)[OF node_link])
   from published have pair: "published_pair
                                  (java_messages java)
@@ -1076,10 +1076,10 @@ proof -
   have both: "last_accepted_value ?memory = value_at (position_of_tip_of ?accepted)
               \<and> (?accepted = []
                  \<or> (\<exists>destination sender value. Publish_Msg sender destination (hd ?accepted) value \<in> java_messages java))"
-  proof (cases "position_term (last_accepted_position ?memory) = 0
+  proof (cases "last_accepted_position ?memory = position_zero
                 \<and> last_accepted_value ?memory = initial_value")
     case True
-    then have "position_of_tip_of ?accepted = position_zero" using tip by (simp add: normalized_def)
+    then have "position_of_tip_of ?accepted = position_zero" using tip by (simp)
     then have empty: "?accepted = []"
     proof (cases "?accepted = []")
       case False
@@ -1098,9 +1098,7 @@ proof -
       and request_sent: "request # parent \<in> publications_sent abstract_state" by blast
     have positive: "0 < position_term (last_accepted_position ?memory)"
       using sent_positive[OF reach request_sent] position by simp
-    then have normal: "normalized (last_accepted_position ?memory) = last_accepted_position ?memory"
-      by (simp add: normalized_def)
-    with tip have tip_position: "position_of_tip_of ?accepted = last_accepted_position ?memory" by simp
+    from tip have tip_position: "position_of_tip_of ?accepted = last_accepted_position ?memory" by simp
     have nonempty: "?accepted \<noteq> []"
     proof
       assume "?accepted = []"

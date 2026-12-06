@@ -150,11 +150,18 @@ Order: S3.5c, S3.5d, term-zero cleanup, then E1..E5. Every step ends green and c
 * **S3.5c**: a running data node's `java_persisted_state` reads `completed_persisted_state`; `java_set` and
   `java_with_persisted_state` stop writing the stored field for it; `lifecycle_to_starting` copies the value into the stored field.
 * **S3.5d**: `java_start` stops storing the persisted state for running master and data nodes.
-* **Term-zero cleanup** (Java guarantees term-zero positions are (0,0): `CoordinationState.setInitialState` asserts it,
+* **Term-zero cleanup (done: TZ1, TZ2)** (Java guarantees term-zero positions are (0,0): `CoordinationState.setInitialState` asserts it,
   `GatewayMetaState.start` uses `onDiskState.lastAcceptedVersion`, and a fresh coordinating-only node writes version 0):
   fix `initial_position` at `position_zero` in the caller contract, drop `normalized` and use the raw position in
   `on_disk_state_order`, simplify the term-zero branches of `ahead_base`, `stale_tie` and `position_less_tie`, and add an
   invariant that a node with an empty configuration has the zero position.
+  Done as follows. TZ1: `initial_position = position_zero`; `published_pair`, `published_position` and the bootstrap clause of
+  `ahead_base` use `position_zero` instead of "term zero", so `values_published` (no new invariant) gives that a persisted state
+  and a claimed position at term zero have the zero position (`persisted_state_position_term_zero`, `claimed_position_term_zero` in
+  `Copies`), and `empty_configuration_zero_position` gives it for a master-eligible node with an empty accepted configuration.
+  TZ2: `normalized` is gone; `on_disk_state_order`, `memory_persisted_state_link`, `memory_link` and `claimed_state_link` use the raw
+  position (the memory link says `last_accepted_position = position_zero` where it said "term zero"), `stale_tie` and `glb_tie`
+  agree on the raw position, and `position_less_tie`, `normalized_less_positive`, `normalized_mono`, `durable_position` and the like are removed.
 * **Stale copies**: a stale copy's value and configuration are irrelevant; its term and position stay relevant. A data
   node writes stale-marked states and never lowers the term or position at which an earlier (possibly master) incarnation stopped.
 

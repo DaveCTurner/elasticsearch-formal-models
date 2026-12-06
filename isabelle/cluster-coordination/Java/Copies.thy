@@ -1376,10 +1376,11 @@ text \<open>
   version that it read), and the caller contract gives \<open>setInitialState\<close> the zero position. So in every reachable state a publish
   request is for a positive term (\<open>message_publication_positive\<close>), and a position that a node holds at term zero is the zero position.
   This is a consequence of \<open>values_published\<close> (the position that a node holds is the zero position or that of a publish request
-  that was sent, \<open>held_pair\<close>), not a separate invariant: it holds of the memory of a started node
-  (\<open>memory_position_term_zero\<close>), of its persisted state (\<open>persisted_state_position_term_zero\<close>) and of the position that a worker has
-  claimed (\<open>claimed_position_term_zero\<close>). A master-eligible node with an empty accepted configuration has the zero position
-  (\<open>empty_configuration_zero_position\<close>), because its link to the abstract node puts its position at term zero.
+  that was sent, \<open>held_pair\<close>), not a separate invariant: it holds of the persisted state of a started node
+  (\<open>persisted_state_position_term_zero\<close>) and of the position that a worker has claimed (\<open>claimed_position_term_zero\<close>), and the
+  link to the abstract node gives it for the memory (a node's last accepted position is the position of the tip of its history, which is
+  the zero position for no history, and has a positive term otherwise). A master-eligible node with an empty accepted configuration has the
+  zero position (\<open>empty_configuration_zero_position\<close>).
 \<close>
 
 lemma message_publication_positive:
@@ -1461,11 +1462,7 @@ proof -
   then have alive: "\<not> java_decommissioned state node" by simp
   have node_linked: "node_link initial_configuration abstract_state node (java_memory state node)"
     by (rule linkedD(1)[OF link alive master])
-  have norm: "normalized (last_accepted_position (java_memory state node)) = position_zero"
-    using node_linkD(4)[OF node_linked] node_linkD(5)[OF node_linked empty] by simp
-  have "position_term (last_accepted_position (java_memory state node)) = 0"
-    using normalized_term[of "last_accepted_position (java_memory state node)"] norm by simp
-  then show ?thesis by (rule memory_position_term_zero[OF started])
+  show ?thesis using node_linkD(4)[OF node_linked] node_linkD(5)[OF node_linked empty] by simp
 qed
 
 lemma copy_legit:
@@ -1782,7 +1779,7 @@ lemma master_tip_term_le:
 proof -
   have nl: "node_link initial_configuration abstract_state node (java_memory state node)"
     by (rule master_node_link[OF assms])
-  have tip: "normalized (last_accepted_position (java_memory state node))
+  have tip: "last_accepted_position (java_memory state node)
              = position_of_tip_of (publications_accepted abstract_state node)"
     by (rule node_linkD(4)[OF nl])
   have "position_term (last_accepted_position (java_memory state node))
@@ -2520,7 +2517,7 @@ proof -
           have link_persisted_state: "persisted_state_link initial_configuration abstract_state node ?memory (java_persisted_state state node)"
             by (rule persisted_state_link_of[OF started nonmaster])
           then have bounds: "on_disk_term (java_persisted_state state node) \<le> startup_term"
-            "normalized (on_disk_position (java_persisted_state state node)) \<le> normalized startup_position"
+            "on_disk_position (java_persisted_state state node) \<le> startup_position"
             "position_term startup_position \<le> on_disk_term (java_persisted_state state node)"
             using coordinating startup unfolding persisted_state_link_def by simp_all
           have wf_term: "position_term startup_position \<le> startup_term"
@@ -2673,7 +2670,7 @@ proof -
       by auto
     have "persisted_state_link initial_configuration abstract_state node ?memory (java_persisted_state state node)"
       by (rule persisted_state_link_of[OF started]) (use cond in simp)
-    then have claim_facts: "normalized (on_disk_position (java_persisted_state state node)) \<le> normalized claimed_position"
+    then have claim_facts: "on_disk_position (java_persisted_state state node) \<le> claimed_position"
       "position_term claimed_position \<le> on_disk_term (java_persisted_state state node)"
       using cond claimed unfolding persisted_state_link_def claimed_state_link_def by simp_all
     then have "stale_step (java_persisted_state state node)
@@ -2931,7 +2928,7 @@ next
         have link_persisted_state: "persisted_state_link initial_configuration abstract_state node ?memory (java_persisted_state state node)"
           by (rule persisted_state_link_of[OF started nonmaster])
         then have bounds: "on_disk_term (java_persisted_state state node) \<le> startup_term"
-          "normalized (on_disk_position (java_persisted_state state node)) \<le> normalized startup_position"
+          "on_disk_position (java_persisted_state state node) \<le> startup_position"
           "position_term startup_position \<le> on_disk_term (java_persisted_state state node)"
           using coordinating startup unfolding persisted_state_link_def by simp_all
         have wf_term: "position_term startup_position \<le> startup_term"
@@ -3100,7 +3097,7 @@ proof -
       by auto
     have "persisted_state_link initial_configuration abstract_state node ?memory (java_persisted_state state node)"
       by (rule persisted_state_link_of[OF started]) (use cond in simp)
-    then have claim_facts: "normalized (on_disk_position (java_persisted_state state node)) \<le> normalized claimed_position"
+    then have claim_facts: "on_disk_position (java_persisted_state state node) \<le> claimed_position"
       "position_term claimed_position \<le> on_disk_term (java_persisted_state state node)"
       using cond claimed unfolding persisted_state_link_def claimed_state_link_def by simp_all
     have claim: "claim_pair (java_messages state) claimed_position claimed_value"

@@ -93,7 +93,7 @@ theorem java_persisted_state_derived:
               \<and> on_disk_state_order other = on_disk_state_order (java_persisted_state state node)
               \<and> on_disk_accepted_configuration other = on_disk_accepted_configuration (java_persisted_state state node)
               \<and> on_disk_committed_configuration other = on_disk_committed_configuration (java_persisted_state state node)
-              \<and> normalized (on_disk_position other) = normalized (on_disk_position (java_persisted_state state node))
+              \<and> on_disk_position other = on_disk_position (java_persisted_state state node)
               \<and> (on_disk_accepted_configuration (java_persisted_state state node) \<noteq> stale_config \<longrightarrow> other = java_persisted_state state node))"
 proof -
   from java_invariants[OF reach] have inv: "copies_ok initial_configuration state" "recorded_ok state"
@@ -126,7 +126,7 @@ proof -
         \<and> on_disk_state_order other = on_disk_state_order (java_persisted_state state node)
         \<and> on_disk_accepted_configuration other = on_disk_accepted_configuration (java_persisted_state state node)
         \<and> on_disk_committed_configuration other = on_disk_committed_configuration (java_persisted_state state node)
-        \<and> normalized (on_disk_position other) = normalized (on_disk_position (java_persisted_state state node))
+        \<and> on_disk_position other = on_disk_position (java_persisted_state state node)
         \<and> (on_disk_accepted_configuration (java_persisted_state state node) \<noteq> stale_config \<longrightarrow> other = java_persisted_state state node)"
   proof -
     fix other
@@ -140,7 +140,7 @@ proof -
                \<and> on_disk_term other = on_disk_term (java_persisted_state state node)
                \<and> on_disk_accepted_configuration other = on_disk_accepted_configuration (java_persisted_state state node)
                \<and> on_disk_committed_configuration other = on_disk_committed_configuration (java_persisted_state state node)
-               \<and> normalized (on_disk_position other) = normalized (on_disk_position (java_persisted_state state node))
+               \<and> on_disk_position other = on_disk_position (java_persisted_state state node)
                \<and> (on_disk_accepted_configuration (java_persisted_state state node) \<noteq> stale_config \<longrightarrow> other = java_persisted_state state node)"
       by (rule glb_tie[where store = "java_copies state node" and recorded = "java_recorded state node"
                         and persisted_state = "java_persisted_state state node" and messages = "java_messages state"];
@@ -149,7 +149,7 @@ proof -
           \<and> on_disk_state_order other = on_disk_state_order (java_persisted_state state node)
           \<and> on_disk_accepted_configuration other = on_disk_accepted_configuration (java_persisted_state state node)
           \<and> on_disk_committed_configuration other = on_disk_committed_configuration (java_persisted_state state node)
-          \<and> normalized (on_disk_position other) = normalized (on_disk_position (java_persisted_state state node))
+          \<and> on_disk_position other = on_disk_position (java_persisted_state state node)
           \<and> (on_disk_accepted_configuration (java_persisted_state state node) \<noteq> stale_config \<longrightarrow> other = java_persisted_state state node)"
       using tie by blast
   qed
@@ -180,8 +180,7 @@ qed
 
 text \<open>
   \<^bold>\<open>The derived persisted state is the persisted state up to a stale tie.\<close> For a node that is running with a role other than coordinating-only,
-  \<open>derived_persisted_state\<close> of the copies on its recorded paths and the persisted state are a \<open>stale_tie\<close>: the same except possibly in \<open>on_disk_value\<close> and the
-  unnormalized position at term zero of a stale persisted state (\<open>derived_persisted_state_stale_tie\<close>, with \<open>stale_copies_ok\<close>).
+  \<open>derived_persisted_state\<close> of the copies on its recorded paths and the persisted state are a \<open>stale_tie\<close>: the same except possibly in \<open>on_disk_value\<close> of a stale persisted state (\<open>derived_persisted_state_stale_tie\<close>, with \<open>stale_copies_ok\<close>).
 \<close>
 
 theorem java_derived_persisted_state_tie:

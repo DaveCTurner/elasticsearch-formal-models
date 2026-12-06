@@ -295,9 +295,9 @@ proof -
       using node_linkD(1)[OF candidate_link] by simp_all
     have started: "0 < current_term_of abstract_state candidate"
       using node_linkD(2)[OF candidate_link role started_flag] .
-    have normalized_voter_position:
-      "normalized voter_position \<le> position_of_tip_of (publications_accepted abstract_state candidate)"
-      using normalized_mono[OF fresh] node_linkD(4)[OF candidate_link] by simp
+    have voter_position_bound:
+      "voter_position \<le> position_of_tip_of (publications_accepted abstract_state candidate)"
+      using fresh node_linkD(4)[OF candidate_link] by simp
     have votes: "abstract_model.fresh_votes
                      abstract_state
                      candidate
@@ -306,11 +306,11 @@ proof -
                      ?new_votes"
     proof (cases "voter_role = Master_Eligible")
       case True
-      then have join_sent: "(voter, candidate, current_term_of abstract_state candidate, normalized voter_position)
+      then have join_sent: "(voter, candidate, current_term_of abstract_state candidate, voter_position)
                               \<in> joins_sent abstract_state"
         using linkedD(3)[OF link sent] term_match by simp
       show ?thesis
-        using True fresh_vote_insert[OF node_linkD(8)[OF candidate_link] join_sent normalized_voter_position]
+        using True fresh_vote_insert[OF node_linkD(8)[OF candidate_link] join_sent voter_position_bound]
         by simp
     next
       case False

@@ -132,7 +132,7 @@ next
       have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach] single_state.published_terms_positive_invariant[OF reach] history_sent] by simp
       have term_bound: "position_term (last_accepted_position ?old_memory) \<le> position_term (publication_position request)"
         using single_state.accepted_term_current[OF single_state.accepted_term_current_invariant[OF reach], of node] node_linkD(4)[OF old_node_link] same_term
-        by (metis normalized_term)
+        by simp
       obtain accepted_term accepted_version where position: "last_accepted_position ?old_memory = \<lparr>
         position_term    = accepted_term,
         position_version = accepted_version
@@ -140,16 +140,16 @@ next
         by (cases "last_accepted_position ?old_memory") auto
       have increase: "accepted_version < position_version (publication_position request)" if "accepted_term = position_term (publication_position request)"
         using that position version_increases by auto
-      have "normalized (last_accepted_position ?old_memory) < publication_position request"
+      have "last_accepted_position ?old_memory < publication_position request"
       proof (cases "accepted_term = 0")
         case True
-        then show ?thesis using position positive_term by (simp add: normalized_def position_less_iff)
+        then show ?thesis using position positive_term by (simp add: position_less_iff)
       next
         case False
         from term_bound position have "accepted_term \<le> position_term (publication_position request)" by simp
         then have "accepted_term < position_term (publication_position request)
                    \<or> accepted_term = position_term (publication_position request)" by (simp add: le_less)
-        then show ?thesis using position False increase by (auto simp: normalized_def position_le_iff position_less_iff)
+        then show ?thesis using position False increase by (auto simp: position_le_iff position_less_iff)
       qed
       then have position_increases: "position_of_tip_of (publications_accepted abstract_state node) < position_of_tip_of ?new_history"
         using node_linkD(4)[OF old_node_link] by simp
@@ -210,7 +210,7 @@ next
       have new_link: "node_link initial_configuration ?next_abstract_state node ?updated_memory"
       proof -
         have persisted_state: "memory_persisted_state_link initial_configuration ?next_abstract_state node ?updated_memory"
-          using old_node_link positive_term nonempty_configs unfolding node_link_def memory_persisted_state_link_def by (auto simp: normalized_def split: if_splits)
+          using old_node_link positive_term nonempty_configs unfolding node_link_def memory_persisted_state_link_def by (auto split: if_splits)
         have active_leader_unchanged: "abstract_model.active_leader ?next_abstract_state node = abstract_model.active_leader abstract_state node"
           unfolding abstract_model.active_leader_def by simp
         have started_eq: "started_join_since_last_reboot ?old_memory \<Longrightarrow> election_won ?old_memory = abstract_model.active_leader abstract_state node"
@@ -401,54 +401,52 @@ next
         using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach]
             single_state.published_terms_positive_invariant[OF reach] history_sent] by simp
       have new_greater: "position_term (last_accepted_position ?node_memory) \<le> current_term ?node_memory \<Longrightarrow>
-          normalized (last_accepted_position ?node_memory) \<le> publication_position request"
+          last_accepted_position ?node_memory \<le> publication_position request"
       proof -
         assume term_bounded: "position_term (last_accepted_position ?node_memory) \<le> current_term ?node_memory"
         show ?thesis
         proof (cases "position_term (last_accepted_position ?node_memory) = 0")
           case True
-          then show ?thesis using positive_term by (simp add: normalized_def position_le_iff)
+          then show ?thesis using positive_term by (simp add: position_le_iff)
         next
           case False
-          then have "normalized (last_accepted_position ?node_memory) = last_accepted_position ?node_memory" by (simp add: normalized_def)
-          moreover have "last_accepted_position ?node_memory \<le> publication_position request"
+          show ?thesis
             using term_bounded term_eq version_increases by (cases "last_accepted_position ?node_memory") (auto simp: position_le_iff)
-          ultimately show ?thesis by simp
         qed
       qed
       have published_position: "\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = publication_position request"
         using history_sent by (intro bexI[of _ "request # base"]) simp_all
       have mem_link: "node_role ?node_memory = Data_Only \<Longrightarrow>
           memory_link abstract_state node ?new_node_memory
-          \<and> normalized (last_accepted_position ?node_memory) \<le> normalized (last_accepted_position ?new_node_memory)"
+          \<and> last_accepted_position ?node_memory \<le> last_accepted_position ?new_node_memory"
       proof -
         assume data: "node_role ?node_memory = Data_Only"
         from linkedD(6)[OF link alive data]
-        have tip_le: "position_of_tip_of (publications_accepted abstract_state node) \<le> normalized (last_accepted_position ?node_memory)"
+        have tip_le: "position_of_tip_of (publications_accepted abstract_state node) \<le> last_accepted_position ?node_memory"
           and term_bounded: "position_term (last_accepted_position ?node_memory) \<le> current_term ?node_memory"
           and startup_term: "current_term_of abstract_state node \<le> current_term ?node_memory"
           unfolding memory_link_def by auto
-        have greater: "normalized (last_accepted_position ?node_memory) \<le> publication_position request" by (rule new_greater[OF term_bounded])
+        have greater: "last_accepted_position ?node_memory \<le> publication_position request" by (rule new_greater[OF term_bounded])
         have tip_new: "position_of_tip_of (publications_accepted abstract_state node) \<le> publication_position request"
           using tip_le greater by order
         show "memory_link abstract_state node ?new_node_memory
-              \<and> normalized (last_accepted_position ?node_memory) \<le> normalized (last_accepted_position ?new_node_memory)"
+              \<and> last_accepted_position ?node_memory \<le> last_accepted_position ?new_node_memory"
           using tip_new greater term_bounded term_eq positive_term startup_term published_position
-          unfolding memory_link_def queue_state_def by (auto simp: normalized_def split: if_splits)
+          unfolding memory_link_def queue_state_def by (auto split: if_splits)
       qed
       have coord_facts: "node_role ?node_memory = Coordinating_Only \<Longrightarrow>
           current_term ?node_memory \<le> current_term ?new_node_memory
-          \<and> normalized (last_accepted_position ?node_memory) \<le> normalized (last_accepted_position ?new_node_memory)
+          \<and> last_accepted_position ?node_memory \<le> last_accepted_position ?new_node_memory
           \<and> position_term (last_accepted_position ?new_node_memory) \<le> current_term ?new_node_memory"
       proof -
         assume coordinating: "node_role ?node_memory = Coordinating_Only"
         have term_bounded: "position_term (last_accepted_position ?node_memory) \<le> current_term ?node_memory"
           using linkedD(8)[OF link alive nonmaster] coordinating unfolding persisted_state_link_def by simp
-        have greater: "normalized (last_accepted_position ?node_memory) \<le> publication_position request" by (rule new_greater[OF term_bounded])
+        have greater: "last_accepted_position ?node_memory \<le> publication_position request" by (rule new_greater[OF term_bounded])
         show "current_term ?node_memory \<le> current_term ?new_node_memory
-              \<and> normalized (last_accepted_position ?node_memory) \<le> normalized (last_accepted_position ?new_node_memory)
+              \<and> last_accepted_position ?node_memory \<le> last_accepted_position ?new_node_memory
               \<and> position_term (last_accepted_position ?new_node_memory) \<le> current_term ?new_node_memory"
-          using greater term_eq positive_term unfolding queue_state_def by (auto simp: normalized_def split: if_splits)
+          using greater term_eq positive_term unfolding queue_state_def by (auto split: if_splits)
       qed
       have linked_after: "linked initial_configuration ?after abstract_state"
       proof (rule link_update[OF link grows_refl _ _ frame])

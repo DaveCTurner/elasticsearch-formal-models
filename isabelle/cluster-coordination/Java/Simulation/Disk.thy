@@ -130,11 +130,6 @@ text \<open>
 lemma position_le_zero: "position \<le> position_zero \<Longrightarrow> position = position_zero"
   by (cases position) (auto simp: position_le_iff)
 
-lemma normalized_zero_least:
-  assumes "normalized position \<le> position_zero"
-  shows "normalized position = position_zero"
-  using assms by (cases position) (auto simp: normalized_def position_le_iff)
-
 text \<open>
   The fields of the state that a node reads back from its on-disk state.
 \<close>
@@ -195,7 +190,7 @@ lemma persisted_state_catch_up_refl:
   shows "persisted_state_catch_up initial_configuration abstract_state node node_persisted_state"
 proof -
   have term_eq: "on_disk_term node_persisted_state = current_term_of abstract_state node"
-    and tip: "normalized (on_disk_position node_persisted_state) = position_of_tip_of (publications_accepted abstract_state node)"
+    and tip: "on_disk_position node_persisted_state = position_of_tip_of (publications_accepted abstract_state node)"
     and configs: "persisted_state_configs_ok
                       initial_configuration
                       abstract_state
@@ -205,7 +200,7 @@ proof -
   have "position_term (on_disk_position node_persisted_state) \<le> on_disk_term node_persisted_state"
   proof (cases "publications_accepted abstract_state node = []")
     case True
-    then show ?thesis using tip by (auto simp: normalized_def split: if_splits)
+    then show ?thesis using tip by (auto split: if_splits)
   next
     case False
     have "position_term (on_disk_position node_persisted_state) = term_of_tip_of (publications_accepted abstract_state node)"
@@ -226,7 +221,7 @@ text \<open>
 definition catch_up ::
   "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> abstract_state" where
   "catch_up initial_configuration abstract_state node node_persisted_state =
-    (if normalized (on_disk_position node_persisted_state) = position_of_tip_of (publications_accepted abstract_state node)
+    (if on_disk_position node_persisted_state = position_of_tip_of (publications_accepted abstract_state node)
      then advance_term abstract_state node (on_disk_term node_persisted_state)
      else advance_term
               (accept_publication
@@ -242,6 +237,7 @@ definition catch_up ::
               (on_disk_term node_persisted_state))"
 
 lemma catch_up_correct:
+  assumes reach: "abstract_model.abstract_reachable initial_configuration abstract_state"
   assumes catch_up: "persisted_state_catch_up
                          initial_configuration
                          abstract_state
@@ -278,12 +274,12 @@ lemma catch_up_correct:
 proof -
   have term_le: "current_term_of abstract_state node \<le> on_disk_term node_persisted_state"
     and position_term_le: "position_term (on_disk_position node_persisted_state) \<le> on_disk_term node_persisted_state"
-    and position_le: "position_of_tip_of (publications_accepted abstract_state node) \<le> normalized (on_disk_position node_persisted_state)"
-    and position_cases: "normalized (on_disk_position node_persisted_state) = position_of_tip_of (publications_accepted abstract_state node)
+    and position_le: "position_of_tip_of (publications_accepted abstract_state node) \<le> on_disk_position node_persisted_state"
+    and position_cases: "on_disk_position node_persisted_state = position_of_tip_of (publications_accepted abstract_state node)
                          \<or> ((\<exists>publication_history\<in>publications_sent abstract_state.
                                 position_of_tip_of publication_history = on_disk_position node_persisted_state)
                             \<and> current_term_of abstract_state node \<le> position_term (on_disk_position node_persisted_state))"
-    and stale_if_moved: "normalized (on_disk_position node_persisted_state) \<noteq> position_of_tip_of (publications_accepted abstract_state node) \<Longrightarrow>
+    and stale_if_moved: "on_disk_position node_persisted_state \<noteq> position_of_tip_of (publications_accepted abstract_state node) \<Longrightarrow>
         on_disk_accepted_configuration node_persisted_state = stale_config
         \<and> on_disk_committed_configuration node_persisted_state = stale_config"
     and configs: "persisted_state_configs_ok
@@ -293,7 +289,7 @@ proof -
                       node_persisted_state"
     using catch_up unfolding persisted_state_catch_up_def by blast+
   show ?thesis
-  proof (cases "normalized (on_disk_position node_persisted_state) = position_of_tip_of (publications_accepted abstract_state node)")
+  proof (cases "on_disk_position node_persisted_state = position_of_tip_of (publications_accepted abstract_state node)")
     case True
     have next_def: "catch_up initial_configuration abstract_state node node_persisted_state
                     = advance_term abstract_state node (on_disk_term node_persisted_state)"
@@ -376,18 +372,17 @@ proof -
     have position_nonzero: "?position_term \<noteq> 0"
     proof
       assume zero: "?position_term = 0"
-      then have "normalized (on_disk_position node_persisted_state) = position_zero" by (simp add: normalized_def)
-      with position_le have "position_of_tip_of (publications_accepted abstract_state node) \<le> position_zero" by simp
-      then have "position_of_tip_of (publications_accepted abstract_state node) = position_zero"
-        by (rule position_le_zero)
-      with \<open>normalized (on_disk_position node_persisted_state) = position_zero\<close> False
-      show False by simp
+      from published obtain history where history: "history \<in> publications_sent abstract_state"
+        "position_of_tip_of history = on_disk_position node_persisted_state" by blast
+      have "0 < term_of_tip_of history"
+        by (rule publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach]
+                                         single_state.published_terms_positive_invariant[OF reach] history(1)])
+      with history(2) zero show False by simp
     qed
-    then have normalized_eq: "normalized (on_disk_position node_persisted_state) = on_disk_position node_persisted_state" by (simp add: normalized_def)
     have joined_term: "current_term_of ?joined node = ?position_term"
       using start_le_position_term by (simp add: advance_term_fields max_def)
     have lt: "position_of_tip_of (publications_accepted ?joined node) < position_of_tip_of ?publication"
-      using position_le False publication(2) normalized_eq by (simp add: advance_term_fields)
+      using position_le False publication(2) by (simp add: advance_term_fields)
     have accept_step: "silent_transition initial_configuration ?joined ?accepted"
       by (rule accept_publication_step) (use publication joined_term lt advance_term_fields(4) in \<open>simp_all\<close>)
     have steps: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state
@@ -439,7 +434,7 @@ proof -
                                       node_persisted_state)
                                  node
                                  (memory_of_persisted_state other_role node_persisted_state)"
-      using persisted_state_configs_ok_stale[OF conjunct1[OF stale_if_moved[OF False]] conjunct2[OF stale_if_moved[OF False]]] current accepted publication(2) normalized_eq
+      using persisted_state_configs_ok_stale[OF conjunct1[OF stale_if_moved[OF False]] conjunct2[OF stale_if_moved[OF False]]] current accepted publication(2)
       unfolding memory_persisted_state_link_configs_ok by simp
     show ?thesis using steps silent_transition_grows[OF steps] frame sent link by blast
   qed
@@ -462,7 +457,7 @@ lemma persisted_state_catch_up_unstarted_empty:
 proof -
   from unstarted have term0: "current_term_of abstract_state node = 0"
     and tip_le: "position_of_tip_of (publications_accepted abstract_state node) \<le> position_zero"
-    unfolding persisted_state_catch_up_def unstarted_persisted_state_def by (simp_all add: normalized_def)
+    unfolding persisted_state_catch_up_def unstarted_persisted_state_def by (simp_all)
   have tip0: "position_of_tip_of (publications_accepted abstract_state node) = position_zero"
     by (rule position_le_zero[OF tip_le])
   have empty: "publications_accepted abstract_state node = []"
@@ -479,7 +474,7 @@ proof -
     by (auto simp: abstract_model.effective_config_def)
   show ?thesis
     using term0 tip0 empty committed
-    unfolding persisted_state_catch_up_def persisted_state_configs_ok_def no_on_disk_state_def by (simp add: normalized_def)
+    unfolding persisted_state_catch_up_def persisted_state_configs_ok_def no_on_disk_state_def by (simp)
 qed
 
 lemma persisted_state_configs_ok_term[simp]:
@@ -583,8 +578,6 @@ proof -
                   =
                    advance_term ?accepted node (on_disk_term node_persisted_state)"
     by (simp add: catch_up_via_def)
-  have normalized_eq: "normalized (on_disk_position node_persisted_state) = on_disk_position node_persisted_state"
-    using nonzero by (simp add: normalized_def)
   have joined_term: "current_term_of ?joined node = position_term (on_disk_position node_persisted_state)"
     using start_le by (simp add: advance_term_fields max_def)
   have lt_joined: "position_of_tip_of (publications_accepted ?joined node) < position_of_tip_of publication_history"
@@ -666,7 +659,7 @@ proof -
                                     publication_history)
                                node
                                (memory_of_persisted_state other_role node_persisted_state)"
-    using current accepted committed normalized_eq position configs
+    using current accepted committed position configs
     unfolding memory_persisted_state_link_configs_ok persisted_state_configs_ok_def by auto
   show ?thesis using steps silent_transition_grows[OF steps] frame sent link by blast
 qed
@@ -694,6 +687,7 @@ definition restart_catch_up ::
                         (memory_of_persisted_state other_role node_persisted_state))"
 
 lemma restart_catch_up_old:
+  assumes "abstract_model.abstract_reachable initial_configuration abstract_state"
   assumes "persisted_state_catch_up initial_configuration abstract_state node node_persisted_state"
   shows "restart_catch_up
              initial_configuration
@@ -701,7 +695,7 @@ lemma restart_catch_up_old:
              node
              node_persisted_state
              (catch_up initial_configuration abstract_state node node_persisted_state)"
-  unfolding restart_catch_up_def using catch_up_correct[OF assms] by blast
+  unfolding restart_catch_up_def using catch_up_correct[OF assms(1,2)] by blast
 
 lemma restart_catch_up_via:
   assumes "publication_history \<in> publications_sent abstract_state"
@@ -780,8 +774,6 @@ proof -
                   =
                    advance_term ?accepted node (on_disk_term node_persisted_state)"
     by (simp add: catch_up_lower_def)
-  have normalized_eq: "normalized (on_disk_position node_persisted_state) = on_disk_position node_persisted_state"
-    using nonzero by (simp add: normalized_def)
   have accept_step: "silent_transition initial_configuration abstract_state ?accepted"
     unfolding silent_transition_def accept_publication_def
     using abstract_model.transition.accept[OF published _ lt[folded position]] term_le position
@@ -855,7 +847,7 @@ proof -
                                     publication_history)
                                node
                                (memory_of_persisted_state other_role node_persisted_state)"
-    using current accepted committed normalized_eq position configs
+    using current accepted committed position configs
     unfolding memory_persisted_state_link_configs_ok persisted_state_configs_ok_def by auto
   show ?thesis unfolding restart_catch_up_def
     using steps silent_transition_grows[OF steps] frame sent link by blast
@@ -886,7 +878,7 @@ lemma restart_catch_up_commit:
   assumes committed: "publications_accepted abstract_state node \<in> publications_committed abstract_state"
     and term_tip: "term_of_tip_of (publications_accepted abstract_state node) \<le> current_term_of abstract_state node"
     and start_le: "current_term_of abstract_state node \<le> on_disk_term node_persisted_state"
-    and position: "normalized (on_disk_position node_persisted_state) = position_of_tip_of (publications_accepted abstract_state node)"
+    and position: "on_disk_position node_persisted_state = position_of_tip_of (publications_accepted abstract_state node)"
     and accepted_cfg: "on_disk_accepted_configuration node_persisted_state
                        = config_of_tip_of initial_configuration (publications_accepted abstract_state node)"
     and committed_cfg: "on_disk_committed_configuration node_persisted_state = on_disk_accepted_configuration node_persisted_state"
@@ -1036,7 +1028,7 @@ next
     have "transient_link initial_configuration abstract_state node ?new_node_state"
       using node off unfolding node_link_def transient_link_def by simp
     moreover have "memory_persisted_state_link initial_configuration abstract_state node ?new_node_state"
-      using node boot cfg empty args unfolding node_link_def memory_persisted_state_link_def by (simp add: stale_config_def normalized_def)
+      using node boot cfg empty args unfolding node_link_def memory_persisted_state_link_def by (simp add: stale_config_def)
     ultimately show ?thesis unfolding node_link_def by blast
   qed
   have "linked
@@ -1092,7 +1084,7 @@ text \<open>
 \<close>
 
 lemma catch_up_stutter:
-  assumes "normalized (on_disk_position node_persisted_state) = position_of_tip_of (publications_accepted abstract_state node)"
+  assumes "on_disk_position node_persisted_state = position_of_tip_of (publications_accepted abstract_state node)"
     "on_disk_term node_persisted_state \<le> current_term_of abstract_state node"
   shows "catch_up initial_configuration abstract_state node node_persisted_state = abstract_state"
   using assms by (simp add: catch_up_def advance_term_def)
@@ -1160,14 +1152,14 @@ proof -
     from cu have term_le: "current_term_of abstract_state node \<le> on_disk_term (java_persisted_state state node)"
       and position_term_le: "position_term (on_disk_position (java_persisted_state state node)) \<le> on_disk_term (java_persisted_state state node)"
       and tip_le: "position_of_tip_of (publications_accepted abstract_state node)
-                   \<le> normalized (on_disk_position (java_persisted_state state node))"
-      and position_cases: "normalized (on_disk_position (java_persisted_state state node))
+                   \<le> on_disk_position (java_persisted_state state node)"
+      and position_cases: "on_disk_position (java_persisted_state state node)
                            = position_of_tip_of (publications_accepted abstract_state node)
                            \<or> ((\<exists>publication_history\<in>publications_sent abstract_state.
                                   position_of_tip_of publication_history = on_disk_position (java_persisted_state state node))
                               \<and> current_term_of abstract_state node
                                 \<le> position_term (on_disk_position (java_persisted_state state node)))"
-      and stale_if_moved: "normalized (on_disk_position (java_persisted_state state node))
+      and stale_if_moved: "on_disk_position (java_persisted_state state node)
                              \<noteq> position_of_tip_of (publications_accepted abstract_state node) \<Longrightarrow>
                            on_disk_accepted_configuration (java_persisted_state state node) = stale_config
                            \<and> on_disk_committed_configuration (java_persisted_state state node) = stale_config"
@@ -1211,7 +1203,7 @@ proof -
         unfolding persisted_state_catch_up_def
         using term_le_later position_term_le_later tip_le position_cases stale_if_moved configs_later
         by (simp add: fields)
-      then show ?thesis by (blast intro: restart_catch_up_old)
+      then show ?thesis by (blast intro: restart_catch_up_old[OF reach])
     next
       assume "\<exists>sender destination request payload.
                 Publish_Msg sender destination request payload \<in> java_messages state
@@ -1247,11 +1239,8 @@ proof -
       have config_nonempty: "publication_config request \<noteq> {}" "publication_previous_config request \<noteq> {}"
         and parent: "\<exists>parent. request # parent \<in> publications_sent abstract_state" by simp_all
       then obtain parent where sent_history: "request # parent \<in> publications_sent abstract_state" by blast
-      have normalized_le: "normalized (on_disk_position (java_persisted_state state node)) \<le> on_disk_position (java_persisted_state state node)"
-        by (cases "position_term (on_disk_position (java_persisted_state state node)) = 0")
-           (auto simp: normalized_def position_le_iff)
       have tip_lt: "position_of_tip_of (publications_accepted abstract_state node) < publication_position request"
-        using tip_le normalized_le persisted_state_less by (blast intro: order_le_less_trans order_trans)
+        using tip_le persisted_state_less by (blast intro: order_le_less_trans order_trans)
       have positive: "0 < position_term (publication_position request)"
         using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach]
                                       single_state.published_terms_positive_invariant[OF reach] sent_history]
@@ -1312,14 +1301,12 @@ proof -
         using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach]
                                       single_state.published_terms_positive_invariant[OF reach] committed_sent]
               committed_position by simp
-      have normalized_eq: "normalized (on_disk_position (java_persisted_state state node)) = on_disk_position (java_persisted_state state node)"
-        using positive cposition by (simp add: normalized_def)
       have tip_eq: "position_of_tip_of (publications_accepted abstract_state node) = commit_position"
       proof (rule ccontr)
         assume "position_of_tip_of (publications_accepted abstract_state node) \<noteq> commit_position"
-        then have "normalized (on_disk_position (java_persisted_state state node))
+        then have "on_disk_position (java_persisted_state state node)
                    \<noteq> position_of_tip_of (publications_accepted abstract_state node)"
-          using normalized_eq cposition by simp
+          using cposition by simp
         from stale_if_moved[OF this] acc_nonstale show False by simp
       qed
       have accepted_nonempty: "publications_accepted abstract_state node \<noteq> []"
@@ -1339,7 +1326,7 @@ proof -
       have "restart_catch_up initial_configuration abstract_state node ?old_persisted_state
               (catch_up_commit initial_configuration abstract_state node ?old_persisted_state)"
         by (rule restart_catch_up_commit)
-           (use same_history committed_in term_tip term_le_later normalized_eq tip_eq cposition accepted_cfg
+           (use same_history committed_in term_tip term_le_later tip_eq cposition accepted_cfg
                 acc_nonempty fields in \<open>simp_all\<close>)
       then show ?thesis by blast
     next
@@ -1368,17 +1355,15 @@ proof -
         unfolding persisted_state_configs_ok_def by simp_all
       have last_committed: "last_committed_configuration_of abstract_state node = initial_configuration"
         using configs acc_empty committed_nil unfolding persisted_state_configs_ok_def by simp
-      have normalized_zero: "normalized (on_disk_position (java_persisted_state state node)) = position_zero"
-        using pos_zero_term by (simp add: normalized_def)
       have "persisted_state_catch_up initial_configuration abstract_state node ?old_persisted_state"
         unfolding persisted_state_catch_up_def persisted_state_configs_ok_def
-        using term_le_later pos_zero_term history_nil last_committed normalized_zero boot
+        using term_le_later pos_zero_term history_nil last_committed boot
         by (simp add: fields)
-      then show ?thesis by (blast intro: restart_catch_up_old)
+      then show ?thesis by (blast intro: restart_catch_up_old[OF reach])
     next
       assume "\<exists>other_position other_value.
                  position_term other_position \<le> on_disk_term (java_persisted_state state node)
-                 \<and> normalized (on_disk_position (java_persisted_state state node)) \<le> normalized other_position
+                 \<and> on_disk_position (java_persisted_state state node) \<le> other_position
                  \<and> claim_pair (java_messages state) other_position other_value
                  \<and> base = (java_persisted_state state node)\<lparr>
                    on_disk_position                := other_position,
@@ -1388,7 +1373,7 @@ proof -
                  \<rparr>"
       then obtain other_position other_value where
         q_term: "position_term other_position \<le> on_disk_term (java_persisted_state state node)"
-        and q_ge: "normalized (on_disk_position (java_persisted_state state node)) \<le> normalized other_position"
+        and q_ge: "on_disk_position (java_persisted_state state node) \<le> other_position"
         and claim: "claim_pair (java_messages state) other_position other_value"
         and base_eq: "base = (java_persisted_state state node)\<lparr>
           on_disk_position                := other_position,
@@ -1403,38 +1388,40 @@ proof -
         "on_disk_term ?old_persisted_state = later"
         by (simp_all add: old_eq base_eq)
       have q_term_later: "position_term other_position \<le> later" using q_term persisted_state_le by (rule order_trans)
-      have tip_le_q: "position_of_tip_of (publications_accepted abstract_state node) \<le> normalized other_position"
+      have tip_le_q: "position_of_tip_of (publications_accepted abstract_state node) \<le> other_position"
         using tip_le q_ge by (rule order_trans)
       show ?thesis
-      proof (cases "normalized other_position = position_of_tip_of (publications_accepted abstract_state node)")
+      proof (cases "other_position = position_of_tip_of (publications_accepted abstract_state node)")
         case caught_up: True
         have "persisted_state_catch_up initial_configuration abstract_state node ?old_persisted_state"
           unfolding persisted_state_catch_up_def
           using term_le_later q_term_later tip_le_q caught_up persisted_state_configs_ok_stale
           by (simp add: fields)
-        then show ?thesis by (blast intro: restart_catch_up_old)
+        then show ?thesis by (blast intro: restart_catch_up_old[OF reach])
       next
         case ahead: False
         with tip_le_q have tip_lt_norm: "position_of_tip_of (publications_accepted abstract_state node)
-                                         < normalized other_position" by simp
+                                         < other_position" by simp
         have zero_le: "position_zero \<le> position_of_tip_of (publications_accepted abstract_state node)"
           by (auto simp: position_le_iff)
-        have term_pos: "position_term other_position \<noteq> 0"
+        have not_zero: "other_position \<noteq> position_zero"
         proof
-          assume "position_term other_position = 0"
-          then have "normalized other_position = position_zero" by (simp add: normalized_def)
+          assume "other_position = position_zero"
           with tip_lt_norm zero_le show False by simp
         qed
-        then have norm_q: "normalized other_position = other_position" by (simp add: normalized_def)
-        from claim_pair_position[OF claim] term_pos
+        from claim_pair_position[OF claim] not_zero
         obtain destination sender request payload where
           msg: "Publish_Msg sender destination request payload \<in> java_messages state"
           and request_position: "publication_position request = other_position"
-          using term_pos by (auto simp: published_position_def)
+          by (auto simp: published_position_def)
         from linkedD(3)[OF link msg] obtain parent where
           sent_history: "request # parent \<in> publications_sent abstract_state" by auto
+        have term_pos: "position_term other_position \<noteq> 0"
+          using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach]
+                                        single_state.published_terms_positive_invariant[OF reach] sent_history] request_position
+          by simp
         have tip_lt: "position_of_tip_of (publications_accepted abstract_state node) < other_position"
-          using tip_lt_norm norm_q by simp
+          using tip_lt_norm by simp
         have stale: "(on_disk_accepted_configuration ?old_persisted_state
                         = config_of_tip_of initial_configuration (request # parent)
                       \<and> on_disk_committed_configuration ?old_persisted_state
@@ -1523,7 +1510,7 @@ proof -
     show ?thesis
       using cu never read
       unfolding persisted_state_link_def
-      by (simp add: java_persisted_state_def memory_of_persisted_state_def unstarted_persisted_state_def no_on_disk_state_def normalized_def)
+      by (simp add: java_persisted_state_def memory_of_persisted_state_def unstarted_persisted_state_def no_on_disk_state_def)
   qed
   have "linked initial_configuration new_state abstract_state"
   proof (rule link_update[OF link grows_refl, where node = node])
@@ -1617,7 +1604,7 @@ proof -
       by (simp add: java_memory_def java_persisted_state_def unstarted_memory_def)
     from persisted_state_catch_up_unstarted_empty[OF reach this]
     have "persisted_state_catch_up initial_configuration abstract_state node ?old_persisted_state" by (simp add: unstarted_read[OF unstarted])
-    then show ?thesis by (blast intro: restart_catch_up_old)
+    then show ?thesis by (blast intro: restart_catch_up_old[OF reach])
   next
     case started: True
     have kinds: "ahead_ok
@@ -1661,21 +1648,17 @@ proof -
   have memory_link_holds: "new_role = Data_Only \<Longrightarrow> memory_link next_abstract_state node ?new_memory"
   proof -
     assume new_role: "new_role = Data_Only"
-    have tip: "normalized (on_disk_position ?old_persisted_state) = position_of_tip_of (publications_accepted next_abstract_state node)"
+    have tip: "on_disk_position ?old_persisted_state = position_of_tip_of (publications_accepted next_abstract_state node)"
       and term_eq: "on_disk_term ?old_persisted_state = current_term_of next_abstract_state node"
       using persisted_state_next[of new_role] unfolding memory_persisted_state_link_configs_ok by simp_all
-    have known: "position_term (on_disk_position ?old_persisted_state) = 0
+    have known: "on_disk_position ?old_persisted_state = position_zero
                  \<or> (\<exists>publication_history\<in>publications_sent next_abstract_state. position_of_tip_of publication_history = on_disk_position ?old_persisted_state)"
-    proof (cases "position_term (on_disk_position ?old_persisted_state) = 0")
+    proof (cases "publications_accepted next_abstract_state node = []")
       case True
-      then show ?thesis by simp
+      then show ?thesis using tip by simp
     next
       case False
-      then have "normalized (on_disk_position ?old_persisted_state) = on_disk_position ?old_persisted_state" by (simp add: normalized_def)
-      with tip have "position_of_tip_of (publications_accepted next_abstract_state node) = on_disk_position ?old_persisted_state" by simp
-      moreover have "publications_accepted next_abstract_state node \<noteq> []"
-        using False tip by (auto simp: normalized_def split: if_splits)
-      ultimately show ?thesis using single_state.accepted_history_published[OF single_state.accepted_history_published_invariant[OF reach_next], of node] by auto
+      then show ?thesis using tip single_state.accepted_history_published[OF single_state.accepted_history_published_invariant[OF reach_next], of node] by auto
     qed
     have pos_term: "position_term (on_disk_position ?old_persisted_state) \<le> on_disk_term ?old_persisted_state"
       using refl unfolding persisted_state_catch_up_def by simp
@@ -1686,7 +1669,7 @@ proof -
       persisted_state_link initial_configuration next_abstract_state node ?new_memory ?old_persisted_state"
   proof -
     assume not_master: "new_role \<noteq> Master_Eligible"
-    have tip: "normalized (on_disk_position ?old_persisted_state) = position_of_tip_of (publications_accepted next_abstract_state node)"
+    have tip: "on_disk_position ?old_persisted_state = position_of_tip_of (publications_accepted next_abstract_state node)"
       and term_eq: "on_disk_term ?old_persisted_state = current_term_of next_abstract_state node"
       using persisted_state_next[of new_role] unfolding memory_persisted_state_link_configs_ok by simp_all
     have pos_term: "position_term (on_disk_position ?old_persisted_state) \<le> on_disk_term ?old_persisted_state"
@@ -1905,16 +1888,16 @@ next
   have persisted_state_link_old: "persisted_state_link initial_configuration abstract_state node ?memory_state (java_persisted_state state node)"
     by (rule linkedD(8)[OF link alive not_master])
   from memory_link_old have ml:
-    "(position_term (last_accepted_position ?memory_state) = 0
+    "(last_accepted_position ?memory_state = position_zero
       \<or> (\<exists>publication_history\<in>publications_sent abstract_state.
             position_of_tip_of publication_history = last_accepted_position ?memory_state))"
     "position_term (last_accepted_position ?memory_state) \<le> current_term ?memory_state"
-    "normalized (last_accepted_position ?memory_state) = position_of_tip_of (publications_accepted abstract_state node)
+    "last_accepted_position ?memory_state = position_of_tip_of (publications_accepted abstract_state node)
      \<or> current_term_of abstract_state node \<le> position_term (last_accepted_position ?memory_state)"
     unfolding memory_link_def by auto
   from persisted_state_link_old data have old:
     "on_disk_term (java_persisted_state state node) \<le> current_term ?memory_state"
-    "normalized (on_disk_position (java_persisted_state state node)) \<le> normalized (last_accepted_position ?memory_state)"
+    "on_disk_position (java_persisted_state state node) \<le> last_accepted_position ?memory_state"
     "claimed_term_link ?memory_state (java_persisted_state state node)"
     "persisted_state_catch_up
          initial_configuration
@@ -1936,7 +1919,7 @@ next
         \<le> (case (if new_current_term_queued ?memory_state then Some (current_term ?memory_state) else None) of
               None \<Rightarrow> on_disk_term (java_persisted_state state node) | Some claimed \<Rightarrow> claimed)"
       using ml(2) unclaimed by (cases "new_current_term_queued ?memory_state") (auto intro: order_trans)
-    show ?thesis unfolding claimed_state_link_def using True bound old(2) ml(1,3) by (auto simp: normalized_def)
+    show ?thesis unfolding claimed_state_link_def using True bound old(2) ml(1,3) by (auto)
   qed
   have "linked initial_configuration new_state abstract_state"
   proof (rule link_update[OF link grows_refl, where node = node])
@@ -2035,7 +2018,7 @@ next
          node
          (java_persisted_state state node)"
     "on_disk_term (java_persisted_state state node) \<le> current_term ?memory_state"
-    "normalized (on_disk_position (java_persisted_state state node)) \<le> normalized (last_accepted_position ?memory_state)"
+    "on_disk_position (java_persisted_state state node) \<le> last_accepted_position ?memory_state"
     "claimed_term_link ?memory_state (java_persisted_state state node)"
     "claimed_state_link abstract_state node ?memory_state (java_persisted_state state node)"
     unfolding persisted_state_link_def by simp_all
@@ -2044,12 +2027,12 @@ next
     unfolding claimed_term_link_def by simp_all
   from old(1) have cu: "current_term_of abstract_state node \<le> on_disk_term (java_persisted_state state node)"
     "position_term (on_disk_position (java_persisted_state state node)) \<le> on_disk_term (java_persisted_state state node)"
-    "position_of_tip_of (publications_accepted abstract_state node) \<le> normalized (on_disk_position (java_persisted_state state node))"
-    "normalized (on_disk_position (java_persisted_state state node)) = position_of_tip_of (publications_accepted abstract_state node)
+    "position_of_tip_of (publications_accepted abstract_state node) \<le> on_disk_position (java_persisted_state state node)"
+    "on_disk_position (java_persisted_state state node) = position_of_tip_of (publications_accepted abstract_state node)
      \<or> ((\<exists>publication_history\<in>publications_sent abstract_state.
             position_of_tip_of publication_history = on_disk_position (java_persisted_state state node))
         \<and> current_term_of abstract_state node \<le> position_term (on_disk_position (java_persisted_state state node)))"
-    "normalized (on_disk_position (java_persisted_state state node)) \<noteq> position_of_tip_of (publications_accepted abstract_state node) \<Longrightarrow>
+    "on_disk_position (java_persisted_state state node) \<noteq> position_of_tip_of (publications_accepted abstract_state node) \<Longrightarrow>
       on_disk_accepted_configuration (java_persisted_state state node) = stale_config
       \<and> on_disk_committed_configuration (java_persisted_state state node) = stale_config"
     "persisted_state_configs_ok
@@ -2169,42 +2152,40 @@ next
          node
          (java_persisted_state state node)"
     "on_disk_term (java_persisted_state state node) \<le> current_term ?memory_state"
-    "normalized (on_disk_position (java_persisted_state state node)) \<le> normalized (last_accepted_position ?memory_state)"
+    "on_disk_position (java_persisted_state state node) \<le> last_accepted_position ?memory_state"
     "claimed_term_link ?memory_state (java_persisted_state state node)"
     "claimed_state_link abstract_state node ?memory_state (java_persisted_state state node)"
     unfolding persisted_state_link_def by simp_all
   from old(5) claimed no_term have c:
-    "normalized (on_disk_position (java_persisted_state state node)) \<le> normalized claimed_position"
-    "normalized claimed_position \<le> normalized (last_accepted_position ?memory_state)"
+    "on_disk_position (java_persisted_state state node) \<le> claimed_position"
+    "claimed_position \<le> last_accepted_position ?memory_state"
     "position_term claimed_position \<le> on_disk_term (java_persisted_state state node)"
-    "position_term claimed_position = 0
+    "claimed_position = position_zero
      \<or> (\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = claimed_position)"
-    "normalized claimed_position = position_of_tip_of (publications_accepted abstract_state node)
+    "claimed_position = position_of_tip_of (publications_accepted abstract_state node)
      \<or> current_term_of abstract_state node \<le> position_term claimed_position"
     unfolding claimed_state_link_def by simp_all
   have cu: "current_term_of abstract_state node \<le> on_disk_term (java_persisted_state state node)"
-    "position_of_tip_of (publications_accepted abstract_state node) \<le> normalized (on_disk_position (java_persisted_state state node))"
+    "position_of_tip_of (publications_accepted abstract_state node) \<le> on_disk_position (java_persisted_state state node)"
     using old(1) unfolding persisted_state_catch_up_def by simp_all
   have new_catch_up: "persisted_state_catch_up initial_configuration abstract_state node ?new_persisted_state"
-  proof (cases "normalized claimed_position = position_of_tip_of (publications_accepted abstract_state node)")
+  proof (cases "claimed_position = position_of_tip_of (publications_accepted abstract_state node)")
     case True
     then show ?thesis using cu c(3) persisted_state_configs_ok_stale unfolding persisted_state_catch_up_def by (auto simp: stale_config_def)
   next
     case False
     with c(5) have start_le: "current_term_of abstract_state node \<le> position_term claimed_position" by simp
     have published: "\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = claimed_position"
-    proof (cases "position_term claimed_position = 0")
+    proof (cases "claimed_position = position_zero")
       case True
-      then have "normalized claimed_position = position_zero" by (simp add: normalized_def)
       with cu(2) c(1) have "position_of_tip_of (publications_accepted abstract_state node) \<le> position_zero" by simp
       then have "position_of_tip_of (publications_accepted abstract_state node) = position_zero" by (rule position_le_zero)
-      with \<open>normalized claimed_position = position_zero\<close> False
-      show ?thesis by simp
+      with True False show ?thesis by simp
     next
-      case False
+      case nonzero: False
       then show ?thesis using c(4) by simp
     qed
-    have start_le_pos: "position_of_tip_of (publications_accepted abstract_state node) \<le> normalized claimed_position"
+    have start_le_pos: "position_of_tip_of (publications_accepted abstract_state node) \<le> claimed_position"
       using cu(2) c(1) by order
     show ?thesis using cu(1) c(3) start_le published False start_le_pos
       unfolding persisted_state_catch_up_def persisted_state_configs_ok_def by (auto simp: stale_config_def)

@@ -52,7 +52,7 @@ The set of paths can change at a restart. It also catches the current term up to
 Elasticsearch today throws a `CorruptStateException` (a change to `loadBestOnDiskState`, described at
 `restart_read`). A path can hold a copy that is ahead of the node's persisted state, if a write of the node left it: a vote, the
 acceptance of a sent publish request, the application of a sent commit, bootstrapping, or, for a node that is not
-master-eligible, a stale state that differs only in the value or in the version of a position at term zero
+master-eligible, a stale state that differs only in the position and the value
 (`ahead_base`): the stale state that a worker or a coordinating-only node writes can reach some paths and not others.
 The accepted publication may be of a term before the node's current term: in the abstract model,
 accepting and responding to a publication are separate steps (`accept` and `respond` in `Abstract/State`), because a
@@ -89,8 +89,8 @@ state (`java_derived_ok`, `java_persisted_state_derived`): its recorded paths ar
 not reached (all of them, with no write pending) holds exactly the persisted state, or nothing when that is the empty on-disk state; and so the
 persisted state is a greatest lower bound of the recorded copies (`persisted_state_derived`, `glb_of_paths`: below every one in rank and term,
 and equal to the copy of some recorded path). The greatest lower bound is unique up to a tie: `glb_tie` shows that two of them agree in
-rank, term, configurations and normalized position, and are equal unless the persisted state is stale, where only `on_disk_value` and the unnormalized
-position at term zero can differ (`derived_persisted_state` picks one). `stale_tie` (`Java/Data_Paths`) names this relation; the invariant `stale_copies_ok` (every stale copy on any path claims a position and value and is well-formed; proved by `stale_copies_ok_call` in `Java/Copies`, a conjunct of `java_invariants`) makes any two greatest lower bounds a stale tie (`glb_stale_tie`), and `ahead_any`, `ahead_ok`, `persisted_state_step`, `start_target` and `recorded_holds` do not distinguish the members of a tie (`ahead_base_stale_tie` and the lemmas after it); `java_derived_persisted_state_tie` says that the derived persisted state and the persisted state are a stale tie. For the other started nodes (starting up, or coordinating-only) the persisted
+rank, term, configurations and position, and are equal unless the persisted state is stale, where only `on_disk_value`
+can differ (`derived_persisted_state` picks one). `stale_tie` (`Java/Data_Paths`) names this relation; the invariant `stale_copies_ok` (every stale copy on any path claims a position and value and is well-formed; proved by `stale_copies_ok_call` in `Java/Copies`, a conjunct of `java_invariants`) makes any two greatest lower bounds a stale tie (`glb_stale_tie`), and `ahead_any`, `ahead_ok`, `persisted_state_step`, `start_target` and `recorded_holds` do not distinguish the members of a tie (`ahead_base_stale_tie` and the lemmas after it); `java_derived_persisted_state_tie` says that the derived persisted state and the persisted state are a stale tie. For the other started nodes (starting up, or coordinating-only) the persisted
 persisted state is only a lower bound of the recorded copies (`derived_not_below`); the derived persisted state is the target of the pending write when the write
 has reached every recorded path (`java_derived_covered`).
 
@@ -102,8 +102,8 @@ for a node that is running, the field is `Some` if its role is `Data_Only` and `
 and not the stored `paths_persisted_state`, which `java_set` and `java_with_persisted_state` leave alone for it.
 
 The model's order of copies (`on_disk_state_order`) does not include the current term, which the restart
-raises to the greatest on any path, uses the normalized position (a position at term zero is that of a node that has
-accepted nothing), and prefers a committed copy among copies that tie on position.
+raises to the greatest on any path, uses the raw position (a position at term zero is always the zero position, as in Java: `setInitialState` asserts it
+and the caller contract gives it, and `Java/Copies` derives it for the positions that a node holds), and prefers a committed copy among copies that tie on position.
 That does not match `ON_DISK_STATE_ORDER` in Elasticsearch today, which compares the current term
 and keeps the first path among ties (see the comment at `on_disk_state_order` in `Java/Base`).
 
