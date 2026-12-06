@@ -385,17 +385,42 @@ text \<open>
   A call changes only the node that it is made on (and the messages): the state of every other node is as it was.
 \<close>
 
+lemma java_put_other_node:
+  "node \<noteq> other \<Longrightarrow> java_node (java_put state other condition memory messages) node = java_node state node"
+  by (simp add: java_put_def)
+
+lemma java_persist_other_node:
+  "node \<noteq> other \<Longrightarrow> java_node (java_persist state other condition memory on_disk) node = java_node state node"
+  by (simp add: java_persist_def)
+
+lemma java_complete_other_node:
+  assumes "node \<noteq> action_node action" "java_node (java_call state action) node = java_node state node"
+  shows "java_node (java_complete state action) node = java_node state node"
+  using assms by (cases action) (simp_all add: java_complete_nonstart java_complete_start)
+
 lemma java_call_other_node:
   "node \<noteq> action_node action \<Longrightarrow> java_node (java_call state action) node = java_node state node"
   by (induction action)
-     (auto simp: Let_def java_put_def java_persist_def java_set_def java_finish_start_def java_start_def
-           java_to_starting_def java_with_write_def java_with_copies_def java_with_recorded_def java_with_persisted_state_def
-           java_completed_def split: if_splits option.splits prod.splits java_action.splits)
+     (simp_all add: Let_def java_put_other_node java_persist_other_node java_node_with_write java_node_with_copies
+        java_node_with_recorded java_node_with_persisted_state java_node_to_starting
+        java_complete_other_node split: if_splits option.splits prod.splits)
 
 text \<open>
   The persisted state that a write returns depends only on whether the node is running, its in-memory state and its persisted state: for a start it is
   the on-disk state that it read, and for any other call it is what the call computes. A worker's write depends on less.
 \<close>
+
+lemma java_put_persisted_state:
+  "java_persisted_state (java_put state node condition memory messages) node
+   = (if java_running state node \<and> condition
+      then (if node_role memory = Master_Eligible then persisted_state_of memory else java_persisted_state state node)
+      else java_persisted_state state node)"
+  by (simp add: java_put_def)
+
+lemma java_persist_persisted_state:
+  "java_persisted_state (java_persist state node condition memory on_disk) node
+   = (if java_running state node \<and> condition then on_disk else java_persisted_state state node)"
+  by (simp add: java_persist_def)
 
 lemma java_complete_persisted_state_local:
   assumes "write_action action" "action_node action = node"
@@ -414,10 +439,15 @@ proof (cases "is_start action")
 next
   case False
   then show ?thesis
-    using assms
-    by (cases action)
-       (auto simp: java_complete_nonstart Let_def java_put_def java_persist_def
-             split: if_splits option.splits prod.splits)
+    using assms(1,2)
+    apply (cases action; simp only: write_action.simps is_start.simps action_node.simps simp_thms)
+    apply (simp_all only: java_complete_nonstart is_start.simps simp_thms java_call.simps Let_def
+        java_put_persisted_state java_persist_persisted_state assms(3-5))
+    apply (cases "startup_persisted (java_memory other node)";
+        cases "node_role (java_memory other node) = Coordinating_Only")
+    apply (simp_all only: option.case prod.case_eq_if if_True if_False java_put_persisted_state
+        java_persist_persisted_state assms(3-5) simp_thms)
+    done
 qed
 
 lemma java_call_worker_persisted_state_local:
@@ -510,9 +540,57 @@ lemma worker_plain_conflict:
   assumes changed: "java_call state action \<noteq> state"
   assumes contract: "caller_contract initial_configuration state action"
   shows False
-  using worker plain target changed contract
-  by (cases pending; cases action)
-     (auto simp: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+proof -
+  from worker(1) obtain pending_node where pending_cases:
+    "pending = Java_AsyncPersistedState_doRun_setCurrentTerm pending_node
+     \<or> pending = Java_AsyncPersistedState_doRun_setLastAcceptedState pending_node"
+    by (cases pending) simp_all
+  from plain(2) obtain action_node_arg where action_cases:
+    "action = Java_AsyncPersistedState_doRun_claim action_node_arg
+     \<or> action = Java_AsyncPersistedState_doRun_setCurrentTerm action_node_arg
+     \<or> action = Java_AsyncPersistedState_doRun_setLastAcceptedState action_node_arg"
+    by blast
+  from pending_cases show False
+  proof (elim disjE)
+    assume p: "pending = Java_AsyncPersistedState_doRun_setCurrentTerm pending_node"
+    from action_cases show False
+    proof (elim disjE)
+      assume a: "action = Java_AsyncPersistedState_doRun_claim action_node_arg"
+      show False
+        using target changed contract worker(2) plain(1) p a
+        by (auto simp: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+    next
+      assume a: "action = Java_AsyncPersistedState_doRun_setCurrentTerm action_node_arg"
+      show False
+        using target changed contract worker(2) plain(1) p a
+        by (auto simp: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+    next
+      assume a: "action = Java_AsyncPersistedState_doRun_setLastAcceptedState action_node_arg"
+      show False
+        using target changed contract worker(2) plain(1) p a
+        by (auto simp: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+    qed
+  next
+    assume p: "pending = Java_AsyncPersistedState_doRun_setLastAcceptedState pending_node"
+    from action_cases show False
+    proof (elim disjE)
+      assume a: "action = Java_AsyncPersistedState_doRun_claim action_node_arg"
+      show False
+        using target changed contract worker(2) plain(1) p a
+        by (auto simp: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+    next
+      assume a: "action = Java_AsyncPersistedState_doRun_setCurrentTerm action_node_arg"
+      show False
+        using target changed contract worker(2) plain(1) p a
+        by (auto simp: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+    next
+      assume a: "action = Java_AsyncPersistedState_doRun_setLastAcceptedState action_node_arg"
+      show False
+        using target changed contract worker(2) plain(1) p a
+        by (auto simp: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
+    qed
+  qed
+qed
 
 lemma caller_contract_plain:
   assumes "\<not> write_step action" "\<not> is_start action" "caller_contract
@@ -527,7 +605,9 @@ lemma caller_contract_plain:
 lemma worker_call_not_master:
   assumes "worker_action action" "java_call state action \<noteq> state"
   shows "node_role (java_memory (java_call state action) (action_node action)) \<noteq> Master_Eligible"
-  using assms by (cases action) (auto simp: Let_def java_persist_def split: if_splits)
+  using assms
+  by (cases action; simp_all only: worker_action.simps)
+     (auto simp: Let_def java_persist_def split: if_splits)
 
 text \<open>
   The first step of a write.
