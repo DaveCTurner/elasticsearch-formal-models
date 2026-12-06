@@ -6,17 +6,17 @@ section \<open>Every path holds a legitimate copy\<close>
 
 text \<open>
   \<open>copies_ok\<close> (see \<open>Model\<close>) says that every copy on a path of a node is strictly earlier than the disk that the
-  node acknowledged, or ahead of it in a way that a write of the node could have left. This theory shows that it is
+  node persisted, or ahead of it in a way that a write of the node could have left. This theory shows that it is
   preserved by every call that respects the caller contract, given the link to the abstract state, and that the values
-  of the nodes are published. A call changes the disk that a node acknowledges only by a legitimate step
+  of the nodes are published. A call changes the disk that a node persists only by a legitimate step
   (\<open>disk_step\<close>), and then every copy that was legitimate is still legitimate (\<open>ahead_trans\<close>). The copies that a call
   writes to the paths are the new disk, or for the steps of a write the disk that the write is making, which is a
-  legitimate step from the acknowledged disk.
+  legitimate step from the persisted disk.
 \<close>
 
 lemma ahead_base_mono:
-  assumes "ahead_base initial_configuration messages acked base" "messages \<subseteq> more_messages"
-  shows "ahead_base initial_configuration more_messages acked base"
+  assumes "ahead_base initial_configuration messages persisted base" "messages \<subseteq> more_messages"
+  shows "ahead_base initial_configuration more_messages persisted base"
   using assms(1)
 proof (cases rule: ahead_base_cases)
   case same
@@ -46,23 +46,23 @@ next
 qed
 
 lemma ahead_any_mono:
-  assumes "ahead_any initial_configuration messages acked copy" "messages \<subseteq> more_messages"
-  shows "ahead_any initial_configuration more_messages acked copy"
+  assumes "ahead_any initial_configuration messages persisted copy" "messages \<subseteq> more_messages"
+  shows "ahead_any initial_configuration more_messages persisted copy"
   using assms unfolding ahead_any_def by (blast intro: ahead_base_mono)
 
 lemma ahead_ok_mono:
-  assumes "ahead_ok initial_configuration messages acked copy" "messages \<subseteq> more_messages"
-  shows "ahead_ok initial_configuration more_messages acked copy"
+  assumes "ahead_ok initial_configuration messages persisted copy" "messages \<subseteq> more_messages"
+  shows "ahead_ok initial_configuration more_messages persisted copy"
   using assms unfolding ahead_ok_def by (blast intro: ahead_base_mono)
 
 lemma disk_step_mono:
-  assumes "disk_step initial_configuration messages acked next_disk" "messages \<subseteq> more_messages"
-  shows "disk_step initial_configuration more_messages acked next_disk"
+  assumes "disk_step initial_configuration messages persisted next_disk" "messages \<subseteq> more_messages"
+  shows "disk_step initial_configuration more_messages persisted next_disk"
   using assms unfolding disk_step_def by (blast intro: ahead_ok_mono)
 
 lemma ahead_ok_ahead_any:
-  assumes "ahead_ok initial_configuration messages acked copy"
-  shows "ahead_any initial_configuration messages acked copy"
+  assumes "ahead_ok initial_configuration messages persisted copy"
+  shows "ahead_any initial_configuration messages persisted copy"
   using assms unfolding ahead_ok_def ahead_any_def by blast
 
 lemma disk_wf_term_up:
@@ -71,12 +71,12 @@ lemma disk_wf_term_up:
   using assms unfolding disk_wf_def by (auto intro: order_trans)
 
 lemma ahead_base_term:
-  assumes "ahead_base initial_configuration messages acked base"
-  shows "disk_term base = disk_term acked"
+  assumes "ahead_base initial_configuration messages persisted base"
+  shows "disk_term base = disk_term persisted"
   using assms by (cases rule: ahead_base_cases) simp_all
 
 lemma disk_wf_ahead_base:
-  assumes "disk_wf acked" "ahead_base initial_configuration messages acked base"
+  assumes "disk_wf persisted" "ahead_base initial_configuration messages persisted base"
   shows "disk_wf base"
   using assms(2)
 proof (cases rule: ahead_base_cases)
@@ -97,20 +97,20 @@ next
 qed
 
 lemma disk_wf_disk_step:
-  assumes "disk_wf acked" "disk_step initial_configuration messages acked next_disk"
+  assumes "disk_wf persisted" "disk_step initial_configuration messages persisted next_disk"
   shows "disk_wf next_disk"
 proof -
   from assms(2) show ?thesis unfolding disk_step_def
   proof
-    assume "ahead_ok initial_configuration messages acked next_disk"
-    then obtain base later where hb: "ahead_base initial_configuration messages acked base"
-      and le: "disk_term acked \<le> later" and next_eq: "next_disk = base\<lparr>disk_term := later\<rparr>"
+    assume "ahead_ok initial_configuration messages persisted next_disk"
+    then obtain base later where hb: "ahead_base initial_configuration messages persisted base"
+      and le: "disk_term persisted \<le> later" and next_eq: "next_disk = base\<lparr>disk_term := later\<rparr>"
       unfolding ahead_ok_def by blast
     have "disk_wf base" using assms(1) hb by (rule disk_wf_ahead_base)
-    moreover have "disk_term base = disk_term acked" using hb by (rule ahead_base_term)
+    moreover have "disk_term base = disk_term persisted" using hb by (rule ahead_base_term)
     ultimately show ?thesis using le next_eq unfolding disk_wf_def by simp
   next
-    assume "stale_step acked next_disk"
+    assume "stale_step persisted next_disk"
     then show ?thesis unfolding stale_step_def disk_wf_def by simp
   qed
 qed
@@ -141,11 +141,15 @@ lemma copies_ok_with_recorded[simp]:
   unfolding copies_ok_def by simp
 
 lemma ahead_ok_published_position:
-  assumes "ahead_ok initial_configuration messages acked next_disk"
-  assumes "published_position messages (disk_position acked)"
+  assumes "ahead_ok initial_configuration messages persisted next_disk"
+  assumes "published_position messages (disk_position persisted)"
   shows "published_position messages (disk_position next_disk)"
 proof -
-  from assms(1) obtain base later where hb: "ahead_base initial_configuration messages acked base"
+  from assms(1) obtain base later where hb: "ahead_base
+                                                 initial_configuration
+                                                 messages
+                                                 persisted
+                                                 base"
     and next_eq: "next_disk = base\<lparr>disk_term := later\<rparr>"
     unfolding ahead_ok_def by blast
   from hb show ?thesis
@@ -230,7 +234,7 @@ proof -
   qed
 qed
 
-lemma copies_ok_patch_acked:
+lemma copies_ok_patch_persisted:
   assumes ok: "copies_ok initial_configuration state" and started: "java_started state node"
   shows "copies_ok initial_configuration
            (java_with_copies
@@ -340,11 +344,11 @@ qed (auto simp: Let_def copies_finite_put copies_finite_persist copies_finite_st
 
 text \<open>
   \<^bold>\<open>The recorded paths.\<close> \<open>recorded_ok\<close> (see \<open>Data_Paths\<close>) is about the structure of the nodes only: what their paths hold, their recorded
-  and active paths, and the disks that they acknowledged. It does not mention the messages or the abstract state. The steps
+  and active paths, and the disks that they persisted. It does not mention the messages or the abstract state. The steps
   that change them are the steps of a write, a start, and the decommission of a node. Every other call is made of
-  \<open>java_put\<close> and \<open>java_persist\<close>, which replace the in-memory state of a running node and what it acknowledged, and change
+  \<open>java_put\<close> and \<open>java_persist\<close>, which replace the in-memory state of a running node and what it persisted, and change
   nothing else of the node (\<open>plain_shape\<close>). Such a call keeps \<open>recorded_ok\<close> if it does not change the disk that the node
-  acknowledged, which the caller contract says of a call that writes (a call that changes the disk is made in the steps of
+  persisted, which the caller contract says of a call that writes (a call that changes the disk is made in the steps of
   a write), and which is true of the other calls because they do not change what \<open>disk_of\<close> says.
 \<close>
 
@@ -610,7 +614,7 @@ lemma copy_legit:
   using copies assms unfolding copies_ok_def by blast
 
 text \<open>
-  The state after a call in which one node acknowledges a new disk, which writes no path. Everything else is as it was,
+  The state after a call in which one node persists a new disk, which writes no path. Everything else is as it was,
   except that there may be more messages.
 \<close>
 
@@ -700,7 +704,7 @@ next
 qed
 
 text \<open>
-  Calls that change the state of one node, and so possibly the disk that it acknowledges, leave the paths of the node as
+  Calls that change the state of one node, and so possibly the disk that it persists, leave the paths of the node as
   \<open>copies_ok_next\<close> says.
 \<close>
 
@@ -716,10 +720,10 @@ next
 qed
 
 lemma disk_step_refl: "disk_step initial_configuration messages disk disk"
-  unfolding disk_step_def by (blast intro: ahead_ok_acked)
+  unfolding disk_step_def by (blast intro: ahead_ok_persisted)
 
-lemma disk_step_ahead_ok: "ahead_ok initial_configuration messages acked next_disk \<Longrightarrow>
-    disk_step initial_configuration messages acked next_disk"
+lemma disk_step_ahead_ok: "ahead_ok initial_configuration messages persisted next_disk \<Longrightarrow>
+    disk_step initial_configuration messages persisted next_disk"
   unfolding disk_step_def by blast
 
 lemma java_put_target:
@@ -837,7 +841,7 @@ qed
 
 text \<open>
   The writes that bootstrap a node, vote, accept a publication and apply a commit are legitimate steps of the
-  acknowledged disk, whatever the role of the node.
+  persisted disk, whatever the role of the node.
 \<close>
 
 lemma target_set_initial:
@@ -926,7 +930,7 @@ proof -
               (java_disk state node)
               (java_disk state node)
           \<and> disk_wf (java_disk state node)"
-      using ahead_ok_acked disk_wf_state by blast
+      using ahead_ok_persisted disk_wf_state by blast
   qed
 qed
 
@@ -999,7 +1003,7 @@ proof -
               (java_disk state voter)
               (java_disk state voter)
           \<and> disk_wf (java_disk state voter)"
-      using ahead_ok_acked disk_wf_state by blast
+      using ahead_ok_persisted disk_wf_state by blast
   qed
 qed
 
@@ -1110,7 +1114,7 @@ proof -
               (java_disk state node)
               (java_disk state node)
           \<and> disk_wf (java_disk state node)"
-      using ahead_ok_acked disk_wf_state by blast
+      using ahead_ok_persisted disk_wf_state by blast
   qed
 qed
 
@@ -1159,7 +1163,7 @@ proof -
     proof (cases "disk_committed_configuration (java_disk state node) = disk_accepted_configuration (java_disk state node)")
       case same: True
       have "disk_of ?new_memory = java_disk state node" using eq same by (cases "java_disk state node") simp
-      then show ?thesis using ahead_ok_acked disk_wf_state by metis
+      then show ?thesis using ahead_ok_persisted disk_wf_state by metis
     next
       case different: False
       have acc_nonempty: "disk_accepted_configuration (java_disk state node) \<noteq> {}"
@@ -1203,7 +1207,7 @@ proof -
               (java_disk state node)
               (java_disk state node)
           \<and> disk_wf (java_disk state node)"
-      using ahead_ok_acked disk_wf_state by blast
+      using ahead_ok_persisted disk_wf_state by blast
   qed
 qed
 
@@ -1880,7 +1884,7 @@ next
                    (java_disk state node)
                    (java_disk call node)
                \<and> disk_wf (java_disk call node)"
-      using ahead_ok_acked disk_wf_state by simp
+      using ahead_ok_persisted disk_wf_state by simp
   qed
   show ?thesis
   proof (cases "startup_persisted ?memory")
@@ -1957,7 +1961,7 @@ next
                   (java_disk state node)
                   (java_disk state node)
               \<and> disk_wf (java_disk state node)"
-          using ahead_ok_acked disk_wf_state by blast
+          using ahead_ok_persisted disk_wf_state by blast
       qed
     qed
   qed
@@ -2017,7 +2021,7 @@ proof -
               (java_disk state node)
               (java_disk state node)
           \<and> disk_wf (java_disk state node)"
-      using ahead_ok_acked disk_wf_state by blast
+      using ahead_ok_persisted disk_wf_state by blast
   qed
 qed
 
@@ -2101,7 +2105,7 @@ proof -
               (java_disk state node)
               (java_disk state node)
           \<and> disk_wf (java_disk state node)"
-      using ahead_ok_acked disk_wf_state by blast
+      using ahead_ok_persisted disk_wf_state by blast
   qed
 qed
 
@@ -2179,7 +2183,7 @@ qed (use assms(1) in simp_all)
 
 text \<open>
   The first step of the start of a node makes it start up again: the process restarts, and the node has no in-memory state. Its
-  placeholder memory is that of a coordinating-only node that has read the disk that the node acknowledged, which the paths
+  placeholder memory is that of a coordinating-only node that has read the disk that the node persisted, which the paths
   do not contradict.
 \<close>
 
@@ -2190,7 +2194,7 @@ proof -
   have memory: "java_memory (java_to_starting state node action remaining) node
                 = (memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
     using java_to_starting_same[OF started, of action remaining] by simp
-  have published_acked: "published_position (java_messages state) (disk_position (java_disk state node))"
+  have published_persisted: "published_position (java_messages state) (disk_position (java_disk state node))"
     using published started unfolding values_published_def held_pair_def
     by (auto dest: published_pair_position)
   show ?thesis unfolding copies_ok_def
@@ -2212,7 +2216,7 @@ proof -
       proof (cases "other = node")
         case True
         then show ?thesis
-          using memory published_acked disk_wf_state by (simp add: memory_of_disk_def)
+          using memory published_persisted disk_wf_state by (simp add: memory_of_disk_def)
       next
         case False
         with other_started have "java_started state other" by simp
@@ -2359,7 +2363,7 @@ proof -
         using copies_ok_write_complete[OF assms(1,2) started] by simp
       moreover have "java_started ?returned ?node"
         using java_complete_write_started[OF assms(1) started started] by simp
-      ultimately show ?thesis unfolding call copies_ok_with_recorded by (rule copies_ok_patch_acked)
+      ultimately show ?thesis unfolding call copies_ok_with_recorded by (rule copies_ok_patch_persisted)
     next
       case more: False
       have target: "ahead_ok initial_configuration (java_messages state) (java_disk state ?node) ?target"
@@ -2486,7 +2490,7 @@ qed
 
 text \<open>
   \<^bold>\<open>The recorded paths are preserved by every call.\<close> A call that is not a step of a write or a start leaves the disk that
-  the node acknowledged as it was: the calls that write are made in the steps of a write, so a direct call of one is a call that
+  the node persisted as it was: the calls that write are made in the steps of a write, so a direct call of one is a call that
   does not change the disk (the caller contract says so), and the other calls do not change what \<open>disk_of\<close> says.
 \<close>
 

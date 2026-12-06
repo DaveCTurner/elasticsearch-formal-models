@@ -439,7 +439,7 @@ next
           using old_link coord sp unfolding disk_link_def by simp_all
         have cu: "disk_catch_up initial_configuration abstract_state node (java_disk state node)"
           using old_link nonmaster unfolding disk_link_def by simp
-        then have acked_wf: "position_term (disk_position (java_disk state node)) \<le> disk_term (java_disk state node)"
+        then have persisted_wf: "position_term (disk_position (java_disk state node)) \<le> disk_term (java_disk state node)"
           unfolding disk_catch_up_def by blast
         have published: "published_position (java_messages state) p" by (rule startup_published[OF sp])
         have base: "ahead_base

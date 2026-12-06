@@ -1,4 +1,4 @@
-# Plan: recorded paths, and no acknowledged disk in the restart contract
+# Plan: recorded paths, and no persisted disk in the restart contract
 
 Working plan for the `Java/` model of `isabelle/cluster-coordination`. Read `isabelle/CLAUDE.md` first (jEdit MCP
 workflow, formatter, naming). Stages are done one at a time, each by one agent, because they share one jEdit instance
@@ -16,22 +16,22 @@ and the same theory files. Every stage ends with the whole session green and com
 * A node that is not `Started` is not running: `java_put` and `java_persist` check `java_running`.
 * `java_set` and `java_start` write no path. Paths are written only by `Java_Writer_completeCommit`, one at a time.
 * The restart carries the disk it read in the action. Caller contract `restart_contract`: the read is a best copy
-  (`load_best_on_disk_state`) and some path holds the acknowledged disk exactly (`restart_paths_ok`). `start_target`
-  (`ahead_ok` of the acknowledged disk, or the empty disk for a node with nothing) is what later steps and the
+  (`load_best_on_disk_state`) and some path holds the persisted disk exactly (`restart_paths_ok`). `start_target`
+  (`ahead_ok` of the persisted disk, or the empty disk for a node with nothing) is what later steps and the
   simulations use (`action_contract` of a start).
-* The "acknowledged disk" is the field `paths_acked` (`java_disk`). For a master-eligible node it equals
+* The "persisted disk" is the field `paths_persisted` (`java_disk`). For a master-eligible node it equals
   `disk_of memory` (link clause); for a data node it is the disk the worker has completed; for a coordinating-only node
   it is the disk it read at startup.
 
 ## Target semantics (decided with the user)
 
-1. While a node runs, the persisted state is in memory (`CoordinationState.PersistedState`); "acknowledged disk" hides
-   that. At startup the memory is gone and only the paths remain. A restart must not lose what the node acknowledged.
-2. Every path that was active in the last run holds a copy not below what the node acknowledged (writes go to all
+1. While a node runs, the persisted state is in memory (`CoordinationState.PersistedState`); "persisted disk" hides
+   that. At startup the memory is gone and only the paths remain. A restart must not lose what the node persisted.
+2. Every path that was active in the last run holds a copy not below what the node persisted (writes go to all
    active paths in turn; a failed write leaves some ahead; the writer is then poisoned). So the contract is: *the
    restart's path set contains at least one path of the last successful start* (the **recorded set**). It is weaker
-   than today's "some path holds the exact acknowledged disk".
-3. A node that is not master-eligible may have acknowledged things in memory that it never wrote (terms, votes), but
+   than today's "some path holds the exact persisted disk".
+3. A node that is not master-eligible may have persisted things in memory that it never wrote (terms, votes), but
    those do not count (votes only count from master-eligible nodes). A start that writes nothing (coordinating-only)
    makes nothing new durable, so it must not move the persisted disk or the abstract node, and must not change the
    recorded set.
@@ -43,7 +43,7 @@ and the same theory files. Every stage ends with the whole session green and com
 ### S1. A start that writes nothing is a stutter (persisted disk and abstract node unchanged)
 
 Semantics: for `new_role = Coordinating_Only` the node gets `memory_of_disk role D` (D = the disk that was read, with
-`startup_persisted = Some (D term, D position)`), but `paths_acked` stays what it was and the abstract node does not move.
+`startup_persisted = Some (D term, D position)`), but `paths_persisted` stays what it was and the abstract node does not move.
 Consequences to carry through:
 
 * `Node_State`: `java_finish_start` passes `java_disk state node` (not `D`) as the persisted disk to `java_start` when
@@ -56,7 +56,7 @@ Consequences to carry through:
   Fix every proof that unfolds `disk_link` (Link: frame lemma `disk_link_memory_update`; Disk ~26; Publish_Response_Commit 9;
   Publish_Request; Election; Client_Value; Copies).
 * `Simulation/Disk.thy`, `simulate_restart_reads`: roles other than `Coordinating_Only` as now; `Coordinating_Only` is a
-  stutter (abstract unchanged), proved from the old node's `disk_catch_up` (the proof already derives `cu_acked`) and
+  stutter (abstract unchanged), proved from the old node's `disk_catch_up` (the proof already derives `cu_persisted`) and
   `start_target`. `linked_to_starting` (Link) and the `prepare` simulation in `Refinement` read the node's own persisted
   disk as a coordinating-only start, so they become stutters too.
 * The first commit of a coordinating-only node (`handleCommit` with `startup_persisted = Some`, writes `replaced_disk`):
@@ -85,25 +85,25 @@ Acceptance: whole session green (every theory individually, see Rules), formatte
   startup write completes"; the extra rule is required for soundness (explained in the S1 notes: after the replacement the
   persisted disk is ahead of what the old recorded paths hold). Document this.
 * `Data_Paths`: `restart_paths_ok recorded paths` := `recorded = {} \/ recorded Int paths <> {}`; `restart_contract` loses its
-  mention of the acknowledged disk.
+  mention of the persisted disk.
 * Invariant `recorded_ok` (add to `copies_ok` or `java_invariants`): for every started node and every `p` in `paths_recorded`,
   either the copy on `p` is not below the persisted disk (rank, and term not lower) or `p` holds nothing and the persisted
   disk is the empty disk. Preserved by: each `Java_Writer_completeCommit` step, `java_set`, failed writes, `java_to_starting`,
-  `java_finish_start`, decommission. Needs a lemma that every `ahead_any acked copy` ranks at least `acked`
+  `java_finish_start`, decommission. Needs a lemma that every `ahead_any persisted copy` ranks at least `persisted`
   (check each kind of `ahead_base`; the stale kind needs `normalized` positions and the flags key).
 * Reprove `restart_paths_ok_read` (`ahead_ok` of the persisted disk for any set meeting the recorded paths) and
   `start_target_of_restart_contract`.
 
 Acceptance as S1. Update README and the comments describing the contract.
 
-### S3. Derive the persisted disk (remove `paths_acked`)
+### S3. Derive the persisted disk (remove `paths_persisted`)
 
 Replace the stored persisted disk by the greatest lower bound over the recorded paths' copies (rank and term minimum; a
 relation `persisted_of`, since equal-rank copies can differ in value). Running master: equals `disk_of memory`. Running data
 node: the disk the worker has completed. `Starting`: the same derivation; a failed start that writes the disk it read onto
 every recorded path makes the bound rise, and that `completeCommit` step must then be simulated as a silent catch-up of the
 abstract node. Prove the invariants that justify the derivation; no ghost field. Rename what is left (e.g. data-node
-completed disk) so that nothing is called "acknowledged". This is the largest stage. If after a serious attempt the link
+completed disk) so that nothing is called "persisted". This is the largest stage. If after a serious attempt the link
 cannot be stated without a stored or ghost disk, STOP: leave the tree green at the S2 state, and report precisely what
 blocks it. Do not force it.
 

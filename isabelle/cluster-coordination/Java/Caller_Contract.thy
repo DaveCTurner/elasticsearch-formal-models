@@ -168,7 +168,7 @@ text \<open>
   what was read from them. It is not a condition of the later steps, because those steps can
   overwrite the recorded paths; they respect \<open>action_contract\<close>, which says only that the disk that
   was read is one that a restart can read (\<open>start_target\<close>) and that the node has a data path. This holds of every state that a caller reaches after the first step: the
-  node does not acknowledge anything while its start is writing, and a message that is sent only adds to the messages.
+  node does not persist anything while its start is writing, and a message that is sent only adds to the messages.
   The first step's contract implies that of the later ones (\<open>start_target_of_restart_contract\<close>, \<open>restart_contract_paths\<close>), in every
   state that has \<open>copies_ok\<close> and \<open>recorded_ok\<close>.
 \<close>

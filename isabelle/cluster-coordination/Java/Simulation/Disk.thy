@@ -987,10 +987,10 @@ lemma catch_up_stutter:
   using assms by (simp add: catch_up_def advance_term_def)
 
 text \<open>
-  The disk that a node that has started acknowledged is one that the abstract node has caught up with, whatever its role.
+  The disk that a node that has started persisted is one that the abstract node has caught up with, whatever its role.
 \<close>
 
-lemma started_acked_catch_up:
+lemma started_persisted_catch_up:
   assumes alive: "\<not> java_decommissioned state node"
   assumes started: "java_started state node"
   shows "disk_catch_up initial_configuration abstract_state node (java_disk state node)"
@@ -1014,7 +1014,7 @@ next
 qed
 
 text \<open>
-  A node that has started, and reads a disk that is ahead of the one that it acknowledged (\<open>ahead_ok\<close>), has an abstract node
+  A node that has started, and reads a disk that is ahead of the one that it persisted (\<open>ahead_ok\<close>), has an abstract node
   that catches up with the disk that is read, by a chain of at most three silent transitions.
 \<close>
 
@@ -1030,9 +1030,9 @@ lemma restart_catch_up_started:
                                    next_abstract_state"
 proof -
   let ?old_disk = "disk"
-  have cu_acked: "disk_catch_up initial_configuration abstract_state node (java_disk state node)"
-    by (rule started_acked_catch_up[OF alive started])
-    note cu = cu_acked
+  have cu_persisted: "disk_catch_up initial_configuration abstract_state node (java_disk state node)"
+    by (rule started_persisted_catch_up[OF alive started])
+    note cu = cu_persisted
     from cu have term_le: "current_term_of abstract_state node \<le> disk_term (java_disk state node)"
       and position_term_le: "position_term (disk_position (java_disk state node)) \<le> disk_term (java_disk state node)"
       and tip_le: "position_of_tip_of (publications_accepted abstract_state node)
@@ -1054,12 +1054,12 @@ proof -
                                                   (java_messages state)
                                                   (java_disk state node)
                                                   base"
-      and acked_le: "disk_term (java_disk state node) \<le> later"
+      and persisted_le: "disk_term (java_disk state node) \<le> later"
       and old_eq: "?old_disk = base\<lparr>disk_term := later\<rparr>"
       unfolding ahead_ok_def by blast
-    have term_le_later: "current_term_of abstract_state node \<le> later" using term_le acked_le by (rule order_trans)
+    have term_le_later: "current_term_of abstract_state node \<le> later" using term_le persisted_le by (rule order_trans)
     have position_term_le_later: "position_term (disk_position (java_disk state node)) \<le> later"
-      using position_term_le acked_le by (rule order_trans)
+      using position_term_le persisted_le by (rule order_trans)
     from base show ?thesis unfolding ahead_base_def
     proof (elim disjE)
       assume base_eq: "base = java_disk state node"
@@ -1097,7 +1097,7 @@ proof -
       then obtain sender destination request payload where
         msg: "Publish_Msg sender destination request payload \<in> java_messages state"
         and request_term_le: "position_term (publication_position request) \<le> disk_term (java_disk state node)"
-        and acked_less: "disk_position (java_disk state node) < publication_position request"
+        and persisted_less: "disk_position (java_disk state node) < publication_position request"
         and base_eq: "base = \<lparr>
           disk_term                    = disk_term (java_disk state node),
           disk_position                = publication_position request,
@@ -1119,7 +1119,7 @@ proof -
         by (cases "position_term (disk_position (java_disk state node)) = 0")
            (auto simp: normalized_def position_le_iff)
       have tip_lt: "position_of_tip_of (publications_accepted abstract_state node) < publication_position request"
-        using tip_le normalized_le acked_less by (blast intro: order_le_less_trans order_trans)
+        using tip_le normalized_le persisted_less by (blast intro: order_le_less_trans order_trans)
       have positive: "0 < position_term (publication_position request)"
         using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach]
                                       single_state.published_terms_positive_invariant[OF reach] sent_history]
@@ -1128,7 +1128,7 @@ proof -
       proof (cases "current_term_of abstract_state node \<le> position_term (publication_position request)")
         case start_le: True
         have request_term_le_later: "position_term (publication_position request) \<le> later"
-          using request_term_le acked_le by (rule order_trans)
+          using request_term_le persisted_le by (rule order_trans)
         have "restart_catch_up initial_configuration abstract_state node
                   ?old_disk
                   (catch_up_via initial_configuration abstract_state node ?old_disk (request # parent))"
@@ -1270,7 +1270,7 @@ proof -
         "disk_committed_configuration ?old_disk = stale_config"
         "disk_term ?old_disk = later"
         by (simp_all add: old_eq base_eq)
-      have q_term_later: "position_term other_position \<le> later" using q_term acked_le by (rule order_trans)
+      have q_term_later: "position_term other_position \<le> later" using q_term persisted_le by (rule order_trans)
       have tip_le_q: "position_of_tip_of (publications_accepted abstract_state node) \<le> normalized other_position"
         using tip_le q_ge by (rule order_trans)
       show ?thesis
@@ -1361,12 +1361,12 @@ proof -
   proof (cases "java_started state node")
     case started: True
     have cu: "disk_catch_up initial_configuration abstract_state node (java_disk state node)"
-      by (rule started_acked_catch_up[OF alive started])
-    then have acked_wf: "position_term (disk_position (java_disk state node)) \<le> disk_term (java_disk state node)"
+      by (rule started_persisted_catch_up[OF alive started])
+    then have persisted_wf: "position_term (disk_position (java_disk state node)) \<le> disk_term (java_disk state node)"
       unfolding disk_catch_up_def by blast
     have kinds: "ahead_ok initial_configuration (java_messages state) (java_disk state node) disk"
       using target started unfolding start_target_def by blast
-    note bounds = ahead_ok_bounds[OF kinds acked_wf]
+    note bounds = ahead_ok_bounds[OF kinds persisted_wf]
     show ?thesis using cu bounds unfolding disk_link_def by (simp add: memory_of_disk_def)
   next
     case unstarted: False
@@ -1453,12 +1453,12 @@ proof -
   let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := ephemeral\<rparr>"
   obtain new_state where new_state_def: "new_state = java_start state node ?old_disk ?new_memory paths recorded" by simp
   have new_state_eq: "new_state = java_start state node ?old_disk ?new_memory paths recorded" by (rule new_state_def)
-  have cu_acked: "java_started state node \<Longrightarrow> disk_catch_up
-                                                initial_configuration
-                                                abstract_state
-                                                node
-                                                (java_disk state node)"
-    using started_acked_catch_up[OF alive] by blast
+  have cu_persisted: "java_started state node \<Longrightarrow> disk_catch_up
+                                                    initial_configuration
+                                                    abstract_state
+                                                    node
+                                                    (java_disk state node)"
+    using started_persisted_catch_up[OF alive] by blast
   have rc: "\<exists>next_abstract_state. restart_catch_up initial_configuration abstract_state node ?old_disk next_abstract_state"
   proof (cases "java_started state node")
     case unstarted: False
@@ -1630,7 +1630,7 @@ next
 qed
 
 text \<open>
-  A restart that respects the caller contract reads the disk that the node acknowledged, or one that a write
+  A restart that respects the caller contract reads the disk that the node persisted, or one that a write
   of the node could have left behind (\<open>start_target\<close>, \<open>restart_paths_ok_read\<close>), so it is simulated by a chain of silent
   transitions: the abstract node catches up with the disk that is read.
 \<close>

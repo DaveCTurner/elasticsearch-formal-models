@@ -12,10 +12,13 @@ text \<open>
   \<^item> \<open>java_state\<close>: for each node, its \<open>node_lifecycle\<close>, and the messages that the calls have returned.
   \<^item> \<open>java_memory\<close>: the in-memory state of a node, which is its \<open>CoordinationState\<close> and the \<open>PersistedState\<close>
     that it reads, as the fields of \<open>node_memory_state\<close> (see \<open>Base\<close>).
-  \<^item> \<open>java_disk\<close> and \<open>java_copies\<close>: the persisted state that the node last acknowledged, and what each of its
-    data paths holds.
+  \<^item> \<open>java_disk\<close> and \<open>java_copies\<close>: the persisted state of the node, and what each of its
+    data paths holds. For a running node the persisted state is the one in the in-memory \<open>PersistedState\<close> (for a
+    master-eligible node, \<open>disk_of memory\<close>); for a data node it is the disk that its worker has completed; for a
+    coordinating-only node it is the disk that it persisted before startup (it does not write what it reads). For a node
+    that is starting up it is the persisted state of the dead incarnation, which the paths must still give back.
   \<^item> \<open>java_start\<close>: a node starts with the state that it read. \<open>java_set\<close>: a call replaces the in-memory state of a node,
-    and the disk that it acknowledged.
+    and the disk that it persisted.
 \<close>
 
 text \<open>
@@ -31,12 +34,12 @@ text \<open>
   state that it read to the data paths, one path at a time, and nothing else of the node runs (the transport does not
   deliver to it, and the \<open>Coordinator\<close> has not started), so none of its calls does anything (\<open>java_running\<close>). If a
   write fails then the start throws, and the node stays in this state until it is started again. What it keeps is
-  the data paths, what the previous incarnation acknowledged and the paths that it recorded (\<open>node_paths\<close>), which the
+  the data paths, what the previous incarnation persisted and the paths that it recorded (\<open>node_paths\<close>), which the
   paths still have to be able to give back, and its new ephemeral ID, which Java makes before it writes anything: the ID is bumped when the node starts
   up, and not when the start returns (a restart that interrupts the start gives yet another one). A message that is
   addressed to the node is not handled until it is running, because none of its calls does anything. A start that has nothing to write is
   the same two steps, one straight after the other. A node that is starting up has no in-memory state:
-  \<open>java_memory\<close> is that of a coordinating-only node that has just read the disk that the previous incarnation acknowledged,
+  \<open>java_memory\<close> is that of a coordinating-only node that has just read the disk that the previous incarnation persisted,
   which is what the link to the abstract model needs of a node that is not running.
 \<close>
 
@@ -125,14 +128,19 @@ definition java_memory :: "java_state \<Rightarrow> node \<Rightarrow> node_memo
     (case java_node state node of
        Started _ memory \<Rightarrow> memory
      | Starting paths ephemeral \<Rightarrow>
-         (memory_of_disk Coordinating_Only (paths_acked paths))\<lparr>ephemeral_id := ephemeral\<rparr>
+         (memory_of_disk Coordinating_Only (paths_persisted paths))\<lparr>ephemeral_id := ephemeral\<rparr>
      | _ \<Rightarrow> unstarted_memory)"
+
+text \<open>
+  \<open>java_disk\<close>: the persisted state of the node (\<open>paths_persisted\<close>), or the empty disk for a node that has not started.
+  It is not a disk that anyone has acknowledged: see the description of \<open>java_disk\<close> at the top of this theory.
+\<close>
 
 definition java_disk :: "java_state \<Rightarrow> node \<Rightarrow> on_disk_state" where
   "java_disk state node =
     (case java_node state node of
-       Started paths _ \<Rightarrow> paths_acked paths
-     | Starting paths _ \<Rightarrow> paths_acked paths
+       Started paths _ \<Rightarrow> paths_persisted paths
+     | Starting paths _ \<Rightarrow> paths_persisted paths
      | _ \<Rightarrow> unstarted_disk)"
 
 text \<open>
@@ -188,7 +196,7 @@ definition java_failed :: "java_state \<Rightarrow> node \<Rightarrow> bool" whe
      | _ \<Rightarrow> False)"
 
 text \<open>
-  \<open>java_started\<close>: the node has been started, and has paths and an acknowledged disk, whether it is running or is starting up
+  \<open>java_started\<close>: the node has been started, and has paths and a persisted disk, whether it is running or is starting up
   again. \<open>java_running\<close>: its calls do something, which is to say that it is not starting up.
   \<open>java_starting\<close>: it is starting up.
 \<close>
@@ -232,9 +240,9 @@ text \<open>
   (\<open>Java_Writer_completeCommit\<close>); a coordinating-only node writes nothing until its first commit; and a node that has
   never started has nothing to write, because the empty disk that it reads is read in the same way as no disk.
 
-  \<open>java_set state node disk memory\<close> acknowledges \<open>disk\<close> and replaces the in-memory state of \<open>node\<close>, which keeps its
+  \<open>java_set state node disk memory\<close> persists \<open>disk\<close> and replaces the in-memory state of \<open>node\<close>, which keeps its
   active paths and the write that is in progress, or that has failed. It writes no path: the paths keep what they hold.
-  A call that changes the disk that a node acknowledges is made through the steps of a write, which write the paths one
+  A call that changes the disk that a node persists is made through the steps of a write, which write the paths one
   at a time before the call returns (see \<open>Java_Writer_completeCommit\<close>), so what a failed write left behind survives the
   calls of the node that do not write.
 \<close>
@@ -252,7 +260,7 @@ definition java_start ::
   "java_start state node disk memory paths recorded =
     state\<lparr>java_node := (java_node state)(node := Started
       \<lparr>
-        paths_acked     = disk,
+        paths_persisted = disk,
         paths_copies    = java_copies state node,
         paths_active    = paths,
         paths_recorded  = recorded,
@@ -267,7 +275,7 @@ definition java_set ::
   "java_set state node disk memory =
     state\<lparr>java_node := (java_node state)(node := Started
       \<lparr>
-        paths_acked     = disk,
+        paths_persisted = disk,
         paths_copies    = java_copies state node,
         paths_active    = java_active state node,
         paths_recorded  = java_recorded state node,
@@ -605,7 +613,7 @@ lemma java_with_recorded_other[simp]:
 text \<open>
   \<open>java_to_starting state node action remaining\<close> is \<open>state\<close> in which \<open>node\<close> is starting up and writing \<open>action\<close>,
   with the paths \<open>remaining\<close> still to reach. This is the first step of every start: the process has restarted, so the
-  in-memory state of the node is gone, and what stays is its paths and the disk that it acknowledged. The new process has
+  in-memory state of the node is gone, and what stays is its paths and the disk that it persisted. The new process has
   a new ephemeral ID, which Java makes before it writes anything, so this is where the ID is bumped: it is one more than the ID of
   the incarnation that the node had, or of the start that this one interrupts. A node that has never started has nothing
   on any path and the ID 0, so it starts up with the ID 1. A node that is decommissioned stays as it is.
@@ -624,7 +632,7 @@ fun lifecycle_to_starting :: "java_action \<Rightarrow> data_path set \<Rightarr
   "lifecycle_to_starting action remaining Never_Started =
     Starting
         \<lparr>
-          paths_acked     = unstarted_disk,
+          paths_persisted = unstarted_disk,
           paths_copies    = (\<lambda>_. None),
           paths_active    = {},
           paths_recorded  = {},
@@ -788,7 +796,7 @@ next
 qed
 
 text \<open>
-  Acknowledging the disk and the memory that a node already has changes nothing.
+  Persisting the disk and the memory that a node already has changes nothing.
 \<close>
 
 lemma java_set_same:

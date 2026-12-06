@@ -22,23 +22,23 @@ A restart (`Java_GatewayMetaState_start node role paths disk`) is possible at an
 whatever the node was doing: it drops any write in progress and reads the paths that it is given. The action carries the
 `disk` that was read, which the contract says is the best copy (`load_best_on_disk_state`). A coordinating-only node writes nothing to
 its paths when it starts (until its first commit), so its start is a stutter of the persisted state: the node's in-memory state is the
-`disk` that it read (with `startup_persisted` remembering its term and position), but its persisted disk (`paths_acked`) and its abstract
+`disk` that it read (with `startup_persisted` remembering its term and position), but its persisted disk (`paths_persisted`) and its abstract
 node stay what they were, and the disk that it read is only known to be ahead of the persisted one (`disk_link`). Its first commit
 replaces the persisted disk by the state that it started with, and the abstract node catches up with it by silent transitions
 (`simulate_handle_commit`), in the way that a restart catches up. Any other node that has started writes `disk` back to every path one at a time, in the steps of a write
 (`prepareCommit` with the paths that it starts with as those it has still to reach, `completeCommit`, and the call, which makes the node
 start, returns after the last), so a start can fail part way and leave some paths written, and a restart that follows reads them.
 The first step of such a start makes the node `Starting` (a `node_lifecycle` state, next to `Started`): the process has restarted, so its
-in-memory state is gone, and the lifecycle state keeps only the paths, the disk that the previous incarnation acknowledged and the node's
+in-memory state is gone, and the lifecycle state keeps only the paths, the disk that the previous incarnation persisted and the node's
 new ephemeral ID, which this first step bumps (Java makes it before anything is written; a start that interrupts another bumps it again). A
 start that has nothing to write is the same two steps (`java_to_starting`, then `java_finish_start`) one straight after the other. A node that is starting up is not running (`java_running`): none of its calls does anything (`java_put` and `java_persist`
 reject them), because the transport does not deliver to it and the `Coordinator` has not started. It becomes `Started`, with the in-memory
 state that it read and its next ephemeral ID, when the last path has been written, and stays `Starting` if a write fails, until a restart.
-`java_memory` of a `Starting` node is that of a coordinating-only node that has read its acknowledged disk, which is what the link to the
+`java_memory` of a `Starting` node is that of a coordinating-only node that has read its persisted disk, which is what the link to the
 abstract model needs of it (`linked_to_starting`).
 The set of paths can change at a restart. It also catches the current term up to the greatest that any path holds, where
 Elasticsearch today throws a `CorruptStateException` (a change to `loadBestOnDiskState`, described at
-`restart_read`). A path can hold a copy that is ahead of the node's acknowledged disk, if a write of the node left it: a vote, the
+`restart_read`). A path can hold a copy that is ahead of the node's persisted disk, if a write of the node left it: a vote, the
 acceptance of a sent publish request, the application of a sent commit, bootstrapping, or, for a node that is not
 master-eligible, a stale state that differs only in the value or in the version of a position at term zero
 (`ahead_base`): the stale state that a worker or a coordinating-only node writes can reach some paths and not others.
@@ -60,11 +60,11 @@ never started records the paths that it is given (which hold nothing, with the e
 start keeps them. A recorded path holds a copy that is not below the persisted disk (in rank and in term), or nothing if the persisted
 disk is the empty disk (`recorded_holds`, `recorded_ok` in `Java/Data_Paths`, proved for every reachable state by
 `recorded_ok_call` in `Java/Copies`, and in `java_invariants`), so a restart that meets the recorded paths reads a disk that is
-ahead of the persisted one (`restart_paths_ok_read`). That is weaker than asking for a path that holds the acknowledged disk exactly. Every other fact about what the paths hold is proved. `copies_ok` in
-`Java/Data_Paths` says that every copy on a path is earlier than the acknowledged disk in the order of copies, or ahead of
+ahead of the persisted one (`restart_paths_ok_read`). That is weaker than asking for a path that holds the persisted disk exactly. Every other fact about what the paths hold is proved. `copies_ok` in
+`Java/Data_Paths` says that every copy on a path is earlier than the persisted disk in the order of copies, or ahead of
 it in one of the ways above (`ahead_any`, which allows any term, because a path that was left out keeps the term that
 it had). `Java/Copies` shows that every call preserves it (`copies_ok_call`), from the link to the abstract state, the
-values of the nodes (`Client/Values`) and `ahead_trans` in `Java/Link`: a legitimate step of the acknowledged disk
+values of the nodes (`Client/Values`) and `ahead_trans` in `Java/Link`: a legitimate step of the persisted disk
 (`disk_step`: a write, or a stale step of a worker or of a coordinating-only node) keeps every legitimate copy
 legitimate. `java_invariants` in `Java/Refinement` proves it together with the link and the values, because a restart is
 simulated from `copies_ok`. `Java/Simulation/Disk` and `Java/Refinement` simulate everything else.

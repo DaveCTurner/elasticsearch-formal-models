@@ -381,7 +381,7 @@ lemma values_published_with_write[simp]:
   unfolding values_published_def by simp
 
 text \<open>
-  A restart that reads the disk that the node has acknowledged, or an empty disk if it has not started, keeps the
+  A restart that reads the disk that the node has persisted, or an empty disk if it has not started, keeps the
   values published.
 \<close>
 

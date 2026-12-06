@@ -297,12 +297,16 @@ datatype java_action =
   | Java_AsyncPersistedState_doRun_setLastAcceptedState node
 
 text \<open>
-  What a node that has started keeps about its disks: \<open>paths_acked\<close>, the disk that the node last wrote to every
-  one of its active paths, and so acknowledged, which is what the rest of the model calls the disk of the node;
+  What a node that has started keeps about its disks: \<open>paths_persisted\<close>, the persisted state of the node, which is
+  what the rest of the model calls the disk of the node. For a node that is running it is the persisted state in memory
+  (the \<open>PersistedState\<close> of \<open>CoordinationState\<close>; \<open>disk_of memory\<close> for a master-eligible node), for a
+  data node it is the disk that its worker has completed, and for a coordinating-only node it is the disk that it persisted
+  before startup (it does not write what it reads). For a node that is starting up it is the persisted state of the
+  dead incarnation, which the paths must still give back;
   \<open>paths_copies\<close>, what every path holds; \<open>paths_active\<close>, the paths that the node writes to;
   \<open>paths_recorded\<close>, the paths that held the disk of the node when its last write completed (the paths of the last
   successful start or write: every path that was active then holds a copy that is not below what the node
-  acknowledged, so a restart that is given at least one of them does not lose it, \<open>restart_paths_ok\<close>); and
+  persisted, so a restart that is given at least one of them does not lose it, \<open>restart_paths_ok\<close>); and
   \<open>paths_pending\<close>, the call whose write to those paths is in progress, if there is one, with \<open>paths_remaining\<close>,
   the active paths that the write has not reached yet (the paths that \<open>Writer.commit\<close> has still to complete the commit
   on: each write removes one, and the call returns when none is left); and \<open>paths_failed\<close>, whether that write has
@@ -326,7 +330,7 @@ text \<open>
 \<close>
 
 record node_paths =
-  paths_acked :: on_disk_state
+  paths_persisted :: on_disk_state
   paths_copies :: path_store
   paths_active :: "data_path set"
   paths_recorded :: "data_path set"

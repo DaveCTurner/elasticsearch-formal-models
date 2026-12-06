@@ -245,12 +245,12 @@ text \<open>
   in-memory state is replaced and the messages are added to the messages set. Otherwise nothing
   changes: this is a call that \<open>CoordinationState\<close> rejects with a
   \<open>CoordinationStateRejectedException\<close>. A master-eligible node's persisted state writes through
-  to the disk before the call returns: the disk that the node acknowledges is the new one, and its paths are written
+  to the disk before the call returns: the disk that the node persists is the new one, and its paths are written
   by the steps of the write that precede the return (\<open>Java_Writer_completeCommit\<close>), never by \<open>java_put\<close> itself. Each call below passes the conditions that it checks, which
   exclude the Java assertions. The caller contract states those assertions that constrain the
   caller. \<open>java_persist\<close> is a write to the disk of a node that is not master-eligible: a step of the
   worker of an \<open>AsyncPersistedState\<close>, or the replacement of the disk of a coordinating-only node (see
-  \<open>replaced_disk\<close>). It changes the acknowledged disk and the in-memory state, and adds no messages. Neither writes any path.
+  \<open>replaced_disk\<close>). It changes the persisted disk and the in-memory state, and adds no messages. Neither writes any path.
 \<close>
 
 definition java_put ::
@@ -501,7 +501,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    The first step (Java_Writer_prepareCommit) is the restart of the process, so it makes the node Starting (java_to_starting): its
    previous incarnation, with its in-memory state, is gone, and the node is not running, which is to say that none of its calls
    does anything (java_put and java_persist), because the transport does not deliver to it and the Coordinator has not started.
-   What it keeps is what its paths hold and the disk that its previous incarnation acknowledged. It also has its new ephemeral ID,
+   What it keeps is what its paths hold and the disk that its previous incarnation persisted. It also has its new ephemeral ID,
    which Java makes before it writes anything, so this first step bumps it (and a restart that interrupts the start bumps it
    again): its address is the new one from then on, but nothing is handled at it until the node runs. The last write (java_completed)
    is the second half: the node finishes starting (java_finish_start), and is Started, with the in-memory state that it read and
@@ -537,11 +537,11 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    (paths_recorded): the path that it writes, and the active paths that hold the disk that the call has written, which
    is every active path, since every one of them has been written. The model computes the set from what the paths hold,
    rather than taking the active paths, so that it does not need an invariant about the progress of a write. While the call is writing it holds the mutex, and the node does nothing
-   else. The node's disk, which is the one that it has acknowledged, and its in-memory state do not change until
+   else. The node's disk, which is the one that it has persisted, and its in-memory state do not change until
    the call returns. The call is only a call of the node that the paths belong to and that changes its state.
 
    If completing a commit fails then the writer throws an IOError, having written some paths and not others
-   (Java_Writer_completeCommit_fails). The call does not return, so it acknowledges nothing and sends no message, and its in-memory
+   (Java_Writer_completeCommit_fails). The call does not return, so it persists nothing and sends no message, and its in-memory
    state does not change.
 
    THE CHANGE TO ELASTICSEARCH THAT THIS ASSUMES. Today nothing makes the node stop at once: the IOError

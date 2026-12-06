@@ -474,7 +474,7 @@ next
                                Coordinating_Only
                                paths
                                (java_disk state node))"
-          using started paths by (simp add: start_target_def ahead_ok_acked)
+          using started paths by (simp add: start_target_def ahead_ok_persisted)
         from simulate_restart_node[OF target]
         obtain next_abstract where silent: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract"
           and next_link: "linked
@@ -622,7 +622,7 @@ lemma copies_ok_initial: "copies_ok initial_configuration java_initial"
 text \<open>
   What holds of every reachable state of the Java model. The state is linked to a reachable abstract state; the
   values that the nodes hold are published (\<open>Values\<close>); and the paths of every node hold nothing but legitimate copies
-  (\<open>copies_ok\<close>), which is what lets a restart read any paths that hold the disk that the node acknowledged, and finitely many
+  (\<open>copies_ok\<close>), which is what lets a restart read any paths that hold the disk that the node persisted, and finitely many
   different copies (\<open>copies_finite\<close>), which is what lets a restart read any paths at all. They are
   proved together, because a restart is simulated from \<open>copies_ok\<close>, and \<open>copies_ok\<close> is preserved from the link and the
   values.

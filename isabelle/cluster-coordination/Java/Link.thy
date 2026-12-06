@@ -341,9 +341,9 @@ definition wire_unique :: "message set \<Rightarrow> bool" where
                                                                      \<and> new_value = new_value')"
 
 text \<open>
-  \<^bold>\<open>Copies stay legitimate as the acknowledged disk advances.\<close> A copy on a path is either strictly earlier than
-  the acknowledged disk in the order of copies, or ahead of it in a way that a write of the node could have left
-  (\<open>ahead_any\<close>). When the node acknowledges a disk that is a legitimate step from the old one (\<open>disk_step\<close>), every
+  \<^bold>\<open>Copies stay legitimate as the persisted disk advances.\<close> A copy on a path is either strictly earlier than
+  the persisted disk in the order of copies, or ahead of it in a way that a write of the node could have left
+  (\<open>ahead_any\<close>). When the node persists a disk that is a legitimate step from the old one (\<open>disk_step\<close>), every
   copy that was legitimate for the old disk is still legitimate for the new one. The order does not include the term,
   so a step that only raises the term keeps the rank of the disk.
 \<close>
@@ -368,7 +368,7 @@ next
 qed
 
 text \<open>
-  A disk that is ahead of an acknowledged disk (\<open>ahead_ok\<close>), whose position is no later than its term, is not behind it in term
+  A disk that is ahead of a persisted disk (\<open>ahead_ok\<close>), whose position is no later than its term, is not behind it in term
   or in normalized position, and its position is no later than its term. This is what a coordinating-only node
   that reads such a disk at startup relies on (\<open>disk_link\<close>).
 \<close>
@@ -377,27 +377,31 @@ lemma normalized_le_self: "normalized position \<le> position"
   by (cases "position_term position = 0") (auto simp: normalized_def position_le_iff)
 
 lemma ahead_ok_bounds:
-  assumes "ahead_ok initial_configuration messages acked disk"
-    "position_term (disk_position acked) \<le> disk_term acked"
-  shows "disk_term acked \<le> disk_term disk"
-    "normalized (disk_position acked) \<le> normalized (disk_position disk)"
-    "position_term (disk_position disk) \<le> disk_term acked"
+  assumes "ahead_ok initial_configuration messages persisted disk"
+    "position_term (disk_position persisted) \<le> disk_term persisted"
+  shows "disk_term persisted \<le> disk_term disk"
+    "normalized (disk_position persisted) \<le> normalized (disk_position disk)"
+    "position_term (disk_position disk) \<le> disk_term persisted"
 proof -
-  from assms(1) obtain base later where hb: "ahead_base initial_configuration messages acked base"
-    and le: "disk_term acked \<le> later" and disk_eq: "disk = base\<lparr>disk_term := later\<rparr>"
+  from assms(1) obtain base later where hb: "ahead_base
+                                                 initial_configuration
+                                                 messages
+                                                 persisted
+                                                 base"
+    and le: "disk_term persisted \<le> later" and disk_eq: "disk = base\<lparr>disk_term := later\<rparr>"
     unfolding ahead_ok_def by blast
-  show "disk_term acked \<le> disk_term disk" using le disk_eq by simp
-  have "normalized (disk_position acked) \<le> normalized (disk_position base)
-        \<and> position_term (disk_position base) \<le> disk_term acked"
+  show "disk_term persisted \<le> disk_term disk" using le disk_eq by simp
+  have "normalized (disk_position persisted) \<le> normalized (disk_position base)
+        \<and> position_term (disk_position base) \<le> disk_term persisted"
     using hb
   proof (cases rule: ahead_base_cases)
     case same
     then show ?thesis using assms(2) by simp
   next
     case (publish sender destination request payload)
-    have "normalized (disk_position acked) \<le> disk_position acked" by (rule normalized_le_self)
-    also have "disk_position acked \<le> publication_position request" using publish(3) by simp
-    finally have "normalized (disk_position acked) \<le> publication_position request" .
+    have "normalized (disk_position persisted) \<le> disk_position persisted" by (rule normalized_le_self)
+    also have "disk_position persisted \<le> publication_position request" using publish(3) by simp
+    finally have "normalized (disk_position persisted) \<le> publication_position request" .
     moreover have "normalized (publication_position request) = publication_position request"
       using publish(5) by (simp add: normalized_def)
     ultimately show ?thesis using publish(2,4) by simp
@@ -411,37 +415,37 @@ proof -
     case (stale_write other_position other_value)
     then show ?thesis by simp
   qed
-  then show "normalized (disk_position acked) \<le> normalized (disk_position disk)"
-    "position_term (disk_position disk) \<le> disk_term acked"
+  then show "normalized (disk_position persisted) \<le> normalized (disk_position disk)"
+    "position_term (disk_position disk) \<le> disk_term persisted"
     using le disk_eq by (simp_all add: order_trans)
 qed
 
 lemma ahead_any_same:
-  assumes "copy = acked\<lparr>disk_term := later\<rparr>"
-  shows "ahead_any initial_configuration messages acked copy"
+  assumes "copy = persisted\<lparr>disk_term := later\<rparr>"
+  shows "ahead_any initial_configuration messages persisted copy"
 proof -
-  have "ahead_base initial_configuration messages acked acked" unfolding ahead_base_def by simp
+  have "ahead_base initial_configuration messages persisted persisted" unfolding ahead_base_def by simp
   then show ?thesis using assms unfolding ahead_any_def by blast
 qed
 
 lemma ahead_any_stale_write:
-  assumes "position_term other_position \<le> disk_term acked"
-    "normalized (disk_position acked) \<le> normalized other_position"
+  assumes "position_term other_position \<le> disk_term persisted"
+    "normalized (disk_position persisted) \<le> normalized other_position"
     "claim_pair messages other_position other_value"
-  assumes "copy = acked\<lparr>
+  assumes "copy = persisted\<lparr>
     disk_term                    := later,
     disk_position                := other_position,
     disk_value                   := other_value,
     disk_accepted_configuration  := stale_config,
     disk_committed_configuration := stale_config
   \<rparr>"
-  shows "ahead_any initial_configuration messages acked copy"
+  shows "ahead_any initial_configuration messages persisted copy"
 proof -
   have "ahead_base
             initial_configuration
             messages
-            acked
-            (acked\<lparr>
+            persisted
+            (persisted\<lparr>
               disk_position                := other_position,
               disk_value                   := other_value,
               disk_accepted_configuration  := stale_config,
@@ -449,7 +453,7 @@ proof -
             \<rparr>)"
     unfolding ahead_base_def using assms(1,2,3)
     by (intro disjI2 exI[of _ other_position] exI[of _ other_value]) auto
-  moreover have "copy = acked\<lparr>
+  moreover have "copy = persisted\<lparr>
     disk_position                := other_position,
     disk_value                   := other_value,
     disk_accepted_configuration  := stale_config,
@@ -460,12 +464,12 @@ proof -
 qed
 
 lemma ahead_base_term_up:
-  assumes "ahead_base initial_configuration messages acked base"
-  assumes "disk_term acked \<le> new_term"
+  assumes "ahead_base initial_configuration messages persisted base"
+  assumes "disk_term persisted \<le> new_term"
   shows "ahead_base
              initial_configuration
              messages
-             (acked\<lparr>disk_term := new_term\<rparr>)
+             (persisted\<lparr>disk_term := new_term\<rparr>)
              (base\<lparr>disk_term := new_term\<rparr>)"
   using assms(1)
 proof (cases rule: ahead_base_cases)
@@ -493,17 +497,21 @@ next
 qed
 
 lemma ahead_any_term_up:
-  assumes "ahead_any initial_configuration messages acked copy"
-  assumes "disk_term acked \<le> new_term"
-  shows "ahead_any initial_configuration messages (acked\<lparr>disk_term := new_term\<rparr>) copy"
+  assumes "ahead_any initial_configuration messages persisted copy"
+  assumes "disk_term persisted \<le> new_term"
+  shows "ahead_any initial_configuration messages (persisted\<lparr>disk_term := new_term\<rparr>) copy"
 proof -
-  from assms(1) obtain base other where hb: "ahead_base initial_configuration messages acked base"
+  from assms(1) obtain base other where hb: "ahead_base
+                                                 initial_configuration
+                                                 messages
+                                                 persisted
+                                                 base"
     and copy_eq: "copy = base\<lparr>disk_term := other\<rparr>"
     unfolding ahead_any_def by blast
   have "ahead_base
             initial_configuration
             messages
-            (acked\<lparr>disk_term := new_term\<rparr>)
+            (persisted\<lparr>disk_term := new_term\<rparr>)
             (base\<lparr>disk_term := new_term\<rparr>)"
     by (rule ahead_base_term_up[OF hb assms(2)])
   moreover have "copy = base\<lparr>disk_term := new_term\<rparr>\<lparr>disk_term := other\<rparr>" using copy_eq by simp
@@ -512,8 +520,8 @@ qed
 
 lemma ahead_any_publish:
   assumes "Publish_Msg sender destination request payload \<in> messages"
-  assumes "position_term (publication_position request) \<le> disk_term acked"
-  assumes "disk_position acked < publication_position request"
+  assumes "position_term (publication_position request) \<le> disk_term persisted"
+  assumes "disk_position persisted < publication_position request"
   assumes "0 < position_term (publication_position request)" "publication_config request \<noteq> stale_config"
   assumes "copy = \<lparr>
     disk_term                    = other,
@@ -522,10 +530,10 @@ lemma ahead_any_publish:
     disk_accepted_configuration  = publication_config request,
     disk_committed_configuration = publication_previous_config request
   \<rparr>"
-  shows "ahead_any initial_configuration messages acked copy"
+  shows "ahead_any initial_configuration messages persisted copy"
 proof -
-  let ?base = "copy\<lparr>disk_term := disk_term acked\<rparr>"
-  have "ahead_base initial_configuration messages acked ?base"
+  let ?base = "copy\<lparr>disk_term := disk_term persisted\<rparr>"
+  have "ahead_base initial_configuration messages persisted ?base"
     unfolding ahead_base_def
     by (rule disjI2, rule disjI1, rule exI[of _ sender], rule exI[of _ destination], rule exI[of _ request],
         rule exI[of _ payload]) (use assms in auto)
@@ -540,55 +548,59 @@ text \<open>
 \<close>
 
 lemma ahead_trans_stale_step:
-  assumes held: "claim_pair messages (disk_position acked) (disk_value acked)"
-  assumes wf: "disk_wf acked"
+  assumes held: "claim_pair messages (disk_position persisted) (disk_value persisted)"
+  assumes wf: "disk_wf persisted"
   assumes next_stale: "disk_accepted_configuration next_disk = stale_config"
     "disk_committed_configuration next_disk = stale_config"
-  assumes position_le: "normalized (disk_position acked) \<le> normalized (disk_position next_disk)"
-  assumes term_le: "disk_term acked \<le> disk_term next_disk"
+  assumes position_le: "normalized (disk_position persisted) \<le> normalized (disk_position next_disk)"
+  assumes term_le: "disk_term persisted \<le> disk_term next_disk"
   assumes nonstale_boot: "initial_configuration \<noteq> stale_config"
-  assumes copy: "on_disk_state_order copy < on_disk_state_order acked
-                 \<or> ahead_any initial_configuration messages acked copy"
+  assumes copy: "on_disk_state_order copy < on_disk_state_order persisted
+                 \<or> ahead_any initial_configuration messages persisted copy"
   shows "on_disk_state_order copy < on_disk_state_order next_disk
          \<or> ahead_any initial_configuration messages next_disk copy"
 proof -
-  have rank_le: "on_disk_state_order acked \<le> on_disk_state_order next_disk"
+  have rank_le: "on_disk_state_order persisted \<le> on_disk_state_order next_disk"
     by (rule on_disk_state_order_le_stale[OF position_le next_stale])
-  have acked_term: "position_term (disk_position acked) \<le> disk_term acked" using wf unfolding disk_wf_def by simp
+  have persisted_term: "position_term (disk_position persisted) \<le> disk_term persisted" using wf unfolding disk_wf_def by simp
   show ?thesis
-  proof (cases "on_disk_state_order copy < on_disk_state_order acked")
+  proof (cases "on_disk_state_order copy < on_disk_state_order persisted")
     case True
     then show ?thesis using rank_le by (auto intro: less_le_trans)
   next
     case False
-    with copy obtain base2 other where hb2: "ahead_base initial_configuration messages acked base2"
+    with copy obtain base2 other where hb2: "ahead_base
+                                                 initial_configuration
+                                                 messages
+                                                 persisted
+                                                 base2"
       and copy_eq: "copy = base2\<lparr>disk_term := other\<rparr>"
       unfolding ahead_any_def by blast
     from hb2 show ?thesis
     proof (cases rule: ahead_base_cases)
       case same
       show ?thesis
-      proof (cases "on_disk_state_order acked < on_disk_state_order next_disk")
+      proof (cases "on_disk_state_order persisted < on_disk_state_order next_disk")
         case True
         then show ?thesis using same copy_eq by simp
       next
         case not_less: False
-        with rank_le have rank_eq: "on_disk_state_order acked = on_disk_state_order next_disk" by simp
-        from rank_eq have acked_stale: "disk_accepted_configuration acked = stale_config"
-          "disk_committed_configuration acked = stale_config"
-          and norm_eq: "normalized (disk_position acked) = normalized (disk_position next_disk)"
+        with rank_le have rank_eq: "on_disk_state_order persisted = on_disk_state_order next_disk" by simp
+        from rank_eq have persisted_stale: "disk_accepted_configuration persisted = stale_config"
+          "disk_committed_configuration persisted = stale_config"
+          and norm_eq: "normalized (disk_position persisted) = normalized (disk_position next_disk)"
           using next_stale unfolding on_disk_state_order_def by auto
         have "copy = next_disk\<lparr>
           disk_term                    := other,
-          disk_position                := disk_position acked,
-          disk_value                   := disk_value acked,
+          disk_position                := disk_position persisted,
+          disk_value                   := disk_value persisted,
           disk_accepted_configuration  := stale_config,
           disk_committed_configuration := stale_config
         \<rparr>"
-          using same copy_eq acked_stale by (cases acked; cases next_disk) simp
+          using same copy_eq persisted_stale by (cases persisted; cases next_disk) simp
         then show ?thesis
           by (intro disjI2 ahead_any_stale_write[OF _ _ held])
-             (use acked_term term_le norm_eq in simp_all)
+             (use persisted_term term_le norm_eq in simp_all)
       qed
     next
       case (publish sender2 destination2 request2 payload2)
@@ -661,8 +673,8 @@ qed
 lemma ahead_trans_publish:
   assumes unique: "wire_unique messages"
   assumes publish: "Publish_Msg sender destination request payload \<in> messages"
-    "position_term (publication_position request) \<le> disk_term acked"
-    "disk_position acked < publication_position request"
+    "position_term (publication_position request) \<le> disk_term persisted"
+    "disk_position persisted < publication_position request"
     "0 < position_term (publication_position request)" "publication_config request \<noteq> stale_config"
   assumes next_eq: "next_disk = \<lparr>
     disk_term                    = later,
@@ -671,13 +683,13 @@ lemma ahead_trans_publish:
     disk_accepted_configuration  = publication_config request,
     disk_committed_configuration = publication_previous_config request
   \<rparr>"
-  assumes acked_le: "disk_term acked \<le> later"
-  assumes hb2: "ahead_base initial_configuration messages acked base2"
+  assumes persisted_le: "disk_term persisted \<le> later"
+  assumes hb2: "ahead_base initial_configuration messages persisted base2"
   assumes copy_eq: "copy = base2\<lparr>disk_term := other\<rparr>"
   shows "on_disk_state_order copy < on_disk_state_order next_disk
          \<or> ahead_any initial_configuration messages next_disk copy"
 proof -
-  have below: "normalized (disk_position acked) < normalized (disk_position next_disk)"
+  have below: "normalized (disk_position persisted) < normalized (disk_position next_disk)"
     using normalized_less_positive[OF publish(3,4)] next_eq by simp
   from hb2 show ?thesis
   proof (cases rule: ahead_base_cases)
@@ -714,7 +726,7 @@ proof -
         \<rparr>"
           using copy_eq pub2(4) by simp
         have "position_term (publication_position request2) \<le> disk_term next_disk"
-          using pub2(2) acked_le next_eq by simp
+          using pub2(2) persisted_le next_eq by simp
         moreover have "disk_position next_disk < publication_position request2" using next_eq gt by simp
         ultimately show ?thesis
           by (intro disjI2 ahead_any_publish[OF pub2(1) _ _ pub2(5,6) copy_publish])
@@ -742,7 +754,7 @@ proof -
       case False
       then have "normalized (disk_position next_disk) \<le> normalized other_position2" by simp
       moreover have "position_term other_position2 \<le> disk_term next_disk"
-        using stale_write(1) acked_le next_eq by simp
+        using stale_write(1) persisted_le next_eq by simp
       moreover have "copy = next_disk\<lparr>
         disk_term                    := other,
         disk_position                := other_position2,
@@ -758,14 +770,14 @@ proof -
 qed
 
 lemma ahead_trans_commit:
-  assumes commit: "disk_accepted_configuration acked \<noteq> {}"
-  assumes commit_stale: "disk_accepted_configuration acked \<noteq> stale_config"
-  assumes next_eq: "next_disk = acked\<lparr>
+  assumes commit: "disk_accepted_configuration persisted \<noteq> {}"
+  assumes commit_stale: "disk_accepted_configuration persisted \<noteq> stale_config"
+  assumes next_eq: "next_disk = persisted\<lparr>
     disk_term                    := later,
-    disk_committed_configuration := disk_accepted_configuration acked
+    disk_committed_configuration := disk_accepted_configuration persisted
   \<rparr>"
-  assumes acked_le: "disk_term acked \<le> later"
-  assumes hb2: "ahead_base initial_configuration messages acked base2"
+  assumes persisted_le: "disk_term persisted \<le> later"
+  assumes hb2: "ahead_base initial_configuration messages persisted base2"
   assumes copy_eq: "copy = base2\<lparr>disk_term := other\<rparr>"
   shows "on_disk_state_order copy < on_disk_state_order next_disk
          \<or> ahead_any initial_configuration messages next_disk copy"
@@ -773,7 +785,7 @@ lemma ahead_trans_commit:
 proof (cases rule: ahead_base_cases)
   case same
   show ?thesis
-  proof (cases "disk_committed_configuration acked = disk_accepted_configuration acked")
+  proof (cases "disk_committed_configuration persisted = disk_accepted_configuration persisted")
     case True
     then have "copy = next_disk\<lparr>disk_term := other\<rparr>" using same copy_eq next_eq by simp
     then show ?thesis by (intro disjI2 ahead_any_same)
@@ -794,7 +806,7 @@ next
   \<rparr>"
     using copy_eq publish(4) by simp
   have "position_term (publication_position request2) \<le> disk_term next_disk"
-    using publish(2) acked_le next_eq by simp
+    using publish(2) persisted_le next_eq by simp
   moreover have "disk_position next_disk < publication_position request2" using next_eq publish(3) by simp
   ultimately show ?thesis
     by (intro disjI2 ahead_any_publish[OF publish(1) _ _ publish(5,6) copy_publish])
@@ -807,7 +819,7 @@ next
   then show ?thesis using commit by simp
 next
   case (stale_write other_position2 other_value2)
-  have "position_term other_position2 \<le> disk_term next_disk" using stale_write(1) acked_le next_eq by simp
+  have "position_term other_position2 \<le> disk_term next_disk" using stale_write(1) persisted_le next_eq by simp
   moreover have "normalized (disk_position next_disk) \<le> normalized other_position2"
     using stale_write(2) next_eq by simp
   moreover have "copy = next_disk\<lparr>
@@ -823,15 +835,15 @@ qed
 
 lemma ahead_trans_bootstrap:
   assumes nonempty: "initial_configuration \<noteq> {}"
-  assumes boot: "disk_accepted_configuration acked = {}"
-  assumes next_eq: "next_disk = acked\<lparr>
+  assumes boot: "disk_accepted_configuration persisted = {}"
+  assumes next_eq: "next_disk = persisted\<lparr>
     disk_term                    := later,
     disk_value                   := initial_value,
     disk_accepted_configuration  := initial_configuration,
     disk_committed_configuration := initial_configuration
   \<rparr>"
-  assumes acked_le: "disk_term acked \<le> later"
-  assumes hb2: "ahead_base initial_configuration messages acked base2"
+  assumes persisted_le: "disk_term persisted \<le> later"
+  assumes hb2: "ahead_base initial_configuration messages persisted base2"
   assumes copy_eq: "copy = base2\<lparr>disk_term := other\<rparr>"
   shows "on_disk_state_order copy < on_disk_state_order next_disk
          \<or> ahead_any initial_configuration messages next_disk copy"
@@ -852,7 +864,7 @@ next
   \<rparr>"
     using copy_eq publish(4) by simp
   have "position_term (publication_position request2) \<le> disk_term next_disk"
-    using publish(2) acked_le next_eq by simp
+    using publish(2) persisted_le next_eq by simp
   moreover have "disk_position next_disk < publication_position request2" using next_eq publish(3) by simp
   ultimately show ?thesis
     by (intro disjI2 ahead_any_publish[OF publish(1) _ _ publish(5,6) copy_publish])
@@ -865,7 +877,7 @@ next
   then show ?thesis by (intro disjI2 ahead_any_same)
 next
   case (stale_write other_position2 other_value2)
-  have "position_term other_position2 \<le> disk_term next_disk" using stale_write(1) acked_le next_eq by simp
+  have "position_term other_position2 \<le> disk_term next_disk" using stale_write(1) persisted_le next_eq by simp
   moreover have "normalized (disk_position next_disk) \<le> normalized other_position2"
     using stale_write(2) next_eq by simp
   moreover have "copy = next_disk\<lparr>
@@ -880,7 +892,7 @@ next
 qed
 
 text \<open>
-  The steps that the acknowledged disk of a node can take: a legitimate step of a write (\<open>ahead_ok\<close>), or a stale step
+  The steps that the persisted disk of a node can take: a legitimate step of a write (\<open>ahead_ok\<close>), or a stale step
   (\<open>stale_step\<close>).
 \<close>
 
@@ -888,46 +900,51 @@ lemma ahead_trans:
   assumes unique: "wire_unique messages"
   assumes nonempty: "initial_configuration \<noteq> {}"
   assumes nonstale_boot: "initial_configuration \<noteq> stale_config"
-  assumes held: "claim_pair messages (disk_position acked) (disk_value acked)"
-  assumes wf: "disk_wf acked"
-  assumes step: "disk_step initial_configuration messages acked next_disk"
-  assumes copy: "on_disk_state_order copy < on_disk_state_order acked
-                 \<or> ahead_any initial_configuration messages acked copy"
+  assumes held: "claim_pair messages (disk_position persisted) (disk_value persisted)"
+  assumes wf: "disk_wf persisted"
+  assumes step: "disk_step initial_configuration messages persisted next_disk"
+  assumes copy: "on_disk_state_order copy < on_disk_state_order persisted
+                 \<or> ahead_any initial_configuration messages persisted copy"
   shows "on_disk_state_order copy < on_disk_state_order next_disk
          \<or> ahead_any initial_configuration messages next_disk copy"
-proof (cases "stale_step acked next_disk")
+proof (cases "stale_step persisted next_disk")
   case True
   then have s1: "disk_accepted_configuration next_disk = stale_config"
     and s2: "disk_committed_configuration next_disk = stale_config"
-    and s3: "normalized (disk_position acked) \<le> normalized (disk_position next_disk)"
-    and s4: "disk_term acked \<le> disk_term next_disk"
+    and s3: "normalized (disk_position persisted) \<le> normalized (disk_position next_disk)"
+    and s4: "disk_term persisted \<le> disk_term next_disk"
     unfolding stale_step_def by simp_all
   from ahead_trans_stale_step[OF held wf s1 s2 s3 s4 nonstale_boot copy]
   show ?thesis .
 next
   case not_stale: False
-  with step have step': "ahead_ok initial_configuration messages acked next_disk" unfolding disk_step_def by blast
-  from step' obtain base later where hb: "ahead_base initial_configuration messages acked base"
-    and acked_le: "disk_term acked \<le> later" and next_eq: "next_disk = base\<lparr>disk_term := later\<rparr>"
+  with step have step': "ahead_ok initial_configuration messages persisted next_disk" unfolding disk_step_def by blast
+  from step' obtain base later where hb: "ahead_base initial_configuration messages persisted base"
+    and persisted_le: "disk_term persisted \<le> later" and next_eq: "next_disk = base\<lparr>disk_term := later\<rparr>"
     unfolding ahead_ok_def by blast
   have rank_next: "on_disk_state_order next_disk = on_disk_state_order base" using next_eq by simp
-  have rank_le: "on_disk_state_order acked \<le> on_disk_state_order base" by (rule ahead_base_rank_le[OF hb])
+  have rank_le: "on_disk_state_order persisted \<le> on_disk_state_order base" by (rule ahead_base_rank_le[OF hb])
   show ?thesis
-  proof (cases "on_disk_state_order copy < on_disk_state_order acked")
+  proof (cases "on_disk_state_order copy < on_disk_state_order persisted")
     case True
     then have "on_disk_state_order copy < on_disk_state_order next_disk" using rank_le rank_next by (metis less_le_trans)
     then show ?thesis by simp
   next
     case False
-    with copy obtain base2 other where hb2: "ahead_base initial_configuration messages acked base2"
+    with copy obtain base2 other where hb2: "ahead_base
+                                                 initial_configuration
+                                                 messages
+                                                 persisted
+                                                 base2"
       and copy_eq: "copy = base2\<lparr>disk_term := other\<rparr>"
       unfolding ahead_any_def by blast
     from hb show ?thesis
     proof (cases rule: ahead_base_cases)
       case same
-      with next_eq have next_eq': "next_disk = acked\<lparr>disk_term := later\<rparr>" by simp
-      have "ahead_any initial_configuration messages acked copy" using False copy by simp
-      from ahead_any_term_up[OF this acked_le] show ?thesis using next_eq' by simp
+      with next_eq have next_eq': "next_disk = persisted\<lparr>disk_term := later\<rparr>" by simp
+      have "ahead_any initial_configuration messages persisted copy" using False copy by simp
+      from ahead_any_term_up[OF this persisted_le]
+      show ?thesis using next_eq' by simp
     next
       case (publish sender destination request payload)
       have "next_disk = \<lparr>
@@ -938,32 +955,32 @@ next
         disk_committed_configuration = publication_previous_config request
       \<rparr>"
         using publish(4) next_eq by simp
-      from ahead_trans_publish[OF unique publish(1,2,3,5,6) this acked_le hb2 copy_eq]
+      from ahead_trans_publish[OF unique publish(1,2,3,5,6) this persisted_le hb2 copy_eq]
       show ?thesis .
     next
       case (commit leader destination commit_position)
-      have "next_disk = acked\<lparr>
+      have "next_disk = persisted\<lparr>
         disk_term                    := later,
-        disk_committed_configuration := disk_accepted_configuration acked
+        disk_committed_configuration := disk_accepted_configuration persisted
       \<rparr>"
         using commit(6) next_eq by simp
-      from ahead_trans_commit[OF commit(4,5) this acked_le hb2 copy_eq]
+      from ahead_trans_commit[OF commit(4,5) this persisted_le hb2 copy_eq]
       show ?thesis .
     next
       case bootstrap
-      have "next_disk = acked\<lparr>
+      have "next_disk = persisted\<lparr>
         disk_term                    := later,
         disk_value                   := initial_value,
         disk_accepted_configuration  := initial_configuration,
         disk_committed_configuration := initial_configuration
       \<rparr>"
         using bootstrap(3) next_eq by simp
-      from ahead_trans_bootstrap[OF nonempty bootstrap(1) this acked_le hb2 copy_eq]
+      from ahead_trans_bootstrap[OF nonempty bootstrap(1) this persisted_le hb2 copy_eq]
       show ?thesis .
     next
       case (stale_write other_position other_value)
-      have "stale_step acked next_disk"
-        unfolding stale_step_def using stale_write next_eq acked_le by simp
+      have "stale_step persisted next_disk"
+        unfolding stale_step_def using stale_write next_eq persisted_le by simp
       with not_stale show ?thesis by blast
     qed
   qed
@@ -1302,7 +1319,7 @@ lemma linked_same_except_ephemeral:
 
 text \<open>
   A node that starts up again, which has no in-memory state, is linked in the same way as the node that has just started as a
-  coordinating-only node from the disk that it acknowledged: the paths and the disk are those of the node, and its role is
+  coordinating-only node from the disk that it persisted: the paths and the disk are those of the node, and its role is
   not master-eligible.
 \<close>
 
