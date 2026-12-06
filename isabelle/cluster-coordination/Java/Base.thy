@@ -294,7 +294,7 @@ datatype java_action =
   | Java_CoordinationState_handlePublishRequest node publication cluster_state
   | Java_CoordinationState_handlePublishResponse node role node position
   | Java_CoordinationState_handleCommit node node position
-  | Java_GatewayMetaState_start node role "data_path set"
+  | Java_GatewayMetaState_start node role "data_path set" on_disk_state
   | Java_Writer_prepareCommit java_action
   | Java_Writer_completeCommit java_action data_path
   | Java_Writer_completeCommit_fails java_action

@@ -22,7 +22,7 @@ text \<open>
   The lifecycle of a node. A node that has never started has no state: it has no disk and no
   in-memory state, and no call except \<open>Java_GatewayMetaState_start\<close> or \<open>Java_Decommission\<close> does anything to it.
   The first \<open>Java_GatewayMetaState_start\<close> starts it, from an empty disk. A started node has what it has written to disk, to every one of its
-  data paths (\<open>node_paths\<close>), and its in-memory state, and a restart replaces its in-memory state with what
+  data paths (except that a coordinating-only node writes nothing when it starts, and the start of any other node writes the paths one at a time) (\<open>node_paths\<close>), and its in-memory state, and a restart replaces its in-memory state with what
   it reads back from the data paths that it is given. A decommissioned node has no state any more, and is never started again: nothing
   restarts it, and nothing else does anything to it. Each start gives the node a new ephemeral ID.
 \<close>
@@ -134,9 +134,11 @@ abbreviation address_of :: "java_state \<Rightarrow> node \<Rightarrow> address"
   \<rparr>"
 
 text \<open>
-  \<open>java_start state node disk memory paths\<close> is \<open>state\<close> with \<open>node\<close> started with the given disk and in-memory
-  state, and the set \<open>paths\<close> of active paths. The disk is written to every active path, and the other paths keep
-  what they held.
+  \<open>java_start state node disk memory paths written\<close> is \<open>state\<close> with \<open>node\<close> started with the given disk and in-memory
+  state, and the set \<open>paths\<close> of active paths. The disk is written to every path in \<open>written\<close>, and the other paths
+  keep what they held. A node that writes its state when it starts has already written every path in \<open>paths\<close> by the
+  time that it starts (the steps of the write, see \<open>Java_Writer_completeCommit\<close>); one that does not, a coordinating-only
+  node, has \<open>written\<close> empty.
 
   \<open>java_set state node disk memory\<close> acknowledges \<open>disk\<close> and replaces the in-memory state of \<open>node\<close>, which keeps its
   active paths and the write that is in progress, or that has failed. If \<open>disk\<close> is not the disk that the node
@@ -154,12 +156,13 @@ text \<open>
 \<close>
 
 definition java_start ::
-  "java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state \<Rightarrow> data_path set \<Rightarrow> java_state" where
-  "java_start state node disk memory paths =
+  "java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state \<Rightarrow> data_path set \<Rightarrow> data_path set \<Rightarrow>
+    java_state" where
+  "java_start state node disk memory paths written =
     state\<lparr>java_node := (java_node state)(node := Started
       \<lparr>
         paths_acked     = disk,
-        paths_copies    = write_paths (java_copies state node) paths disk,
+        paths_copies    = write_paths (java_copies state node) written disk,
         paths_active    = paths,
         paths_pending   = None,
         paths_remaining = {},
@@ -184,27 +187,27 @@ definition java_set ::
       memory)\<rparr>"
 
 lemma java_start_simps[simp]:
-  "java_memory (java_start state node disk memory paths) node = memory"
-  "java_disk (java_start state node disk memory paths) node = disk"
-  "other \<noteq> node \<Longrightarrow> java_memory (java_start state node disk memory paths) other = java_memory state other"
-  "other \<noteq> node \<Longrightarrow> java_disk (java_start state node disk memory paths) other = java_disk state other"
-  "java_messages (java_start state node disk memory paths) = java_messages state"
-  "java_started (java_start state node disk memory paths) node"
-  "other \<noteq> node \<Longrightarrow> java_started (java_start state node disk memory paths) other = java_started state other"
-  "\<not> java_decommissioned (java_start state node disk memory paths) node"
-  "other \<noteq> node \<Longrightarrow> java_decommissioned (java_start state node disk memory paths) other = java_decommissioned state other"
-  "other \<noteq> node \<Longrightarrow> java_node (java_start state node disk memory paths) other = java_node state other"
-  "java_active (java_start state node disk memory paths) node = paths"
-  "java_copies (java_start state node disk memory paths) node
-   = write_paths (java_copies state node) paths disk"
-  "other \<noteq> node \<Longrightarrow> java_active (java_start state node disk memory paths) other = java_active state other"
-  "other \<noteq> node \<Longrightarrow> java_copies (java_start state node disk memory paths) other = java_copies state other"
-  "java_pending (java_start state node disk memory paths) node = None"
-  "other \<noteq> node \<Longrightarrow> java_pending (java_start state node disk memory paths) other = java_pending state other"
-  "java_remaining (java_start state node disk memory paths) node = {}"
-  "other \<noteq> node \<Longrightarrow> java_remaining (java_start state node disk memory paths) other = java_remaining state other"
-  "java_failed (java_start state node disk memory paths) node = False"
-  "other \<noteq> node \<Longrightarrow> java_failed (java_start state node disk memory paths) other = java_failed state other"
+  "java_memory (java_start state node disk memory paths written) node = memory"
+  "java_disk (java_start state node disk memory paths written) node = disk"
+  "other \<noteq> node \<Longrightarrow> java_memory (java_start state node disk memory paths written) other = java_memory state other"
+  "other \<noteq> node \<Longrightarrow> java_disk (java_start state node disk memory paths written) other = java_disk state other"
+  "java_messages (java_start state node disk memory paths written) = java_messages state"
+  "java_started (java_start state node disk memory paths written) node"
+  "other \<noteq> node \<Longrightarrow> java_started (java_start state node disk memory paths written) other = java_started state other"
+  "\<not> java_decommissioned (java_start state node disk memory paths written) node"
+  "other \<noteq> node \<Longrightarrow> java_decommissioned (java_start state node disk memory paths written) other = java_decommissioned state other"
+  "other \<noteq> node \<Longrightarrow> java_node (java_start state node disk memory paths written) other = java_node state other"
+  "java_active (java_start state node disk memory paths written) node = paths"
+  "java_copies (java_start state node disk memory paths written) node
+   = write_paths (java_copies state node) written disk"
+  "other \<noteq> node \<Longrightarrow> java_active (java_start state node disk memory paths written) other = java_active state other"
+  "other \<noteq> node \<Longrightarrow> java_copies (java_start state node disk memory paths written) other = java_copies state other"
+  "java_pending (java_start state node disk memory paths written) node = None"
+  "other \<noteq> node \<Longrightarrow> java_pending (java_start state node disk memory paths written) other = java_pending state other"
+  "java_remaining (java_start state node disk memory paths written) node = {}"
+  "other \<noteq> node \<Longrightarrow> java_remaining (java_start state node disk memory paths written) other = java_remaining state other"
+  "java_failed (java_start state node disk memory paths written) node = False"
+  "other \<noteq> node \<Longrightarrow> java_failed (java_start state node disk memory paths written) other = java_failed state other"
   by (simp_all add: java_start_def java_memory_def java_disk_def java_started_def java_decommissioned_def
         java_copies_def java_active_def java_pending_def java_remaining_def java_failed_def)
 
@@ -443,8 +446,9 @@ text \<open>
   The node that a call is made on. A call changes only the state of this node, apart from the messages.
   \<open>write_action action\<close> says that the call \<open>action\<close> is one of the calls of \<open>CoordinationState\<close> that write the
   persisted state of a master-eligible node, through its \<open>LucenePersistedState\<close>, to every path: the bootstrap,
-  a vote, the acceptance of a publication, and the commit. A write of the worker of an \<open>AsyncPersistedState\<close> can
-  also fail part way, but the model does not follow it.
+  a vote, the acceptance of a publication, and the commit. So are a write of the worker of an \<open>AsyncPersistedState\<close>
+  and the start of a node that is not coordinating-only, whose \<open>LucenePersistedState\<close> writes the state that it
+  read to every path (\<open>Java_GatewayMetaState_start\<close>); a coordinating-only node writes nothing when it starts.
 \<close>
 
 fun action_node :: "java_action \<Rightarrow> node" where
@@ -477,7 +481,7 @@ fun action_node :: "java_action \<Rightarrow> node" where
 | "action_node (Java_CoordinationState_handlePublishRequest node request new_value) = node"
 | "action_node (Java_CoordinationState_handlePublishResponse voter voter_role leader position) = leader"
 | "action_node (Java_CoordinationState_handleCommit node leader position) = node"
-| "action_node (Java_GatewayMetaState_start node new_role paths) = node"
+| "action_node (Java_GatewayMetaState_start node new_role paths disk) = node"
 | "action_node (Java_Writer_prepareCommit action) = action_node action"
 | "action_node (Java_Writer_completeCommit action path) = action_node action"
 | "action_node (Java_Writer_completeCommit_fails action) = action_node action"
@@ -485,6 +489,19 @@ fun action_node :: "java_action \<Rightarrow> node" where
 | "action_node (Java_AsyncPersistedState_doRun_claim node) = node"
 | "action_node (Java_AsyncPersistedState_doRun_setCurrentTerm node) = node"
 | "action_node (Java_AsyncPersistedState_doRun_setLastAcceptedState node) = node"
+
+text \<open>
+  \<open>is_start action\<close> says that \<open>action\<close> is the start of a node. \<open>writer_paths state action\<close> is the set of paths that the
+  steps of the write \<open>action\<close> have to reach: the paths that a node is started with, or else the active paths of the node.
+\<close>
+
+fun is_start :: "java_action \<Rightarrow> bool" where
+  "is_start (Java_GatewayMetaState_start node new_role paths disk) = True"
+| "is_start action = False"
+
+fun writer_paths :: "java_state \<Rightarrow> java_action \<Rightarrow> data_path set" where
+  "writer_paths state (Java_GatewayMetaState_start node new_role paths disk) = paths"
+| "writer_paths state action = java_active state (action_node action)"
 
 fun write_action :: "java_action \<Rightarrow> bool" where
   "write_action
@@ -501,6 +518,7 @@ fun write_action :: "java_action \<Rightarrow> bool" where
 | "write_action (Java_CoordinationState_handleCommit node leader position) = True"
 | "write_action (Java_AsyncPersistedState_doRun_setCurrentTerm node) = True"
 | "write_action (Java_AsyncPersistedState_doRun_setLastAcceptedState node) = True"
+| "write_action (Java_GatewayMetaState_start node new_role paths disk) = (new_role \<noteq> Coordinating_Only)"
 | "write_action action = False"
 
 text \<open>

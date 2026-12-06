@@ -1481,72 +1481,82 @@ lemma copies_ok_decommission: "copies_ok initial_configuration (java_call state 
   using copies unfolding copies_ok_def java_call.simps
   by (auto simp: decommission_simps split: if_splits)
 
-lemma copies_ok_restart:
-  assumes contract: "action_contract
-                         initial_configuration
-                         state
-                         (Java_GatewayMetaState_start node new_role paths)"
-  shows "copies_ok initial_configuration (java_call state (Java_GatewayMetaState_start
-                                                               node
-                                                               new_role
-                                                               paths))"
-proof (cases "java_decommissioned state node")
-  case True
-  show "copies_ok initial_configuration (java_call state (Java_GatewayMetaState_start
-                                                              node
-                                                              new_role
-                                                              paths))"
-    using True copies by simp
-next
-  case alive: False
-  have readable_disk: "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk"
-    by (rule load_best_on_disk_state_exists_of_copies_finite[OF finite_copies])
-  let ?old_disk = "best_on_disk_state (java_copies state node) paths"
-  let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
-  have eq: "java_call state (Java_GatewayMetaState_start node new_role paths) = java_start state node ?old_disk ?new_memory paths"
-    using alive readable_disk by (simp add: Let_def)
-  have ok: "java_started state node \<longrightarrow> restart_paths_ok
-                                          (java_copies state node)
-                                          paths
-                                          (java_disk state node)"
-    using contract by simp
-  have reads: "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state
-                                                     (java_copies state node)
-                                                     paths
-                                                     disk) \<longrightarrow>
-      ahead_ok initial_configuration (java_messages state) (java_disk state node) ?old_disk"
-    by (rule restart_paths_ok_reads[OF ok copies])
-  have wf: "disk_wf ?old_disk"
+lemma start_wf_published:
+  assumes contract: "start_target initial_configuration state node disk"
+  shows "disk_wf disk" "published_position (java_messages state) (disk_position disk)"
+proof -
+  show "disk_wf disk"
   proof (cases "java_started state node")
     case True
-    from reads True readable_disk have "ahead_ok
-                                            initial_configuration
-                                            (java_messages state)
-                                            (java_disk state node) ?old_disk"
-      by simp
+    from contract True have "ahead_ok
+                                 initial_configuration
+                                 (java_messages state)
+                                 (java_disk state node)
+                                 disk"
+      unfolding start_target_def by blast
     then show ?thesis using disk_wf_disk_step[OF disk_wf_state disk_step_ahead_ok] by blast
   next
     case False
-    then have "?old_disk = no_on_disk_state" by (rule best_on_disk_state_unstarted[OF _ alive])
+    with contract have "disk = no_on_disk_state" unfolding start_target_def by blast
     then show ?thesis by (simp add: disk_wf_def no_on_disk_state_def)
   qed
-  have published_old: "published_position (java_messages state) (disk_position ?old_disk)"
+  show "published_position (java_messages state) (disk_position disk)"
   proof (cases "java_started state node")
     case True
-    from reads True readable_disk have "ahead_ok
-                                            initial_configuration
-                                            (java_messages state)
-                                            (java_disk state node) ?old_disk"
-      by simp
+    from contract True have "ahead_ok
+                                 initial_configuration
+                                 (java_messages state)
+                                 (java_disk state node)
+                                 disk"
+      unfolding start_target_def by blast
     moreover have "published_position (java_messages state) (disk_position (java_disk state node))"
       using published True unfolding values_published_def held_pair_def
       by (auto dest: published_pair_position)
     ultimately show ?thesis by (rule ahead_ok_published_position)
   next
     case False
-    then have "?old_disk = no_on_disk_state" by (rule best_on_disk_state_unstarted[OF _ alive])
+    with contract have "disk = no_on_disk_state" unfolding start_target_def by blast
     then show ?thesis by (simp add: no_on_disk_state_def published_position_def)
   qed
+qed
+
+text \<open>
+  The state that a start returns in: the node has the disk that it read and the paths in \<open>written\<close> hold it. This is the
+  start of a coordinating-only node, with no path written, or the last step of the start of any other node, which has
+  written every path.
+\<close>
+
+lemma copies_ok_restart:
+  assumes contract: "action_contract
+                         initial_configuration
+                         state
+                         (Java_GatewayMetaState_start node new_role paths disk)"
+  shows "copies_ok initial_configuration (java_call state (Java_GatewayMetaState_start
+                                                               node
+                                                               new_role
+                                                               paths
+                                                               disk))"
+proof (cases "java_decommissioned state node")
+  case True
+  show "copies_ok initial_configuration (java_call state (Java_GatewayMetaState_start
+                                                              node
+                                                              new_role
+                                                              paths
+                                                              disk))"
+    using True copies by simp
+next
+  case alive: False
+  let ?new_memory = "(memory_of_disk new_role disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
+  let ?written = "if new_role = Coordinating_Only then {} else paths"
+  have eq: "java_call state (Java_GatewayMetaState_start node new_role paths disk)
+            = java_start state node disk ?new_memory paths ?written"
+    using alive by simp
+  have target: "start_target initial_configuration state node disk" using contract by simp
+  have reads: "java_started state node \<Longrightarrow>
+      ahead_ok initial_configuration (java_messages state) (java_disk state node) disk"
+    using target unfolding start_target_def by blast
+  have wf: "disk_wf disk" and published_old: "published_position (java_messages state) (disk_position disk)"
+    using start_wf_published[OF target] by simp_all
   have startup_ok: "\<And>startup_term startup_position.
       startup_persisted ?new_memory = Some (startup_term, startup_position) \<Longrightarrow>
       published_position (java_messages state) startup_position"
@@ -1554,9 +1564,10 @@ next
   show "copies_ok initial_configuration (java_call state (Java_GatewayMetaState_start
                                                               node
                                                               new_role
-                                                              paths))" unfolding eq
-    by (rule copies_ok_next[where node = node and next_disk = ?old_disk and active = paths])
-       (use reads readable_disk wf disk_step_ahead_ok published_old startup_ok in \<open>simp_all\<close>)
+                                                              paths
+                                                              disk))" unfolding eq
+    by (rule copies_ok_next[where node = node and next_disk = disk and active = ?written])
+       (use reads wf disk_step_ahead_ok published_old startup_ok in \<open>simp_all\<close>)
 qed
 
 lemma target_commit_any:
@@ -1825,7 +1836,7 @@ proof -
 qed
 
 lemma write_target:
-  assumes "write_action a" "action_contract initial_configuration state a"
+  assumes "write_action a" "action_contract initial_configuration state a" "java_started state (action_node a)"
   shows "ahead_ok
              initial_configuration
              (java_messages state)
@@ -1851,6 +1862,21 @@ next
 next
   case (Java_AsyncPersistedState_doRun_setLastAcceptedState node)
   then show ?thesis using target_persist_state by simp
+next
+  case (Java_GatewayMetaState_start node new_role paths disk)
+  then have target: "start_target initial_configuration state node disk" using assms(2) by simp
+  have started_node: "java_started state node" using assms(3) Java_GatewayMetaState_start by simp
+  then have alive: "\<not> java_decommissioned state node" by simp
+  have written: "java_disk (java_call state a) node = disk"
+    using Java_GatewayMetaState_start alive by simp
+  from target started_node have "ahead_ok
+                                     initial_configuration
+                                     (java_messages state)
+                                     (java_disk state node)
+                                     disk"
+    unfolding start_target_def by blast
+  then show ?thesis
+    using Java_GatewayMetaState_start written start_wf_published(1)[OF target] by simp
 qed (use assms(1) in simp_all)
 
 lemma copies_ok_write_action:
@@ -1875,6 +1901,9 @@ next
 next
   case (Java_AsyncPersistedState_doRun_setLastAcceptedState node)
   then show ?thesis using copies_ok_persist_state by simp
+next
+  case (Java_GatewayMetaState_start node new_role paths disk)
+  then show ?thesis using copies_ok_restart assms(2) by simp
 qed (use assms(1) in simp_all)
 
 lemma java_set_started_iff[simp]:
@@ -1885,7 +1914,17 @@ lemma java_call_write_started:
   assumes "write_action a" "java_started state node"
   shows "java_started (java_call state a) node"
   using assms
-  by (cases a) (auto simp: java_put_def java_persist_def Let_def split: if_splits option.splits prod.splits)
+proof (cases a)
+  case (Java_GatewayMetaState_start start_node new_role paths disk)
+  show ?thesis
+  proof (cases "node = start_node")
+    case True
+    then show ?thesis using Java_GatewayMetaState_start assms by simp
+  next
+    case False
+    then show ?thesis using Java_GatewayMetaState_start assms by simp
+  qed
+qed (auto simp: java_put_def java_persist_def Let_def split: if_splits option.splits prod.splits)
 
 lemma copies_ok_write_path:
   assumes "write_action action" "action_contract initial_configuration state action"
@@ -1919,7 +1958,7 @@ proof -
     next
       case more: False
       have target: "ahead_ok initial_configuration (java_messages state) (java_disk state ?node) ?target"
-        using write_target[OF assms] by blast
+        using write_target[OF assms(1,2) started] by blast
       have call: "java_call state (Java_Writer_completeCommit action path)
                   = java_with_write
                       (java_with_copies state ?node ((java_copies state ?node)(path := Some ?target)))
@@ -1945,7 +1984,7 @@ next
   show ?thesis
   proof (cases "write_step action")
     case False
-    have ac: "action_contract initial_configuration state action" by (rule caller_contract_action[OF False cc])
+    have ac: "action_contract initial_configuration state action" by (rule caller_contract_action[OF False cc copies])
     show ?thesis
     proof (cases action)
       case (Java_CoordinationState_setInitialState node initial_position new_value initial_accepted initial_committed)
@@ -1969,7 +2008,7 @@ next
       case (Java_CoordinationState_handleCommit node leader position)
       then show ?thesis using copies_ok_commit ac by simp
     next
-      case (Java_GatewayMetaState_start node new_role paths)
+      case (Java_GatewayMetaState_start node new_role paths disk)
       then show ?thesis using copies_ok_restart ac by simp
     next
       case (Java_Writer_prepareCommit inner)
@@ -1998,8 +2037,13 @@ next
     then show ?thesis
     proof (cases rule: write_step_cases)
       case (Java_Writer_prepareCommit inner)
-      then have wa: "write_action inner" and ac: "action_contract initial_configuration state inner"
-        using cc by simp_all
+      then have prepare_contract: "caller_contract
+                                       initial_configuration
+                                       state
+                                       (Java_Writer_prepareCommit inner)"
+        using cc by simp
+      from caller_contract_prepare[OF prepare_contract copies]
+      have wa: "write_action inner" and ac: "action_contract initial_configuration state inner" by simp_all
       have returned: "copies_ok initial_configuration (java_with_write
                                                            (java_call state inner)
                                                            (action_node inner)
@@ -2013,7 +2057,7 @@ next
                     state
                     (action_node inner)
                     (Some inner)
-                    (java_active state (action_node inner))
+                    (writer_paths state inner)
                     False
             \<or> java_call state action
               = java_with_write (java_call state inner) (action_node inner) None {} False"

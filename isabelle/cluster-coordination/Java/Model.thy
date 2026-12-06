@@ -124,15 +124,18 @@ text \<open>
   \<^item> \<open>Java_CoordinationState_handleCommit node leader position\<close>: \<open>handleCommit\<close> on \<open>node\<close> for the
     \<open>ApplyCommitRequest\<close> with position \<open>position\<close> from \<open>leader\<close>. The first commit of a
     coordinating-only node also replaces its disk (see \<open>replaced_disk\<close>).
-  \<^item> \<open>Java_GatewayMetaState_start node new_role paths\<close>: a restart of \<open>node\<close>, with a new ephemeral ID and the role
-    \<open>new_role\<close>, in which \<open>CoordinationState\<close> is rebuilt from the persisted state that is read from the data paths
+  \<^item> \<open>Java_GatewayMetaState_start node new_role paths disk\<close>: a restart of \<open>node\<close>, with a new ephemeral ID and the role
+    \<open>new_role\<close>, in which \<open>CoordinationState\<close> is rebuilt from the persisted state \<open>disk\<close> that was read from the data paths
     \<open>paths\<close>, which are then the active paths of the node. This may be a different set of paths from the one
     that the node had. The first start of a node finds nothing on any path and reads an empty disk, which has the
-    value \<open>initial_value\<close> and the zero position (see \<open>load_best_on_disk_state\<close>).
+    value \<open>initial_value\<close> and the zero position (see \<open>load_best_on_disk_state\<close>). A coordinating-only node writes
+    nothing to the paths. Any other node writes \<open>disk\<close> to every path, one at a time, before it starts: the restart of a node
+    that has started is a write, made of the steps below, which can fail part way.
   \<^item> \<open>Java_Writer_prepareCommit action\<close>, \<open>Java_Writer_completeCommit action path\<close> and \<open>Java_Writer_completeCommit_fails action\<close>: the steps of a
     call \<open>action\<close> of a node that writes its persisted state to its data paths (\<open>Writer.commit\<close>): a call of a
     master-eligible node that writes its persisted state, the first commit of a coordinating-only node (which replaces its
-    disk), or a write of the worker of a data node that changes its disk. The
+    disk), a write of the worker of a data node that changes its disk, or the start of a node that is not
+    coordinating-only (which writes the state that it read to the paths that it starts with). The
     writer prepares the commit on every path, which changes nothing that a restart reads, and then completes the commit on
     one path at a time, in any order. It keeps the paths that it has still to complete the commit on, each write removes
     one, and the call returns when there is none left. If completing a commit fails, after it has reached some paths and
@@ -489,19 +492,33 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                      (replaced_disk startup_term startup_position)
             else java_put state node accepted committed_memory_state {}
         | None \<Rightarrow> java_put state node accepted committed_memory_state {})"
-(* A restart reads the paths that it is given (see load_best_on_disk_state) and writes what it read to every one of
-   them, which become the node's active paths. A node that is decommissioned does nothing. *)
-| "java_call state (Java_GatewayMetaState_start node new_role paths) =
+(* A node is started with the disk that loadBestOnDiskState read from the paths that it is given: the action carries it,
+   and the caller contract says that it is what was read (restart_contract). A node that is decommissioned does nothing.
+   What the start does to the paths depends on the role.
+
+   A coordinating-only node writes nothing: CoordinatingOnlyPersistedState keeps the state that it read in memory and
+   writes the paths only at its first commit (see replaced_disk). (Java also writes an empty state to the paths if it
+   found none, so that a fresh node keeps its persistent node ID, which changes nothing that a restart reads, since an
+   empty state and no state are read in the same way.) So the paths keep what they held.
+
+   Any other node creates a LucenePersistedState, whose constructor writes the state that it read to every path, one path
+   at a time, and the node is not started until it has written them all. A node that has already started does this in the
+   steps of a write (Java_Writer_prepareCommit, Java_Writer_completeCommit and Java_Writer_completeCommit_fails), with the paths
+   that it is started with as the paths that the writer has still to reach (writer_paths), and java_call below is what the node
+   does when the last of them returns, when every one of those paths has been written. If a write fails, then the start throws, the
+   node does not start, and it does nothing until it is started again: the paths that were reached hold the disk that was read, and
+   the others hold what they held. A node that has never started has nothing on any path, and writes the empty disk that it reads
+   to all of them in one step, because the paths of an empty disk and of no disk are read in the same way. *)
+| "java_call state (Java_GatewayMetaState_start node new_role paths disk) =
     (if java_decommissioned state node
      then state
-     else
-       let old_disk = best_on_disk_state (java_copies state node) paths
-       in java_start
+     else java_start
               state
               node
-              old_disk
-              ((memory_of_disk new_role old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)
-              paths)"
+              disk
+              ((memory_of_disk new_role disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)
+              paths
+              (if new_role = Coordinating_Only then {} else paths))"
 (* A call of a master-eligible node that writes its persisted state to the data paths (write_action) is made of
    several steps. The writer prepares its commit on every path, which writes nothing that a restart reads: if it
    fails then the call throws an exception, nothing has changed on disk, and the node carries on, so the model
@@ -538,18 +555,21 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    drops the write, and reads the paths that it is given. A path that the write had reached holds the disk that the
    write was making, which is a disk that a restart may read (ahead_ok), and the abstract node catches up with it
    if it does, as it does with the disk of a node that is not master-eligible. The model does not replay the
-   call. *)
+   call. A restart that is itself a write is dropped in the same way by the next restart, and the node does nothing
+   while it is writing, or after the write has failed, because it is not running: unlike a failed write of a node that is running,
+   it does not go on with its calls. *)
 | "java_call state (Java_Writer_prepareCommit action) =
     (let node = action_node action
      in if write_action action
            \<and> java_started state node
-           \<and> java_pending state node = None
-           \<and> (node_role (java_memory (java_call state action) node) = Master_Eligible
-              \<or> java_disk (java_call state action) node \<noteq> java_disk state node)
-           \<and> java_call state action \<noteq> state
-        then (if java_active state node = {}
+           \<and> (is_start action
+              \<or> (java_pending state node = None
+                 \<and> (node_role (java_memory (java_call state action) node) = Master_Eligible
+                    \<or> java_disk (java_call state action) node \<noteq> java_disk state node)
+                 \<and> java_call state action \<noteq> state))
+        then (if writer_paths state action = {}
               then java_with_write (java_call state action) node None {} False
-              else java_with_write state node (Some action) (java_active state node) False)
+              else java_with_write state node (Some action) (writer_paths state action) False)
         else state)"
 | "java_call state (Java_Writer_completeCommit action path) =
     (let node = action_node action;

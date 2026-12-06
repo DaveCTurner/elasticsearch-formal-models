@@ -982,7 +982,7 @@ proof -
     by (unfold_locales) (use abstract_reachable_nonempty[OF reach_abstract] reach_abstract link in auto)
   have not_step: "\<not> write_step action" unfolding action by simp
   have contract_action: "action_contract initial_configuration (service_java service) action"
-    by (rule caller_contract_action[OF not_step contract])
+    by (rule caller_contract_action[OF not_step contract java_copies_ok[OF service_java_reachable[OF running]]])
   from simulate_handle_client_value[OF contract_action[unfolded action]] changed action
   obtain next_abstract new_history where
     step: "next_abstract = service_abstract service

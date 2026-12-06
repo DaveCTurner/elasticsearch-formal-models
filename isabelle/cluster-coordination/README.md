@@ -6,7 +6,8 @@ the jEdit MCP server and verification in jEdit.
 
 `Java/Model` gives each started node a set of data paths. A call that writes the persisted state of
 a node to its paths is made of steps, as `Writer.commit` is. That is a call of a master-eligible node that writes its
-persisted state, the first commit of a coordinating-only node (which replaces its disk), and the writes of the worker
+persisted state, the first commit of a coordinating-only node (which replaces its disk), the start of a node that is not
+coordinating-only (which writes the state that it read to the paths that it starts with), and the writes of the worker
 of a data node (`Java_AsyncPersistedState_doRun_setCurrentTerm` and `Java_AsyncPersistedState_doRun_setLastAcceptedState`) that change its disk. The worker does not hold the mutex,
 so the node's other calls go on while it writes; the other writers do hold it. The steps: `Java_Writer_prepareCommit` starts it,
 `Java_Writer_completeCommit` writes one of the paths that the write has still to reach (in any order), and the call
@@ -16,10 +17,14 @@ marks the writer as failed, and it then writes nothing until the node restarts. 
 change to Elasticsearch for this, which the comment at `java_call` in `Java/Model` describes: today
 the writer is replaced by a new one, which hides what the failed write left. A node whose write is
 pending (and whose writer holds the mutex) does nothing else, apart from failing and restarting, and a node whose write has failed goes
-on with the calls that do not write. A restart (`Java_GatewayMetaState_start node role paths`) is possible at any time,
-whatever the node was doing: it drops any write in progress, reads the paths that it is given, keeps
-the best copy (`restart_read`) and writes it back to every one of them, so the set of paths can
-change at a restart. It also catches the current term up to the greatest that any path holds, where
+on with the calls that do not write, except that a node whose start has failed is not running and does nothing until it is started again.
+A restart (`Java_GatewayMetaState_start node role paths disk`) is possible at any time,
+whatever the node was doing: it drops any write in progress and reads the paths that it is given. The action carries the
+`disk` that was read, which the contract says is the best copy (`load_best_on_disk_state`). A coordinating-only node writes nothing to
+its paths when it starts (until its first commit). Any other node that has started writes `disk` back to every path one at a time, in the steps of a write
+(`prepareCommit` with the paths that it starts with as those it has still to reach, `completeCommit`, and the call, which makes the node
+start, returns after the last), so a start can fail part way and leave some paths written, and a restart that follows reads them.
+The set of paths can change at a restart. It also catches the current term up to the greatest that any path holds, where
 Elasticsearch today throws a `CorruptStateException` (a change to `loadBestOnDiskState`, described at
 `restart_read`). A path can hold a copy that is ahead of the node's acknowledged disk, if a write of the node left it: a vote, the
 acceptance of a sent publish request, the application of a sent commit, bootstrapping, or, for a node that is not
@@ -32,8 +37,8 @@ abstract node then catches up with it (`catch_up_via`, `catch_up_lower` and `cat
 `Java/Simulation/Disk`). The abstract `apply_commit` is allowed when the accepted tip is from an earlier term than the
 current one, for the same reason.
 
-The contract of a restart is what the operator chooses: the set of paths is finite, and some path that is given holds the
-acknowledged disk (`restart_paths_ok`). Every other fact about what the paths hold is proved. `copies_ok` in
+The contract of a restart is what the operator chooses: some path that is given holds the
+acknowledged disk (`restart_paths_ok`), and the disk is what was read from them (`restart_contract`), which only the first step of the start must meet. Every other fact about what the paths hold is proved. `copies_ok` in
 `Java/Model` says that every copy on a path is earlier than the acknowledged disk in the order of copies, or ahead of
 it in one of the ways above (`ahead_any`, which allows any term, because a path that was left out keeps the term that
 it had). `Java/Copies` shows that every call preserves it (`copies_ok_call`), from the link to the abstract state, the

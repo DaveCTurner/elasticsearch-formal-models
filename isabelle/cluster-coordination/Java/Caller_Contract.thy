@@ -131,11 +131,12 @@ fun action_contract ::
         \<and> (election_won node_memory_state
            \<and> position_version position \<noteq> last_published_version node_memory_state \<longrightarrow>
             last_committed_configuration node_memory_state = last_accepted_configuration node_memory_state))"
-| "action_contract initial_configuration state (Java_GatewayMetaState_start node new_role paths) =
-    (java_started state node \<longrightarrow> restart_paths_ok
-                                   (java_copies state node)
-                                   paths
-                                   (java_disk state node))"
+| "action_contract
+       initial_configuration
+       state
+       (Java_GatewayMetaState_start node new_role paths disk)
+   =
+    start_target initial_configuration state node disk"
 | "action_contract initial_configuration state (Java_Writer_prepareCommit action) = True"
 | "action_contract initial_configuration state (Java_Writer_completeCommit action path) = True"
 | "action_contract initial_configuration state (Java_Writer_completeCommit_fails action) = True"
@@ -151,23 +152,36 @@ fun action_contract ::
 
 text \<open>
   The steps of a write (see \<open>java_call\<close>). A call that writes the data paths of the node (a call of a master-eligible
-  node that writes its persisted state, the first commit of a coordinating-only node, which replaces its disk, and the
-  writes of the worker of a data node that change its disk) is made through the steps: the call that a node is writing
-  must respect \<open>action_contract\<close>, and be a call that writes. A node does nothing else while it is writing, apart
-  from failing (\<open>Java_Writer_completeCommit_fails\<close>) and restarting (\<open>Java_GatewayMetaState_start\<close>), which may happen in any state and has the contract
-  \<open>restart_paths_ok\<close>, except that the node goes on with its other calls while its worker writes, which does not hold
-  the mutex. The node's calls that do not write go on after the writer has failed. The calls that write are only made
-  through the steps.
+  node that writes its persisted state, the first commit of a coordinating-only node, which replaces its disk, the
+  writes of the worker of a data node that change its disk, and the start of a node that is not coordinating-only) is made
+  through the steps: the call that a node is writing must respect \<open>action_contract\<close>, and be a call that writes. A node
+  does nothing else while it is writing, apart from failing (\<open>Java_Writer_completeCommit_fails\<close>) and restarting
+  (\<open>Java_GatewayMetaState_start\<close>), which may happen in any state and has the contract \<open>restart_contract\<close>, except that
+  the node goes on with its other calls while its worker writes, which does not hold the mutex. The node's calls that do not
+  write go on after the writer has failed, except that a node whose start has failed is not running, and does nothing
+  until it is started again. The calls that write are only made through the steps, and the start of a node that cannot
+  write, a coordinating-only node or one that has never started, is made in one step.
+
+  The first step of a start, and a start in one step, must respect \<open>restart_contract\<close>, which is a condition on the paths
+  that the operator gives and on what was read from them. It is not a condition of the later steps, because those steps can
+  overwrite the path that holds the acknowledged disk; they respect \<open>action_contract\<close>, which says only that the disk that
+  was read is one that a restart can read (\<open>start_target\<close>). This holds of every state that a caller reaches after the first step: the
+  node does not acknowledge anything while its start is writing, and a message that is sent only adds to the messages.
+  The first step's contract implies that of the later ones (\<open>start_target_of_restart_contract\<close>), in every state that has \<open>copies_ok\<close>.
 \<close>
 
 fun caller_contract ::
   "config \<Rightarrow> java_state \<Rightarrow> java_action \<Rightarrow> bool" where
   "caller_contract initial_configuration state (Java_Writer_prepareCommit action) =
     (write_action action
-     \<and> (node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible
-        \<or> java_disk (java_call state action) (action_node action) \<noteq> java_disk state (action_node action))
-     \<and> java_pending state (action_node action) = None
-     \<and> action_contract initial_configuration state action)"
+     \<and> (case action of
+          Java_GatewayMetaState_start node new_role paths disk \<Rightarrow>
+            restart_contract state node paths disk
+        | _ \<Rightarrow>
+            (node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible
+             \<or> java_disk (java_call state action) (action_node action) \<noteq> java_disk state (action_node action))
+          \<and> java_pending state (action_node action) = None
+          \<and> action_contract initial_configuration state action))"
 | "caller_contract initial_configuration state (Java_Writer_completeCommit action path) =
     (java_pending state (action_node action) = Some action
      \<and> \<not> java_failed state (action_node action)
@@ -177,21 +191,48 @@ fun caller_contract ::
     (java_pending state (action_node action) = Some action
      \<and> \<not> java_failed state (action_node action)
      \<and> write_action action)"
-| "caller_contract initial_configuration state (Java_GatewayMetaState_start node new_role paths)
-   = action_contract initial_configuration state (Java_GatewayMetaState_start node new_role paths)"
+| "caller_contract
+       initial_configuration
+       state
+       (Java_GatewayMetaState_start node new_role paths disk)
+   =
+    (restart_contract state node paths disk
+     \<and> (new_role = Coordinating_Only \<or> \<not> java_started state node))"
 | "caller_contract initial_configuration state action =
     (action_contract initial_configuration state action
      \<and> (java_pending state (action_node action) = None
-        \<or> java_failed state (action_node action)
-        \<or> (\<exists>pending. java_pending state (action_node action) = Some pending \<and> worker_action pending))
+        \<or> (\<exists>pending. java_pending state (action_node action) = Some pending
+                     \<and> (worker_action pending
+                        \<or> (java_failed state (action_node action) \<and> \<not> is_start pending))))
      \<and> \<not> (write_action action
           \<and> (node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible
              \<or> java_disk (java_call state action) (action_node action) \<noteq> java_disk state (action_node action))))"
 
 lemma caller_contract_action:
   assumes "\<not> write_step action" "caller_contract initial_configuration state action"
+  assumes copies: "copies_ok initial_configuration state"
   shows "action_contract initial_configuration state action"
-  using assms by (cases action) (simp_all del: java_call.simps)
+  using assms
+proof (cases action)
+  case (Java_GatewayMetaState_start node new_role paths disk)
+  then show ?thesis
+    using assms start_target_of_restart_contract by (auto simp del: java_call.simps)
+qed (simp_all del: java_call.simps)
+
+text \<open>
+  The call that the first step of a write prepares meets the contract of the call, so its later steps meet theirs: the call
+  writes, and respects \<open>action_contract\<close>.
+\<close>
+
+lemma caller_contract_prepare:
+  assumes "caller_contract initial_configuration state (Java_Writer_prepareCommit inner)"
+  assumes "copies_ok initial_configuration state"
+  shows "write_action inner \<and> action_contract initial_configuration state inner"
+proof (cases inner)
+  case (Java_GatewayMetaState_start node new_role paths disk)
+  then show ?thesis
+    using assms start_target_of_restart_contract by (auto simp del: java_call.simps)
+qed (use assms in \<open>simp_all del: java_call.simps\<close>)
 
 text \<open>
   The reachable states are those of a caller that respects the contract. A call that

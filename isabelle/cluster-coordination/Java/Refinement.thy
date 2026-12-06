@@ -179,11 +179,14 @@ next
     using contract by simp
   then show ?thesis using simulate_handle_commit[OF contract_for_case] Java_CoordinationState_handleCommit by (auto simp: abstract_moves_def)
 next
-  case (Java_GatewayMetaState_start node new_role paths)
+  case (Java_GatewayMetaState_start node new_role paths disk)
   then have contract_for_case:
-    "action_contract initial_configuration state (Java_GatewayMetaState_start node new_role paths)"
+    "action_contract
+         initial_configuration
+         state
+         (Java_GatewayMetaState_start node new_role paths disk)"
     using contract by simp
-  then show ?thesis using simulate_restart_node[OF contract_for_case copies finite_copies] Java_GatewayMetaState_start by (auto simp: abstract_moves_def)
+  then show ?thesis using simulate_restart_node[OF contract_for_case] Java_GatewayMetaState_start by (auto simp: abstract_moves_def)
 next
   case (Java_Writer_prepareCommit inner)
   then show ?thesis using plain by simp
@@ -318,7 +321,7 @@ theorem simulate_call:
 proof (cases "write_step action")
   case False
   have contract_action: "action_contract initial_configuration state action"
-    by (rule caller_contract_action[OF False contract])
+    by (rule caller_contract_action[OF False contract copies])
   show ?thesis by (rule simulate_plain_call[OF contract_action False copies finite_copies])
 next
   case step: True
@@ -337,9 +340,14 @@ next
     using step
   proof (cases rule: write_step_cases)
     case (Java_Writer_prepareCommit inner)
-    from contract have inner_write: "write_action inner"
-      and inner_contract: "action_contract initial_configuration state inner"
-      using Java_Writer_prepareCommit by simp_all
+    from contract have prepare_contract: "caller_contract
+                                              initial_configuration
+                                              state
+                                              (Java_Writer_prepareCommit inner)"
+      using Java_Writer_prepareCommit by simp
+    from caller_contract_prepare[OF prepare_contract copies]
+    have inner_write: "write_action inner"
+      and inner_contract: "action_contract initial_configuration state inner" by simp_all
     from simulate_return[OF inner_write inner_contract copies finite_copies, of "action_node inner"]
     obtain abstract_after where moves_after: "abstract_moves
                                                   initial_configuration
@@ -361,7 +369,7 @@ next
                           state
                           (action_node inner)
                           (Some inner)
-                          (java_active state (action_node inner))
+                          (writer_paths state inner)
                           False
                   \<or> java_call state action
                     = java_with_write (java_call state inner) (action_node inner) None {} False"
@@ -376,7 +384,7 @@ next
                     state
                     (action_node inner)
                     (Some inner)
-                    (java_active state (action_node inner))
+                    (writer_paths state inner)
                     False"
       then show ?thesis by (intro stutter) blast
     next

@@ -985,55 +985,37 @@ lemma catch_up_stutter:
   using assms by (simp add: catch_up_def advance_term_def)
 
 lemma simulate_restart_reads:
-  assumes finite_copies: "copies_finite state"
-  assumes reads: "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state
-                                                        (java_copies state node)
-                                                        paths
-                                                        disk) \<longrightarrow>
-                    ahead_ok
-                        initial_configuration
-                        (java_messages state)
-                        (java_disk state node)
-                        (best_on_disk_state (java_copies state node) paths)"
+  assumes target: "start_target initial_configuration state node disk"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
                                      (java_call state (Java_GatewayMetaState_start
                                                            node
                                                            new_role
-                                                           paths))
+                                                           paths
+                                                           disk))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "java_decommissioned state node")
   case True
-  then have "java_call state (Java_GatewayMetaState_start node new_role paths) = state" by simp
+  then have "java_call state (Java_GatewayMetaState_start node new_role paths disk) = state" by simp
   then show ?thesis using link by (intro exI[of _ abstract_state]) simp
 next
   case alive: False
-  have readable_disk: "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk"
-    by (rule load_best_on_disk_state_exists_of_copies_finite[OF finite_copies])
-  have unstarted_read: "\<not> java_started state node \<Longrightarrow> best_on_disk_state (java_copies state node) paths = no_on_disk_state"
-  proof -
-    assume unstarted: "\<not> java_started state node"
-    with alive have never: "java_copies state node = (\<lambda>_. None)"
-      by (cases "java_node state node") (simp_all add: java_copies_def java_started_def java_decommissioned_def)
-    have empty: "path_copies (java_copies state node) paths = {}" by (simp add: never path_copies_def)
-    have reads_empty: "load_best_on_disk_state (java_copies state node) paths no_on_disk_state"
-      using empty unfolding load_best_on_disk_state_def by simp
-    have unique: "\<And>disk. load_best_on_disk_state (java_copies state node) paths disk \<Longrightarrow> disk = no_on_disk_state"
-      using empty unfolding load_best_on_disk_state_def by simp
-    show "best_on_disk_state (java_copies state node) paths = no_on_disk_state" unfolding best_on_disk_state_def
-      by (rule some_equality[of "load_best_on_disk_state (java_copies state node) paths" no_on_disk_state, OF reads_empty unique])
-  qed
-  let ?old_disk = "best_on_disk_state (java_copies state node) paths"
+  have unstarted_read: "\<not> java_started state node \<Longrightarrow> disk = no_on_disk_state"
+    using target unfolding start_target_def by blast
+  let ?old_disk = "disk"
   let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
-  have call_result: "java_call state (Java_GatewayMetaState_start node new_role paths) = java_start state node ?old_disk ?new_memory paths"
-    using alive readable_disk by (simp add: Let_def)
+  have call_result: "java_call state (Java_GatewayMetaState_start node new_role paths disk)
+                     = java_start state node ?old_disk ?new_memory paths (if new_role = Coordinating_Only then {} else paths)"
+    using alive by simp
   obtain new_state where new_state_def: "new_state = java_call state (Java_GatewayMetaState_start
                                                                           node
                                                                           new_role
-                                                                          paths)" by simp
-  have new_state_eq: "new_state = java_start state node ?old_disk ?new_memory paths"
+                                                                          paths
+                                                                          disk)" by simp
+  have new_state_eq: "new_state = java_start state node ?old_disk ?new_memory paths
+                                      (if new_role = Coordinating_Only then {} else paths)"
     using call_result new_state_def by simp
   have cu_acked: "java_started state node \<Longrightarrow> disk_catch_up
                                                 initial_configuration
@@ -1075,7 +1057,7 @@ next
   next
     case started: True
     have kinds: "ahead_ok initial_configuration (java_messages state) (java_disk state node) ?old_disk"
-      using reads started readable_disk by simp
+      using target started unfolding start_target_def by blast
     note cu = cu_acked[OF started]
     from cu have term_le: "current_term_of abstract_state node \<le> disk_term (java_disk state node)"
       and position_term_le: "position_term (disk_position (java_disk state node)) \<le> disk_term (java_disk state node)"
@@ -1496,8 +1478,8 @@ qed
 
 
 text \<open>
-  A restart whose paths satisfy the caller contract reads the disk that the node acknowledged, or one that a write
-  of the node could have left behind (\<open>restart_paths_ok_read\<close>), so it is simulated by a chain of silent
+  A restart that respects the caller contract reads the disk that the node acknowledged, or one that a write
+  of the node could have left behind (\<open>start_target\<close>, \<open>restart_paths_ok_read\<close>), so it is simulated by a chain of silent
   transitions: the abstract node catches up with the disk that is read.
 \<close>
 
@@ -1505,27 +1487,18 @@ lemma simulate_restart_node:
   assumes contract: "action_contract
                          initial_configuration
                          state
-                         (Java_GatewayMetaState_start node new_role paths)"
-  assumes copies: "copies_ok initial_configuration state"
-  assumes finite_copies: "copies_finite state"
+                         (Java_GatewayMetaState_start node new_role paths disk)"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
                                      (java_call state (Java_GatewayMetaState_start
                                                            node
                                                            new_role
-                                                           paths))
+                                                           paths
+                                                           disk))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
-proof -
-  have ok: "java_started state node \<longrightarrow> restart_paths_ok
-                                          (java_copies state node)
-                                          paths
-                                          (java_disk state node)"
-    using contract by simp
-  from simulate_restart_reads[OF finite_copies restart_paths_ok_reads[OF ok copies], of new_role]
-  show ?thesis unfolding java_call.simps by simp
-qed
+  using simulate_restart_reads[of node disk new_role paths] contract by simp
 
 text \<open>
   The steps of one run of the worker of a data node that is not master-eligible. The abstract node of

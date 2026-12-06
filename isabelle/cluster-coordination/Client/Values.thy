@@ -219,23 +219,46 @@ lemma values_published_start:
                    (disk_accepted_configuration disk)"
     and claims: "\<forall>position value. claimed_state memory = Some (position, value) \<longrightarrow>
       claim_pair (java_messages state) position value"
-  shows "values_published (java_start state node disk memory paths)"
+  shows "values_published (java_start state node disk memory paths written)"
   unfolding values_published_def
 proof (intro allI impI)
   fix other
-  assume started: "java_started (java_start state node disk memory paths) other"
+  assume started: "java_started (java_start state node disk memory paths written) other"
   show "held_pair
-            (java_messages (java_start state node disk memory paths))
-            (last_accepted_position (java_memory (java_start state node disk memory paths) other))
-            (last_accepted_value (java_memory (java_start state node disk memory paths) other))
-            (last_accepted_configuration (java_memory (java_start state node disk memory paths) other))
+            (java_messages (java_start state node disk memory paths written))
+            (last_accepted_position (java_memory (java_start state node disk memory paths written) other))
+            (last_accepted_value (java_memory (java_start state node disk memory paths written) other))
+            (last_accepted_configuration (java_memory (java_start
+                                                           state
+                                                           node
+                                                           disk
+                                                           memory
+                                                           paths
+                                                           written) other))
         \<and> held_pair
-              (java_messages (java_start state node disk memory paths))
-              (disk_position (java_disk (java_start state node disk memory paths) other))
-              (disk_value (java_disk (java_start state node disk memory paths) other))
-              (disk_accepted_configuration (java_disk (java_start state node disk memory paths) other))
-        \<and> (\<forall>position value. claimed_state (java_memory (java_start state node disk memory paths) other) = Some (position, value) \<longrightarrow>
-              claim_pair (java_messages (java_start state node disk memory paths)) position value)"
+              (java_messages (java_start state node disk memory paths written))
+              (disk_position (java_disk (java_start state node disk memory paths written) other))
+              (disk_value (java_disk (java_start state node disk memory paths written) other))
+              (disk_accepted_configuration (java_disk (java_start
+                                                           state
+                                                           node
+                                                           disk
+                                                           memory
+                                                           paths
+                                                           written) other))
+        \<and> (\<forall>position value. claimed_state (java_memory (java_start
+                                                            state
+                                                            node
+                                                            disk
+                                                            memory
+                                                            paths
+                                                            written) other)
+                            =
+                             Some (position, value) \<longrightarrow>
+              claim_pair
+                  (java_messages (java_start state node disk memory paths written))
+                  position
+                  value)"
   proof (cases "other = node")
     case True
     then show ?thesis using memory disk claims by simp
@@ -306,25 +329,14 @@ text \<open>
 
 lemma values_published_restart_reads:
   assumes ok: "values_published state"
-    and finite_copies: "copies_finite state"
-    and reads: "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state
-                                                      (java_copies state node)
-                                                      paths
-                                                      disk) \<longrightarrow>
-                  ahead_ok
-                      initial_configuration
-                      (java_messages state)
-                      (java_disk state node)
-                      (best_on_disk_state (java_copies state node) paths)"
-  shows "values_published (java_call state (Java_GatewayMetaState_start node new_role paths))"
+    and target: "start_target initial_configuration state node disk"
+  shows "values_published (java_call state (Java_GatewayMetaState_start node new_role paths disk))"
 proof (cases "java_decommissioned state node")
   case True
   then show ?thesis using ok by simp
 next
   case alive: False
-  have readable_disk: "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk"
-    by (rule load_best_on_disk_state_exists_of_copies_finite[OF finite_copies])
-  let ?old_disk = "best_on_disk_state (java_copies state node) paths"
+  let ?old_disk = "disk"
   have old: "java_started state node \<Longrightarrow> held_pair
                                            (java_messages state)
                                            (disk_position (java_disk state node))
@@ -338,12 +350,13 @@ next
                       (disk_accepted_configuration ?old_disk)"
   proof (cases "java_started state node")
     case unstarted: False
-    have "?old_disk = no_on_disk_state" by (rule best_on_disk_state_unstarted[OF unstarted alive])
+    from target unstarted have "?old_disk = no_on_disk_state" unfolding start_target_def by blast
     then show ?thesis by (simp add: no_on_disk_state_def held_pair_def published_pair_def)
   next
     case started: True
-    from reads started readable_disk
-    have kinds: "ahead_ok initial_configuration (java_messages state) (java_disk state node) ?old_disk" by simp
+    from target started
+    have kinds: "ahead_ok initial_configuration (java_messages state) (java_disk state node) ?old_disk"
+      unfolding start_target_def by blast
     then obtain base later where base: "ahead_base
                                             initial_configuration
                                             (java_messages state)
@@ -435,9 +448,10 @@ next
       show ?thesis using claim unfolding claim_pair_def held_pair_def by (auto simp: old_eq base_eq)
     qed
   qed
-  have eq: "java_call state (Java_GatewayMetaState_start node new_role paths) = java_start state node ?old_disk
-      ((memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>) paths"
-    using alive readable_disk by (simp add: Let_def)
+  have eq: "java_call state (Java_GatewayMetaState_start node new_role paths disk) = java_start state node ?old_disk
+      ((memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>) paths
+      (if new_role = Coordinating_Only then {} else paths)"
+    using alive by simp
   show ?thesis unfolding eq
     by (rule values_published_start[OF ok _ old_pair])
        (use old_pair in \<open>simp_all add: memory_of_disk_def\<close>)
@@ -537,14 +551,10 @@ next
         unfolding Java_CoordinationState_handleCommit java_call.simps Let_def using put persist[OF startup] by (simp split: if_splits)
     qed
   next
-    case (Java_GatewayMetaState_start node new_role paths)
-    have "java_started state node \<longrightarrow> restart_paths_ok
-                                        (java_copies state node)
-                                        paths
-                                        (java_disk state node)"
+    case (Java_GatewayMetaState_start node new_role paths disk)
+    have "start_target initial_configuration state node disk"
       using contract unfolding Java_GatewayMetaState_start by simp
-    from restart_paths_ok_reads[OF this copies]
-    show ?thesis unfolding Java_GatewayMetaState_start by (rule values_published_restart_reads[OF ok finite_copies])
+    then show ?thesis unfolding Java_GatewayMetaState_start by (rule values_published_restart_reads[OF ok])
   next
     case (Java_Writer_prepareCommit inner)
     then show ?thesis using plain by simp
@@ -719,7 +729,7 @@ lemma values_published_call:
 proof (cases "write_step action")
   case False
   have "java_call state action \<noteq> state \<longrightarrow> action_contract initial_configuration state action"
-    using contract False caller_contract_action by blast
+    using contract False caller_contract_action[OF False _ copies] by blast
   then show ?thesis by (rule values_published_plain_call[OF ok _ False copies finite_copies])
 next
   case step: True
@@ -734,11 +744,17 @@ next
       using step
     proof (cases rule: write_step_cases)
       case (Java_Writer_prepareCommit inner)
-      from cc have inner_write: "write_action inner" and inner_contract: "action_contract
-                                                                              initial_configuration
-                                                                              state
-                                                                              inner"
-        using Java_Writer_prepareCommit by simp_all
+      from cc have prepare_contract: "caller_contract
+                                          initial_configuration
+                                          state
+                                          (Java_Writer_prepareCommit inner)"
+        using Java_Writer_prepareCommit by simp
+      from caller_contract_prepare[OF prepare_contract copies]
+      have inner_write: "write_action inner" and inner_contract: "action_contract
+                                                                      initial_configuration
+                                                                      state
+                                                                      inner"
+        by simp_all
       have "values_published (java_with_write
                                   (java_call state inner)
                                   (action_node inner)
@@ -752,7 +768,7 @@ next
                              state
                              (action_node inner)
                              (Some inner)
-                             (java_active state (action_node inner))
+                             (writer_paths state inner)
                              False
                      \<or> java_call state action
                        = java_with_write (java_call state inner) (action_node inner) None {} False"
