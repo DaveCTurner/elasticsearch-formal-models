@@ -1012,7 +1012,7 @@ next
     last_committed_configuration := initial_committed_config
   \<rparr>"
   from contract have master: "node_role ?node_state = Master_Eligible" and votes: "publish_votes ?node_state = {}"
-    and off: "\<not> election_won ?node_state" and args: "initial_position = last_accepted_position ?node_state" "initial_accepted_config = initial_configuration"
+    and off: "\<not> election_won ?node_state" and args: "initial_position = position_zero" "initial_accepted_config = initial_configuration"
     "initial_committed_config = initial_configuration" "new_value = initial_value"
     by (simp_all add: Let_def)
   have running: "java_running state node" by (rule java_running_of_role) (simp add: master)
@@ -1036,7 +1036,7 @@ next
     have "transient_link initial_configuration abstract_state node ?new_node_state"
       using node off unfolding node_link_def transient_link_def by simp
     moreover have "memory_persisted_state_link initial_configuration abstract_state node ?new_node_state"
-      using node boot cfg empty args unfolding node_link_def memory_persisted_state_link_def by (simp add: stale_config_def)
+      using node boot cfg empty args unfolding node_link_def memory_persisted_state_link_def by (simp add: stale_config_def normalized_def)
     ultimately show ?thesis unfolding node_link_def by blast
   qed
   have "linked
@@ -1344,14 +1344,14 @@ proof -
       then show ?thesis by blast
     next
       assume "on_disk_accepted_configuration (java_persisted_state state node) = {}
-              \<and> position_term (on_disk_position (java_persisted_state state node)) = 0
+              \<and> on_disk_position (java_persisted_state state node) = position_zero
               \<and> base = (java_persisted_state state node)\<lparr>
                 on_disk_value                   := initial_value,
                 on_disk_accepted_configuration  := initial_configuration,
                 on_disk_committed_configuration := initial_configuration
               \<rparr>"
       then have acc_empty: "on_disk_accepted_configuration (java_persisted_state state node) = {}"
-        and pos_zero_term: "position_term (on_disk_position (java_persisted_state state node)) = 0"
+        and pos_zero_term: "on_disk_position (java_persisted_state state node) = position_zero"
         and base_eq: "base = (java_persisted_state state node)\<lparr>
           on_disk_value                   := initial_value,
           on_disk_accepted_configuration  := initial_configuration,
@@ -1430,7 +1430,7 @@ proof -
         obtain destination sender request payload where
           msg: "Publish_Msg sender destination request payload \<in> java_messages state"
           and request_position: "publication_position request = other_position"
-          unfolding published_position_def by blast
+          using term_pos by (auto simp: published_position_def)
         from linkedD(3)[OF link msg] obtain parent where
           sent_history: "request # parent \<in> publications_sent abstract_state" by auto
         have tip_lt: "position_of_tip_of (publications_accepted abstract_state node) < other_position"

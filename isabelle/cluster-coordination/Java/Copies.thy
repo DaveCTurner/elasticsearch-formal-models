@@ -1370,6 +1370,104 @@ lemma held:
              (on_disk_value (java_persisted_state state node))"
   using published assms unfolding values_published_def by (blast intro: held_pair_claim)
 
+text \<open>
+  \<^bold>\<open>Positions at term zero are the zero position.\<close> Java guarantees that a node that has accepted nothing has the position
+  \<open>(0, 0)\<close> (\<open>setInitialState\<close> asserts the version of the last accepted state, and a start builds the initial state with the
+  version that it read), and the caller contract gives \<open>setInitialState\<close> the zero position. So in every reachable state a publish
+  request is for a positive term (\<open>message_publication_positive\<close>), and a position that a node holds at term zero is the zero position.
+  This is a consequence of \<open>values_published\<close> (the position that a node holds is the zero position or that of a publish request
+  that was sent, \<open>held_pair\<close>), not a separate invariant: it holds of the memory of a started node
+  (\<open>memory_position_term_zero\<close>), of its persisted state (\<open>persisted_state_position_term_zero\<close>) and of the position that a worker has
+  claimed (\<open>claimed_position_term_zero\<close>). A master-eligible node with an empty accepted configuration has the zero position
+  (\<open>empty_configuration_zero_position\<close>), because its link to the abstract node puts its position at term zero.
+\<close>
+
+lemma message_publication_positive:
+  assumes "Publish_Msg sender destination request value \<in> java_messages state"
+  shows "0 < position_term (publication_position request)"
+proof -
+  have "wire_link abstract_state (Publish_Msg sender destination request value)" by (rule linkedD(3)[OF link assms])
+  then obtain parent where sent: "request # parent \<in> publications_sent abstract_state" by auto
+  show ?thesis
+    using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach]
+                                  single_state.published_terms_positive_invariant[OF reach] sent]
+    by simp
+qed
+
+lemma held_pair_term_zero:
+  assumes "held_pair (java_messages state) position value accepted_config" "position_term position = 0"
+  shows "position = position_zero"
+proof -
+  have "position = position_zero
+        \<or> (\<exists>destination sender request value. Publish_Msg sender destination request value \<in> java_messages state
+                                              \<and> publication_position request = position)"
+    using assms(1) unfolding held_pair_def published_pair_def published_position_def by blast
+  then show ?thesis
+  proof (elim disjE exE conjE)
+    assume "position = position_zero"
+    then show ?thesis .
+  next
+    fix msg_destination msg_sender msg_request msg_value
+    assume msg: "Publish_Msg msg_sender msg_destination msg_request msg_value \<in> java_messages state"
+      and eq: "publication_position msg_request = position"
+    from message_publication_positive[OF msg] eq assms(2)
+    show ?thesis by simp
+  qed
+qed
+
+lemma claim_pair_term_zero:
+  assumes "claim_pair (java_messages state) position value" "position_term position = 0"
+  shows "position = position_zero"
+proof -
+  have "position = position_zero
+        \<or> (\<exists>destination sender request value. Publish_Msg sender destination request value \<in> java_messages state
+                                              \<and> publication_position request = position)"
+    using assms(1) unfolding claim_pair_def published_pair_def published_position_def by blast
+  then show ?thesis
+  proof (elim disjE exE conjE)
+    assume "position = position_zero"
+    then show ?thesis .
+  next
+    fix msg_destination msg_sender msg_request msg_value
+    assume msg: "Publish_Msg msg_sender msg_destination msg_request msg_value \<in> java_messages state"
+      and eq: "publication_position msg_request = position"
+    from message_publication_positive[OF msg] eq assms(2)
+    show ?thesis by simp
+  qed
+qed
+
+lemma memory_position_term_zero:
+  assumes "java_started state node" "position_term (last_accepted_position (java_memory state node)) = 0"
+  shows "last_accepted_position (java_memory state node) = position_zero"
+  using held_pair_term_zero published assms unfolding values_published_def by blast
+
+lemma persisted_state_position_term_zero:
+  assumes "java_started state node" "position_term (on_disk_position (java_persisted_state state node)) = 0"
+  shows "on_disk_position (java_persisted_state state node) = position_zero"
+  using held_pair_term_zero published assms unfolding values_published_def by blast
+
+lemma claimed_position_term_zero:
+  assumes "claimed_state (java_memory state node) = Some (claimed_position, claimed_value)" "java_started state node"
+    "position_term claimed_position = 0"
+  shows "claimed_position = position_zero"
+  using claim_pair_term_zero published assms unfolding values_published_def by blast
+
+lemma empty_configuration_zero_position:
+  assumes master: "node_role (java_memory state node) = Master_Eligible"
+    and empty: "last_accepted_configuration (java_memory state node) = {}"
+  shows "last_accepted_position (java_memory state node) = position_zero"
+proof -
+  have started: "java_started state node" by (rule java_started_of_role) (simp add: master)
+  then have alive: "\<not> java_decommissioned state node" by simp
+  have node_linked: "node_link initial_configuration abstract_state node (java_memory state node)"
+    by (rule linkedD(1)[OF link alive master])
+  have norm: "normalized (last_accepted_position (java_memory state node)) = position_zero"
+    using node_linkD(4)[OF node_linked] node_linkD(5)[OF node_linked empty] by simp
+  have "position_term (last_accepted_position (java_memory state node)) = 0"
+    using normalized_term[of "last_accepted_position (java_memory state node)"] norm by simp
+  then show ?thesis by (rule memory_position_term_zero[OF started])
+qed
+
 lemma copy_legit:
   assumes "java_copies state node path = Some copy"
   shows "on_disk_state_order copy < on_disk_state_order (java_persisted_state state node)
@@ -1735,8 +1833,8 @@ proof -
     last_accepted_configuration  := initial_accepted,
     last_committed_configuration := initial_committed
   \<rparr>"
-  from contract have facts: "node_role ?memory = Master_Eligible" "initial_position = last_accepted_position ?memory"
-    "position_term initial_position = 0" "initial_accepted = initial_configuration"
+  from contract have facts: "node_role ?memory = Master_Eligible" "initial_position = position_zero"
+    "initial_accepted = initial_configuration"
     "initial_committed = initial_configuration" "new_value = initial_value"
     unfolding action_contract.simps Let_def by blast+
   have call: "java_call state (Java_CoordinationState_setInitialState
@@ -1757,6 +1855,7 @@ proof -
                                                                    \<and> on_disk_state_wf persisted_state"])
     assume started: "java_started state node" and cond: "last_accepted_configuration ?memory = {}"
     have persisted_state_eq: "java_persisted_state state node = persisted_state_of ?memory" by (rule master_persisted_state_eq[OF started facts(1)])
+    have memory_zero: "last_accepted_position ?memory = position_zero" by (rule empty_configuration_zero_position[OF facts(1) cond])
     let ?base = "(java_persisted_state state node)\<lparr>
       on_disk_value                   := initial_value,
       on_disk_accepted_configuration  := initial_configuration,
@@ -1767,16 +1866,16 @@ proof -
                     (java_messages state)
                     (java_persisted_state state node) ?base"
       unfolding ahead_base_def
-      by (rule disjI2, rule disjI2, rule disjI2, rule disjI1) (use persisted_state_eq cond facts in \<open>simp add: persisted_state_of_def\<close>)
+      by (rule disjI2, rule disjI2, rule disjI2, rule disjI1) (use persisted_state_eq cond facts memory_zero in \<open>simp add: persisted_state_of_def\<close>)
     have eq: "persisted_state_of ?new_memory = ?base\<lparr>on_disk_term := on_disk_term (java_persisted_state state node)\<rparr>"
-      using persisted_state_eq facts by (simp add: persisted_state_of_def)
+      using persisted_state_eq facts memory_zero by (simp add: persisted_state_of_def)
     have "ahead_ok
               initial_configuration
               (java_messages state)
               (java_persisted_state state node)
               (persisted_state_of ?new_memory)"
       unfolding ahead_ok_def eq by (rule exI[of _ ?base], rule exI[of _ "on_disk_term (java_persisted_state state node)"]) (use base in simp)
-    moreover have "on_disk_state_wf (persisted_state_of ?new_memory)" using facts(3,4,5) by (simp add: on_disk_state_wf_def persisted_state_of_def)
+    moreover have "on_disk_state_wf (persisted_state_of ?new_memory)" using facts by (simp add: on_disk_state_wf_def persisted_state_of_def)
     ultimately show "ahead_ok
                          initial_configuration
                          (java_messages state)

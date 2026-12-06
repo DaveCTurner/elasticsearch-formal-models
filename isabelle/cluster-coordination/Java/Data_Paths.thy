@@ -81,7 +81,8 @@ text \<open>
 \<close>
 
 text \<open>
-  A value that a node can hold at a position: the initial value at a position of term zero, or the value of a publish
+  A value that a node can hold at a position: the initial value at the zero position (the position of term zero, whose version is
+  always zero), or the value of a publish
   request that was sent for the position (\<open>published_pair\<close>). A persistence worker claims a value that is
   published, or the initial one at a position that was published (\<open>claim_pair\<close>), because it writes the stale
   configuration with it.
@@ -89,17 +90,17 @@ text \<open>
 
 definition published_pair :: "message set \<Rightarrow> position \<Rightarrow> cluster_state \<Rightarrow> bool" where
   "published_pair messages position value \<longleftrightarrow>
-    (position_term position = 0 \<and> value = initial_value)
+    (position = position_zero \<and> value = initial_value)
     \<or> (\<exists>destination sender request. Publish_Msg sender destination request value \<in> messages
                                     \<and> publication_position request = position)"
 
 text \<open>
-  A position that a node can hold: the zero position of a term of zero, or the position of a publish request that was sent.
+  A position that a node can hold: the zero position (at term zero the position is always the zero position), or the position of a publish request that was sent.
 \<close>
 
 definition published_position :: "message set \<Rightarrow> position \<Rightarrow> bool" where
   "published_position messages position \<longleftrightarrow>
-    position_term position = 0
+    position = position_zero
     \<or> (\<exists>destination sender request value. Publish_Msg sender destination request value \<in> messages
                                           \<and> publication_position request = position)"
 
@@ -143,7 +144,7 @@ definition ahead_base ::
          \<and> on_disk_accepted_configuration persisted_state \<noteq> stale_config
          \<and> base = persisted_state\<lparr>on_disk_committed_configuration := on_disk_accepted_configuration persisted_state\<rparr>)
     \<or> (on_disk_accepted_configuration persisted_state = {}
-       \<and> position_term (on_disk_position persisted_state) = 0
+       \<and> on_disk_position persisted_state = position_zero
        \<and> base = persisted_state\<lparr>
          on_disk_value                   := initial_value,
          on_disk_accepted_configuration  := initial_configuration,
@@ -233,7 +234,7 @@ lemma ahead_base_cases:
       "on_disk_accepted_configuration persisted_state \<noteq> {}"
       "on_disk_accepted_configuration persisted_state \<noteq> stale_config"
       "base = persisted_state\<lparr>on_disk_committed_configuration := on_disk_accepted_configuration persisted_state\<rparr>"
-  | (bootstrap) "on_disk_accepted_configuration persisted_state = {}" "position_term (on_disk_position persisted_state) = 0"
+  | (bootstrap) "on_disk_accepted_configuration persisted_state = {}" "on_disk_position persisted_state = position_zero"
       "base = persisted_state\<lparr>
         on_disk_value                   := initial_value,
         on_disk_accepted_configuration  := initial_configuration,

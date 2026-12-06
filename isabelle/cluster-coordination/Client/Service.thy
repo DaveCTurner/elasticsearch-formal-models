@@ -1092,7 +1092,7 @@ proof -
     with pair obtain destination sender request where
       message: "Publish_Msg sender destination request (last_accepted_value ?memory) \<in> java_messages java"
       and position: "publication_position request = last_accepted_position ?memory"
-      unfolding published_pair_def by blast
+      unfolding published_pair_def by auto
     from messages[rule_format, OF message] obtain parent where
       valued: "value_at (publication_position request) = last_accepted_value ?memory"
       and request_sent: "request # parent \<in> publications_sent abstract_state" by blast

@@ -636,13 +636,13 @@ proof -
       show ?thesis using old[OF started] by (simp add: old_eq base_eq)
     next
       assume "on_disk_accepted_configuration (java_persisted_state state node) = {}
-              \<and> position_term (on_disk_position (java_persisted_state state node)) = 0
+              \<and> on_disk_position (java_persisted_state state node) = position_zero
               \<and> base = (java_persisted_state state node)\<lparr>
                 on_disk_value                   := initial_value,
                 on_disk_accepted_configuration  := initial_configuration,
                 on_disk_committed_configuration := initial_configuration
               \<rparr>"
-      then have zero: "position_term (on_disk_position (java_persisted_state state node)) = 0"
+      then have zero: "on_disk_position (java_persisted_state state node) = position_zero"
         and base_eq: "base = (java_persisted_state state node)\<lparr>
           on_disk_value                   := initial_value,
           on_disk_accepted_configuration  := initial_configuration,
@@ -776,7 +776,7 @@ next
   show ?thesis
   proof (cases action)
     case (Java_CoordinationState_setInitialState node initial_position new_value initial_accepted_config initial_committed_config)
-    then have "position_term initial_position = 0" "new_value = initial_value"
+    then have "initial_position = position_zero" "new_value = initial_value"
       using contract by (auto simp: Let_def)
     then show ?thesis unfolding Java_CoordinationState_setInitialState java_call.simps Let_def
       by (intro java_put_values[OF ok]; (simp add: held_pair_def published_pair_def | simp))

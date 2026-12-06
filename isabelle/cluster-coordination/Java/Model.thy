@@ -108,7 +108,7 @@ text \<open>
 
   \<^item> \<open>Java_CoordinationState_setInitialState node initial_position new_value initial_accepted_config
     initial_committed_config\<close>: \<open>setInitialState\<close> with an initial state that has position
-    \<open>initial_position\<close>, the value \<open>new_value\<close>, and the given last accepted and last committed
+    \<open>initial_position\<close> (the caller contract makes it the zero position), the value \<open>new_value\<close>, and the given last accepted and last committed
     configurations.
   \<^item> \<open>Java_CoordinationState_handleStartJoin voter candidate new_term\<close>: \<open>handleStartJoin\<close> for a
     \<open>StartJoinRequest\<close> that makes \<open>voter\<close> vote for \<open>candidate\<close> in \<open>new_term\<close>.

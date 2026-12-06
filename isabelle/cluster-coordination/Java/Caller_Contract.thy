@@ -22,7 +22,8 @@ text \<open>
     \<open>handleJoin\<close>, \<open>handleClientValue\<close> and \<open>handlePublishResponse\<close>. A node of any role runs
     \<open>handleStartJoin\<close>, \<open>handlePublishRequest\<close> and \<open>handleCommit\<close>. The worker of an
     \<open>AsyncPersistedState\<close> only exists on a data node that is not master-eligible.
-  \<^item> Bootstrap data is shared: the initial state has term zero, the same value and
+  \<^item> Bootstrap data is shared: the initial state has the zero position (term zero and version zero, as Java
+    asserts of \<open>setInitialState\<close> and as a start guarantees by building the initial state with the version that it read), the same value and
     configuration at every node, and is set on a node that has not otherwise
     been used (the assertions of \<open>setInitialState\<close>). The configurations in
     published states contain no stale marker, and a leader's published state
@@ -73,8 +74,7 @@ fun action_contract ::
    =
     (let node_memory_state = java_memory state node
      in node_role node_memory_state = Master_Eligible
-        \<and> initial_position = last_accepted_position node_memory_state
-        \<and> position_term initial_position = 0
+        \<and> initial_position = position_zero
         \<and> initial_accepted_config = initial_configuration
         \<and> initial_committed_config = initial_configuration
         \<and> new_value = initial_value
