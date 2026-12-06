@@ -12,19 +12,19 @@ text \<open>
   \<^item> \<open>java_state\<close>: for each node, its \<open>node_lifecycle\<close>, and the messages that the calls have returned.
   \<^item> \<open>java_memory\<close>: the in-memory state of a node, which is its \<open>CoordinationState\<close> and the \<open>PersistedState\<close>
     that it reads, as the fields of \<open>node_memory_state\<close> (see \<open>Base\<close>).
-  \<^item> \<open>java_disk\<close> and \<open>java_copies\<close>: the persisted state of the node, and what each of its
+  \<^item> \<open>java_persisted_state\<close> and \<open>java_copies\<close>: the persisted state of the node, and what each of its
     data paths holds. For a running node the persisted state is the one in the in-memory \<open>PersistedState\<close> (for a
-    master-eligible node, \<open>disk_of memory\<close>); for a data node it is the disk that its worker has completed; for a
-    coordinating-only node it is the disk that it persisted before startup (it does not write what it reads). For a node
+    master-eligible node, \<open>persisted_state_of memory\<close>); for a data node it is the persisted state that its worker has completed; for a
+    coordinating-only node it is the persisted state before startup (it does not write what it reads). For a node
     that is starting up it is the persisted state of the dead incarnation, which the paths must still give back.
   \<^item> \<open>java_start\<close>: a node starts with the state that it read. \<open>java_set\<close>: a call replaces the in-memory state of a node,
-    and the disk that it persisted.
+    and the persisted state.
 \<close>
 
 text \<open>
-  The lifecycle of a node. A node that has never started has no state: it has no disk and no
+  The lifecycle of a node. A node that has never started has no state: it has no persisted state and no
   in-memory state, and no call except \<open>Java_GatewayMetaState_start\<close> or \<open>Java_Decommission\<close> does anything to it.
-  The first \<open>Java_GatewayMetaState_start\<close> starts it, from an empty disk. A started node has what it has written to disk, to every one of its
+  The first \<open>Java_GatewayMetaState_start\<close> starts it, from an empty persisted state. A started node has what it has written to disk, to every one of its
   data paths (except that a coordinating-only node writes nothing when it starts, and the start of any other node writes the paths one at a time) (\<open>node_paths\<close>), and its in-memory state, and a restart replaces its in-memory state with what
   it reads back from the data paths that it is given. A decommissioned node has no state any more, and is never started again: nothing
   restarts it, and nothing else does anything to it. Each start gives the node a new ephemeral ID.
@@ -39,7 +39,7 @@ text \<open>
   up, and not when the start returns (a restart that interrupts the start gives yet another one). A message that is
   addressed to the node is not handled until it is running, because none of its calls does anything. A start that has nothing to write is
   the same two steps, one straight after the other. A node that is starting up has no in-memory state:
-  \<open>java_memory\<close> is that of a coordinating-only node that has just read the disk that the previous incarnation persisted,
+  \<open>java_memory\<close> is that of a coordinating-only node that has just read the persisted state of the previous incarnation,
   which is what the link to the abstract model needs of a node that is not running.
 \<close>
 
@@ -60,14 +60,14 @@ text \<open>
   need to about \<open>java_started\<close> and \<open>java_decommissioned\<close>.
 \<close>
 
-definition unstarted_disk :: "on_disk_state" where
-  "unstarted_disk =
+definition unstarted_persisted_state :: "on_disk_state" where
+  "unstarted_persisted_state =
     \<lparr>
-      disk_term                    = 0,
-      disk_position                = position_zero,
-      disk_value                   = initial_value,
-      disk_accepted_configuration  = {},
-      disk_committed_configuration = {}
+      on_disk_term                    = 0,
+      on_disk_position                = position_zero,
+      on_disk_value                   = initial_value,
+      on_disk_accepted_configuration  = {},
+      on_disk_committed_configuration = {}
     \<rparr>"
 
 definition unstarted_memory :: "node_memory_state" where
@@ -94,23 +94,23 @@ definition unstarted_memory :: "node_memory_state" where
     \<rparr>"
 
 text \<open>
-  The in-memory state that a node has just after it reads its disk, with the given role. Its ephemeral ID is a placeholder:
+  The in-memory state that a node has just after it reads its on-disk state, with the given role. Its ephemeral ID is a placeholder:
   \<open>Java_GatewayMetaState_start\<close> gives the node its new one.
 \<close>
 
-definition memory_of_disk :: "role \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state" where
-  "memory_of_disk new_role on_disk_state =
+definition memory_of_persisted_state :: "role \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state" where
+  "memory_of_persisted_state new_role on_disk_state =
     \<lparr>
-      current_term                   = disk_term on_disk_state,
-      last_accepted_position         = disk_position on_disk_state,
-      last_accepted_value            = disk_value on_disk_state,
-      last_accepted_configuration    = disk_accepted_configuration on_disk_state,
-      last_committed_configuration   = disk_committed_configuration on_disk_state,
+      current_term                   = on_disk_term on_disk_state,
+      last_accepted_position         = on_disk_position on_disk_state,
+      last_accepted_value            = on_disk_value on_disk_state,
+      last_accepted_configuration    = on_disk_accepted_configuration on_disk_state,
+      last_committed_configuration   = on_disk_committed_configuration on_disk_state,
       join_votes                     = {},
       started_join_since_last_reboot = False,
       election_won                   = False,
       last_published_version         = 0,
-      last_published_configuration   = disk_accepted_configuration on_disk_state,
+      last_published_configuration   = on_disk_accepted_configuration on_disk_state,
       publish_votes                  = {},
       node_role                      = new_role,
       new_current_term_queued        = False,
@@ -118,7 +118,7 @@ definition memory_of_disk :: "role \<Rightarrow> on_disk_state \<Rightarrow> nod
       claimed_term                   = None,
       claimed_state                  = None,
       startup_persisted              = (if new_role = Coordinating_Only
-                                        then Some (disk_term on_disk_state, disk_position on_disk_state)
+                                        then Some (on_disk_term on_disk_state, on_disk_position on_disk_state)
                                         else None),
       ephemeral_id                   = 0
     \<rparr>"
@@ -128,20 +128,20 @@ definition java_memory :: "java_state \<Rightarrow> node \<Rightarrow> node_memo
     (case java_node state node of
        Started _ memory \<Rightarrow> memory
      | Starting paths ephemeral \<Rightarrow>
-         (memory_of_disk Coordinating_Only (paths_persisted paths))\<lparr>ephemeral_id := ephemeral\<rparr>
+         (memory_of_persisted_state Coordinating_Only (paths_persisted_state paths))\<lparr>ephemeral_id := ephemeral\<rparr>
      | _ \<Rightarrow> unstarted_memory)"
 
 text \<open>
-  \<open>java_disk\<close>: the persisted state of the node (\<open>paths_persisted\<close>), or the empty disk for a node that has not started.
-  It is not a disk that anyone has acknowledged: see the description of \<open>java_disk\<close> at the top of this theory.
+  \<open>java_persisted_state\<close>: the persisted state of the node (\<open>paths_persisted_state\<close>), or the empty persisted state for a node that has not started.
+  It is not a persisted state that anyone has acknowledged: see the description of \<open>java_persisted_state\<close> at the top of this theory.
 \<close>
 
-definition java_disk :: "java_state \<Rightarrow> node \<Rightarrow> on_disk_state" where
-  "java_disk state node =
+definition java_persisted_state :: "java_state \<Rightarrow> node \<Rightarrow> on_disk_state" where
+  "java_persisted_state state node =
     (case java_node state node of
-       Started paths _ \<Rightarrow> paths_persisted paths
-     | Starting paths _ \<Rightarrow> paths_persisted paths
-     | _ \<Rightarrow> unstarted_disk)"
+       Started paths _ \<Rightarrow> paths_persisted_state paths
+     | Starting paths _ \<Rightarrow> paths_persisted_state paths
+     | _ \<Rightarrow> unstarted_persisted_state)"
 
 text \<open>
   What the data paths of a node hold, and which of them the node writes to. A node that has not started has
@@ -163,7 +163,7 @@ definition java_active :: "java_state \<Rightarrow> node \<Rightarrow> data_path
      | _ \<Rightarrow> {})"
 
 text \<open>
-  The recorded paths of a node: the paths that held its disk when its last write completed. A node that has not started has
+  The recorded paths of a node: the paths that held its on-disk state when its last write completed. A node that has not started has
   none.
 \<close>
 
@@ -175,7 +175,7 @@ definition java_recorded :: "java_state \<Rightarrow> node \<Rightarrow> data_pa
      | _ \<Rightarrow> {})"
 
 text \<open>
-  The write that a node is making: the call, and the disk that the \<open>Writer\<close> is writing (the target; see \<open>paths_pending\<close>). The
+  The write that a node is making: the call, and the persisted state that the \<open>Writer\<close> is writing (the target; see \<open>paths_pending\<close>). The
   call is \<open>java_pending\<close> and the target is \<open>java_target\<close>.
 \<close>
 
@@ -215,7 +215,7 @@ definition java_failed :: "java_state \<Rightarrow> node \<Rightarrow> bool" whe
      | _ \<Rightarrow> False)"
 
 text \<open>
-  \<open>java_started\<close>: the node has been started, and has paths and a persisted disk, whether it is running or is starting up
+  \<open>java_started\<close>: the node has been started, and has paths and a persisted state, whether it is running or is starting up
   again. \<open>java_running\<close>: its calls do something, which is to say that it is not starting up.
   \<open>java_starting\<close>: it is starting up.
 \<close>
@@ -253,15 +253,15 @@ abbreviation address_of :: "java_state \<Rightarrow> node \<Rightarrow> address"
   \<rparr>"
 
 text \<open>
-  \<open>java_start state node disk memory paths recorded\<close> is \<open>state\<close> with \<open>node\<close> started with the given disk and in-memory
+  \<open>java_start state node persisted_state memory paths recorded\<close> is \<open>state\<close> with \<open>node\<close> started with the given persisted state and in-memory
   state, the set \<open>paths\<close> of active paths, and the set \<open>recorded\<close> of recorded paths. It writes nothing: every path keeps what it held. A node that writes its
   state when it starts does so in the steps of a write that come before it starts, one path at a time
   (\<open>Java_Writer_completeCommit\<close>); a coordinating-only node writes nothing until its first commit; and a node that has
-  never started has nothing to write, because the empty disk that it reads is read in the same way as no disk.
+  never started has nothing to write, because the empty on-disk state that it reads is read in the same way as no on-disk state.
 
-  \<open>java_set state node disk memory\<close> persists \<open>disk\<close> and replaces the in-memory state of \<open>node\<close>, which keeps its
+  \<open>java_set state node persisted_state memory\<close> persists \<open>persisted_state\<close> and replaces the in-memory state of \<open>node\<close>, which keeps its
   active paths and the write that is in progress, or that has failed. It writes no path: the paths keep what they hold.
-  A call that changes the disk that a node persists is made through the steps of a write, which write the paths one
+  A call that changes the on-disk state that a node persists is made through the steps of a write, which write the paths one
   at a time before the call returns (see \<open>Java_Writer_completeCommit\<close>), so what a failed write left behind survives the
   calls of the node that do not write.
 \<close>
@@ -276,87 +276,87 @@ text \<open>
 
 definition java_start ::
   "java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state \<Rightarrow> data_path set \<Rightarrow> data_path set \<Rightarrow> java_state" where
-  "java_start state node disk memory paths recorded =
+  "java_start state node persisted_state memory paths recorded =
     state\<lparr>java_node := (java_node state)(node := Started
       \<lparr>
-        paths_persisted = disk,
-        paths_copies    = java_copies state node,
-        paths_active    = paths,
-        paths_recorded  = recorded,
-        paths_pending   = None,
-        paths_remaining = {},
-        paths_failed    = False
+        paths_persisted_state = persisted_state,
+        paths_copies          = java_copies state node,
+        paths_active          = paths,
+        paths_recorded        = recorded,
+        paths_pending         = None,
+        paths_remaining       = {},
+        paths_failed          = False
       \<rparr>
       memory)\<rparr>"
 
 definition java_set ::
   "java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state \<Rightarrow> java_state" where
-  "java_set state node disk memory =
+  "java_set state node persisted_state memory =
     state\<lparr>java_node := (java_node state)(node := Started
       \<lparr>
-        paths_persisted = disk,
-        paths_copies    = java_copies state node,
-        paths_active    = java_active state node,
-        paths_recorded  = java_recorded state node,
-        paths_pending   = java_writing state node,
-        paths_remaining = java_remaining state node,
-        paths_failed    = java_failed state node
+        paths_persisted_state = persisted_state,
+        paths_copies          = java_copies state node,
+        paths_active          = java_active state node,
+        paths_recorded        = java_recorded state node,
+        paths_pending         = java_writing state node,
+        paths_remaining       = java_remaining state node,
+        paths_failed          = java_failed state node
       \<rparr>
       memory)\<rparr>"
 
 lemma java_start_simps[simp]:
-  "java_memory (java_start state node disk memory paths recorded) node = memory"
-  "java_disk (java_start state node disk memory paths recorded) node = disk"
-  "other \<noteq> node \<Longrightarrow> java_memory (java_start state node disk memory paths recorded) other = java_memory state other"
-  "other \<noteq> node \<Longrightarrow> java_disk (java_start state node disk memory paths recorded) other = java_disk state other"
-  "java_messages (java_start state node disk memory paths recorded) = java_messages state"
-  "java_started (java_start state node disk memory paths recorded) node"
-  "other \<noteq> node \<Longrightarrow> java_started (java_start state node disk memory paths recorded) other = java_started state other"
-  "\<not> java_decommissioned (java_start state node disk memory paths recorded) node"
-  "other \<noteq> node \<Longrightarrow> java_decommissioned (java_start state node disk memory paths recorded) other = java_decommissioned state other"
-  "other \<noteq> node \<Longrightarrow> java_node (java_start state node disk memory paths recorded) other = java_node state other"
-  "java_active (java_start state node disk memory paths recorded) node = paths"
-  "java_copies (java_start state node disk memory paths recorded) node = java_copies state node"
-  "other \<noteq> node \<Longrightarrow> java_active (java_start state node disk memory paths recorded) other = java_active state other"
-  "other \<noteq> node \<Longrightarrow> java_copies (java_start state node disk memory paths recorded) other = java_copies state other"
-  "java_pending (java_start state node disk memory paths recorded) node = None"
-  "other \<noteq> node \<Longrightarrow> java_pending (java_start state node disk memory paths recorded) other = java_pending state other"
-  "java_target (java_start state node disk memory paths recorded) node = None"
-  "other \<noteq> node \<Longrightarrow> java_target (java_start state node disk memory paths recorded) other = java_target state other"
-  "java_remaining (java_start state node disk memory paths recorded) node = {}"
-  "other \<noteq> node \<Longrightarrow> java_remaining (java_start state node disk memory paths recorded) other = java_remaining state other"
-  "java_failed (java_start state node disk memory paths recorded) node = False"
-  "java_recorded (java_start state node disk memory paths recorded) node = recorded"
-  "other \<noteq> node \<Longrightarrow> java_failed (java_start state node disk memory paths recorded) other = java_failed state other"
-  "other \<noteq> node \<Longrightarrow> java_recorded (java_start state node disk memory paths recorded) other = java_recorded state other"
-  by (simp_all add: java_start_def java_memory_def java_disk_def java_started_def java_decommissioned_def
+  "java_memory (java_start state node persisted_state memory paths recorded) node = memory"
+  "java_persisted_state (java_start state node persisted_state memory paths recorded) node = persisted_state"
+  "other \<noteq> node \<Longrightarrow> java_memory (java_start state node persisted_state memory paths recorded) other = java_memory state other"
+  "other \<noteq> node \<Longrightarrow> java_persisted_state (java_start state node persisted_state memory paths recorded) other = java_persisted_state state other"
+  "java_messages (java_start state node persisted_state memory paths recorded) = java_messages state"
+  "java_started (java_start state node persisted_state memory paths recorded) node"
+  "other \<noteq> node \<Longrightarrow> java_started (java_start state node persisted_state memory paths recorded) other = java_started state other"
+  "\<not> java_decommissioned (java_start state node persisted_state memory paths recorded) node"
+  "other \<noteq> node \<Longrightarrow> java_decommissioned (java_start state node persisted_state memory paths recorded) other = java_decommissioned state other"
+  "other \<noteq> node \<Longrightarrow> java_node (java_start state node persisted_state memory paths recorded) other = java_node state other"
+  "java_active (java_start state node persisted_state memory paths recorded) node = paths"
+  "java_copies (java_start state node persisted_state memory paths recorded) node = java_copies state node"
+  "other \<noteq> node \<Longrightarrow> java_active (java_start state node persisted_state memory paths recorded) other = java_active state other"
+  "other \<noteq> node \<Longrightarrow> java_copies (java_start state node persisted_state memory paths recorded) other = java_copies state other"
+  "java_pending (java_start state node persisted_state memory paths recorded) node = None"
+  "other \<noteq> node \<Longrightarrow> java_pending (java_start state node persisted_state memory paths recorded) other = java_pending state other"
+  "java_target (java_start state node persisted_state memory paths recorded) node = None"
+  "other \<noteq> node \<Longrightarrow> java_target (java_start state node persisted_state memory paths recorded) other = java_target state other"
+  "java_remaining (java_start state node persisted_state memory paths recorded) node = {}"
+  "other \<noteq> node \<Longrightarrow> java_remaining (java_start state node persisted_state memory paths recorded) other = java_remaining state other"
+  "java_failed (java_start state node persisted_state memory paths recorded) node = False"
+  "java_recorded (java_start state node persisted_state memory paths recorded) node = recorded"
+  "other \<noteq> node \<Longrightarrow> java_failed (java_start state node persisted_state memory paths recorded) other = java_failed state other"
+  "other \<noteq> node \<Longrightarrow> java_recorded (java_start state node persisted_state memory paths recorded) other = java_recorded state other"
+  by (simp_all add: java_start_def java_memory_def java_persisted_state_def java_started_def java_decommissioned_def
         java_copies_def java_active_def java_recorded_def java_pending_def java_target_def java_remaining_def
         java_failed_def)
 
 lemma java_set_simps[simp]:
-  "java_memory (java_set state node disk memory) node = memory"
-  "java_disk (java_set state node disk memory) node = disk"
-  "other \<noteq> node \<Longrightarrow> java_memory (java_set state node disk memory) other = java_memory state other"
-  "other \<noteq> node \<Longrightarrow> java_disk (java_set state node disk memory) other = java_disk state other"
-  "java_messages (java_set state node disk memory) = java_messages state"
-  "java_started (java_set state node disk memory) node"
-  "other \<noteq> node \<Longrightarrow> java_started (java_set state node disk memory) other = java_started state other"
-  "\<not> java_decommissioned (java_set state node disk memory) node"
-  "other \<noteq> node \<Longrightarrow> java_decommissioned (java_set state node disk memory) other = java_decommissioned state other"
-  "other \<noteq> node \<Longrightarrow> java_node (java_set state node disk memory) other = java_node state other"
-  "java_active (java_set state node disk memory) node = java_active state node"
-  "java_copies (java_set state node disk memory) node = java_copies state node"
-  "other \<noteq> node \<Longrightarrow> java_active (java_set state node disk memory) other = java_active state other"
-  "other \<noteq> node \<Longrightarrow> java_copies (java_set state node disk memory) other = java_copies state other"
-  "other \<noteq> node \<Longrightarrow> java_pending (java_set state node disk memory) other = java_pending state other"
-  "other \<noteq> node \<Longrightarrow> java_target (java_set state node disk memory) other = java_target state other"
-  "java_remaining (java_set state node disk memory) node = java_remaining state node"
-  "other \<noteq> node \<Longrightarrow> java_remaining (java_set state node disk memory) other = java_remaining state other"
-  "java_failed (java_set state node disk memory) node = java_failed state node"
-  "other \<noteq> node \<Longrightarrow> java_failed (java_set state node disk memory) other = java_failed state other"
-  "java_recorded (java_set state node disk memory) node = java_recorded state node"
-  "other \<noteq> node \<Longrightarrow> java_recorded (java_set state node disk memory) other = java_recorded state other"
-  by (simp_all add: java_set_def java_memory_def java_disk_def java_started_def java_decommissioned_def
+  "java_memory (java_set state node persisted_state memory) node = memory"
+  "java_persisted_state (java_set state node persisted_state memory) node = persisted_state"
+  "other \<noteq> node \<Longrightarrow> java_memory (java_set state node persisted_state memory) other = java_memory state other"
+  "other \<noteq> node \<Longrightarrow> java_persisted_state (java_set state node persisted_state memory) other = java_persisted_state state other"
+  "java_messages (java_set state node persisted_state memory) = java_messages state"
+  "java_started (java_set state node persisted_state memory) node"
+  "other \<noteq> node \<Longrightarrow> java_started (java_set state node persisted_state memory) other = java_started state other"
+  "\<not> java_decommissioned (java_set state node persisted_state memory) node"
+  "other \<noteq> node \<Longrightarrow> java_decommissioned (java_set state node persisted_state memory) other = java_decommissioned state other"
+  "other \<noteq> node \<Longrightarrow> java_node (java_set state node persisted_state memory) other = java_node state other"
+  "java_active (java_set state node persisted_state memory) node = java_active state node"
+  "java_copies (java_set state node persisted_state memory) node = java_copies state node"
+  "other \<noteq> node \<Longrightarrow> java_active (java_set state node persisted_state memory) other = java_active state other"
+  "other \<noteq> node \<Longrightarrow> java_copies (java_set state node persisted_state memory) other = java_copies state other"
+  "other \<noteq> node \<Longrightarrow> java_pending (java_set state node persisted_state memory) other = java_pending state other"
+  "other \<noteq> node \<Longrightarrow> java_target (java_set state node persisted_state memory) other = java_target state other"
+  "java_remaining (java_set state node persisted_state memory) node = java_remaining state node"
+  "other \<noteq> node \<Longrightarrow> java_remaining (java_set state node persisted_state memory) other = java_remaining state other"
+  "java_failed (java_set state node persisted_state memory) node = java_failed state node"
+  "other \<noteq> node \<Longrightarrow> java_failed (java_set state node persisted_state memory) other = java_failed state other"
+  "java_recorded (java_set state node persisted_state memory) node = java_recorded state node"
+  "other \<noteq> node \<Longrightarrow> java_recorded (java_set state node persisted_state memory) other = java_recorded state other"
+  by (simp_all add: java_set_def java_memory_def java_persisted_state_def java_started_def java_decommissioned_def
         java_copies_def java_active_def java_recorded_def java_pending_def java_target_def
         java_remaining_def java_failed_def)
 
@@ -367,25 +367,25 @@ lemma java_target_writing: "java_target state node = map_option snd (java_writin
   by (cases "java_node state node") (simp_all add: java_target_def java_writing_def)
 
 lemma java_set_pending[simp]:
-  "java_writing (java_set state node disk memory) node = java_writing state node"
-  "java_pending (java_set state node disk memory) node = java_pending state node"
-  "java_target (java_set state node disk memory) node = java_target state node"
+  "java_writing (java_set state node persisted_state memory) node = java_writing state node"
+  "java_pending (java_set state node persisted_state memory) node = java_pending state node"
+  "java_target (java_set state node persisted_state memory) node = java_target state node"
 proof -
-  show "java_writing (java_set state node disk memory) node = java_writing state node"
+  show "java_writing (java_set state node persisted_state memory) node = java_writing state node"
     by (simp add: java_set_def java_writing_def)
-  then show "java_pending (java_set state node disk memory) node = java_pending state node"
-    "java_target (java_set state node disk memory) node = java_target state node"
+  then show "java_pending (java_set state node persisted_state memory) node = java_pending state node"
+    "java_target (java_set state node persisted_state memory) node = java_target state node"
     by (simp_all add: java_pending_writing java_target_writing)
 qed
 
 lemma java_set_running[simp]:
-  "java_running (java_set state node disk memory) node"
-  "other \<noteq> node \<Longrightarrow> java_running (java_set state node disk memory) other = java_running state other"
+  "java_running (java_set state node persisted_state memory) node"
+  "other \<noteq> node \<Longrightarrow> java_running (java_set state node persisted_state memory) other = java_running state other"
   by (simp_all add: java_set_def java_running_def)
 
 lemma java_set_messages[simp]:
   "java_memory (state\<lparr>java_messages := new_messages\<rparr>) node = java_memory state node"
-  "java_disk (state\<lparr>java_messages := new_messages\<rparr>) node = java_disk state node"
+  "java_persisted_state (state\<lparr>java_messages := new_messages\<rparr>) node = java_persisted_state state node"
   "java_started (state\<lparr>java_messages := new_messages\<rparr>) node = java_started state node"
   "java_decommissioned (state\<lparr>java_messages := new_messages\<rparr>) node = java_decommissioned state node"
   "java_node (state\<lparr>java_messages := new_messages\<rparr>) node = java_node state node"
@@ -396,7 +396,7 @@ lemma java_set_messages[simp]:
   "java_remaining (state\<lparr>java_messages := new_messages\<rparr>) node = java_remaining state node"
   "java_failed (state\<lparr>java_messages := new_messages\<rparr>) node = java_failed state node"
   "java_recorded (state\<lparr>java_messages := new_messages\<rparr>) node = java_recorded state node"
-  by (simp_all add: java_memory_def java_disk_def java_started_def java_decommissioned_def java_copies_def
+  by (simp_all add: java_memory_def java_persisted_state_def java_started_def java_decommissioned_def java_copies_def
         java_active_def java_recorded_def java_pending_def java_target_def java_remaining_def java_failed_def)
 
 text \<open>
@@ -424,10 +424,10 @@ lemma java_with_copies_memory[simp]:
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_copies java_memory_def)
 
-lemma java_with_copies_disk[simp]:
-  "java_disk (java_with_copies state node copies) other = java_disk state other"
+lemma java_with_copies_persisted_state[simp]:
+  "java_persisted_state (java_with_copies state node copies) other = java_persisted_state state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_copies java_disk_def)
+      simp_all add: java_node_with_copies java_persisted_state_def)
 
 lemma java_with_copies_messages[simp]:
   "java_messages (java_with_copies state node copies) = java_messages state"
@@ -488,7 +488,7 @@ lemma java_with_copies_failed[simp]:
 
 text \<open>
   \<open>java_with_write state node pending remaining failed\<close> is \<open>state\<close> in which the call that \<open>node\<close> is writing, if it
-  has started, is \<open>pending\<close> (the call, and the disk that it is writing), the paths that the write has still to reach are \<open>remaining\<close>, and the writer of
+  has started, is \<open>pending\<close> (the call, and the on-disk state that it is writing), the paths that the write has still to reach are \<open>remaining\<close>, and the writer of
   \<open>node\<close> has failed if \<open>failed\<close>. It changes nothing else.
 \<close>
 
@@ -529,10 +529,10 @@ lemma java_with_write_memory[simp]:
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_write java_memory_def)
 
-lemma java_with_write_disk[simp]:
-  "java_disk (java_with_write state node pending remaining failed) other = java_disk state other"
+lemma java_with_write_persisted_state[simp]:
+  "java_persisted_state (java_with_write state node pending remaining failed) other = java_persisted_state state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_write java_disk_def)
+      simp_all add: java_node_with_write java_persisted_state_def)
 
 lemma java_with_write_messages[simp]:
   "java_messages (java_with_write state node pending remaining failed) = java_messages state"
@@ -603,106 +603,111 @@ lemma java_with_write_other[simp]:
   by (simp_all add: java_node_with_write java_pending_def java_target_def java_remaining_def java_failed_def)
 
 text \<open>
-  \<open>java_with_disk state node disk\<close> is \<open>state\<close> in which \<open>node\<close>, if it is running, has persisted \<open>disk\<close>. It changes nothing else.
-  The last step of a write persists the disk that the write has been making (\<open>Java_Writer_completeCommit\<close> in \<open>Model\<close>).
+  \<open>java_with_persisted_state state node persisted_state\<close> is \<open>state\<close> in which \<open>node\<close>, if it is running, has persisted \<open>persisted_state\<close>. It changes nothing else.
+  The last step of a write persists the persisted state that the write has been making (\<open>Java_Writer_completeCommit\<close> in \<open>Model\<close>).
 \<close>
 
-fun lifecycle_with_disk :: "on_disk_state \<Rightarrow> node_lifecycle \<Rightarrow> node_lifecycle" where
-  "lifecycle_with_disk disk Never_Started = Never_Started"
-| "lifecycle_with_disk disk (Started paths memory) = Started (paths\<lparr>paths_persisted := disk\<rparr>) memory"
-| "lifecycle_with_disk disk (Starting paths ephemeral) = Starting paths ephemeral"
-| "lifecycle_with_disk disk Decommissioned = Decommissioned"
+fun lifecycle_with_persisted_state :: "on_disk_state \<Rightarrow> node_lifecycle \<Rightarrow> node_lifecycle" where
+  "lifecycle_with_persisted_state persisted_state Never_Started = Never_Started"
+| "lifecycle_with_persisted_state persisted_state (Started paths memory) = Started (paths\<lparr>paths_persisted_state := persisted_state\<rparr>) memory"
+| "lifecycle_with_persisted_state persisted_state (Starting paths ephemeral) = Starting paths ephemeral"
+| "lifecycle_with_persisted_state persisted_state Decommissioned = Decommissioned"
 
-definition java_with_disk :: "java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> java_state" where
-  "java_with_disk state node disk =
-    state\<lparr>java_node := (java_node state)(node := lifecycle_with_disk disk (java_node state node))\<rparr>"
+definition java_with_persisted_state :: "java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> java_state" where
+  "java_with_persisted_state state node persisted_state =
+    state\<lparr>java_node := (java_node state)(node := lifecycle_with_persisted_state persisted_state (java_node state node))\<rparr>"
 
-lemma java_node_with_disk:
-  "java_node (java_with_disk state node disk) other
-    = (if other = node then lifecycle_with_disk disk (java_node state node) else java_node state other)"
-  by (simp add: java_with_disk_def)
+lemma java_node_with_persisted_state:
+  "java_node (java_with_persisted_state state node persisted_state) other
+    = (if other = node then lifecycle_with_persisted_state persisted_state (java_node state node) else java_node state other)"
+  by (simp add: java_with_persisted_state_def)
 
-lemma java_with_disk_messages[simp]:
-  "java_messages (java_with_disk state node disk) = java_messages state"
-  by (simp add: java_with_disk_def)
+lemma java_with_persisted_state_messages[simp]:
+  "java_messages (java_with_persisted_state state node persisted_state) = java_messages state"
+  by (simp add: java_with_persisted_state_def)
 
-lemma java_with_disk_memory[simp]:
-  "java_memory (java_with_disk state node disk) other = java_memory state other"
+lemma java_with_persisted_state_memory[simp]:
+  "java_memory (java_with_persisted_state state node persisted_state) other = java_memory state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_disk java_memory_def)
+      simp_all add: java_node_with_persisted_state java_memory_def)
 
-lemma java_with_disk_started[simp]:
-  "java_started (java_with_disk state node disk) other = java_started state other"
+lemma java_with_persisted_state_started[simp]:
+  "java_started (java_with_persisted_state state node persisted_state) other = java_started state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_disk java_started_def)
+      simp_all add: java_node_with_persisted_state java_started_def)
 
-lemma java_with_disk_running[simp]:
-  "java_running (java_with_disk state node disk) other = java_running state other"
+lemma java_with_persisted_state_running[simp]:
+  "java_running (java_with_persisted_state state node persisted_state) other = java_running state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_disk java_running_def)
+      simp_all add: java_node_with_persisted_state java_running_def)
 
-lemma java_with_disk_decommissioned[simp]:
-  "java_decommissioned (java_with_disk state node disk) other = java_decommissioned state other"
+lemma java_with_persisted_state_decommissioned[simp]:
+  "java_decommissioned (java_with_persisted_state state node persisted_state) other = java_decommissioned state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_disk java_decommissioned_def)
+      simp_all add: java_node_with_persisted_state java_decommissioned_def)
 
-lemma java_with_disk_active[simp]:
-  "java_active (java_with_disk state node disk) other = java_active state other"
+lemma java_with_persisted_state_active[simp]:
+  "java_active (java_with_persisted_state state node persisted_state) other = java_active state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_disk java_active_def)
+      simp_all add: java_node_with_persisted_state java_active_def)
 
-lemma java_with_disk_recorded[simp]:
-  "java_recorded (java_with_disk state node disk) other = java_recorded state other"
+lemma java_with_persisted_state_recorded[simp]:
+  "java_recorded (java_with_persisted_state state node persisted_state) other = java_recorded state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_disk java_recorded_def)
+      simp_all add: java_node_with_persisted_state java_recorded_def)
 
-lemma java_with_disk_copies[simp]:
-  "java_copies (java_with_disk state node disk) other = java_copies state other"
+lemma java_with_persisted_state_copies[simp]:
+  "java_copies (java_with_persisted_state state node persisted_state) other = java_copies state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_disk java_copies_def)
+      simp_all add: java_node_with_persisted_state java_copies_def)
 
-lemma java_with_disk_pending[simp]:
-  "java_pending (java_with_disk state node disk) other = java_pending state other"
+lemma java_with_persisted_state_pending[simp]:
+  "java_pending (java_with_persisted_state state node persisted_state) other = java_pending state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_disk java_pending_def)
+      simp_all add: java_node_with_persisted_state java_pending_def)
 
-lemma java_with_disk_target[simp]:
-  "java_target (java_with_disk state node disk) other = java_target state other"
+lemma java_with_persisted_state_target[simp]:
+  "java_target (java_with_persisted_state state node persisted_state) other = java_target state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_disk java_target_def)
+      simp_all add: java_node_with_persisted_state java_target_def)
 
-lemma java_with_disk_remaining[simp]:
-  "java_remaining (java_with_disk state node disk) other = java_remaining state other"
+lemma java_with_persisted_state_remaining[simp]:
+  "java_remaining (java_with_persisted_state state node persisted_state) other = java_remaining state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_disk java_remaining_def)
+      simp_all add: java_node_with_persisted_state java_remaining_def)
 
-lemma java_with_disk_failed[simp]:
-  "java_failed (java_with_disk state node disk) other = java_failed state other"
+lemma java_with_persisted_state_failed[simp]:
+  "java_failed (java_with_persisted_state state node persisted_state) other = java_failed state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_disk java_failed_def)
+      simp_all add: java_node_with_persisted_state java_failed_def)
 
-lemma java_with_disk_same[simp]:
-  "java_running state node \<Longrightarrow> java_disk (java_with_disk state node disk) node = disk"
-  by (cases "java_node state node") (simp_all add: java_node_with_disk java_disk_def java_running_def)
+lemma java_with_persisted_state_same[simp]:
+  "java_running state node \<Longrightarrow> java_persisted_state (java_with_persisted_state
+                                                       state
+                                                       node
+                                                       persisted_state) node
+                             =
+                              persisted_state"
+  by (cases "java_node state node") (simp_all add: java_node_with_persisted_state java_persisted_state_def java_running_def)
 
-lemma java_with_disk_other[simp]:
-  "other \<noteq> node \<Longrightarrow> java_disk (java_with_disk state node disk) other = java_disk state other"
-  by (simp add: java_node_with_disk java_disk_def)
+lemma java_with_persisted_state_other[simp]:
+  "other \<noteq> node \<Longrightarrow> java_persisted_state (java_with_persisted_state state node persisted_state) other = java_persisted_state state other"
+  by (simp add: java_node_with_persisted_state java_persisted_state_def)
 
-lemma java_with_disk_idem:
-  "java_with_disk state node (java_disk state node) = state"
+lemma java_with_persisted_state_idem:
+  "java_with_persisted_state state node (java_persisted_state state node) = state"
 proof (cases "java_node state node")
   case Never_Started
-  then show ?thesis by (simp add: java_with_disk_def fun_upd_idem_iff)
+  then show ?thesis by (simp add: java_with_persisted_state_def fun_upd_idem_iff)
 next
   case (Started paths memory)
-  then show ?thesis by (simp add: java_with_disk_def java_disk_def fun_upd_idem_iff)
+  then show ?thesis by (simp add: java_with_persisted_state_def java_persisted_state_def fun_upd_idem_iff)
 next
   case (Starting paths ephemeral)
-  then show ?thesis by (simp add: java_with_disk_def java_disk_def fun_upd_idem_iff)
+  then show ?thesis by (simp add: java_with_persisted_state_def java_persisted_state_def fun_upd_idem_iff)
 next
   case Decommissioned
-  then show ?thesis by (simp add: java_with_disk_def fun_upd_idem_iff)
+  then show ?thesis by (simp add: java_with_persisted_state_def fun_upd_idem_iff)
 qed
 
 text \<open>
@@ -730,10 +735,10 @@ lemma java_with_recorded_memory[simp]:
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_recorded java_memory_def)
 
-lemma java_with_recorded_disk[simp]:
-  "java_disk (java_with_recorded state node recorded) other = java_disk state other"
+lemma java_with_recorded_persisted_state[simp]:
+  "java_persisted_state (java_with_recorded state node recorded) other = java_persisted_state state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_recorded java_disk_def)
+      simp_all add: java_node_with_recorded java_persisted_state_def)
 
 lemma java_with_recorded_messages[simp]:
   "java_messages (java_with_recorded state node recorded) = java_messages state"
@@ -796,51 +801,51 @@ lemma java_with_recorded_other[simp]:
 text \<open>
   \<open>java_to_starting state node action remaining\<close> is \<open>state\<close> in which \<open>node\<close> is starting up and writing \<open>action\<close>,
   with the paths \<open>remaining\<close> still to reach. This is the first step of every start: the process has restarted, so the
-  in-memory state of the node is gone, and what stays is its paths and the disk that it persisted. The new process has
+  in-memory state of the node is gone, and what stays is its paths and the persisted state. The new process has
   a new ephemeral ID, which Java makes before it writes anything, so this is where the ID is bumped: it is one more than the ID of
   the incarnation that the node had, or of the start that this one interrupts. A node that has never started has nothing
   on any path and the ID 0, so it starts up with the ID 1. A node that is decommissioned stays as it is.
-  \<open>java_finish_start state node new_role disk paths\<close> is the last step: the node, which is starting up, starts running with
-  the in-memory state that it read, which is \<open>disk\<close> as seen by a node with role \<open>new_role\<close>, and the ephemeral ID that it
+  \<open>java_finish_start state node new_role read_state paths\<close> is the last step: the node, which is starting up, starts running with
+  the in-memory state that it read, which is \<open>read_state\<close> as seen by a node with role \<open>new_role\<close>, and the ephemeral ID that it
   was given when it started up, with \<open>paths\<close> as its active paths. A node that starts as coordinating-only has written
-  nothing: it keeps the persisted disk that it had (which, for a node that has never started, is the empty disk
-  \<open>unstarted_disk\<close>), and its in-memory state is the disk that it read, which a restart finds ahead of the persisted
-  one, and it keeps its recorded paths. Any other node has written the disk that it read to every path, and that is its
-  persisted disk, and its recorded paths are \<open>paths\<close> (a node that has never started, whose paths hold nothing and whose
-  persisted disk is the empty disk, records the paths that it is given in the same way; and when the start has written
+  nothing: it keeps the persisted state that it had (which, for a node that has never started, is the empty persisted state
+  \<open>unstarted_persisted_state\<close>), and its in-memory state is the on-disk state that it read, which a restart finds ahead of the persisted
+  one, and it keeps its recorded paths. Any other node has written the on-disk state that it read to every path, and that is its
+  persisted state, and its recorded paths are \<open>paths\<close> (a node that has never started, whose paths hold nothing and whose
+  persisted state is the empty on-disk state, records the paths that it is given in the same way; and when the start has written
   the paths, the last step of the write sets the recorded paths again, see \<open>Java_Writer_completeCommit\<close>).
 \<close>
 
 text \<open>
-  The disk that a start is writing: the disk that it read.
+  The persisted state that a start is writing: the on-disk state that it read.
 \<close>
 
-fun start_disk :: "java_action \<Rightarrow> on_disk_state" where
-  "start_disk (Java_GatewayMetaState_start node new_role paths disk) = disk"
-| "start_disk action = unstarted_disk"
+fun start_on_disk_state :: "java_action \<Rightarrow> on_disk_state" where
+  "start_on_disk_state (Java_GatewayMetaState_start node new_role paths read_state) = read_state"
+| "start_on_disk_state action = unstarted_persisted_state"
 
 fun lifecycle_to_starting :: "java_action \<Rightarrow> data_path set \<Rightarrow> node_lifecycle \<Rightarrow> node_lifecycle" where
   "lifecycle_to_starting action remaining Never_Started =
     Starting
         \<lparr>
-          paths_persisted = unstarted_disk,
-          paths_copies    = (\<lambda>_. None),
-          paths_active    = {},
-          paths_recorded  = {},
-          paths_pending   = Some (action, start_disk action),
-          paths_remaining = remaining,
-          paths_failed    = False
+          paths_persisted_state = unstarted_persisted_state,
+          paths_copies          = (\<lambda>_. None),
+          paths_active          = {},
+          paths_recorded        = {},
+          paths_pending         = Some (action, start_on_disk_state action),
+          paths_remaining       = remaining,
+          paths_failed          = False
         \<rparr>
         (Suc 0)"
 | "lifecycle_to_starting action remaining (Started paths memory) =
     Starting (paths\<lparr>
-      paths_pending   := Some (action, start_disk action),
+      paths_pending   := Some (action, start_on_disk_state action),
       paths_remaining := remaining,
       paths_failed    := False
     \<rparr>) (Suc (ephemeral_id memory))"
 | "lifecycle_to_starting action remaining (Starting paths ephemeral) =
     Starting (paths\<lparr>
-      paths_pending   := Some (action, start_disk action),
+      paths_pending   := Some (action, start_on_disk_state action),
       paths_remaining := remaining,
       paths_failed    := False
     \<rparr>) (Suc ephemeral)"
@@ -865,7 +870,7 @@ lemma java_to_starting_messages[simp]:
 lemma java_to_starting_other[simp]:
   assumes "other \<noteq> node"
   shows "java_memory (java_to_starting state node action remaining) other = java_memory state other"
-    "java_disk (java_to_starting state node action remaining) other = java_disk state other"
+    "java_persisted_state (java_to_starting state node action remaining) other = java_persisted_state state other"
     "java_copies (java_to_starting state node action remaining) other = java_copies state other"
     "java_active (java_to_starting state node action remaining) other = java_active state other"
     "java_recorded (java_to_starting state node action remaining) other = java_recorded state other"
@@ -878,7 +883,7 @@ lemma java_to_starting_other[simp]:
     "java_starting (java_to_starting state node action remaining) other = java_starting state other"
     "java_decommissioned (java_to_starting state node action remaining) other = java_decommissioned state other"
   using assms
-  by (simp_all add: java_node_to_starting java_memory_def java_disk_def java_copies_def java_active_def
+  by (simp_all add: java_node_to_starting java_memory_def java_persisted_state_def java_copies_def java_active_def
         java_recorded_def java_pending_def java_target_def java_remaining_def java_failed_def java_started_def java_running_def
         java_starting_def java_decommissioned_def)
 
@@ -894,13 +899,13 @@ qed
 lemma java_to_starting_same:
   assumes "java_started state node"
   shows "java_memory (java_to_starting state node action remaining) node
-         = (memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>
-         \<and> java_disk (java_to_starting state node action remaining) node = java_disk state node
+         = (memory_of_persisted_state Coordinating_Only (java_persisted_state state node))\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>
+         \<and> java_persisted_state (java_to_starting state node action remaining) node = java_persisted_state state node
          \<and> java_copies (java_to_starting state node action remaining) node = java_copies state node
          \<and> java_active (java_to_starting state node action remaining) node = java_active state node
          \<and> java_recorded (java_to_starting state node action remaining) node = java_recorded state node
          \<and> java_pending (java_to_starting state node action remaining) node = Some action
-         \<and> java_target (java_to_starting state node action remaining) node = Some (start_disk action)
+         \<and> java_target (java_to_starting state node action remaining) node = Some (start_on_disk_state action)
          \<and> java_remaining (java_to_starting state node action remaining) node = remaining
          \<and> java_failed (java_to_starting state node action remaining) node = False
          \<and> java_started (java_to_starting state node action remaining) node
@@ -913,13 +918,13 @@ proof (cases "java_node state node")
 next
   case Started
   then show ?thesis
-    by (simp_all add: java_node_to_starting java_memory_def java_disk_def java_copies_def java_active_def
+    by (simp_all add: java_node_to_starting java_memory_def java_persisted_state_def java_copies_def java_active_def
           java_recorded_def java_pending_def java_target_def java_remaining_def java_failed_def java_started_def java_running_def
           java_starting_def java_decommissioned_def)
 next
   case Starting
   then show ?thesis
-    by (simp_all add: java_node_to_starting java_memory_def java_disk_def java_copies_def java_active_def
+    by (simp_all add: java_node_to_starting java_memory_def java_persisted_state_def java_copies_def java_active_def
           java_recorded_def java_pending_def java_target_def java_remaining_def java_failed_def java_started_def java_running_def
           java_starting_def java_decommissioned_def)
 next
@@ -932,10 +937,10 @@ lemma java_to_starting_copies[simp]:
   by (cases "other = node"; cases "java_node state node")
      (simp_all add: java_node_to_starting java_copies_def)
 
-lemma java_to_starting_disk[simp]:
-  "java_disk (java_to_starting state node action remaining) other = java_disk state other"
+lemma java_to_starting_persisted_state[simp]:
+  "java_persisted_state (java_to_starting state node action remaining) other = java_persisted_state state other"
   by (cases "other = node"; cases "java_node state node")
-     (simp_all add: java_node_to_starting java_disk_def)
+     (simp_all add: java_node_to_starting java_persisted_state_def)
 
 lemma java_to_starting_recorded[simp]:
   "java_recorded (java_to_starting state node action remaining) other = java_recorded state other"
@@ -944,62 +949,68 @@ lemma java_to_starting_recorded[simp]:
 
 definition java_finish_start ::
   "java_state \<Rightarrow> node \<Rightarrow> role \<Rightarrow> on_disk_state \<Rightarrow> data_path set \<Rightarrow> java_state" where
-  "java_finish_start state node new_role disk paths =
+  "java_finish_start state node new_role read_state paths =
     java_start
         state
         node
-        (if new_role = Coordinating_Only then java_disk state node else disk)
-        ((memory_of_disk new_role disk)\<lparr>ephemeral_id := java_ephemeral_id state node\<rparr>)
+        (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+        ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := java_ephemeral_id state node\<rparr>)
         paths
         (if new_role = Coordinating_Only then java_recorded state node else paths)"
 
 text \<open>
   A start that has no write phase goes through both steps at once. Its result is what the start of a node that is running,
-  that does not write, has always been: the node reads the disk, and its in-memory state has the next ephemeral ID.
+  that does not write, has always been: the node reads the on-disk state, and its in-memory state has the next ephemeral ID.
 \<close>
 
 lemma java_finish_start_to_starting[simp]:
   assumes "\<not> java_decommissioned state node"
-  shows "java_finish_start (java_to_starting state node action remaining) node new_role disk paths
-         = java_start
-               state
-               node
-               (if new_role = Coordinating_Only then java_disk state node else disk)
-               ((memory_of_disk new_role disk)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
-               paths
-               (if new_role = Coordinating_Only then java_recorded state node else paths)"
+  shows "java_finish_start
+             (java_to_starting state node action remaining)
+             node
+             new_role
+             read_state
+             paths
+         =
+          java_start
+              state
+              node
+              (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+              ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+              paths
+              (if new_role = Coordinating_Only then java_recorded state node else paths)"
 proof (cases "java_node state node")
   case Never_Started
   then show ?thesis
     by (simp add: java_finish_start_def java_start_def java_to_starting_def java_memory_def java_copies_def
-          java_disk_def java_recorded_def unstarted_memory_def)
+          java_persisted_state_def java_recorded_def unstarted_memory_def)
 next
   case Started
   then show ?thesis
     by (simp add: java_finish_start_def java_start_def java_to_starting_def java_memory_def java_copies_def
-          java_disk_def java_recorded_def)
+          java_persisted_state_def java_recorded_def)
 next
   case Starting
   then show ?thesis
     by (simp add: java_finish_start_def java_start_def java_to_starting_def java_memory_def java_copies_def
-          java_disk_def java_recorded_def)
+          java_persisted_state_def java_recorded_def)
 next
   case Decommissioned
   then show ?thesis using assms by (simp add: java_decommissioned_def)
 qed
 
 text \<open>
-  Persisting the disk and the memory that a node already has changes nothing.
+  Persisting the persisted state and the memory that a node already has changes nothing.
 \<close>
 
 lemma java_set_same:
   assumes "java_running state node"
-  shows "java_set state node (java_disk state node) (java_memory state node) = state"
+  shows "java_set state node (java_persisted_state state node) (java_memory state node) = state"
 proof (cases "java_node state node")
   case (Started paths memory)
   then show ?thesis
     by (cases paths)
-       (simp add: java_set_def java_memory_def java_disk_def java_copies_def java_active_def java_recorded_def
+       (simp add: java_set_def java_memory_def java_persisted_state_def java_copies_def java_active_def java_recorded_def
                   java_pending_def java_writing_def java_remaining_def java_failed_def fun_upd_idem_iff)
 qed (use assms in \<open>simp_all add: java_running_def\<close>)
 
@@ -1018,12 +1029,12 @@ lemma java_running_started[simp]: "java_running state node \<Longrightarrow> jav
 lemma java_running_of_role:
   "node_role (java_memory state node) \<noteq> Coordinating_Only \<Longrightarrow> java_running state node"
   by (cases "java_node state node")
-     (simp_all add: java_memory_def java_running_def unstarted_memory_def memory_of_disk_def)
+     (simp_all add: java_memory_def java_running_def unstarted_memory_def memory_of_persisted_state_def)
 
 lemma java_running_of_won:
   "election_won (java_memory state node) \<Longrightarrow> java_running state node"
   by (cases "java_node state node")
-     (simp_all add: java_memory_def java_running_def unstarted_memory_def memory_of_disk_def)
+     (simp_all add: java_memory_def java_running_def unstarted_memory_def memory_of_persisted_state_def)
 
 lemma java_started_of_won:
   "election_won (java_memory state node) \<Longrightarrow> java_started state node"
@@ -1072,7 +1083,7 @@ fun action_node :: "java_action \<Rightarrow> node" where
 | "action_node (Java_CoordinationState_handlePublishRequest node request new_value) = node"
 | "action_node (Java_CoordinationState_handlePublishResponse voter voter_role leader position) = leader"
 | "action_node (Java_CoordinationState_handleCommit node leader position) = node"
-| "action_node (Java_GatewayMetaState_start node new_role paths disk) = node"
+| "action_node (Java_GatewayMetaState_start node new_role paths read_state) = node"
 | "action_node (Java_Writer_prepareCommit action) = action_node action"
 | "action_node (Java_Writer_completeCommit action path) = action_node action"
 | "action_node (Java_Writer_completeCommit_fails action) = action_node action"
@@ -1087,11 +1098,11 @@ text \<open>
 \<close>
 
 fun is_start :: "java_action \<Rightarrow> bool" where
-  "is_start (Java_GatewayMetaState_start node new_role paths disk) = True"
+  "is_start (Java_GatewayMetaState_start node new_role paths read_state) = True"
 | "is_start action = False"
 
 fun writer_paths :: "java_state \<Rightarrow> java_action \<Rightarrow> data_path set" where
-  "writer_paths state (Java_GatewayMetaState_start node new_role paths disk) = paths"
+  "writer_paths state (Java_GatewayMetaState_start node new_role paths read_state) = paths"
 | "writer_paths state action = java_active state (action_node action)"
 
 fun write_action :: "java_action \<Rightarrow> bool" where
@@ -1109,7 +1120,7 @@ fun write_action :: "java_action \<Rightarrow> bool" where
 | "write_action (Java_CoordinationState_handleCommit node leader position) = True"
 | "write_action (Java_AsyncPersistedState_doRun_setCurrentTerm node) = True"
 | "write_action (Java_AsyncPersistedState_doRun_setLastAcceptedState node) = True"
-| "write_action (Java_GatewayMetaState_start node new_role paths disk) = (new_role \<noteq> Coordinating_Only)"
+| "write_action (Java_GatewayMetaState_start node new_role paths read_state) = (new_role \<noteq> Coordinating_Only)"
 | "write_action action = False"
 
 text \<open>

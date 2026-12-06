@@ -27,7 +27,7 @@ datatype role = Master_Eligible | Data_Only | Coordinating_Only
 
 text \<open>
   The cluster states that nodes accept and publish, which the protocol never inspects, and the
-  state with which every node starts: the empty cluster state that a node that reads an empty disk
+  state with which every node starts: the empty cluster state that a node that reads an empty on-disk state
   has. The type is opaque, and nothing is known about its values except that this one exists.
 \<close>
 
@@ -86,25 +86,25 @@ datatype message =
 
 text \<open>
   What a node has written to disk: its term and its last accepted state, as in the Lucene index
-  (\<open>PersistedClusterStateService\<close>). A restart reads this state back. The disk is not
+  (\<open>PersistedClusterStateService\<close>). A restart reads this state back. The persisted state is not
   affected by the transient fields of \<open>CoordinationState\<close>.
 \<close>
 
 text \<open>
   \<^bold>\<open>Java.\<close> \<open>PersistedClusterStateService.OnDiskState\<close>
   (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L337\<close>):
-  \<open>currentTerm\<close> is \<open>disk_term\<close>, the last accepted term and version are \<open>disk_position\<close>, and the cluster state's
+  \<open>currentTerm\<close> is \<open>on_disk_term\<close>, the last accepted term and version are \<open>on_disk_position\<close>, and the cluster state's
   metadata supplies the value and the two voting configurations. \<open>OnDiskState.NO_ON_DISK_STATE\<close>
   (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L338\<close>)
   is \<open>no_on_disk_state\<close> in \<open>Model\<close>.
 \<close>
 
 record on_disk_state =
-  disk_term :: nat
-  disk_position :: position
-  disk_value :: cluster_state
-  disk_accepted_configuration :: config
-  disk_committed_configuration :: config
+  on_disk_term :: nat
+  on_disk_position :: position
+  on_disk_value :: cluster_state
+  on_disk_accepted_configuration :: config
+  on_disk_committed_configuration :: config
 
 text \<open>
   The in-memory state of one node: the fields of \<open>PersistedState\<close> as the node's
@@ -122,8 +122,8 @@ text \<open>
   node has moved on since, and it writes the term before the state.
 
   The field \<open>startup_persisted\<close> is the current term and the position of the last accepted state that a
-  coordinating-only node read from its disk when it started, which is all that it needs to remember
-  of it. It is \<open>None\<close> once the node has no more to write: it writes its disk once, and then never
+  coordinating-only node read from its on-disk state when it started, which is all that it needs to remember
+  of it. It is \<open>None\<close> once the node has no more to write: it writes its persisted state once, and then never
   again (see \<open>Model\<close>). A node of any other role has \<open>None\<close>.
 
   The field \<open>ephemeral_id\<close> is the ephemeral ID of the node that this state belongs to, as a number that
@@ -219,7 +219,7 @@ typedecl data_path
 type_synonym path_store = "data_path \<Rightarrow> on_disk_state option"
 
 definition path_copies :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state set" where
-  "path_copies store paths = {disk. \<exists>path\<in>paths. store path = Some disk}"
+  "path_copies store paths = {on_disk_state. \<exists>path\<in>paths. store path = Some on_disk_state}"
 
 text \<open>
   The abstract model gives a node with no history the position \<open>position_zero\<close>, whereas the position of a node at
@@ -268,11 +268,11 @@ text \<open>
 \<close>
 
 definition on_disk_state_order :: "on_disk_state \<Rightarrow> position \<times> bool \<times> bool \<times> bool" where
-  "on_disk_state_order disk =
-    (normalized (disk_position disk),
-     disk_accepted_configuration disk \<noteq> {},
-     disk_committed_configuration disk = disk_accepted_configuration disk,
-     disk_accepted_configuration disk = stale_config)"
+  "on_disk_state_order on_disk_state =
+    (normalized (on_disk_position on_disk_state),
+     on_disk_accepted_configuration on_disk_state \<noteq> {},
+     on_disk_committed_configuration on_disk_state = on_disk_accepted_configuration on_disk_state,
+     on_disk_accepted_configuration on_disk_state = stale_config)"
 
 text \<open>
   The actions of the model, which \<open>Model\<close> describes. They are defined here because a node that is writing
@@ -297,17 +297,17 @@ datatype java_action =
   | Java_AsyncPersistedState_doRun_setLastAcceptedState node
 
 text \<open>
-  What a node that has started keeps about its disks: \<open>paths_persisted\<close>, the persisted state of the node, which is
-  what the rest of the model calls the disk of the node. For a node that is running it is the persisted state in memory
-  (the \<open>PersistedState\<close> of \<open>CoordinationState\<close>; \<open>disk_of memory\<close> for a master-eligible node), for a
-  data node it is the disk that its worker has completed, and for a coordinating-only node it is the disk that it persisted
+  What a node that has started keeps about its persisted states: \<open>paths_persisted_state\<close>, the persisted state of the node, which is
+  what the rest of the model calls the persisted state of the node. For a node that is running it is the persisted state in memory
+  (the \<open>PersistedState\<close> of \<open>CoordinationState\<close>; \<open>persisted_state_of memory\<close> for a master-eligible node), for a
+  data node it is the on-disk state that its worker has completed, and for a coordinating-only node it is the persisted state
   before startup (it does not write what it reads). For a node that is starting up it is the persisted state of the
   dead incarnation, which the paths must still give back;
   \<open>paths_copies\<close>, what every path holds; \<open>paths_active\<close>, the paths that the node writes to;
-  \<open>paths_recorded\<close>, the paths that held the disk of the node when its last write completed (the paths of the last
+  \<open>paths_recorded\<close>, the paths that held the on-disk state of the node when its last write completed (the paths of the last
   successful start or write: every path that was active then holds a copy that is not below what the node
   persisted, so a restart that is given at least one of them does not lose it, \<open>restart_paths_ok\<close>); and
-  \<open>paths_pending\<close>, the call whose write to those paths is in progress, if there is one, together with the disk
+  \<open>paths_pending\<close>, the call whose write to those paths is in progress, if there is one, together with the on-disk state
   that the write is making (the target, which the \<open>Writer\<close> holds while it writes: every path that the write reaches gets
   it, and the node persists it when the call returns), with \<open>paths_remaining\<close>,
   the active paths that the write has not reached yet (the paths that \<open>Writer.commit\<close> has still to complete the commit
@@ -332,7 +332,7 @@ text \<open>
 \<close>
 
 record node_paths =
-  paths_persisted :: on_disk_state
+  paths_persisted_state :: on_disk_state
   paths_copies :: path_store
   paths_active :: "data_path set"
   paths_recorded :: "data_path set"
@@ -340,14 +340,14 @@ record node_paths =
   paths_remaining :: "data_path set"
   paths_failed :: bool
 
-definition disk_of :: "node_memory_state \<Rightarrow> on_disk_state" where
-  "disk_of node_memory_state =
+definition persisted_state_of :: "node_memory_state \<Rightarrow> on_disk_state" where
+  "persisted_state_of node_memory_state =
     \<lparr>
-      disk_term                    = current_term node_memory_state,
-      disk_position                = last_accepted_position node_memory_state,
-      disk_value                   = last_accepted_value node_memory_state,
-      disk_accepted_configuration  = last_accepted_configuration node_memory_state,
-      disk_committed_configuration = last_committed_configuration node_memory_state
+      on_disk_term                    = current_term node_memory_state,
+      on_disk_position                = last_accepted_position node_memory_state,
+      on_disk_value                   = last_accepted_value node_memory_state,
+      on_disk_accepted_configuration  = last_accepted_configuration node_memory_state,
+      on_disk_committed_configuration = last_committed_configuration node_memory_state
     \<rparr>"
 
 text \<open>

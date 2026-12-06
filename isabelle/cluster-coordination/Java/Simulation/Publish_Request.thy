@@ -70,7 +70,7 @@ next
         (java_set
              state
              node
-             (if node_role ?new_node_memory = Master_Eligible then disk_of ?new_node_memory else java_disk state node)
+             (if node_role ?new_node_memory = Master_Eligible then persisted_state_of ?new_node_memory else java_persisted_state state node)
              ?new_node_memory)
           \<lparr>java_messages := java_messages state \<union> ?msgs\<rparr>"
       unfolding java_call.simps Let_def java_put_def by (rule if_P) (rule conjI[OF started True])
@@ -81,12 +81,12 @@ next
                                                      =
                                  java_memory state other_node"
       unfolding call_result by simp
-    have same_disk: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_disk (java_call state (Java_CoordinationState_handlePublishRequest
-                                                                                      node
-                                                                                      request
-                                                                                      new_value)) other_node
-                                                      =
-                                  java_disk state other_node"
+    have same_persisted_state: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_persisted_state (java_call state (Java_CoordinationState_handlePublishRequest
+                                                                                                            node
+                                                                                                            request
+                                                                                                            new_value)) other_node
+                                                                 =
+                                  java_persisted_state state other_node"
       unfolding call_result by simp
     have memory_after: "java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                           node
@@ -209,8 +209,8 @@ next
       qed
       have new_link: "node_link initial_configuration ?next_abstract_state node ?updated_memory"
       proof -
-        have persisted: "persisted_link initial_configuration ?next_abstract_state node ?updated_memory"
-          using old_node_link positive_term nonempty_configs unfolding node_link_def persisted_link_def by (auto simp: normalized_def split: if_splits)
+        have persisted_state: "memory_persisted_state_link initial_configuration ?next_abstract_state node ?updated_memory"
+          using old_node_link positive_term nonempty_configs unfolding node_link_def memory_persisted_state_link_def by (auto simp: normalized_def split: if_splits)
         have active_leader_unchanged: "abstract_model.active_leader ?next_abstract_state node = abstract_model.active_leader abstract_state node"
           unfolding abstract_model.active_leader_def by simp
         have started_eq: "started_join_since_last_reboot ?old_memory \<Longrightarrow> election_won ?old_memory = abstract_model.active_leader abstract_state node"
@@ -229,7 +229,7 @@ next
         have transient: "transient_link initial_configuration ?next_abstract_state node ?updated_memory"
           using node_linkD(2)[OF old_node_link master] node_linkD(16)[OF old_node_link master] started_eq active_leader_unchanged effective fresh_join_votes leader master
           unfolding transient_link_def by simp
-        show ?thesis using persisted transient unfolding node_link_def by blast
+        show ?thesis using persisted_state transient unfolding node_link_def by blast
       qed
       have response_wire_link: "\<And>message. message \<in> ?msgs' \<Longrightarrow> wire_link ?next_abstract_state message"
         using history_sent by (auto intro!: bexI[of _ ?new_history])
@@ -247,13 +247,13 @@ next
                                                                                  new_value)) other_node
                                                =
                                                 java_memory state other_node
-                                               \<and> java_disk (java_call state (Java_CoordinationState_handlePublishRequest
-                                                                                 node
-                                                                                 request
-                                                                                 new_value)) other_node
+                                               \<and> java_persisted_state (java_call state (Java_CoordinationState_handlePublishRequest
+                                                                                            node
+                                                                                            request
+                                                                                            new_value)) other_node
                                                  =
-                                                  java_disk state other_node"
-          using same_mem same_disk by blast
+                                                  java_persisted_state state other_node"
+          using same_mem same_persisted_state by blast
         show "node_role (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                            node
                                                            request
@@ -275,15 +275,15 @@ next
                                                            new_value)) node)
               =
                Master_Eligible \<Longrightarrow>
-            java_disk (java_call state (Java_CoordinationState_handlePublishRequest
-                                            node
-                                            request
-                                            new_value)) node
+            java_persisted_state (java_call state (Java_CoordinationState_handlePublishRequest
+                                                       node
+                                                       request
+                                                       new_value)) node
             =
-             disk_of (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
-                                                        node
-                                                        request
-                                                        new_value)) node)"
+             persisted_state_of (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
+                                                                   node
+                                                                   request
+                                                                   new_value)) node)"
           unfolding call_result using master role' by (simp)
         show "node_role (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                            node
@@ -347,7 +347,7 @@ next
                                                            node
                                                            request
                                                            new_value)) node) \<noteq> Master_Eligible \<Longrightarrow>
-            disk_link
+            persisted_state_link
                 initial_configuration
                 ?next_abstract_state
                 node
@@ -355,10 +355,10 @@ next
                                                    node
                                                    request
                                                    new_value)) node)
-                (java_disk (java_call state (Java_CoordinationState_handlePublishRequest
-                                                 node
-                                                 request
-                                                 new_value)) node)"
+                (java_persisted_state (java_call state (Java_CoordinationState_handlePublishRequest
+                                                            node
+                                                            request
+                                                            new_value)) node)"
           unfolding call_result using master role' by (simp)
         show "java_messages state \<subseteq> java_messages (java_call state (Java_CoordinationState_handlePublishRequest
                                                                         node
@@ -443,7 +443,7 @@ next
       proof -
         assume coordinating: "node_role ?node_memory = Coordinating_Only"
         have term_bounded: "position_term (last_accepted_position ?node_memory) \<le> current_term ?node_memory"
-          using linkedD(8)[OF link alive nonmaster] coordinating unfolding disk_link_def by simp
+          using linkedD(8)[OF link alive nonmaster] coordinating unfolding persisted_state_link_def by simp
         have greater: "normalized (last_accepted_position ?node_memory) \<le> publication_position request" by (rule new_greater[OF term_bounded])
         show "current_term ?node_memory \<le> current_term ?new_node_memory
               \<and> normalized (last_accepted_position ?node_memory) \<le> normalized (last_accepted_position ?new_node_memory)
@@ -453,13 +453,13 @@ next
       have linked_after: "linked initial_configuration ?after abstract_state"
       proof (rule link_update[OF link grows_refl _ _ frame])
         show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory ?after other_node = java_memory state other_node
-                                               \<and> java_disk ?after other_node = java_disk state other_node"
-          using same_mem same_disk by blast
+                                               \<and> java_persisted_state ?after other_node = java_persisted_state state other_node"
+          using same_mem same_persisted_state by blast
         show "node_role (java_memory ?after node) = Master_Eligible \<Longrightarrow>
             node_link initial_configuration abstract_state node (java_memory ?after node)"
           unfolding call_result using nonmaster role' by simp
         show "node_role (java_memory ?after node) = Master_Eligible \<Longrightarrow>
-            java_disk ?after node = disk_of (java_memory ?after node)"
+            java_persisted_state ?after node = persisted_state_of (java_memory ?after node)"
           unfolding call_result using nonmaster role' by simp
         show "node_role (java_memory ?after node) = Master_Eligible \<Longrightarrow>
             \<forall>voter\<in>publish_votes (java_memory ?after node).
@@ -481,15 +481,15 @@ next
           unfolding memory_after using linkedD(7)[OF link alive nonmaster] linkedD(9)[OF link alive nonmaster]
             linkedD(10)[OF link alive nonmaster] by (simp add: queue_state_def)
         show "node_role (java_memory ?after node) \<noteq> Master_Eligible \<Longrightarrow>
-            disk_link
+            persisted_state_link
                 initial_configuration
                 abstract_state
                 node
                 (java_memory ?after node)
-                (java_disk ?after node)"
+                (java_persisted_state ?after node)"
         proof -
-          have "disk_link initial_configuration abstract_state node ?new_node_memory (java_disk state node)"
-            by (rule disk_link_memory_update[OF linkedD(8)[OF link alive nonmaster]])
+          have "persisted_state_link initial_configuration abstract_state node ?new_node_memory (java_persisted_state state node)"
+            by (rule persisted_state_link_memory_update[OF linkedD(8)[OF link alive nonmaster]])
                (use role' mem_link coord_facts in \<open>simp_all add: queue_state_def\<close>)
           then show "node_role (java_memory ?after node) \<noteq> Master_Eligible \<Longrightarrow> ?thesis" unfolding call_result using nonmaster role' by simp
         qed

@@ -87,7 +87,11 @@ proof -
                                                                                                           payload
                                                                                                          \<in> java_messages state
                                                                                                       \<and> publication_position request = position} else {}"
-    let ?new_state = "(java_set state leader (disk_of ?new_leader_state) (?new_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
+    let ?new_state = "(java_set
+                           state
+                           leader
+                           (persisted_state_of ?new_leader_state)
+                           (?new_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
     have jc: "java_call state (Java_CoordinationState_handlePublishResponse
                                    voter
                                    voter_role
@@ -193,9 +197,9 @@ proof -
 qed
 
 text \<open>
-  A coordinating-only node that has not replaced its disk replaces it at its first commit by the state that it started
-  with, which is ahead of the disk that it had persisted (\<open>replaced_disk\<close>, \<open>disk_link\<close>). Its abstract node described
-  the persisted disk, so it now catches up with the replaced disk in the way that a restart does. This needs that the
+  A coordinating-only node that has not replaced its persisted state replaces it at its first commit by the state that it started
+  with, which is ahead of the persisted state (\<open>replaced_on_disk_state\<close>, \<open>persisted_state_link\<close>). Its abstract node described
+  the persisted state, so it now catches up with the replaced on-disk state in the way that a restart does. This needs that the
   position that the node started with was published, which is what \<open>copies_ok\<close> says (\<open>startup_published\<close>).
 \<close>
 
@@ -267,7 +271,7 @@ next
       have ydef: "?new_node_state = ?node_state\<lparr>last_committed_configuration := last_accepted_configuration ?node_state\<rparr>"
         using master by (simp add: queue_state_def)
       have master': "node_role ?new_node_state = Master_Eligible" using master by (simp add: ydef)
-      let ?new_state = "java_set state node (disk_of ?new_node_state) (?new_node_state)"
+      let ?new_state = "java_set state node (persisted_state_of ?new_node_state) (?new_node_state)"
       have jc: "java_call state (Java_CoordinationState_handleCommit node leader position) = ?new_state"
         unfolding java_call.simps Let_def
         by (cases "startup_persisted ?node_state")
@@ -325,9 +329,9 @@ next
             using node_linkD(10)[OF nl] unfolding known_tip_def by simp
           have nl': "node_link initial_configuration ?next_abstract_state node ?new_node_state"
           proof -
-            have pl: "persisted_link initial_configuration ?next_abstract_state node ?new_node_state"
+            have pl: "memory_persisted_state_link initial_configuration ?next_abstract_state node ?new_node_state"
               using nl[unfolded node_link_def, THEN conjunct1] nonempty cfg real
-              unfolding ydef persisted_link_def by (auto split: if_splits)
+              unfolding ydef memory_persisted_state_link_def by (auto split: if_splits)
             have act_b: "abstract_model.active_leader ?next_abstract_state node = abstract_model.active_leader abstract_state node"
               unfolding abstract_model.active_leader_def by simp
             have eff: "election_won ?node_state \<Longrightarrow> abstract_model.effective_config
@@ -393,28 +397,44 @@ next
         "join_votes ?new_node_state = join_votes ?node_state"
         "publish_votes ?new_node_state = publish_votes ?node_state"
         by (simp_all add: queue_state_def)
-      have gen: "\<And>new_memory new_disk. node_role new_memory \<noteq> Master_Eligible \<Longrightarrow> \<not> election_won new_memory \<Longrightarrow>
+      have gen: "\<And>new_memory new_persisted_state. node_role new_memory \<noteq> Master_Eligible \<Longrightarrow> \<not> election_won new_memory \<Longrightarrow>
           join_votes new_memory = {} \<Longrightarrow> publish_votes new_memory = {} \<Longrightarrow>
           (node_role new_memory = Data_Only \<Longrightarrow> memory_link abstract_state node new_memory) \<Longrightarrow>
-          disk_link initial_configuration abstract_state node new_memory new_disk \<Longrightarrow>
-          linked initial_configuration (java_set state node new_disk new_memory) abstract_state"
+          persisted_state_link
+              initial_configuration
+              abstract_state
+              node
+              new_memory
+              new_persisted_state \<Longrightarrow>
+          linked
+              initial_configuration
+              (java_set state node new_persisted_state new_memory)
+              abstract_state"
       proof -
-        fix new_memory new_disk
+        fix new_memory new_persisted_state
         assume nm: "node_role new_memory \<noteq> Master_Eligible" and nw: "\<not> election_won new_memory"
           and jv: "join_votes new_memory = {}" and pv: "publish_votes new_memory = {}"
           and ml: "node_role new_memory = Data_Only \<Longrightarrow> memory_link abstract_state node new_memory"
-          and dl: "disk_link initial_configuration abstract_state node new_memory new_disk"
-        show "linked initial_configuration (java_set state node new_disk new_memory) abstract_state"
+          and dl: "persisted_state_link
+                       initial_configuration
+                       abstract_state
+                       node
+                       new_memory
+                       new_persisted_state"
+        show "linked
+                  initial_configuration
+                  (java_set state node new_persisted_state new_memory)
+                  abstract_state"
           by (rule link_update[where node=node, OF link grows_refl])
              (use nm nw jv pv ml dl linkedD(4)[OF link] alive in \<open>auto simp: node_frame_def\<close>)
       qed
       have no_votes: "\<not> election_won ?node_state" "join_votes ?node_state = {}" "publish_votes ?node_state = {}"
         using linkedD(7)[OF link alive nonmaster] linkedD(9)[OF link alive nonmaster] linkedD(10)[OF link alive nonmaster] by simp_all
-      have old_link: "disk_link initial_configuration abstract_state node ?node_state (java_disk state node)"
+      have old_link: "persisted_state_link initial_configuration abstract_state node ?node_state (java_persisted_state state node)"
         by (rule linkedD(8)[OF link alive nonmaster])
       have coord_bound: "node_role ?node_state = Coordinating_Only \<Longrightarrow>
           position_term (last_accepted_position ?node_state) \<le> current_term ?node_state"
-        using old_link unfolding disk_link_def by simp
+        using old_link unfolding persisted_state_link_def by simp
       have new_ml: "node_role ?node_state = Data_Only \<Longrightarrow> memory_link abstract_state node ?new_node_state"
         using linkedD(6)[OF link alive] unfolding memory_link_def by (simp add: fields)
       show ?thesis
@@ -427,30 +447,34 @@ next
         have t0': "position_term (last_accepted_position ?node_state) = current_term ?node_state"
           using t0 position by metis
         have jc: "java_call state (Java_CoordinationState_handleCommit node leader position)
-                  = java_set state node (replaced_disk t p) ?new_memory"
+                  = java_set state node (replaced_on_disk_state t p) ?new_memory"
           unfolding java_call.simps Let_def
           using started True t0' sp coord by (simp add: java_persist_def)
-        have bounds: "disk_term (java_disk state node) \<le> t"
-          "normalized (disk_position (java_disk state node)) \<le> normalized p"
-          "position_term p \<le> disk_term (java_disk state node)"
+        have bounds: "on_disk_term (java_persisted_state state node) \<le> t"
+          "normalized (on_disk_position (java_persisted_state state node)) \<le> normalized p"
+          "position_term p \<le> on_disk_term (java_persisted_state state node)"
           "t \<le> current_term ?node_state"
           "normalized p \<le> normalized (last_accepted_position ?node_state)"
           "position_term (last_accepted_position ?node_state) \<le> current_term ?node_state"
-          using old_link coord sp unfolding disk_link_def by simp_all
-        have cu: "disk_catch_up initial_configuration abstract_state node (java_disk state node)"
-          using old_link nonmaster unfolding disk_link_def by simp
-        then have persisted_wf: "position_term (disk_position (java_disk state node)) \<le> disk_term (java_disk state node)"
-          unfolding disk_catch_up_def by blast
+          using old_link coord sp unfolding persisted_state_link_def by simp_all
+        have cu: "persisted_state_catch_up
+                      initial_configuration
+                      abstract_state
+                      node
+                      (java_persisted_state state node)"
+          using old_link nonmaster unfolding persisted_state_link_def by simp
+        then have persisted_state_wf: "position_term (on_disk_position (java_persisted_state state node)) \<le> on_disk_term (java_persisted_state state node)"
+          unfolding persisted_state_catch_up_def by blast
         have published: "published_position (java_messages state) p" by (rule startup_published[OF sp])
         have base: "ahead_base
                         initial_configuration
                         (java_messages state)
-                        (java_disk state node)
-                        ((java_disk state node)\<lparr>
-                          disk_position                := p,
-                          disk_value                   := initial_value,
-                          disk_accepted_configuration  := stale_config,
-                          disk_committed_configuration := stale_config
+                        (java_persisted_state state node)
+                        ((java_persisted_state state node)\<lparr>
+                          on_disk_position                := p,
+                          on_disk_value                   := initial_value,
+                          on_disk_accepted_configuration  := stale_config,
+                          on_disk_committed_configuration := stale_config
                         \<rparr>)"
           unfolding ahead_base_def
           by (intro disjI2 exI[of _ p] exI[of _ initial_value] conjI refl)
@@ -458,23 +482,23 @@ next
         have kinds: "ahead_ok
                          initial_configuration
                          (java_messages state)
-                         (java_disk state node)
-                         (replaced_disk t p)"
+                         (java_persisted_state state node)
+                         (replaced_on_disk_state t p)"
           unfolding ahead_ok_def
-          by (rule exI[of _ "(java_disk state node)\<lparr>
-            disk_position                := p,
-            disk_value                   := initial_value,
-            disk_accepted_configuration  := stale_config,
-            disk_committed_configuration := stale_config
+          by (rule exI[of _ "(java_persisted_state state node)\<lparr>
+            on_disk_position                := p,
+            on_disk_value                   := initial_value,
+            on_disk_accepted_configuration  := stale_config,
+            on_disk_committed_configuration := stale_config
           \<rparr>"],
               rule exI[of _ t], intro conjI base)
-             (use bounds in \<open>simp_all add: replaced_disk_def\<close>)
+             (use bounds in \<open>simp_all add: replaced_on_disk_state_def\<close>)
         from restart_catch_up_started[OF alive java_started_of_running[OF started] kinds]
         obtain next_abstract_state where rc_next: "restart_catch_up
                                                        initial_configuration
                                                        abstract_state
                                                        node
-                                                       (replaced_disk t p)
+                                                       (replaced_on_disk_state t p)
                                                        next_abstract_state"
           by blast
         then have steps: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state"
@@ -484,22 +508,26 @@ next
                                                            next_abstract_state
                                                            other_node"
           and sent_same: "publications_sent next_abstract_state = publications_sent abstract_state"
-          and persisted_next: "\<And>other_role. persisted_link
-                                                initial_configuration
-                                                next_abstract_state
-                                                node
-                                                (memory_of_disk other_role (replaced_disk t p))"
+          and persisted_state_next: "\<And>other_role. memory_persisted_state_link
+                                                      initial_configuration
+                                                      next_abstract_state
+                                                      node
+                                                      (memory_of_persisted_state other_role (replaced_on_disk_state t p))"
           unfolding restart_catch_up_def by blast+
         have reach_next: "abstract_model.abstract_reachable initial_configuration next_abstract_state"
           by (rule silent_transitions_reachable[OF reach steps])
-        have refl: "disk_catch_up initial_configuration next_abstract_state node (replaced_disk t p)"
-          by (rule disk_catch_up_refl[OF reach_next persisted_next[of Coordinating_Only]])
-        have dl: "disk_link initial_configuration next_abstract_state node ?new_memory (replaced_disk t p)"
-          unfolding disk_link_def
-          using refl bounds coord fields by (simp add: replaced_disk_def)
+        have refl: "persisted_state_catch_up
+                        initial_configuration
+                        next_abstract_state
+                        node
+                        (replaced_on_disk_state t p)"
+          by (rule persisted_state_catch_up_refl[OF reach_next persisted_state_next[of Coordinating_Only]])
+        have dl: "persisted_state_link initial_configuration next_abstract_state node ?new_memory (replaced_on_disk_state t p)"
+          unfolding persisted_state_link_def
+          using refl bounds coord fields by (simp add: replaced_on_disk_state_def)
         have "linked
                   initial_configuration
-                  (java_set state node (replaced_disk t p) ?new_memory)
+                  (java_set state node (replaced_on_disk_state t p) ?new_memory)
                   next_abstract_state"
           by (rule link_update[where node = node, OF link grown])
              (use dl fields no_votes coord frame linkedD(4)[OF link] alive
@@ -512,10 +540,10 @@ next
                        node
                        (position_term position = current_term ?node_state
                         \<and> position = last_accepted_position ?node_state) ?new_node_state {}
-                   = java_set state node (java_disk state node) ?new_node_state"
+                   = java_set state node (java_persisted_state state node) ?new_node_state"
           by (subst java_put_accepted[OF started True]) (simp add: nonmaster fields)
         have jc: "java_call state (Java_CoordinationState_handleCommit node leader position)
-                  = java_set state node (java_disk state node) ?new_node_state"
+                  = java_set state node (java_persisted_state state node) ?new_node_state"
         proof (cases "startup_persisted ?node_state")
           case None
           then show ?thesis unfolding java_call.simps Let_def using put by simp
@@ -526,12 +554,12 @@ next
           show ?thesis
             unfolding java_call.simps Let_def using put sp c by (auto split: if_splits)
         qed
-        have dl: "disk_link initial_configuration abstract_state node ?new_node_state (java_disk state node)"
-          by (rule disk_link_memory_update[OF old_link])
+        have dl: "persisted_state_link initial_configuration abstract_state node ?new_node_state (java_persisted_state state node)"
+          by (rule persisted_state_link_memory_update[OF old_link])
              (use fields coord_bound in \<open>simp_all add: fields\<close>)
         have "linked
                   initial_configuration
-                  (java_set state node (java_disk state node) ?new_node_state)
+                  (java_set state node (java_persisted_state state node) ?new_node_state)
                   abstract_state"
           by (rule gen) (use dl fields no_votes new_ml nonmaster in \<open>simp_all add: fields\<close>)
         with jc show ?thesis by (intro exI[of _ abstract_state]) simp

@@ -376,7 +376,7 @@ qed
 text \<open>
   A chain of silent transitions publishes and commits nothing, so each is a step of the client, which sees no
   new events. This is how a restart looks to the client: the abstract node of a node that is not master-eligible
-  catches up with its disk.
+  catches up with its persisted state.
 \<close>
 
 lemma client_reachable_silent_chain:
@@ -1033,7 +1033,7 @@ qed
 text \<open>
   The value of a master-eligible node whose accepted configuration is not the stale marker is the value of the history
   that the abstract model says it has accepted, and that history is the empty one or has a publish request in the
-  messages. (A node that is restarted from the disk that a coordinating-only node replaced holds a placeholder
+  messages. (A node that is restarted from the persisted state that a coordinating-only node replaced holds a placeholder
   value, together with the stale marker. Such a node can neither win an election nor lead.)
   This is where the value that a leader
   computes an update from is tied to the history that its publication extends. The published values are those of

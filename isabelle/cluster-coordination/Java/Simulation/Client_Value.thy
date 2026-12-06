@@ -102,7 +102,11 @@ next
   \<rparr>"
   let ?new_messages = "{Publish_Msg (address_of state leader) (address_of state destination) ?request new_value
                         | destination. True}"
-  let ?next_state = "(java_set state leader (disk_of ?next_leader_state) (?next_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
+  let ?next_state = "(java_set
+                          state
+                          leader
+                          (persisted_state_of ?next_leader_state)
+                          (?next_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
   from checks have won: "election_won ?leader_state"
     and published_version: "last_published_version ?leader_state = position_version (last_accepted_position ?leader_state)"
     and term_matches: "new_term = current_term ?leader_state"
@@ -209,13 +213,13 @@ next
                                                                      (publications_accepted ?next_abstract_state leader)
                                                                      (join_votes ?next_leader_state)"
       using node_linkD(8)[OF leader_link] unfolding abstract_model.fresh_votes_def by simp
-    have persisted: "persisted_link initial_configuration ?next_abstract_state leader ?next_leader_state"
-      using leader_link[unfolded node_link_def, THEN conjunct1] unfolding persisted_link_def
+    have persisted_state: "memory_persisted_state_link initial_configuration ?next_abstract_state leader ?next_leader_state"
+      using leader_link[unfolded node_link_def, THEN conjunct1] unfolding memory_persisted_state_link_def
       by (auto split: if_splits)
     have transient: "transient_link initial_configuration ?next_abstract_state leader ?next_leader_state"
       using started positive next_active effective election_quorum fresh new_tip won master
       unfolding transient_link_def by simp
-    show ?thesis using persisted transient unfolding node_link_def by blast
+    show ?thesis using persisted_state transient unfolding node_link_def by blast
   qed
   have frame: "other_node \<noteq> leader \<Longrightarrow> node_frame abstract_state ?next_abstract_state other_node"
     for other_node
@@ -229,14 +233,14 @@ next
   proof (rule link_update[OF link transition_grows[OF step], where new_state = ?next_state and node = leader])
     show "\<And>other_node. other_node \<noteq> leader \<Longrightarrow>
       java_memory ?next_state other_node = java_memory state other_node
-      \<and> java_disk ?next_state other_node = java_disk state other_node" by simp
+      \<and> java_persisted_state ?next_state other_node = java_persisted_state state other_node" by simp
     show "node_role (java_memory ?next_state leader) = Master_Eligible \<Longrightarrow>
       node_link initial_configuration ?next_abstract_state leader (java_memory ?next_state leader)"
       using new_link by simp
     show "\<And>other_node. other_node \<noteq> leader \<Longrightarrow> node_frame abstract_state ?next_abstract_state other_node"
       by (rule frame)
     show "node_role (java_memory ?next_state leader) = Master_Eligible \<Longrightarrow>
-      java_disk ?next_state leader = disk_of (java_memory ?next_state leader)" by simp
+      java_persisted_state ?next_state leader = persisted_state_of (java_memory ?next_state leader)" by simp
     show "node_role (java_memory ?next_state leader) = Master_Eligible \<Longrightarrow>
       \<forall>voter\<in>publish_votes (java_memory ?next_state leader).
         Response_Msg
@@ -255,12 +259,12 @@ next
       \<and> publish_votes (java_memory ?next_state leader) = {}"
       using master by simp
     show "node_role (java_memory ?next_state leader) \<noteq> Master_Eligible \<Longrightarrow>
-      disk_link
+      persisted_state_link
           initial_configuration
           ?next_abstract_state
           leader
           (java_memory ?next_state leader)
-          (java_disk ?next_state leader)"
+          (java_persisted_state ?next_state leader)"
       using master by simp
     show "java_messages state \<subseteq> java_messages ?next_state" by simp
     show "\<And>message. message \<in> java_messages ?next_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>

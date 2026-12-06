@@ -288,7 +288,7 @@ inductive transition :: "abstract_state \<Rightarrow> abstract_state \<Rightarro
           publications_sent := insert new_publication_history (publications_sent abstract_state)
         \<rparr>)"
 (* Accepting a publication and responding to it are separate steps, because the write of a node that has accepted a
-   publication can reach its disk without anyone learning of it. A write of the persisted state goes to one data path
+   publication can reach its persisted state without anyone learning of it. A write of the persisted state goes to one data path
    at a time, and it may fail, or the node may be killed, after it has reached some paths and not others, before the call
    returns and before any response is sent. The node that restarts reads one of the copies that it finds on the paths that
    it is given, and which one it reads can depend on paths that were removed and later come back: it may read the
@@ -300,7 +300,7 @@ inductive transition :: "abstract_state \<Rightarrow> abstract_state \<Rightarro
    So accept is silent, and does not require the term of the publication to be the current term of the node, only not
    later: a node that has joined a later term has promised not to respond to publications of earlier terms, which
    (together with the position that its joins report) is what makes a commit safe, and has not promised not to
-   find on its disk a publication that it wrote earlier. It must still be a publication that is later than the one that
+   find on its persisted state a publication that it wrote earlier. It must still be a publication that is later than the one that
    the node has accepted. Respond is the step that has to check the term: the publication has to be the one that the
    node has accepted, in the term that the node is in, so that every response is for a history that the node holds and
    was made in the node's current term. *)
@@ -337,7 +337,7 @@ inductive transition :: "abstract_state \<Rightarrow> abstract_state \<Rightarro
         abstract_state
         (abstract_state\<lparr>publications_committed := insert publication_history (publications_committed abstract_state)\<rparr>)"
 (* A node applies a commit of the history that it has accepted. \<open>handleCommit\<close> only does so in the term of the
-   commit, but the write of a commit that a node made, and that reached its disk without anyone seeing it, can be
+   commit, but the write of a commit that a node made, and that reached its on-disk state without anyone seeing it, can be
    read back by a restart after the node has joined a later term (the same way as for accept, above). A commit is
    permanent, so applying it late only brings the node's committed configuration up to what has already been
    committed, which is why the term of the history may be before the current term of the node. *)

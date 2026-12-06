@@ -84,7 +84,7 @@ next
                                               candidate
                                               new_term)
                          =
-          (java_set state voter (disk_of ?joined_voter_state) (?joined_voter_state))\<lparr>java_messages := insert ?join_message (java_messages state)\<rparr>"
+          (java_set state voter (persisted_state_of ?joined_voter_state) (?joined_voter_state))\<lparr>java_messages := insert ?join_message (java_messages state)\<rparr>"
         using newer_term True started by (simp add: java_put_def Let_def queue_term_def)
       let ?next_abstract_state = "abstract_state\<lparr>
         current_term_of := (current_term_of abstract_state)(voter := new_term),
@@ -102,8 +102,8 @@ next
       have new_voter_link: "node_link initial_configuration ?next_abstract_state voter ?joined_voter_state"
       proof -
         have positive_term: "0 < new_term" using abstract_newer_term by simp
-        have "persisted_link initial_configuration ?next_abstract_state voter ?joined_voter_state"
-          using conjunct1[OF voter_link[unfolded node_link_def]] unfolding persisted_link_def
+        have "memory_persisted_state_link initial_configuration ?next_abstract_state voter ?joined_voter_state"
+          using conjunct1[OF voter_link[unfolded node_link_def]] unfolding memory_persisted_state_link_def
           by (auto split: if_splits)
         moreover have "transient_link initial_configuration ?next_abstract_state voter ?joined_voter_state"
         proof -
@@ -125,7 +125,7 @@ next
       have unique: "wire_unique ?messages_after"
         using wire_unique_control[OF linkedD(4)[OF link], of "{?join_message}"] by simp
       have "linked initial_configuration
-          ((java_set state voter (disk_of ?joined_voter_state) (?joined_voter_state))\<lparr>java_messages := ?messages_after\<rparr>) ?next_abstract_state"
+          ((java_set state voter (persisted_state_of ?joined_voter_state) (?joined_voter_state))\<lparr>java_messages := ?messages_after\<rparr>) ?next_abstract_state"
         by (rule master_node_update[OF transition_grows[OF step] _ True new_voter_link frame _ _ news unique])
            (use True in \<open>auto\<close>)
       then show ?thesis using step call_result by (intro exI[of _ ?next_abstract_state]) simp
@@ -136,10 +136,10 @@ next
                                               candidate
                                               new_term)
                          =
-          (java_set state voter (java_disk state voter) (?new_voter_state))\<lparr>java_messages := insert ?join_message (java_messages state)\<rparr>"
+          (java_set state voter (java_persisted_state state voter) (?new_voter_state))\<lparr>java_messages := insert ?join_message (java_messages state)\<rparr>"
         using newer_term False new_role started by (simp add: java_put_def Let_def)
       let ?messages_after = "insert ?join_message (java_messages state)"
-      let ?new_state = "(java_set state voter (java_disk state voter) (?new_voter_state))\<lparr>java_messages := ?messages_after\<rparr>"
+      let ?new_state = "(java_set state voter (java_persisted_state state voter) (?new_voter_state))\<lparr>java_messages := ?messages_after\<rparr>"
       have news: "\<And>message. message \<in> ?messages_after \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
           wire_link abstract_state message"
         using False by auto
@@ -149,7 +149,7 @@ next
       proof (rule link_update[OF link grows_refl])
         show "\<And>other_node. other_node \<noteq> voter \<Longrightarrow>
             java_memory ?new_state other_node = java_memory state other_node
-            \<and> java_disk ?new_state other_node = java_disk state other_node"
+            \<and> java_persisted_state ?new_state other_node = java_persisted_state state other_node"
           by simp
         show "node_role (java_memory ?new_state voter) = Master_Eligible \<Longrightarrow>
             node_link initial_configuration abstract_state voter (java_memory ?new_state voter)"
@@ -157,7 +157,7 @@ next
         show "\<And>other_node. other_node \<noteq> voter \<Longrightarrow> node_frame abstract_state abstract_state other_node"
           by simp
         show "node_role (java_memory ?new_state voter) = Master_Eligible \<Longrightarrow>
-            java_disk ?new_state voter = disk_of (java_memory ?new_state voter)"
+            java_persisted_state ?new_state voter = persisted_state_of (java_memory ?new_state voter)"
           using False new_role by simp
         show "node_role (java_memory ?new_state voter) = Master_Eligible \<Longrightarrow>
             \<forall>publish_voter\<in>publish_votes (java_memory ?new_state voter).
@@ -178,21 +178,24 @@ next
             \<and> publish_votes (java_memory ?new_state voter) = {}"
           using False new_role by (simp add: queue_term_def)
         show "node_role (java_memory ?new_state voter) \<noteq> Master_Eligible \<Longrightarrow>
-            disk_link
+            persisted_state_link
                 initial_configuration
                 abstract_state
                 voter
                 (java_memory ?new_state voter)
-                (java_disk ?new_state voter)"
+                (java_persisted_state ?new_state voter)"
         proof -
           assume not_master: "node_role (java_memory ?new_state voter) \<noteq> Master_Eligible"
-          have old_disk_link: "disk_link initial_configuration abstract_state voter ?voter_state (java_disk state voter)"
+          have old_persisted_state_link: "persisted_state_link
+                                              initial_configuration
+                                              abstract_state
+                                              voter ?voter_state (java_persisted_state state voter)"
             by (rule linkedD(8)[OF link alive]) (use False in simp)
           have coordinating_position: "node_role ?voter_state = Coordinating_Only \<Longrightarrow>
               position_term (last_accepted_position ?voter_state) \<le> current_term ?voter_state"
-            using old_disk_link unfolding disk_link_def by simp
-          have "disk_link initial_configuration abstract_state voter ?new_voter_state (java_disk state voter)"
-            by (rule disk_link_memory_update[OF old_disk_link])
+            using old_persisted_state_link unfolding persisted_state_link_def by simp
+          have "persisted_state_link initial_configuration abstract_state voter ?new_voter_state (java_persisted_state state voter)"
+            by (rule persisted_state_link_memory_update[OF old_persisted_state_link])
                (use newer_term coordinating_position in \<open>auto simp: queue_term_def\<close>)
           then show ?thesis by simp
         qed
@@ -330,7 +333,7 @@ proof -
                                               join_term
                                               voter_position)
                          =
-          (java_set state candidate (disk_of ?new_candidate_state) (?new_candidate_state))\<lparr>java_messages := java_messages state\<rparr>"
+          (java_set state candidate (persisted_state_of ?new_candidate_state) (?new_candidate_state))\<lparr>java_messages := java_messages state\<rparr>"
       proof -
         have unchanged_flags: "?candidate_state\<lparr>
           join_votes             := ?new_votes,
@@ -358,8 +361,11 @@ proof -
       have new_candidate_link:
         "node_link initial_configuration abstract_state candidate ?new_candidate_state"
       proof -
-        have persisted: "persisted_link initial_configuration abstract_state candidate ?new_candidate_state"
-          using conjunct1[OF candidate_link[unfolded node_link_def]] unfolding persisted_link_def
+        have persisted_state: "memory_persisted_state_link
+                                   initial_configuration
+                                   abstract_state
+                                   candidate ?new_candidate_state"
+          using conjunct1[OF candidate_link[unfolded node_link_def]] unfolding memory_persisted_state_link_def
           by (auto split: if_splits)
         have old_transient: "transient_link initial_configuration abstract_state candidate ?candidate_state"
           using candidate_link unfolding node_link_def by blast
@@ -411,11 +417,15 @@ proof -
                 \<or> join_votes ?new_candidate_state = {} \<and> publish_votes ?new_candidate_state = {}"
             using role by simp
         qed
-        show ?thesis using persisted transient unfolding node_link_def by blast
+        show ?thesis using persisted_state transient unfolding node_link_def by blast
       qed
       have "linked
                 initial_configuration
-                ((java_set state candidate (disk_of ?new_candidate_state) (?new_candidate_state))\<lparr>java_messages := java_messages state\<rparr>)
+                ((java_set
+                      state
+                      candidate
+                      (persisted_state_of ?new_candidate_state)
+                      (?new_candidate_state))\<lparr>java_messages := java_messages state\<rparr>)
                 abstract_state"
         by (rule master_node_update[OF grows_refl _ role new_candidate_link _ _ _ _ linkedD(4)[OF link]])
            (use role sent_response in \<open>auto\<close>)
@@ -443,7 +453,7 @@ proof -
                                               join_term
                                               voter_position)
                          =
-          (java_set state candidate (disk_of ?new_candidate_state) (?new_candidate_state))\<lparr>java_messages := java_messages state\<rparr>"
+          (java_set state candidate (persisted_state_of ?new_candidate_state) (?new_candidate_state))\<lparr>java_messages := java_messages state\<rparr>"
         using guard role not_yet_won won by (simp add: Let_def java_put_def running)
       have none: "elections_won abstract_state (candidate, current_term_of abstract_state candidate) = None"
         using node_linkD(15)[OF candidate_link role started_flag] not_yet_won
@@ -522,8 +532,8 @@ proof -
         using single_state.committed_configuration_effective[OF single_state.committed_configuration_effective_invariant[OF reach], of candidate] next_tip by simp
       have new_candidate_link: "node_link initial_configuration ?next_abstract_state candidate ?new_candidate_state"
       proof -
-        have persisted: "persisted_link initial_configuration ?next_abstract_state candidate ?new_candidate_state"
-          using candidate_link[unfolded node_link_def, THEN conjunct1] unfolding persisted_link_def
+        have persisted_state: "memory_persisted_state_link initial_configuration ?next_abstract_state candidate ?new_candidate_state"
+          using candidate_link[unfolded node_link_def, THEN conjunct1] unfolding memory_persisted_state_link_def
           by (auto split: if_splits)
         have transient: "transient_link initial_configuration ?next_abstract_state candidate ?new_candidate_state"
         proof -
@@ -542,7 +552,7 @@ proof -
             using started started_flag next_active effective known election_quorum fresh_new_votes role
             unfolding transient_link_def by simp
         qed
-        show ?thesis using persisted transient unfolding node_link_def by blast
+        show ?thesis using persisted_state transient unfolding node_link_def by blast
       qed
       have frame: "other_node \<noteq> candidate \<Longrightarrow> node_frame abstract_state ?next_abstract_state other_node"
         for other_node
@@ -561,7 +571,11 @@ proof -
         show False by auto
       qed
       have "linked initial_configuration
-          ((java_set state candidate (disk_of ?new_candidate_state) (?new_candidate_state))\<lparr>java_messages := java_messages state\<rparr>) ?next_abstract_state"
+          ((java_set
+                state
+                candidate
+                (persisted_state_of ?new_candidate_state)
+                (?new_candidate_state))\<lparr>java_messages := java_messages state\<rparr>) ?next_abstract_state"
         by (rule master_node_update[OF transition_grows[OF step] _ role new_candidate_link frame _ _ _
               linkedD(4)[OF link]])
            (use role replies in \<open>auto\<close>)

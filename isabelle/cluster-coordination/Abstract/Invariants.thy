@@ -452,7 +452,7 @@ begin
 
 text \<open>
   \<open>voted abstract_state candidate term voters\<close>: every node in \<open>voters\<close> has sent \<open>candidate\<close> a join for \<open>term\<close>, so each
-  has promised not to respond to publications from earlier terms. (It may still find an earlier publication on its disk
+  has promised not to respond to publications from earlier terms. (It may still find an earlier publication on its persisted state
   that it accepted before it voted: see \<open>accept\<close> and \<open>respond\<close> in \<open>State\<close>.)
 \<close>
 

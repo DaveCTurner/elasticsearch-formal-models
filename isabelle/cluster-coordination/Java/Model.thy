@@ -15,7 +15,7 @@ text \<open>
   \<^item> \<open>Data_Paths\<close>: what the data paths of a node hold, and what a restart reads from them
     (\<open>loadBestOnDiskState\<close>).
   \<^item> This theory, in this order: the actions, one for each Java method that the model follows; the quorum functions;
-    the writes of the persisted state; the coordinating-only node's replacement of its disk; the start of a node
+    the writes of the persisted state; the coordinating-only node's replacement of its persisted state; the start of a node
     (\<open>GatewayMetaState.start\<close>); then \<open>java_call\<close>, which has one case for each action.
   \<^item> \<open>Caller_Contract\<close>: the assertions that Java makes of its callers, and the states that a caller that respects
     them can reach.
@@ -30,12 +30,12 @@ text \<open>
     this state reads and writes (see \<open>Base\<close>). A vote collection is
     represented by the node IDs that it contains. The \<open>Join\<close> objects that it also stores, and the
     boolean results of \<open>addVote\<close> and \<open>handleJoin\<close>, do not affect the protocol state.
-  \<^item> \<open>java_disk\<close> is what the node has written to disk. A master-eligible node uses a
+  \<^item> \<open>java_persisted_state\<close> is what the node has written to disk. A master-eligible node uses a
     \<open>LucenePersistedState\<close>, which writes every change to disk before it returns. A data node
     that is not master-eligible uses an \<open>AsyncPersistedState\<close>, whose worker writes the term and
     the last accepted state later. A coordinating-only node uses a \<open>CoordinatingOnlyPersistedState\<close>,
-    which starts from what its disk holds, writes nothing until it first commits a state, and then replaces
-    its disk once (see \<open>replaced_disk\<close>). A restart reads the state back from disk.
+    which starts from what its persisted state holds, writes nothing until it first commits a state, and then replaces
+    its persisted state once (see \<open>replaced_on_disk_state\<close>). A restart reads the state back from disk.
 
   The messages set contains every message that calls have returned. A join vote names its candidate
   by persistent node ID. Delivery of a stored join vote after the candidate restarts represents
@@ -55,7 +55,7 @@ text \<open>
     states that a caller that respects it can reach.
   \<^item> \<open>node_lifecycle\<close>, \<open>Java_Decommission\<close> and \<open>Java_GatewayMetaState_start\<close> are the environment of the
     model, which starts, restarts (with a different set of paths, or a different role) and removes nodes.
-  \<^item> \<open>copies_ok\<close>, \<open>ahead_ok\<close>, \<open>ahead_any\<close>, \<open>ahead_base\<close>, \<open>disk_step\<close>, \<open>stale_step\<close>, \<open>published_pair\<close> and
+  \<^item> \<open>copies_ok\<close>, \<open>ahead_ok\<close>, \<open>ahead_any\<close>, \<open>ahead_base\<close>, \<open>persisted_state_step\<close>, \<open>stale_step\<close>, \<open>published_pair\<close> and
     \<open>claim_pair\<close> (in \<open>Data_Paths\<close>) describe what the paths of a node can hold. They are proved to hold in every
     reachable state (\<open>Copies\<close>), so the only contract of a restart is \<open>restart_paths_ok\<close>: the paths that it is given
     include one of the recorded paths of the node (\<open>paths_recorded\<close>, \<open>recorded_ok\<close>), and at least one data path.
@@ -124,18 +124,18 @@ text \<open>
     while it had role \<open>voter_role\<close>.
   \<^item> \<open>Java_CoordinationState_handleCommit node leader position\<close>: \<open>handleCommit\<close> on \<open>node\<close> for the
     \<open>ApplyCommitRequest\<close> with position \<open>position\<close> from \<open>leader\<close>. The first commit of a
-    coordinating-only node also replaces its disk (see \<open>replaced_disk\<close>).
-  \<^item> \<open>Java_GatewayMetaState_start node new_role paths disk\<close>: a restart of \<open>node\<close>, with a new ephemeral ID and the role
-    \<open>new_role\<close>, in which \<open>CoordinationState\<close> is rebuilt from the persisted state \<open>disk\<close> that was read from the data paths
+    coordinating-only node also replaces its persisted state (see \<open>replaced_on_disk_state\<close>).
+  \<^item> \<open>Java_GatewayMetaState_start node new_role paths read_state\<close>: a restart of \<open>node\<close>, with a new ephemeral ID and the role
+    \<open>new_role\<close>, in which \<open>CoordinationState\<close> is rebuilt from the persisted state \<open>read_state\<close> that was read from the data paths
     \<open>paths\<close>, which are then the active paths of the node. This may be a different set of paths from the one
-    that the node had. The first start of a node finds nothing on any path and reads an empty disk, which has the
+    that the node had. The first start of a node finds nothing on any path and reads an empty on-disk state, which has the
     value \<open>initial_value\<close> and the zero position (see \<open>load_best_on_disk_state\<close>). A coordinating-only node writes
-    nothing to the paths. Any other node writes \<open>disk\<close> to every path, one at a time, before it starts: the restart of a node
+    nothing to the paths. Any other node writes \<open>read_state\<close> to every path, one at a time, before it starts: the restart of a node
     that has started is a write, made of the steps below, which can fail part way.
   \<^item> \<open>Java_Writer_prepareCommit action\<close>, \<open>Java_Writer_completeCommit action path\<close> and \<open>Java_Writer_completeCommit_fails action\<close>: the steps of a
     call \<open>action\<close> of a node that writes its persisted state to its data paths (\<open>Writer.commit\<close>): a call of a
     master-eligible node that writes its persisted state, the first commit of a coordinating-only node (which replaces its
-    disk), a write of the worker of a data node that changes its disk, or the start of a node that is not
+    on-disk state), a write of the worker of a data node that changes its on-disk state, or the start of a node that is not
     coordinating-only (which writes the state that it read to the paths that it starts with). The
     writer prepares the commit on every path, which changes nothing that a restart reads, and then completes the commit on
     one path at a time, in any order. It keeps the paths that it has still to complete the commit on, each write removes
@@ -187,36 +187,36 @@ definition java_is_publish_quorum :: "node_memory_state \<Rightarrow> node set \
     \<and> has_quorum (last_published_configuration node_memory_state) votes"
 
 text \<open>
-  A restart with the given new role. The node's in-memory state is read back from its disk, whatever
-  its role, and the disk is not changed. The state is the initial value, and the zero position, if the
-  disk is empty. The node has a new ephemeral ID, one more than its last.
+  A restart with the given new role. The node's in-memory state is read back from its on-disk state, whatever
+  its role, and the on-disk state is not changed. The state is the initial value, and the zero position, if the
+  persisted state is empty. The node has a new ephemeral ID, one more than its last.
 
   \<^bold>\<open>Coordinating-only nodes.\<close> \<open>createCoordinatingOnlyPersistedState\<close> loads the best on-disk state,
   writes an empty state to the paths only if it found none (so that a fresh node keeps its persistent node ID), and
   gives \<open>CoordinatingOnlyPersistedState\<close> the term and the version of what it read, so the term and the position of
   the last accepted state that a node that was master-eligible voted from are not lost. The class behaves as follows.
 
-  \<^item> It starts from the term and the last accepted state of its disk, like any other node, and writes nothing
+  \<^item> It starts from the term and the last accepted state of its persisted state, like any other node, and writes nothing
     when it starts.
-  \<^item> The first time that it commits a state (\<open>markLastAcceptedStateAsCommitted\<close>), it replaces its disk once
-    (\<open>replaced_disk\<close>, the \<open>stateForPersistence\<close> that it wrote at \<open>startupTerm\<close>). A commit is always ahead of
+  \<^item> The first time that it commits a state (\<open>markLastAcceptedStateAsCommitted\<close>), it replaces its persisted state once
+    (\<open>replaced_on_disk_state\<close>, the \<open>stateForPersistence\<close> that it wrote at \<open>startupTerm\<close>). A commit is always ahead of
     the position that the node started with, because it only reaches an ephemeral ID that was sent the publication, and
-    that publication was made after the node started (the Java assertion on \<open>stateForPersistence\<close>). The new disk
+    that publication was made after the node started (the Java assertion on \<open>stateForPersistence\<close>). The new on-disk state
     has the term and the position of the last accepted state that the node read at startup, an empty value and the
-    stale marker in both configurations. The stale marker means that the disk can never be used to win an election.
-  \<^item> It writes nothing after that (\<open>stateForPersistence\<close> is null), so its disk stays as that stale, empty state.
+    stale marker in both configurations. The stale marker means that the persisted state can never be used to win an election.
+  \<^item> It writes nothing after that (\<open>stateForPersistence\<close> is null), so its persisted state stays as that stale, empty state.
 
   The model remembers, in \<open>startup_persisted\<close>, the term and the position that it read for as long as
-  \<open>stateForPersistence\<close> is not null, so the node replaces its disk only once. A node that is restarted from the
-  replaced disk, in any role, reads the stale configurations and the empty value, and so can never win an election from
+  \<open>stateForPersistence\<close> is not null, so the node replaces its persisted state only once. A node that is restarted from the
+  replaced on-disk state, in any role, reads the stale configurations and the empty value, and so can never win an election from
   it. The model has no cluster UUID, so it does not follow the committed flag that Java sets on the replaced state when
   \<open>startupTerm\<close> is not zero.
 \<close>
 
 
 text \<open>
-  The disk that a coordinating-only node leaves behind when it replaces its disk (see above): the term and
-  the position of the disk that it started with, the initial value, and the stale marker as both
+  The persisted state that a coordinating-only node leaves behind when it replaces its persisted state (see above): the term and
+  the position of the persisted state that it started with, the initial value, and the stale marker as both
   configurations.
 \<close>
 
@@ -229,14 +229,14 @@ text \<open>
   (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L284\<close>).
 \<close>
 
-definition replaced_disk :: "nat \<Rightarrow> position \<Rightarrow> on_disk_state" where
-  "replaced_disk term position =
+definition replaced_on_disk_state :: "nat \<Rightarrow> position \<Rightarrow> on_disk_state" where
+  "replaced_on_disk_state term position =
     \<lparr>
-      disk_term                    = term,
-      disk_position                = position,
-      disk_value                   = initial_value,
-      disk_accepted_configuration  = stale_config,
-      disk_committed_configuration = stale_config
+      on_disk_term                    = term,
+      on_disk_position                = position,
+      on_disk_value                   = initial_value,
+      on_disk_accepted_configuration  = stale_config,
+      on_disk_committed_configuration = stale_config
     \<rparr>"
 
 text \<open>
@@ -245,12 +245,12 @@ text \<open>
   in-memory state is replaced and the messages are added to the messages set. Otherwise nothing
   changes: this is a call that \<open>CoordinationState\<close> rejects with a
   \<open>CoordinationStateRejectedException\<close>. A master-eligible node's persisted state writes through
-  to the disk before the call returns: the disk that the node persists is the new one, and its paths are written
+  to the persisted state before the call returns: the persisted state is the new one, and its paths are written
   by the steps of the write that precede the return (\<open>Java_Writer_completeCommit\<close>), never by \<open>java_put\<close> itself. Each call below passes the conditions that it checks, which
   exclude the Java assertions. The caller contract states those assertions that constrain the
-  caller. \<open>java_persist\<close> is a write to the disk of a node that is not master-eligible: a step of the
-  worker of an \<open>AsyncPersistedState\<close>, or the replacement of the disk of a coordinating-only node (see
-  \<open>replaced_disk\<close>). It changes the persisted disk and the in-memory state, and adds no messages. Neither writes any path.
+  caller. \<open>java_persist\<close> is a write to the persisted state of a node that is not master-eligible: a step of the
+  worker of an \<open>AsyncPersistedState\<close>, or the replacement of the persisted state of a coordinating-only node (see
+  \<open>replaced_on_disk_state\<close>). It changes the persisted state and the in-memory state, and adds no messages. Neither writes any path.
 \<close>
 
 definition java_put ::
@@ -261,8 +261,8 @@ definition java_put ::
                state
                node
                (if node_role new_node_memory_state = Master_Eligible
-                then disk_of new_node_memory_state
-                else java_disk state node)
+                then persisted_state_of new_node_memory_state
+                else java_persisted_state state node)
                new_node_memory_state)
             \<lparr>java_messages := java_messages state \<union> new_messages\<rparr>
      else state)"
@@ -307,12 +307,12 @@ text \<open>
 definition java_completed :: "java_state \<Rightarrow> java_state \<Rightarrow> java_action \<Rightarrow> java_state" where
   "java_completed called state action =
     (case action of
-       Java_GatewayMetaState_start node new_role paths disk \<Rightarrow> java_finish_start
-                                                                  state
-                                                                  node
-                                                                  new_role
-                                                                  disk
-                                                                  paths
+       Java_GatewayMetaState_start node new_role paths read_state \<Rightarrow> java_finish_start
+                                                                        state
+                                                                        node
+                                                                        new_role
+                                                                        read_state
+                                                                        paths
      | _ \<Rightarrow> called)"
 
 fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state" where
@@ -457,13 +457,13 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                                             \<in> java_messages state
                                          \<and> publication_position request = position}
              else {}))"
-(* A coordinating-only node replaces its disk at its first commit, whatever the position: there is no
-   check that the position is ahead of the one that it started with, because it always is. The disk that it
-   writes is the state that it started with, which is ahead of the disk that it had persisted (disk_link). A commit only
+(* A coordinating-only node replaces its persisted state at its first commit, whatever the position: there is no
+   check that the position is ahead of the one that it started with, because it always is. The persisted state that it
+   writes is the state that it started with, which is ahead of the persisted state (persisted_state_link). A commit only
    reaches the ephemeral ID that it was addressed to, the leader only addresses it to ephemeral IDs that it
    sent the publication to, and a publication is sent once, so the commit is for a publication that was sent
-   after this ephemeral ID started, which is later than the state that the node read from its disk. (The model
-   does not prove this: nothing below depends on it. The replaced disk keeps the term and the position that the
+   after this ephemeral ID started, which is later than the state that the node read from its on-disk state. (The model
+   does not prove this: nothing below depends on it. The replaced persisted state keeps the term and the position that the
    node started with, so it constrains the node's votes in the same way whether or not the commit is ahead.) *)
 | "java_call state (Java_CoordinationState_handleCommit node leader position) =
     (let node_memory_state = java_memory state node;
@@ -480,16 +480,16 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                      node
                      accepted
                      (committed_memory_state\<lparr>startup_persisted := None\<rparr>)
-                     (replaced_disk startup_term startup_position)
+                     (replaced_on_disk_state startup_term startup_position)
             else java_put state node accepted committed_memory_state {}
         | None \<Rightarrow> java_put state node accepted committed_memory_state {})"
-(* A node is started with the disk that loadBestOnDiskState read from the paths that it is given: the action carries it,
+(* A node is started with the on-disk state that loadBestOnDiskState read from the paths that it is given: the action carries it,
    and the caller contract says that it is what was read (restart_contract). A node that is decommissioned does nothing.
    The call itself writes no path (java_start). What the start writes depends on the role.
 
    A coordinating-only node writes nothing: CoordinatingOnlyPersistedState keeps the state that it read in memory and
-   writes the paths only at its first commit (see replaced_disk). So its start leaves the persisted disk and the
-   abstract node where they were (java_finish_start passes the persisted disk, not the disk that was read, to
+   writes the paths only at its first commit (see replaced_on_disk_state). So its start leaves the persisted state and the
+   abstract node where they were (java_finish_start passes the persisted state, not the on-disk state that was read, to
    java_start), and the first commit is where they move. (Java also writes an empty state to the paths if it
    found none, so that a fresh node keeps its persistent node ID, which changes nothing that a restart reads, since an
    empty state and no state are read in the same way.)
@@ -501,29 +501,29 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    The first step (Java_Writer_prepareCommit) is the restart of the process, so it makes the node Starting (java_to_starting): its
    previous incarnation, with its in-memory state, is gone, and the node is not running, which is to say that none of its calls
    does anything (java_put and java_persist), because the transport does not deliver to it and the Coordinator has not started.
-   What it keeps is what its paths hold and the disk that its previous incarnation persisted. It also has its new ephemeral ID,
+   What it keeps is what its paths hold and the on-disk state that its previous incarnation persisted. It also has its new ephemeral ID,
    which Java makes before it writes anything, so this first step bumps it (and a restart that interrupts the start bumps it
    again): its address is the new one from then on, but nothing is handled at it until the node runs. The last write (java_completed)
    is the second half: the node finishes starting (java_finish_start), and is Started, with the in-memory state that it read and
    the ephemeral ID that it already has. A start that has nothing to write, that of a coordinating-only node or of a node that has never
    started, is these two steps one straight after the other, which is what java_call does. If a write fails, then the start throws, the
-   node stays Starting, and does nothing until it is started again: the paths that were reached hold the disk that was read, and the
-   others hold what they held. A node that has never started reads an empty disk, and its start writes nothing, for the same reason
+   node stays Starting, and does nothing until it is started again: the paths that were reached hold the on-disk state that was read, and the
+   others hold what they held. A node that has never started reads an empty on-disk state, and its start writes nothing, for the same reason
    as the empty state of a coordinating-only node: a failure while writing an empty state to some paths leaves them as good as
    empty. (The contract of a restart accounts for this: such a node has recorded no path until its first write, and any
    paths do, see restart_paths_ok. A start that does not write records the paths that it is given only in this case.) *)
-| "java_call state (Java_GatewayMetaState_start node new_role paths disk) =
+| "java_call state (Java_GatewayMetaState_start node new_role paths read_state) =
     (if java_decommissioned state node
      then state
      else java_finish_start
               (java_to_starting
                    state
                    node
-                   (Java_GatewayMetaState_start node new_role paths disk)
+                   (Java_GatewayMetaState_start node new_role paths read_state)
                    paths)
               node
               new_role
-              disk
+              read_state
               paths)"
 (* A call of a master-eligible node that writes its persisted state to the data paths (write_action) is made of
    several steps. The writer prepares its commit on every path, which writes nothing that a restart reads: if it
@@ -534,16 +534,16 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    the node, and each write takes one out. The paths of a write are never empty: the paths of a start are the paths that it is
    given, which the caller contract requires to be non-empty (paths <> {} in restart_contract), and the paths of any other
    write are the active paths of the node, of which a node that has started has at least one (recorded_ok), so the first step
-   has no case for a write with nothing to write. It also keeps the disk that it is writing, the target, which is the disk that
-   the call persists (the disk of the call, computed by the first step, before anything has been written): every step
-   writes this stored disk to its path, and does not compute it again. When none is left the call returns, and does what the call
-   does, which includes the messages that it returns, and the disk that the node persists becomes the target. Nothing checks what the paths hold: that every path has been
+   has no case for a write with nothing to write. It also keeps the persisted state that it is writing, the target, which is the persisted state that
+   the call persists (the persisted state of the call, computed by the first step, before anything has been written): every step
+   writes this stored on-disk state to its path, and does not compute it again. When none is left the call returns, and does what the call
+   does, which includes the messages that it returns, and the persisted state that the node persists becomes the target. Nothing checks what the paths hold: that every path has been
    written is what an empty set of remaining paths says. The last step also sets the recorded paths of the node
    (paths_recorded) to the paths of the write (writer_paths): the active paths of the node, or the paths that a start is
    given. Every one of them holds the target by then, which is not a condition of the step but a fact about every reachable
    state (writer_progress_ok in Caller_Contract: the paths of a write that are not remaining hold its target). While the call is writing it holds the mutex, and the node does nothing
-   else. The node's disk, which is the one that it has persisted, and its in-memory state do not change until
-   the call returns (so the target is the disk that the call computes when it returns: writer_target_ok in Caller_Contract
+   else. The node's persisted state, and its in-memory state do not change until
+   the call returns (so the target is the persisted state that the call computes when it returns: writer_target_ok in Caller_Contract
    says this of every reachable state). The call is only a call of the node that the paths belong to and that changes its state.
 
    If completing a commit fails then the writer throws an IOError, having written some paths and not others
@@ -567,9 +567,9 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    not its paths (java_set), and a restart does not read memory.
 
    A restart is possible at any time, including while a write is pending or after it has failed (Java_GatewayMetaState_start): it
-   drops the write, and reads the paths that it is given. A path that the write had reached holds the disk that the
-   write was making, which is a disk that a restart may read (ahead_ok), and the abstract node catches up with it
-   if it does, as it does with the disk of a node that is not master-eligible. The model does not replay the
+   drops the write, and reads the paths that it is given. A path that the write had reached holds the on-disk state that the
+   write was making, which is an on-disk state that a restart may read (ahead_ok), and the abstract node catches up with it
+   if it does, as it does with the on-disk state of a node that is not master-eligible. The model does not replay the
    call. A restart that is itself a write is dropped in the same way by the next restart: a node that is Starting is
    not running, so unlike a failed write of a node that is running, it does not go on with its calls. *)
 | "java_call state (Java_Writer_prepareCommit action) =
@@ -579,14 +579,14 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
            \<and> (is_start action
               \<or> (java_pending state node = None
                  \<and> (node_role (java_memory (java_call state action) node) = Master_Eligible
-                    \<or> java_disk (java_call state action) node \<noteq> java_disk state node)
+                    \<or> java_persisted_state (java_call state action) node \<noteq> java_persisted_state state node)
                  \<and> java_call state action \<noteq> state))
         then (if is_start action
               then java_to_starting state node action (writer_paths state action)
               else java_with_write
                        state
                        node
-                       (Some (action, java_disk (java_call state action) node))
+                       (Some (action, java_persisted_state (java_call state action) node))
                        (writer_paths state action)
                        False)
         else state)"
@@ -601,7 +601,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
               then java_with_recorded
                        (java_with_copies
                             (java_with_write
-                                 (java_with_disk completed node target)
+                                 (java_with_persisted_state completed node target)
                                  node
                                  None
                                  {}
@@ -680,7 +680,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
             node
             (node_role node_memory_state = Data_Only \<and> claimed_term node_memory_state \<noteq> None)
             (node_memory_state\<lparr>claimed_term := None\<rparr>)
-            ((java_disk state node)\<lparr>disk_term := the (claimed_term node_memory_state)\<rparr>))"
+            ((java_persisted_state state node)\<lparr>on_disk_term := the (claimed_term node_memory_state)\<rparr>))"
 | "java_call state (Java_AsyncPersistedState_doRun_setLastAcceptedState node) =
     (let node_memory_state = java_memory state node
      in java_persist
@@ -690,11 +690,11 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
              \<and> claimed_term node_memory_state = None
              \<and> claimed_state node_memory_state \<noteq> None)
             (node_memory_state\<lparr>claimed_state := None\<rparr>)
-            ((java_disk state node)\<lparr>
-              disk_position                := fst (the (claimed_state node_memory_state)),
-              disk_value                   := snd (the (claimed_state node_memory_state)),
-              disk_accepted_configuration  := stale_config,
-              disk_committed_configuration := stale_config
+            ((java_persisted_state state node)\<lparr>
+              on_disk_position                := fst (the (claimed_state node_memory_state)),
+              on_disk_value                   := snd (the (claimed_state node_memory_state)),
+              on_disk_accepted_configuration  := stale_config,
+              on_disk_committed_configuration := stale_config
             \<rparr>))"
 
 text \<open>
@@ -712,12 +712,12 @@ lemma java_complete_nonstart: "\<not> is_start action \<Longrightarrow> java_com
   by (cases action) (simp_all add: java_complete_def java_completed_def)
 
 lemma java_complete_start:
-  "java_complete state (Java_GatewayMetaState_start node new_role paths disk)
+  "java_complete state (Java_GatewayMetaState_start node new_role paths read_state)
    = java_start
          state
          node
-         (if new_role = Coordinating_Only then java_disk state node else disk)
-         ((memory_of_disk new_role disk)\<lparr>ephemeral_id := java_ephemeral_id state node\<rparr>)
+         (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+         ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := java_ephemeral_id state node\<rparr>)
          paths
          (if new_role = Coordinating_Only then java_recorded state node else paths)"
   by (simp add: java_complete_def java_completed_def java_finish_start_def)

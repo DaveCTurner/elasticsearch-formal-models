@@ -12,7 +12,7 @@ text \<open>
   that the class rejects, or that only changes the transient state of a node, is a stutter: the
   abstract state does not change. A restart of a node is a chain of up to three silent transitions:
   it catches up the abstract node, which does not follow what the worker of a node that is not
-  master-eligible writes to disk, with what is on its disk (\<open>simulate_restart_node\<close>).
+  master-eligible writes to disk, with what is on its persisted state (\<open>simulate_restart_node\<close>).
 \<close>
 
 context simulation
@@ -197,12 +197,12 @@ next
     using simulate_handle_commit[OF contract_for_case startup_published] Java_CoordinationState_handleCommit
     by (auto simp: abstract_moves_def)
 next
-  case (Java_GatewayMetaState_start node new_role paths disk)
+  case (Java_GatewayMetaState_start node new_role paths read_state)
   then have contract_for_case:
     "action_contract
          initial_configuration
          state
-         (Java_GatewayMetaState_start node new_role paths disk)"
+         (Java_GatewayMetaState_start node new_role paths read_state)"
     using contract by simp
   then show ?thesis using simulate_restart_node[OF contract_for_case] Java_GatewayMetaState_start by (auto simp: abstract_moves_def)
 next
@@ -220,7 +220,7 @@ next
   proof (rule exI[of _ abstract_state])
     have "linked initial_configuration (java_call state (Java_Decommission node)) abstract_state"
       using link unfolding linked_def Java_Decommission
-      by (auto simp: java_decommissioned_def java_memory_def java_disk_def split: if_splits)
+      by (auto simp: java_decommissioned_def java_memory_def java_persisted_state_def split: if_splits)
     then show "abstract_moves initial_configuration abstract_state abstract_state
                \<and> linked initial_configuration (java_call state action) abstract_state
                \<and> ((\<forall>leader new_term version new_value new_config previous_config.
@@ -313,7 +313,7 @@ qed
 
 text \<open>
   The last step of a write returns the call, except that a start, which has been starting up since its first step, only finishes
-  starting (\<open>java_complete\<close>). The abstract node catches up with the disk that the start read, as it does for a restart.
+  starting (\<open>java_complete\<close>). The abstract node catches up with the on-disk state that the start read, as it does for a restart.
 \<close>
 
 lemma simulate_complete:
@@ -335,8 +335,8 @@ proof (cases "is_start inner")
   then show ?thesis using simulate_return[OF inner_write inner_contract copies finite_copies, of node] by simp
 next
   case True
-  then obtain start_node new_role paths disk where inner_def:
-    "inner = Java_GatewayMetaState_start start_node new_role paths disk" by (cases inner) simp_all
+  then obtain start_node new_role paths read_state where inner_def:
+    "inner = Java_GatewayMetaState_start start_node new_role paths read_state" by (cases inner) simp_all
   have alive: "\<not> java_decommissioned state start_node" using started inner_def by simp
   from simulate_restart_complete[OF inner_contract[unfolded inner_def] alive]
   obtain next_abstract_state
@@ -353,7 +353,7 @@ text \<open>
   has still to reach, and whether it has failed, none of which the link describes, so it is a stutter. The step that
   writes the last path, or the preparation of a write on a node with no active path, returns the call, and is
   simulated as the call is. A restart of the node, at any time, is simulated as a restart, whatever write the node was
-  making: the abstract node catches up with the disk that the restart reads (\<open>simulate_restart_node\<close>).
+  making: the abstract node catches up with the on-disk state that the restart reads (\<open>simulate_restart_node\<close>).
 \<close>
 
 theorem simulate_call:
@@ -440,11 +440,11 @@ next
                                 (action_node inner)
                                 inner
                                 (writer_paths state inner)"
-      then obtain node new_role paths disk where inner_def: "inner = Java_GatewayMetaState_start
-                                                                         node
-                                                                         new_role
-                                                                         paths
-                                                                         disk"
+      then obtain node new_role paths read_state where inner_def: "inner = Java_GatewayMetaState_start
+                                                                               node
+                                                                               new_role
+                                                                               paths
+                                                                               read_state"
         by (cases inner) simp_all
       show ?thesis
       proof -
@@ -457,8 +457,8 @@ next
                                node
                                Coordinating_Only
                                paths
-                               (java_disk state node))"
-          using started paths by (simp add: start_target_def ahead_ok_persisted)
+                               (java_persisted_state state node))"
+          using started paths by (simp add: start_target_def ahead_ok_persisted_state)
         from simulate_restart_node[OF target]
         obtain next_abstract where silent: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract"
           and next_link: "linked
@@ -467,7 +467,7 @@ next
                                                     node
                                                     Coordinating_Only
                                                     paths
-                                                    (java_disk state node)))
+                                                    (java_persisted_state state node)))
                               next_abstract"
           and sent: "publications_sent next_abstract = publications_sent abstract_state" by blast
         have alive: "\<not> java_decommissioned state node" using started by simp
@@ -475,13 +475,13 @@ next
                                          node
                                          Coordinating_Only
                                          paths
-                                         (java_disk state node))
+                                         (java_persisted_state state node))
                     =
                      java_start
                          state
                          node
-                         (java_disk state node)
-                         ((memory_of_disk Coordinating_Only (java_disk state node))
+                         (java_persisted_state state node)
+                         ((memory_of_persisted_state Coordinating_Only (java_persisted_state state node))
                           \<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)
                          paths
                          (java_recorded state node)"
@@ -521,9 +521,9 @@ next
                                   state
                                   (action_node inner)
                                   ((java_copies state (action_node inner))
-                                   (path \<mapsto> java_disk (java_complete state inner) (action_node inner))))
+                                   (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
                              (action_node inner)
-                             (Some (inner, java_disk (java_complete state inner) (action_node inner)))
+                             (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
                              remaining
                              False)
                   \<or> (\<exists>written recorded. java_call state action
@@ -570,9 +570,9 @@ next
                          state
                          (action_node inner)
                          ((java_copies state (action_node inner))
-                          (path \<mapsto> java_disk (java_complete state inner) (action_node inner))))
+                          (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
                     (action_node inner)
-                    (Some (inner, java_disk (java_complete state inner) (action_node inner)))
+                    (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
                     remaining
                     False"
       then have "linked initial_configuration (java_call state action) abstract_state" using link by simp
@@ -622,7 +622,7 @@ lemma copies_ok_initial: "copies_ok initial_configuration java_initial"
 text \<open>
   What holds of every reachable state of the Java model. The state is linked to a reachable abstract state; the
   values that the nodes hold are published (\<open>Values\<close>); and the paths of every node hold nothing but legitimate copies
-  (\<open>copies_ok\<close>), which is what lets a restart read any paths that hold the disk that the node persisted, and finitely many
+  (\<open>copies_ok\<close>), which is what lets a restart read any paths that hold the persisted state, and finitely many
   different copies (\<open>copies_finite\<close>), which is what lets a restart read any paths at all. They are
   proved together, because a restart is simulated from \<open>copies_ok\<close>, and \<open>copies_ok\<close> is preserved from the link and the
   values.

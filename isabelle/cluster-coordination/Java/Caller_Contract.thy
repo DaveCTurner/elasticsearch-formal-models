@@ -139,9 +139,9 @@ fun action_contract ::
 | "action_contract
        initial_configuration
        state
-       (Java_GatewayMetaState_start node new_role paths disk)
+       (Java_GatewayMetaState_start node new_role paths read_state)
    =
-    (start_target initial_configuration state node disk \<and> paths \<noteq> {})"
+    (start_target initial_configuration state node read_state \<and> paths \<noteq> {})"
 | "action_contract initial_configuration state (Java_Writer_prepareCommit action) = True"
 | "action_contract initial_configuration state (Java_Writer_completeCommit action path) = True"
 | "action_contract initial_configuration state (Java_Writer_completeCommit_fails action) = True"
@@ -157,8 +157,8 @@ fun action_contract ::
 
 text \<open>
   The steps of a write (see \<open>java_call\<close>). A call that writes the data paths of the node (a call of a master-eligible
-  node that writes its persisted state, the first commit of a coordinating-only node, which replaces its disk, the
-  writes of the worker of a data node that change its disk, and the start of a node that is not coordinating-only) is made
+  node that writes its persisted state, the first commit of a coordinating-only node, which replaces its on-disk state, the
+  writes of the worker of a data node that change its on-disk state, and the start of a node that is not coordinating-only) is made
   through the steps: the call that a node is writing must respect \<open>action_contract\<close>, and be a call that writes. A node
   does nothing else while it is writing, apart from failing (\<open>Java_Writer_completeCommit_fails\<close>) and restarting
   (\<open>Java_GatewayMetaState_start\<close>), which may happen in any state and has the contract \<open>restart_contract\<close>, except that
@@ -172,7 +172,7 @@ text \<open>
   which is a condition on the paths that the operator gives (a non-empty set, \<open>paths \<noteq> {}\<close>, including one of the recorded paths of
   the node, \<open>restart_paths_ok\<close>) and on
   what was read from them. It is not a condition of the later steps, because those steps can
-  overwrite the recorded paths; they respect \<open>action_contract\<close>, which says only that the disk that
+  overwrite the recorded paths; they respect \<open>action_contract\<close>, which says only that the on-disk state that
   was read is one that a restart can read (\<open>start_target\<close>) and that the node has a data path. This holds of every state that a caller reaches after the first step: the
   node does not persist anything while its start is writing, and a message that is sent only adds to the messages.
   The first step's contract implies that of the later ones (\<open>start_target_of_restart_contract\<close>, \<open>restart_contract_paths\<close>), in every
@@ -184,11 +184,11 @@ fun caller_contract ::
   "caller_contract initial_configuration state (Java_Writer_prepareCommit action) =
     (write_action action
      \<and> (case action of
-          Java_GatewayMetaState_start node new_role paths disk \<Rightarrow>
-            restart_contract state node paths disk
+          Java_GatewayMetaState_start node new_role paths read_state \<Rightarrow>
+            restart_contract state node paths read_state
         | _ \<Rightarrow>
             (node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible
-             \<or> java_disk (java_call state action) (action_node action) \<noteq> java_disk state (action_node action))
+             \<or> java_persisted_state (java_call state action) (action_node action) \<noteq> java_persisted_state state (action_node action))
           \<and> java_pending state (action_node action) = None
           \<and> action_contract initial_configuration state action))"
 | "caller_contract initial_configuration state (Java_Writer_completeCommit action path) =
@@ -203,9 +203,9 @@ fun caller_contract ::
 | "caller_contract
        initial_configuration
        state
-       (Java_GatewayMetaState_start node new_role paths disk)
+       (Java_GatewayMetaState_start node new_role paths read_state)
    =
-    (restart_contract state node paths disk
+    (restart_contract state node paths read_state
      \<and> (new_role = Coordinating_Only \<or> \<not> java_started state node))"
 | "caller_contract initial_configuration state action =
     (action_contract initial_configuration state action
@@ -214,7 +214,7 @@ fun caller_contract ::
         \<or> (\<exists>pending. java_pending state (action_node action) = Some pending \<and> worker_action pending))
      \<and> \<not> (write_action action
           \<and> (node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible
-             \<or> java_disk (java_call state action) (action_node action) \<noteq> java_disk state (action_node action))))"
+             \<or> java_persisted_state (java_call state action) (action_node action) \<noteq> java_persisted_state state (action_node action))))"
 
 lemma caller_contract_action:
   assumes "\<not> write_step action" "caller_contract initial_configuration state action"
@@ -223,8 +223,8 @@ lemma caller_contract_action:
   shows "action_contract initial_configuration state action"
   using assms
 proof (cases action)
-  case (Java_GatewayMetaState_start node new_role paths disk)
-  then have rc: "restart_contract state node paths disk" using assms by (simp del: java_call.simps)
+  case (Java_GatewayMetaState_start node new_role paths read_state)
+  then have rc: "restart_contract state node paths read_state" using assms by (simp del: java_call.simps)
   show ?thesis
     using start_target_of_restart_contract[OF rc copies recorded] restart_contract_paths[OF rc]
     unfolding Java_GatewayMetaState_start by simp
@@ -241,21 +241,21 @@ lemma caller_contract_prepare:
   assumes "recorded_ok state"
   shows "write_action inner \<and> action_contract initial_configuration state inner"
 proof (cases inner)
-  case (Java_GatewayMetaState_start node new_role paths disk)
-  then have rc: "restart_contract state node paths disk" using assms by (simp del: java_call.simps)
-  have "start_target initial_configuration state node disk \<and> paths \<noteq> {}"
+  case (Java_GatewayMetaState_start node new_role paths read_state)
+  then have rc: "restart_contract state node paths read_state" using assms by (simp del: java_call.simps)
+  have "start_target initial_configuration state node read_state \<and> paths \<noteq> {}"
     using start_target_of_restart_contract[OF rc assms(2,3)] restart_contract_paths[OF rc] by simp
   then show ?thesis using Java_GatewayMetaState_start assms by (simp del: java_call.simps)
 qed (use assms in \<open>simp_all del: java_call.simps\<close>)
 
 text \<open>
-  \<^bold>\<open>The target of a write.\<close> The first step of a write stores the disk that the write is making (\<open>java_target\<close>), and every
-  later step writes that disk to its path. This holds of every reachable state: the target is the disk that the call computes
+  \<^bold>\<open>The target of a write.\<close> The first step of a write stores the persisted state that the write is making (\<open>java_target\<close>), and every
+  later step writes that on-disk state to its path. This holds of every reachable state: the target is the persisted state that the call computes
   when it returns (\<open>java_complete\<close>), because the node does not change what that depends on while the write is
   pending, and a worker of a data node, which does not hold the mutex, changes only what its write does not read. It is proved
   in \<open>Copies\<close> (\<open>writer_target_ok_call\<close>) from the caller contract. It says that the write that a node is making is a call
-  that writes, of that node; that the target of a write that has not failed is the disk that the call returns, which is the disk
-  that the node persists when the call returns; and that the write of a worker changes the disk that the node persists.
+  that writes, of that node; that the target of a write that has not failed is the persisted state that the call returns, which is the persisted state
+  that the node persists when the call returns; and that the write of a worker changes the persisted state that the node persists.
 \<close>
 
 definition writer_target_at :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
@@ -265,8 +265,8 @@ definition writer_target_at :: "java_state \<Rightarrow> node \<Rightarrow> bool
        write_action action
        \<and> action_node action = node
        \<and> (\<not> java_failed state node \<longrightarrow>
-            target = java_disk (java_complete state action) node
-            \<and> (worker_action action \<longrightarrow> target \<noteq> java_disk state node)))"
+            target = java_persisted_state (java_complete state action) node
+            \<and> (worker_action action \<longrightarrow> target \<noteq> java_persisted_state state node)))"
 
 definition writer_target_ok :: "java_state \<Rightarrow> bool" where
   "writer_target_ok state \<longleftrightarrow> (\<forall>node. writer_target_at state node)"
@@ -276,7 +276,7 @@ lemma writer_target_ok_initial: "writer_target_ok java_initial"
 
 text \<open>
   With the target of the write that a node is making, the steps of the write are as follows. A step that writes a path
-  other than the last writes the disk that the call returns, and the last returns the call, with the disk that the call
+  other than the last writes the persisted state that the call returns, and the last returns the call, with the on-disk state that the call
   has returned persisted, which is what the node persists in the state that the call returns.
 \<close>
 
@@ -291,15 +291,15 @@ lemma complete_commit_more:
                     state
                     (action_node inner)
                     ((java_copies state (action_node inner))
-                     (path \<mapsto> java_disk (java_complete state inner) (action_node inner))))
+                     (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
                (action_node inner)
-               (Some (inner, java_disk (java_complete state inner) (action_node inner)))
+               (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
                (java_remaining state (action_node inner) - {path})
                False"
 proof -
   obtain target where target: "java_target state (action_node inner) = Some target"
     using java_pending_target[OF pending(1)] by blast
-  have "target = java_disk (java_complete state inner) (action_node inner)"
+  have "target = java_persisted_state (java_complete state inner) (action_node inner)"
     using writer pending target unfolding writer_target_ok_def writer_target_at_def by blast
   then show ?thesis using pending path more target by (simp add: Let_def)
 qed
@@ -315,16 +315,16 @@ lemma complete_commit_last:
                     (java_with_write (java_complete state inner) (action_node inner) None {} False)
                     (action_node inner)
                     ((java_copies (java_complete state inner) (action_node inner))
-                     (path \<mapsto> java_disk (java_complete state inner) (action_node inner))))
+                     (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
                (action_node inner)
                (writer_paths state inner)"
 proof -
   obtain target where target: "java_target state (action_node inner) = Some target"
     using java_pending_target[OF pending(1)] by blast
-  have "target = java_disk (java_complete state inner) (action_node inner)"
+  have "target = java_persisted_state (java_complete state inner) (action_node inner)"
     using writer pending target unfolding writer_target_ok_def writer_target_at_def by blast
   then show ?thesis
-    using pending path last target by (simp add: Let_def java_with_disk_idem)
+    using pending path last target by (simp add: Let_def java_with_persisted_state_idem)
 qed
 
 text \<open>
@@ -389,26 +389,26 @@ lemma java_call_other_node:
   "node \<noteq> action_node action \<Longrightarrow> java_node (java_call state action) node = java_node state node"
   by (induction action)
      (auto simp: Let_def java_put_def java_persist_def java_set_def java_finish_start_def java_start_def
-           java_to_starting_def java_with_write_def java_with_copies_def java_with_recorded_def java_with_disk_def
+           java_to_starting_def java_with_write_def java_with_copies_def java_with_recorded_def java_with_persisted_state_def
            java_completed_def split: if_splits option.splits prod.splits java_action.splits)
 
 text \<open>
-  The disk that a write returns depends only on whether the node is running, its in-memory state and its disk: for a start it is
-  the disk that it read, and for any other call it is what the call computes. A worker's write depends on less.
+  The persisted state that a write returns depends only on whether the node is running, its in-memory state and its persisted state: for a start it is
+  the on-disk state that it read, and for any other call it is what the call computes. A worker's write depends on less.
 \<close>
 
-lemma java_complete_disk_local:
+lemma java_complete_persisted_state_local:
   assumes "write_action action" "action_node action = node"
   assumes "java_running state node = java_running other node" "java_memory state node = java_memory other node"
-    "java_disk state node = java_disk other node"
-  shows "java_disk (java_complete state action) node = java_disk (java_complete other action) node"
+    "java_persisted_state state node = java_persisted_state other node"
+  shows "java_persisted_state (java_complete state action) node = java_persisted_state (java_complete other action) node"
 proof (cases "is_start action")
   case True
-  then obtain start_node new_role paths disk where "action = Java_GatewayMetaState_start
-                                                                 start_node
-                                                                 new_role
-                                                                 paths
-                                                                 disk"
+  then obtain start_node new_role paths read_state where "action = Java_GatewayMetaState_start
+                                                                       start_node
+                                                                       new_role
+                                                                       paths
+                                                                       read_state"
     by (cases action) simp_all
   then show ?thesis using assms(1,2) by (simp add: java_complete_start)
 next
@@ -420,14 +420,14 @@ next
              split: if_splits option.splits prod.splits)
 qed
 
-lemma java_call_worker_disk_local:
+lemma java_call_worker_persisted_state_local:
   assumes "worker_action action" "action_node action = node"
   assumes "java_running state node = java_running other node"
     "node_role (java_memory state node) = node_role (java_memory other node)"
     "claimed_term (java_memory state node) = claimed_term (java_memory other node)"
     "claimed_state (java_memory state node) = claimed_state (java_memory other node)"
-    "java_disk state node = java_disk other node"
-  shows "java_disk (java_call state action) node = java_disk (java_call other action) node"
+    "java_persisted_state state node = java_persisted_state other node"
+  shows "java_persisted_state (java_call state action) node = java_persisted_state (java_call other action) node"
 proof (cases action)
   case (Java_AsyncPersistedState_doRun_setCurrentTerm node')
   then show ?thesis
@@ -449,21 +449,21 @@ proof (intro allI impI)
   fix action target
   assume pending: "java_pending other node = Some action \<and> java_target other node = Some target"
   have fields: "java_pending other node = java_pending state node" "java_target other node = java_target state node"
-    "java_failed other node = java_failed state node" "java_disk other node = java_disk state node"
+    "java_failed other node = java_failed state node" "java_persisted_state other node = java_persisted_state state node"
     "java_running other node = java_running state node" "java_memory other node = java_memory state node"
-    using same by (simp_all add: java_pending_def java_target_def java_failed_def java_disk_def java_running_def
+    using same by (simp_all add: java_pending_def java_target_def java_failed_def java_persisted_state_def java_running_def
                      java_memory_def)
   from ok pending fields(1,2) have old: "write_action action" "action_node action = node"
-    "\<not> java_failed state node \<Longrightarrow> target = java_disk (java_complete state action) node
-                                \<and> (worker_action action \<longrightarrow> target \<noteq> java_disk state node)"
+    "\<not> java_failed state node \<Longrightarrow> target = java_persisted_state (java_complete state action) node
+                                \<and> (worker_action action \<longrightarrow> target \<noteq> java_persisted_state state node)"
     unfolding writer_target_at_def by auto
-  have "java_disk (java_complete other action) node = java_disk (java_complete state action) node"
-    by (rule java_complete_disk_local[OF old(1,2)]) (simp_all add: fields)
+  have "java_persisted_state (java_complete other action) node = java_persisted_state (java_complete state action) node"
+    by (rule java_complete_persisted_state_local[OF old(1,2)]) (simp_all add: fields)
   then show "write_action action
              \<and> action_node action = node
              \<and> (\<not> java_failed other node \<longrightarrow>
-                  target = java_disk (java_complete other action) node
-                  \<and> (worker_action action \<longrightarrow> target \<noteq> java_disk other node))"
+                  target = java_persisted_state (java_complete other action) node
+                  \<and> (worker_action action \<longrightarrow> target \<noteq> java_persisted_state other node))"
     using old fields by auto
 qed
 
@@ -496,13 +496,13 @@ lemma plain_call_fields:
 text \<open>
   A call of the node that claims, or writes what its worker has claimed, does nothing while the worker is writing, unless it
   is a call that the contract does not allow: the claim needs nothing to be claimed, and a write of what is claimed, other than the
-  write that is pending, needs the other thing to be claimed, or changes the disk of the node, which a direct call of a write
+  write that is pending, needs the other thing to be claimed, or changes the persisted state of the node, which a direct call of a write
   must not do.
 \<close>
 
 lemma worker_plain_conflict:
   assumes worker: "worker_action pending" "action_node pending = node"
-  assumes target: "target = java_disk (java_call state pending) node" "target \<noteq> java_disk state node"
+  assumes target: "target = java_persisted_state (java_call state pending) node" "target \<noteq> java_persisted_state state node"
   assumes plain: "action_node action = node"
     "(\<exists>n. action = Java_AsyncPersistedState_doRun_claim n)
      \<or> (\<exists>n. action = Java_AsyncPersistedState_doRun_setCurrentTerm n)
@@ -539,13 +539,13 @@ lemma prepare_shape:
       \<and> write_action inner
       \<and> java_started state (action_node inner)
       \<and> (node_role (java_memory (java_call state inner) (action_node inner)) \<noteq> Master_Eligible
-         \<longrightarrow> java_disk (java_call state inner) (action_node inner) \<noteq> java_disk state (action_node inner))
+         \<longrightarrow> java_persisted_state (java_call state inner) (action_node inner) \<noteq> java_persisted_state state (action_node inner))
       \<and> java_call state inner \<noteq> state
       \<and> java_call state (Java_Writer_prepareCommit inner)
         = java_with_write
               state
               (action_node inner)
-              (Some (inner, java_disk (java_call state inner) (action_node inner)))
+              (Some (inner, java_persisted_state (java_call state inner) (action_node inner)))
               (writer_paths state inner)
               False)
    \<or> (is_start inner
