@@ -43,8 +43,9 @@ reject them), because the transport does not deliver to it and the `Coordinator`
 state that it read and its next ephemeral ID, when the last path has been written, and stays `Starting` if a write fails, until a restart.
 `java_memory` of a `Starting` node is that of a coordinating-only node that has read its persisted state, which is what the link to the
 abstract model needs of it (`linked_to_starting`). The persisted state of a node that is running and master-eligible is the one in its memory
-(`persisted_state_of memory`, the `PersistedState` of `CoordinationState`), which is what `java_persisted_state` reads for it; the stored field
-`paths_persisted_state` is read for every other node, and is copied from the memory when a running master-eligible node starts up again
+(`persisted_state_of memory`, the `PersistedState` of `CoordinationState`), which is what `java_persisted_state` reads for it, and that of a node that is
+running with role `Data_Only` is the one in the memory of its `AsyncPersistedState` delegate (`completed_persisted_state`); the stored field
+`paths_persisted_state` is read for every other node, and is copied from the memory when a running master-eligible or data node starts up again
 (`java_to_starting`).
 The set of paths can change at a restart. It also catches the current term up to the greatest that any path holds, where
 Elasticsearch today throws a `CorruptStateException` (a change to `loadBestOnDiskState`, described at
@@ -96,8 +97,8 @@ The in-memory state of a node has a field `completed_persisted_state` (`Java/Bas
 of an `AsyncPersistedState` has completed, which is the in-memory `currentTerm` and `lastAcceptedState` of the `LucenePersistedState` that it wraps (assigned only after a write succeeded).
 It is `Some` of the on-disk state that the node read when it started for a node with role `Data_Only`, and `None` otherwise, and the last step of each write of the worker sets it to the
 persisted state that was written. The invariant `completed_ok` (`Java/Copies`; `completed_ok_call`, an assumption of the `copies_state` locale, a conjunct of `java_invariants`, exported as `java_completed_ok`) says that,
-for a node that is running, the field is `Some (java_persisted_state state node)` if its role is `Data_Only` and `None` otherwise. Nothing reads the field yet; it is the in-memory persisted state that a running data node
-will read instead of the stored `paths_persisted_state`.
+for a node that is running, the field is `Some` if its role is `Data_Only` and `None` otherwise. `java_persisted_state` of a running data node reads the field (`running_persisted_state`, `Java/Node_State`)
+and not the stored `paths_persisted_state`, which `java_set` and `java_with_persisted_state` leave alone for it.
 
 The model's order of copies (`on_disk_state_order`) does not include the current term, which the restart
 raises to the greatest on any path, uses the normalized position (a position at term zero is that of a node that has

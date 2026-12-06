@@ -194,10 +194,14 @@ next
           have coordinating_position: "node_role ?voter_state = Coordinating_Only \<Longrightarrow>
               position_term (last_accepted_position ?voter_state) \<le> current_term ?voter_state"
             using old_persisted_state_link unfolding persisted_state_link_def by simp
-          have "persisted_state_link initial_configuration abstract_state voter ?new_voter_state (java_persisted_state state voter)"
+          have pl: "persisted_state_link initial_configuration abstract_state voter ?new_voter_state (java_persisted_state state voter)"
             by (rule persisted_state_link_memory_update[OF old_persisted_state_link])
                (use newer_term coordinating_position in \<open>auto simp: queue_term_def\<close>)
-          then show ?thesis using not_master by simp
+          have "java_persisted_state (java_set state voter (java_persisted_state state voter) ?new_voter_state) voter
+                = java_persisted_state state voter"
+            by (rule java_set_nonmaster_same[OF started]) (use False new_role in \<open>simp_all add: queue_term_def\<close>)
+          then have ps_same: "java_persisted_state ?new_state voter = java_persisted_state state voter" by simp
+          show ?thesis using pl not_master by (subst ps_same) simp
         qed
         show "java_messages state \<subseteq> java_messages ?new_state" by auto
         show "\<And>message. message \<in> java_messages ?new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>

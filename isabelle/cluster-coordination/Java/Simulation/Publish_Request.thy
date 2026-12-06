@@ -488,10 +488,16 @@ next
                 (java_memory ?after node)
                 (java_persisted_state ?after node)"
         proof -
+          have ps_core: "java_persisted_state (java_set state node (java_persisted_state state node) ?new_node_memory) node
+                         = java_persisted_state state node"
+            by (rule java_set_nonmaster_same[OF started]) (use nonmaster role' in \<open>simp_all add: queue_state_def\<close>)
+          have ps_same: "java_persisted_state ?after node = java_persisted_state state node"
+            using ps_core nonmaster role' unfolding call_result by simp
           have "persisted_state_link initial_configuration abstract_state node ?new_node_memory (java_persisted_state state node)"
             by (rule persisted_state_link_memory_update[OF linkedD(8)[OF link alive nonmaster]])
                (use role' mem_link coord_facts in \<open>simp_all add: queue_state_def\<close>)
-          then show "node_role (java_memory ?after node) \<noteq> Master_Eligible \<Longrightarrow> ?thesis" unfolding call_result using nonmaster role' by simp
+          then show "node_role (java_memory ?after node) \<noteq> Master_Eligible \<Longrightarrow> ?thesis"
+            by (subst ps_same) (simp only: memory_after)
         qed
         show "java_messages state \<subseteq> java_messages ?after" unfolding messages_after by blast
         show "\<And>message. message \<in> java_messages ?after \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link abstract_state message"

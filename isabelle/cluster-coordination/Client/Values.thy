@@ -74,6 +74,9 @@ lemma java_put_values:
                                               (last_accepted_value new_memory)
                                               (last_accepted_configuration new_memory)"
   assumes claims: "claimed_state new_memory = claimed_state (java_memory state node)"
+  assumes keep: "java_started state node \<Longrightarrow> node_role new_memory \<noteq> Master_Eligible \<Longrightarrow>
+                   node_role new_memory = node_role (java_memory state node)
+                   \<and> completed_persisted_state new_memory = completed_persisted_state (java_memory state node)"
   shows "values_published (java_put state node condition new_memory new_messages)"
 proof (cases "java_running state node \<and> condition")
   case False
@@ -112,6 +115,29 @@ next
                                    (on_disk_value (persisted_state_of new_memory))
                                    (on_disk_accepted_configuration (persisted_state_of new_memory))"
       using new started by (simp add: persisted_state_of_def)
+    have running: "java_running state node" using True by simp
+    have cond: condition using True by simp
+    have mem: "java_memory (java_put state node condition new_memory new_messages) node = new_memory"
+      using running cond by (simp add: java_put_def)
+    have msgs: "java_messages (java_put state node condition new_memory new_messages) = java_messages state \<union> new_messages"
+      using running cond by (simp add: java_put_def)
+    have same_other: "other \<noteq> node \<Longrightarrow>
+        java_memory (java_put state node condition new_memory new_messages) other = java_memory state other
+        \<and> java_persisted_state (java_put state node condition new_memory new_messages) other = java_persisted_state state other"
+      using running cond by (simp add: java_put_def)
+    have nodecase: "java_persisted_state (java_put state node condition new_memory new_messages) node
+                    = (if node_role new_memory = Master_Eligible then persisted_state_of new_memory else java_persisted_state state node)"
+    proof (cases "node_role new_memory = Master_Eligible")
+      case master: True
+      then show ?thesis using java_put_persisted_state[of state node condition new_memory new_messages] running cond by simp
+    next
+      case nonmaster: False
+      from keep[OF started nonmaster] have "node_role new_memory = node_role (java_memory state node)"
+        "completed_persisted_state new_memory = completed_persisted_state (java_memory state node)" by simp_all
+      then have "java_persisted_state (java_put state node condition new_memory new_messages) node = java_persisted_state state node"
+        by (rule java_put_nonmaster_same[OF running cond nonmaster])
+      then show ?thesis using nonmaster by simp
+    qed
     show "held_pair
               (java_messages (java_put state node condition new_memory new_messages))
               (last_accepted_position (java_memory (java_put
@@ -164,8 +190,8 @@ next
                     (java_messages (java_put state node condition new_memory new_messages))
                     position
                     value)"
-      using True old new started persisted_state_new claims old_claims held_pair_mono[OF _ mono]
-      by (cases "other = node") (auto simp: java_put_def)
+      using True old new started persisted_state_new claims old_claims held_pair_mono[OF _ mono] mem msgs nodecase same_other
+      by (cases "other = node") auto
   qed
 qed
 
@@ -183,9 +209,21 @@ lemma values_published_set:
                      (last_accepted_configuration memory)"
     and persisted_state: "held_pair
                               (java_messages state)
-                              (on_disk_position persisted_state)
-                              (on_disk_value persisted_state)
-                              (on_disk_accepted_configuration persisted_state)"
+                              (on_disk_position (java_persisted_state (java_set
+                                                                           state
+                                                                           node
+                                                                           persisted_state
+                                                                           memory) node))
+                              (on_disk_value (java_persisted_state (java_set
+                                                                        state
+                                                                        node
+                                                                        persisted_state
+                                                                        memory) node))
+                              (on_disk_accepted_configuration (java_persisted_state (java_set
+                                                                                         state
+                                                                                         node
+                                                                                         persisted_state
+                                                                                         memory) node))"
     and claims: "\<forall>position value. claimed_state memory = Some (position, value) \<longrightarrow>
       claim_pair (java_messages state) position value"
   shows "values_published (java_set state node persisted_state memory)"
@@ -219,6 +257,51 @@ proof (intro allI impI)
   qed
 qed
 
+text \<open>
+  Setting the in-memory state of a running node that is not master-eligible, with the role and the completed persisted state that it has, and the persisted
+  state that it persists, leaves the values published if the in-memory state holds published pairs.
+\<close>
+
+lemma values_published_set_same:
+  assumes ok: "values_published state" and running: "java_running state node"
+    and nonmaster: "node_role memory \<noteq> Master_Eligible"
+    and role: "node_role memory = node_role (java_memory state node)"
+    and completed: "completed_persisted_state memory = completed_persisted_state (java_memory state node)"
+    and memory: "held_pair
+                     (java_messages state)
+                     (last_accepted_position memory)
+                     (last_accepted_value memory)
+                     (last_accepted_configuration memory)"
+    and claims: "\<forall>position value. claimed_state memory = Some (position, value) \<longrightarrow>
+      claim_pair (java_messages state) position value"
+  shows "values_published (java_set state node (java_persisted_state state node) memory)"
+proof (rule values_published_set[OF ok memory _ claims])
+  have old: "held_pair
+                 (java_messages state)
+                 (on_disk_position (java_persisted_state state node))
+                 (on_disk_value (java_persisted_state state node))
+                 (on_disk_accepted_configuration (java_persisted_state state node))"
+    using ok running unfolding values_published_def by auto
+  show "held_pair
+            (java_messages state)
+            (on_disk_position (java_persisted_state (java_set
+                                                         state
+                                                         node
+                                                         (java_persisted_state state node)
+                                                         memory) node))
+            (on_disk_value (java_persisted_state (java_set
+                                                      state
+                                                      node
+                                                      (java_persisted_state state node)
+                                                      memory) node))
+            (on_disk_accepted_configuration (java_persisted_state (java_set
+                                                                       state
+                                                                       node
+                                                                       (java_persisted_state state node)
+                                                                       memory) node))"
+    unfolding java_set_nonmaster_same[OF running nonmaster role completed] by (rule old)
+qed
+
 lemma values_published_start:
   assumes ok: "values_published state"
     and memory: "held_pair
@@ -228,9 +311,27 @@ lemma values_published_start:
                      (last_accepted_configuration memory)"
     and persisted_state: "held_pair
                               (java_messages state)
-                              (on_disk_position persisted_state)
-                              (on_disk_value persisted_state)
-                              (on_disk_accepted_configuration persisted_state)"
+                              (on_disk_position (java_persisted_state (java_start
+                                                                           state
+                                                                           node
+                                                                           persisted_state
+                                                                           memory
+                                                                           paths
+                                                                           recorded) node))
+                              (on_disk_value (java_persisted_state (java_start
+                                                                        state
+                                                                        node
+                                                                        persisted_state
+                                                                        memory
+                                                                        paths
+                                                                        recorded) node))
+                              (on_disk_accepted_configuration (java_persisted_state (java_start
+                                                                                         state
+                                                                                         node
+                                                                                         persisted_state
+                                                                                         memory
+                                                                                         paths
+                                                                                         recorded) node))"
     and claims: "\<forall>position value. claimed_state memory = Some (position, value) \<longrightarrow>
       claim_pair (java_messages state) position value"
   shows "values_published (java_start state node persisted_state memory paths recorded)"
@@ -324,15 +425,34 @@ lemma java_persist_values:
                               (on_disk_value new_persisted_state)
                               (on_disk_accepted_configuration new_persisted_state)"
     and claims: "claimed_state new_memory = claimed_state (java_memory state node)"
+    and data: "node_role new_memory = Data_Only \<Longrightarrow> completed_persisted_state new_memory = Some new_persisted_state"
   shows "values_published (java_persist state node condition new_memory new_persisted_state)"
 proof (cases "java_running state node \<and> condition")
   case True
   then have started: "java_started state node" by simp
-  have "\<forall>position value. claimed_state new_memory = Some (position, value) \<longrightarrow>
+  have cl: "\<forall>position value. claimed_state new_memory = Some (position, value) \<longrightarrow>
       claim_pair (java_messages state) position value"
     using ok started claims unfolding values_published_def by metis
-  then show ?thesis
-    unfolding java_persist_def using True values_published_set[OF ok memory[OF started] persisted_state] by simp
+  have after: "held_pair
+                   (java_messages state)
+                   (on_disk_position (java_persisted_state (java_set
+                                                                state
+                                                                node
+                                                                new_persisted_state
+                                                                new_memory) node))
+                   (on_disk_value (java_persisted_state (java_set
+                                                             state
+                                                             node
+                                                             new_persisted_state
+                                                             new_memory) node))
+                   (on_disk_accepted_configuration (java_persisted_state (java_set
+                                                                              state
+                                                                              node
+                                                                              new_persisted_state
+                                                                              new_memory) node))"
+    using memory[OF started] persisted_state data by (cases "node_role new_memory") (simp_all add: persisted_state_of_def)
+  show ?thesis
+    unfolding java_persist_def using True cl values_published_set[OF ok memory[OF started] after] by simp
 next
   case False
   then have "java_persist state node condition new_memory new_persisted_state = state"
@@ -576,8 +696,28 @@ proof -
     qed
   qed
   show ?thesis
-    by (rule values_published_start[OF ok _ persisted_state_pair])
-       (use old_pair in \<open>simp_all add: memory_of_persisted_state_def\<close>)
+    proof -
+    let ?memory = "(memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := ephemeral\<rparr>"
+    let ?stored = "if new_role = Coordinating_Only then java_persisted_state state node else read_state"
+    have memory_ok: "held_pair
+                         (java_messages state)
+                         (last_accepted_position ?memory)
+                         (last_accepted_value ?memory)
+                         (last_accepted_configuration ?memory)"
+      using old_pair by (simp add: memory_of_persisted_state_def)
+    have after_eq: "java_persisted_state (java_start state node ?stored ?memory paths recorded) node = ?stored"
+      by (cases new_role) simp_all
+    have after_ok: "held_pair
+                        (java_messages state)
+                        (on_disk_position (java_persisted_state (java_start state node ?stored ?memory paths recorded) node))
+                        (on_disk_value (java_persisted_state (java_start state node ?stored ?memory paths recorded) node))
+                        (on_disk_accepted_configuration (java_persisted_state (java_start state node ?stored ?memory paths recorded) node))"
+      unfolding after_eq by (rule persisted_state_pair)
+    have claims_ok: "\<forall>position value. claimed_state ?memory = Some (position, value) \<longrightarrow>
+                       claim_pair (java_messages state) position value"
+      by (simp add: memory_of_persisted_state_def)
+    show ?thesis by (rule values_published_start[OF ok memory_ok after_ok claims_ok])
+    qed
 qed
 
 lemma values_published_restart_reads:
@@ -671,7 +811,7 @@ next
     let ?new = "queue_state (?memory\<lparr>last_committed_configuration := last_accepted_configuration ?memory\<rparr>)"
     have put: "\<And>condition. values_published (java_put state node condition ?new {})"
       by (rule java_put_values[OF ok]; ((simp, rule held_pair_mono[OF old[THEN conjunct1]], blast+) | simp))
-    have persist: "\<And>condition t p. startup_persisted ?memory = Some (t, p) \<Longrightarrow> values_published
+    have persist: "\<And>condition t p. node_role ?memory = Coordinating_Only \<Longrightarrow> startup_persisted ?memory = Some (t, p) \<Longrightarrow> values_published
         (java_persist
              state
              node
@@ -680,7 +820,7 @@ next
              (replaced_on_disk_state t p))"
     proof -
       fix condition t p
-      assume startup: "startup_persisted ?memory = Some (t, p)"
+      assume coordinating: "node_role ?memory = Coordinating_Only" and startup: "startup_persisted ?memory = Some (t, p)"
       have started: "java_started state node"
         using startup by (cases "java_node state node") (auto simp: java_memory_def unstarted_memory_def java_started_def)
       from copies startup started have published: "published_position (java_messages state) p"
@@ -692,7 +832,7 @@ next
                                   (?new\<lparr>startup_persisted := None\<rparr>)
                                   (replaced_on_disk_state t p))"
         by (rule java_persist_values[OF ok])
-           (use old[THEN conjunct1] published in \<open>auto simp: held_pair_def replaced_on_disk_state_def\<close>)
+           (use old[THEN conjunct1] published coordinating in \<open>auto simp: held_pair_def replaced_on_disk_state_def queue_state_def\<close>)
     qed
     show ?thesis
     proof (cases "startup_persisted ?memory")
@@ -702,7 +842,7 @@ next
       case (Some tp)
       then obtain t p where startup: "startup_persisted ?memory = Some (t, p)" by (cases tp) simp
       then show ?thesis
-        unfolding Java_CoordinationState_handleCommit java_call.simps Let_def using put persist[OF startup] by (simp split: if_splits)
+        unfolding Java_CoordinationState_handleCommit java_call.simps Let_def using put persist[OF _ startup] by (simp split: if_splits)
     qed
   next
     case (Java_GatewayMetaState_start node new_role paths read_state)
@@ -767,8 +907,9 @@ next
                                                                            else None)
                                              \<rparr>)"
         using True data unfolding Java_AsyncPersistedState_doRun_claim java_call.simps Let_def java_put_def by simp
+      have running: "java_running state node" using True by simp
       show ?thesis unfolding eq
-        by (rule values_published_set[OF ok _ persisted_state_pair]) (use memory_pair claim_pair in simp_all)
+        by (rule values_published_set_same[OF ok running]) (use data memory_pair claim_pair in simp_all)
     qed
   next
     case (Java_AsyncPersistedState_doRun_setCurrentTerm node)
@@ -808,7 +949,7 @@ next
                                              \<rparr>)"
         using True unfolding Java_AsyncPersistedState_doRun_setCurrentTerm java_call.simps Let_def java_persist_def by simp
       show ?thesis unfolding eq
-        by (rule values_published_set[OF ok _ _ _]) (use pairs in simp_all)
+        by (rule values_published_set[OF ok _ _ _]) (use pairs True in simp_all)
     qed
   next
     case (Java_AsyncPersistedState_doRun_setLastAcceptedState node)
@@ -854,7 +995,7 @@ next
                                              \<rparr>)"
         using True claimed unfolding Java_AsyncPersistedState_doRun_setLastAcceptedState java_call.simps Let_def java_persist_def by simp
       show ?thesis unfolding eq
-        by (rule values_published_set[OF ok]) (use pairs claimed in \<open>simp_all add: held_pair_def claim_pair_def\<close>)
+        by (rule values_published_set[OF ok]) (use pairs claimed True in \<open>simp_all add: held_pair_def claim_pair_def\<close>)
     qed
   qed
 qed

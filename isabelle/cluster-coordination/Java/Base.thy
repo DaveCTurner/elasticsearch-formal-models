@@ -323,8 +323,9 @@ text \<open>
   What a node that has started keeps about its persisted states: \<open>paths_persisted_state\<close>, the stored persisted state of the node. The
   persisted state of a node that is running and master-eligible is not this field: it is the persisted state in memory
   (the \<open>PersistedState\<close> of \<open>CoordinationState\<close>, \<open>persisted_state_of memory\<close>), and \<open>java_persisted_state\<close> reads it from there; the
-  field is copied from the memory when such a node starts up again, because the memory is gone then. For every other node that has
-  started the field is the persisted state: for a data node the on-disk state that its worker has completed, for a coordinating-only node the persisted state
+  field is copied from the memory when such a node starts up again, because the memory is gone then. The same holds for a running data node,
+  whose persisted state is \<open>completed_persisted_state\<close> of its memory (what its worker has completed). For every other node that has
+  started the field is the persisted state: for a coordinating-only node the persisted state
   before startup (it does not write what it reads), and for a node that is starting up the persisted state of the
   dead incarnation, which the paths must still give back;
   \<open>paths_copies\<close>, what every path holds; \<open>paths_active\<close>, the paths that the node writes to;

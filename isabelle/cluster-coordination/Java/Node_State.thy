@@ -14,11 +14,11 @@ text \<open>
     that it reads, as the fields of \<open>node_memory_state\<close> (see \<open>Base\<close>).
   \<^item> \<open>java_persisted_state\<close> and \<open>java_copies\<close>: the persisted state of the node, and what each of its
     data paths holds. For a node that is running and master-eligible the persisted state is the one in the in-memory
-    \<open>PersistedState\<close> (\<open>persisted_state_of memory\<close>), and the stored field \<open>paths_persisted_state\<close> is not read; for every other node it is that
-    stored field: for a data node the persisted state that its worker has completed, for a
-    coordinating-only node the persisted state before startup (it does not write what it reads), and for a node
+    \<open>PersistedState\<close> (\<open>persisted_state_of memory\<close>), and for a node that is running with role \<open>Data_Only\<close> it is the persisted state that the
+    delegate of its \<open>AsyncPersistedState\<close> has in memory (\<open>completed_persisted_state\<close>); the stored field \<open>paths_persisted_state\<close> is not read for either. For every other node it is that
+    stored field: for a coordinating-only node the persisted state before startup (it does not write what it reads), and for a node
     that is starting up the persisted state of the dead incarnation, which the paths must still give back (it is copied
-    from the memory of a running master-eligible node when the node starts up, \<open>java_to_starting\<close>).
+    from the memory of a running master-eligible or data node when the node starts up, \<open>java_to_starting\<close>).
   \<^item> \<open>java_start\<close>: a node starts with the state that it read. \<open>java_set\<close>: a call replaces the in-memory state of a node,
     and the persisted state.
 \<close>
@@ -146,20 +146,51 @@ definition java_memory :: "java_state \<Rightarrow> node \<Rightarrow> node_memo
 
 text \<open>
   \<open>java_persisted_state\<close>: the persisted state of the node: for a node that is running and master-eligible, the persisted state
-  that its in-memory \<open>PersistedState\<close> holds (\<open>persisted_state_of\<close> of its memory); for any other node that has started, the
+  that its in-memory \<open>PersistedState\<close> holds (\<open>persisted_state_of\<close> of its memory); for a running data node, the persisted state that the
+  delegate of its \<open>AsyncPersistedState\<close> holds in memory (\<open>completed_persisted_state\<close>, which is \<open>Some\<close> for a running data node
+  by the invariant \<open>completed_ok\<close>, and otherwise the stored state is read); for any other node that has started, the
   stored \<open>paths_persisted_state\<close>; and the empty persisted state for a node that has not started.
+  \<open>running_persisted_state memory stored\<close> is that persisted state of a running node with in-memory state \<open>memory\<close> and stored state \<open>stored\<close>.
 \<close>
+
+definition running_persisted_state :: "node_memory_state \<Rightarrow> on_disk_state \<Rightarrow> on_disk_state" where
+  "running_persisted_state memory stored =
+    (if node_role memory = Master_Eligible then persisted_state_of memory
+     else if node_role memory = Data_Only
+     then (case completed_persisted_state memory of Some completed \<Rightarrow> completed | None \<Rightarrow> stored)
+     else stored)"
+
+lemma running_persisted_state_roles[simp]:
+  "node_role memory = Coordinating_Only \<Longrightarrow> running_persisted_state memory stored = stored"
+  "node_role memory = Master_Eligible \<Longrightarrow> running_persisted_state memory stored = persisted_state_of memory"
+  "node_role memory = Data_Only \<Longrightarrow> completed_persisted_state memory = Some completed \<Longrightarrow>
+    running_persisted_state memory stored = completed"
+  "node_role memory = Data_Only \<Longrightarrow> completed_persisted_state memory = None \<Longrightarrow> running_persisted_state memory stored = stored"
+  by (simp_all add: running_persisted_state_def)
+
+lemma completed_memory_of_persisted_state[simp]:
+  "completed_persisted_state (memory_of_persisted_state role on_disk_state) = (if role = Data_Only then Some on_disk_state else None)"
+  by (simp add: memory_of_persisted_state_def)
+
+lemma running_persisted_state_memory_of_persisted_state[simp]:
+  "running_persisted_state (memory_of_persisted_state role on_disk_state) stored = (if role = Coordinating_Only then stored else on_disk_state)"
+  by (cases role) (simp_all add: running_persisted_state_def)
+
+lemma running_persisted_state_ephemeral_id[simp]:
+  "running_persisted_state (memory\<lparr>ephemeral_id := i\<rparr>) stored = running_persisted_state memory stored"
+  by (simp add: running_persisted_state_def)
 
 definition java_persisted_state :: "java_state \<Rightarrow> node \<Rightarrow> on_disk_state" where
   "java_persisted_state state node =
     (case java_node state node of
-       Started paths memory \<Rightarrow> (if node_role memory = Master_Eligible then persisted_state_of memory else paths_persisted_state paths)
+       Started paths memory \<Rightarrow> running_persisted_state memory (paths_persisted_state paths)
      | Starting paths _ \<Rightarrow> paths_persisted_state paths
      | _ \<Rightarrow> unstarted_persisted_state)"
 
 text \<open>
   \<open>java_stored_persisted_state\<close>: the field \<open>paths_persisted_state\<close> of a node that has started, whatever its role. It is
-  what \<open>java_persisted_state\<close> reads for every node but a running master-eligible one, whose persisted state is the one in memory.
+  what \<open>java_persisted_state\<close> reads for a node that is not running, or that is running and coordinating-only, and not for a running master-eligible or
+  data node, whose persisted state is the one in memory.
 \<close>
 
 definition java_stored_persisted_state :: "java_state \<Rightarrow> node \<Rightarrow> on_disk_state" where
@@ -286,7 +317,8 @@ text \<open>
   never started has nothing to write, because the empty on-disk state that it reads is read in the same way as no on-disk state.
 
   \<open>java_set state node persisted_state memory\<close> persists \<open>persisted_state\<close> and replaces the in-memory state of \<open>node\<close> (a master-eligible node
-  persists \<open>persisted_state_of memory\<close>, in memory, and its stored persisted state is left alone), which keeps its
+  persists \<open>persisted_state_of memory\<close>, and a data node the \<open>completed_persisted_state\<close> of its memory, in memory, and the stored persisted
+  state of such a node is left alone), which keeps its
   active paths and the write that is in progress, or that has failed. It writes no path: the paths keep what they hold.
   A call that changes the on-disk state that a node persists is made through the steps of a write, which write the paths one
   at a time before the call returns (see \<open>Java_Writer_completeCommit\<close>), so what a failed write left behind survives the
@@ -321,7 +353,9 @@ definition java_set ::
   "java_set state node persisted_state memory =
     state\<lparr>java_node := (java_node state)(node := Started
       \<lparr>
-        paths_persisted_state = (if node_role memory = Master_Eligible then java_stored_persisted_state state node else persisted_state),
+        paths_persisted_state = (if node_role memory = Master_Eligible
+                                    \<or> node_role memory = Data_Only
+                                 then java_stored_persisted_state state node else persisted_state),
         paths_copies          = java_copies state node,
         paths_active          = java_active state node,
         paths_recorded        = java_recorded state node,
@@ -334,7 +368,7 @@ definition java_set ::
 lemma java_start_simps[simp]:
   "java_memory (java_start state node persisted_state memory paths recorded) node = memory"
   "java_persisted_state (java_start state node persisted_state memory paths recorded) node
-    = (if node_role memory = Master_Eligible then persisted_state_of memory else persisted_state)"
+    = running_persisted_state memory persisted_state"
   "other \<noteq> node \<Longrightarrow> java_memory (java_start state node persisted_state memory paths recorded) other = java_memory state other"
   "other \<noteq> node \<Longrightarrow> java_persisted_state (java_start state node persisted_state memory paths recorded) other = java_persisted_state state other"
   "java_messages (java_start state node persisted_state memory paths recorded) = java_messages state"
@@ -364,7 +398,8 @@ lemma java_start_simps[simp]:
 lemma java_set_simps[simp]:
   "java_memory (java_set state node persisted_state memory) node = memory"
   "java_persisted_state (java_set state node persisted_state memory) node
-    = (if node_role memory = Master_Eligible then persisted_state_of memory else persisted_state)"
+    = running_persisted_state memory
+        (if node_role memory = Master_Eligible \<or> node_role memory = Data_Only then java_stored_persisted_state state node else persisted_state)"
   "other \<noteq> node \<Longrightarrow> java_memory (java_set state node persisted_state memory) other = java_memory state other"
   "other \<noteq> node \<Longrightarrow> java_persisted_state (java_set state node persisted_state memory) other = java_persisted_state state other"
   "java_messages (java_set state node persisted_state memory) = java_messages state"
@@ -385,7 +420,7 @@ lemma java_set_simps[simp]:
   "other \<noteq> node \<Longrightarrow> java_failed (java_set state node persisted_state memory) other = java_failed state other"
   "java_recorded (java_set state node persisted_state memory) node = java_recorded state node"
   "other \<noteq> node \<Longrightarrow> java_recorded (java_set state node persisted_state memory) other = java_recorded state other"
-  by (simp_all add: java_set_def java_memory_def java_persisted_state_def java_stored_persisted_state_def java_started_def java_decommissioned_def
+  by (simp_all add: java_set_def java_memory_def java_persisted_state_def running_persisted_state_def java_stored_persisted_state_def java_started_def java_decommissioned_def
         java_copies_def java_active_def java_recorded_def java_pending_def java_target_def
         java_remaining_def java_failed_def)
 
@@ -457,6 +492,11 @@ lemma java_with_copies_persisted_state[simp]:
   "java_persisted_state (java_with_copies state node copies) other = java_persisted_state state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_copies java_persisted_state_def)
+
+lemma java_with_copies_stored[simp]:
+  "java_stored_persisted_state (java_with_copies state node copies) other = java_stored_persisted_state state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_copies java_stored_persisted_state_def)
 
 lemma java_with_copies_messages[simp]:
   "java_messages (java_with_copies state node copies) = java_messages state"
@@ -563,6 +603,11 @@ lemma java_with_write_persisted_state[simp]:
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_write java_persisted_state_def)
 
+lemma java_with_write_stored[simp]:
+  "java_stored_persisted_state (java_with_write state node pending remaining failed) other = java_stored_persisted_state state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_write java_stored_persisted_state_def)
+
 lemma java_with_write_messages[simp]:
   "java_messages (java_with_write state node pending remaining failed) = java_messages state"
   by (simp add: java_with_write_def)
@@ -633,15 +678,16 @@ lemma java_with_write_other[simp]:
 
 text \<open>
   \<open>java_with_persisted_state state node persisted_state\<close> is \<open>state\<close> in which \<open>node\<close>, if it is running, has persisted \<open>persisted_state\<close>. It changes nothing else.
-  A running master-eligible node persists in memory (\<open>persisted_state_of\<close> of its memory, which this does not change), so the stored
-  persisted state of such a node is not read and this does not store it.
+  A running master-eligible node persists in memory (\<open>persisted_state_of\<close> of its memory, which this does not change), and so does a
+  running data node (\<open>completed_persisted_state\<close>, which the call of the worker sets), so the stored persisted state of such a node is not
+  read and this does not store it.
   The last step of a write persists the persisted state that the write has been making (\<open>Java_Writer_completeCommit\<close> in \<open>Model\<close>).
 \<close>
 
 fun lifecycle_with_persisted_state :: "on_disk_state \<Rightarrow> node_lifecycle \<Rightarrow> node_lifecycle" where
   "lifecycle_with_persisted_state persisted_state Never_Started = Never_Started"
 | "lifecycle_with_persisted_state persisted_state (Started paths memory) =
-    Started (if node_role memory = Master_Eligible then paths else paths\<lparr>paths_persisted_state := persisted_state\<rparr>) memory"
+    Started (if node_role memory = Coordinating_Only then paths\<lparr>paths_persisted_state := persisted_state\<rparr> else paths) memory"
 | "lifecycle_with_persisted_state persisted_state (Starting paths ephemeral) = Starting paths ephemeral"
 | "lifecycle_with_persisted_state persisted_state Decommissioned = Decommissioned"
 
@@ -719,10 +765,11 @@ lemma java_with_persisted_state_same[simp]:
                                                        node
                                                        persisted_state) node
                              =
-                              (if node_role (java_memory state node) = Master_Eligible
-                               then persisted_state_of (java_memory state node)
-                               else persisted_state)"
-  by (cases "java_node state node") (simp_all add: java_node_with_persisted_state java_persisted_state_def java_running_def java_memory_def)
+                              (if node_role (java_memory state node) = Coordinating_Only
+                               then persisted_state
+                               else java_persisted_state state node)"
+  by (cases "java_node state node")
+     (simp_all add: java_node_with_persisted_state java_persisted_state_def running_persisted_state_def java_running_def java_memory_def)
 
 lemma java_with_persisted_state_other[simp]:
   "other \<noteq> node \<Longrightarrow> java_persisted_state (java_with_persisted_state state node persisted_state) other = java_persisted_state state other"
@@ -735,7 +782,7 @@ proof (cases "java_node state node")
   then show ?thesis by (simp add: java_with_persisted_state_def fun_upd_idem_iff)
 next
   case (Started paths memory)
-  then show ?thesis by (simp add: java_with_persisted_state_def java_persisted_state_def fun_upd_idem_iff)
+  then show ?thesis by (simp add: java_with_persisted_state_def java_persisted_state_def running_persisted_state_def fun_upd_idem_iff)
 next
   case (Starting paths ephemeral)
   then show ?thesis by (simp add: java_with_persisted_state_def java_persisted_state_def fun_upd_idem_iff)
@@ -773,6 +820,11 @@ lemma java_with_recorded_persisted_state[simp]:
   "java_persisted_state (java_with_recorded state node recorded) other = java_persisted_state state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_recorded java_persisted_state_def)
+
+lemma java_with_recorded_stored[simp]:
+  "java_stored_persisted_state (java_with_recorded state node recorded) other = java_stored_persisted_state state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_recorded java_stored_persisted_state_def)
 
 lemma java_with_recorded_messages[simp]:
   "java_messages (java_with_recorded state node recorded) = java_messages state"
@@ -873,7 +925,7 @@ fun lifecycle_to_starting :: "java_action \<Rightarrow> data_path set \<Rightarr
         (Suc 0)"
 | "lifecycle_to_starting action remaining (Started paths memory) =
     Starting (paths\<lparr>
-      paths_persisted_state := (if node_role memory = Master_Eligible then persisted_state_of memory else paths_persisted_state paths),
+      paths_persisted_state := running_persisted_state memory (paths_persisted_state paths),
       paths_pending         := Some (action, start_on_disk_state action),
       paths_remaining       := remaining,
       paths_failed          := False
@@ -1045,7 +1097,7 @@ proof (cases "java_node state node")
   case (Started paths memory)
   then show ?thesis
     by (cases paths)
-       (simp add: java_set_def java_memory_def java_persisted_state_def java_stored_persisted_state_def java_copies_def java_active_def java_recorded_def
+       (simp add: java_set_def java_memory_def java_persisted_state_def running_persisted_state_def java_stored_persisted_state_def java_copies_def java_active_def java_recorded_def
                   java_pending_def java_writing_def java_remaining_def java_failed_def fun_upd_idem_iff)
 qed (use assms in \<open>simp_all add: java_running_def\<close>)
 
@@ -1185,6 +1237,36 @@ lemma write_step_cases:
   | (Java_Writer_completeCommit) inner path where "action = Java_Writer_completeCommit inner path"
   | (Java_Writer_completeCommit_fails) inner where "action = Java_Writer_completeCommit_fails inner"
   using assms by (cases action) simp_all
+
+text \<open>
+  Persisting what the node already persists, with an in-memory state that has the role and the \<open>completed_persisted_state\<close> that the node has,
+  and that is not master-eligible, changes nothing that \<open>java_persisted_state\<close> says.
+\<close>
+
+lemma java_set_nonmaster_same:
+  assumes running: "java_running state node"
+  assumes nonmaster: "node_role mem \<noteq> Master_Eligible"
+  assumes role: "node_role mem = node_role (java_memory state node)"
+  assumes completed: "completed_persisted_state mem = completed_persisted_state (java_memory state node)"
+  shows "java_persisted_state (java_set state node (java_persisted_state state node) mem) node = java_persisted_state state node"
+proof -
+  obtain paths memory where node: "java_node state node = Started paths memory" using running by (auto simp: java_running_def)
+  have fields: "node_role mem = node_role memory" "completed_persisted_state mem = completed_persisted_state memory"
+    using role completed node by (simp_all add: java_memory_def)
+  have lhs: "java_persisted_state (java_set state node (java_persisted_state state node) mem) node
+             = running_persisted_state mem
+                 (if node_role mem = Master_Eligible \<or> node_role mem = Data_Only then java_stored_persisted_state state node
+                  else java_persisted_state state node)"
+    by simp
+  have rhs: "java_persisted_state state node = running_persisted_state memory (paths_persisted_state paths)"
+    by (simp add: java_persisted_state_def node)
+  have stored: "java_stored_persisted_state state node = paths_persisted_state paths"
+    by (simp add: java_stored_persisted_state_def node)
+  show ?thesis
+    unfolding lhs rhs
+    using nonmaster fields
+    by (cases "node_role memory") (simp_all add: running_persisted_state_def stored)
+qed
 
 lemma java_pending_started: "java_pending state node \<noteq> None \<Longrightarrow> java_started state node"
   by (cases "java_node state node") (simp_all add: java_pending_def java_started_def)

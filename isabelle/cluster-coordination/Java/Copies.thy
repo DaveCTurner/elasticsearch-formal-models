@@ -500,8 +500,8 @@ lemma recorded_ok_start:
   assumes paths: "paths \<noteq> {}"
   assumes unstarted_read: "\<not> java_started state node \<Longrightarrow> read_state = no_on_disk_state"
   assumes role: "new_role = Coordinating_Only \<or> \<not> java_started state node"
-  assumes master: "node_role memory = Master_Eligible \<Longrightarrow>
-                     persisted_state_of memory = (if new_role = Coordinating_Only then java_persisted_state state node else read_state)"
+  assumes persisted: "running_persisted_state memory (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+                      = (if new_role = Coordinating_Only then java_persisted_state state node else read_state)"
   shows "recorded_ok (java_start
                           state
                           node
@@ -579,7 +579,7 @@ proof (rule recorded_ok_def[THEN iffD2], intro allI impI)
       case started_before: True
       with role have coordinating: "new_role = Coordinating_Only" by simp
       from ok started_before show ?thesis
-        unfolding recorded_ok_def using True coordinating paths master by simp
+        unfolding recorded_ok_def using True coordinating paths persisted by simp
     next
       case unstarted: False
       then have copies: "java_copies state node = (\<lambda>_. None)"
@@ -591,7 +591,7 @@ proof (rule recorded_ok_def[THEN iffD2], intro allI impI)
         by (cases "java_node state node") (simp_all add: java_persisted_state_def java_started_def unstarted_persisted_state_eq)
       have read_empty: "read_state = no_on_disk_state" by (rule unstarted_read[OF unstarted])
       show ?thesis
-        using True paths copies recorded_none persisted_state_none read_empty master
+        using True paths copies recorded_none persisted_state_none read_empty persisted
         by (cases "new_role = Coordinating_Only") (simp_all add: recorded_holds_def)
     qed
   qed
@@ -764,7 +764,7 @@ lemma derived_ok_java_start:
                    \<and> paths \<noteq> {}
                    \<and> \<not> java_started state node
                    \<and> persisted_state = no_on_disk_state"
-  assumes master: "node_role memory = Master_Eligible \<Longrightarrow> persisted_state_of memory = persisted_state"
+  assumes persisted: "running_persisted_state memory persisted_state = persisted_state"
   shows "derived_ok (java_start state node persisted_state memory paths recorded)"
 proof (rule derived_ok_update[OF ok, of node])
   fix other
@@ -782,7 +782,7 @@ next
     have copies: "java_copies state node = (\<lambda>_. None)"
       using facts(3) by (cases "java_node state node") (simp_all add: java_copies_def java_started_def)
     show ?thesis
-      using facts copies False master
+      using facts copies False persisted
       by (simp add: derived_at_def java_unwritten_def path_on_disk_state_def)
   qed
 qed
@@ -1049,17 +1049,18 @@ lemma copies_call_frame:
 text \<open>
   \<^bold>\<open>The completed persisted state of a data node.\<close> A node that is running with role \<open>Data_Only\<close> has, in its in-memory state, the persisted state that
   its worker has completed (\<open>completed_persisted_state\<close>, the in-memory term and state of the \<open>LucenePersistedState\<close> that the
-  \<open>AsyncPersistedState\<close> wraps), and it is the persisted state of the node (the stored one, which is still what \<open>java_persisted_state\<close> reads for a
-  data node). A node that is running with another role has no such state. The two change together: a start gives the delegate the on-disk state that was read,
-  which is what the node persists then, and the last step of a write of the worker sets both to the persisted state that the worker has written
-  (a worker that is writing has not changed either yet). Nothing reads the field.
+  \<open>AsyncPersistedState\<close> wraps), and it is the persisted state of the node (\<open>java_persisted_state\<close> reads it). A node that is running with another
+  role has no such state. A start gives the delegate the on-disk state that was read, which is what the node persists then, and the last step of a
+  write of the worker sets it to the persisted state that the worker has written (a worker that is writing has not changed it yet).
+  So the invariant says only that the field is \<open>Some\<close> for a running data node and \<open>None\<close> for any other running node.
 \<close>
 
 definition completed_at :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
   "completed_at state node \<longleftrightarrow>
     (java_running state node \<longrightarrow>
-       completed_persisted_state (java_memory state node)
-       = (if node_role (java_memory state node) = Data_Only then Some (java_persisted_state state node) else None))"
+       (if node_role (java_memory state node) = Data_Only
+        then completed_persisted_state (java_memory state node) \<noteq> None
+        else completed_persisted_state (java_memory state node) = None))"
 
 definition completed_ok :: "java_state \<Rightarrow> bool" where
   "completed_ok state \<longleftrightarrow> (\<forall>node. completed_at state node)"
@@ -1090,11 +1091,28 @@ proof
   qed
 qed
 
+lemma completed_basic:
+  assumes ok: "completed_ok state" and running: "java_running state node"
+  shows "if node_role (java_memory state node) = Data_Only
+         then completed_persisted_state (java_memory state node) \<noteq> None
+         else completed_persisted_state (java_memory state node) = None"
+  using ok running unfolding completed_ok_def completed_at_def by blast
+
 lemma completed_old:
   assumes ok: "completed_ok state" and running: "java_running state node"
   shows "completed_persisted_state (java_memory state node)
          = (if node_role (java_memory state node) = Data_Only then Some (java_persisted_state state node) else None)"
-  using ok running unfolding completed_ok_def completed_at_def by blast
+proof (cases "node_role (java_memory state node) = Data_Only")
+  case True
+  then obtain completed where "completed_persisted_state (java_memory state node) = Some completed"
+    using completed_basic[OF ok running] by auto
+  obtain paths memory where node: "java_node state node = Started paths memory" using running by (auto simp: java_running_def)
+  show ?thesis using True node \<open>completed_persisted_state (java_memory state node) = Some completed\<close>
+    by (simp add: java_persisted_state_def java_memory_def)
+next
+  case False
+  then show ?thesis using completed_basic[OF ok running] by simp
+qed
 
 lemma completed_ok_with_write[simp]:
   "completed_ok (java_with_write state node pending remaining failed) = completed_ok state"
@@ -1495,18 +1513,57 @@ lemma persisted_state_step_ahead_ok: "ahead_ok
     persisted_state_step initial_configuration messages persisted_state next_persisted_state"
   unfolding persisted_state_step_def by blast
 
+lemma java_set_ignored:
+  assumes "node_role mem = Master_Eligible \<or> node_role mem = Data_Only \<or> first = second"
+  shows "java_set state node first mem = java_set state node second mem"
+  using assms by (auto simp: java_set_def)
+
 lemma java_put_target:
   assumes "java_started state node \<Longrightarrow> cond \<Longrightarrow> node_role mem = Master_Eligible \<Longrightarrow> predicate (persisted_state_of mem)"
   assumes "predicate (java_persisted_state state node)"
+  assumes "java_started state node \<Longrightarrow> cond \<Longrightarrow> node_role mem \<noteq> Master_Eligible \<Longrightarrow>
+             node_role mem = node_role (java_memory state node)
+             \<and> completed_persisted_state mem = completed_persisted_state (java_memory state node)"
   shows "predicate (java_persisted_state (java_put state node cond mem msgs) node)"
-  using assms by (cases "java_started state node \<and> cond") (auto simp: java_put_def)
+proof (cases "java_running state node \<and> cond")
+  case False
+  then have "java_put state node cond mem msgs = state" by (simp only: java_put_def if_not_P[OF False] if_False)
+  then show ?thesis using assms(2) by simp
+next
+  case run_cond: True
+  then have run: "java_running state node" and cond: cond and st: "java_started state node" by simp_all
+  show ?thesis
+  proof (cases "node_role mem = Master_Eligible")
+    case True
+    then show ?thesis using assms(1)[OF st cond True] run cond by (simp add: java_put_def)
+  next
+    case False
+    from assms(3)[OF st cond False] have "node_role mem = node_role (java_memory state node)"
+      "completed_persisted_state mem = completed_persisted_state (java_memory state node)" by simp_all
+    then have "java_persisted_state (java_put state node cond mem msgs) node = java_persisted_state state node"
+      by (rule java_put_nonmaster_same[OF run cond False])
+    then show ?thesis using assms(2) by simp
+  qed
+qed
 
 lemma java_persist_target:
   assumes "java_started state node \<Longrightarrow> cond \<Longrightarrow> predicate next_persisted_state"
   assumes "predicate (java_persisted_state state node)"
   assumes "java_started state node \<Longrightarrow> cond \<Longrightarrow> node_role mem \<noteq> Master_Eligible"
+  assumes "java_started state node \<Longrightarrow> cond \<Longrightarrow> node_role mem = Data_Only \<Longrightarrow> completed_persisted_state mem = Some next_persisted_state"
   shows "predicate (java_persisted_state (java_persist state node cond mem next_persisted_state) node)"
-  using assms by (cases "java_started state node \<and> cond") (auto simp: java_persist_def)
+proof (cases "java_running state node \<and> cond")
+  case False
+  then have "java_persist state node cond mem next_persisted_state = state" by (simp only: java_persist_def if_not_P[OF False] if_False)
+  then show ?thesis using assms(2) by simp
+next
+  case True
+  then have st: "java_started state node" and cond: cond by simp_all
+  have "java_persisted_state (java_persist state node cond mem next_persisted_state) node = next_persisted_state"
+    using True assms(3)[OF st cond] assms(4)[OF st cond]
+    by (cases "node_role mem") (simp_all add: java_persist_def)
+  then show ?thesis using assms(1)[OF st cond] by simp
+qed
 
 lemma copies_ok_put:
   assumes eq: "new_state = java_put state node cond mem msgs"
@@ -1530,8 +1587,30 @@ next
   case True
   then have started: "java_started state node" by simp
   define next_persisted_state where "next_persisted_state = java_persisted_state new_state node"
+  have ps: "java_persisted_state new_state node
+            = (if node_role mem = Master_Eligible then persisted_state_of mem
+               else if node_role mem = Data_Only
+               then (case completed_persisted_state mem of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_persisted_state state node)
+               else java_persisted_state state node)"
+    using True eq by (simp add: java_put_def running_persisted_state_def)
+  have put0: "new_state = (java_set
+                               state
+                               node
+                               (if node_role mem = Master_Eligible then persisted_state_of mem else java_persisted_state state node)
+                               mem)
+                           \<lparr>java_messages := java_messages state \<union> msgs\<rparr>"
+    using True eq by (simp add: java_put_def)
+  have same_set: "java_set
+                      state
+                      node
+                      (if node_role mem = Master_Eligible then persisted_state_of mem else java_persisted_state state node)
+                      mem
+                  =
+                   java_set state node next_persisted_state mem"
+    by (rule java_set_ignored)
+       (cases "node_role mem = Master_Eligible"; cases "node_role mem = Data_Only"; simp_all add: next_persisted_state_def ps)
   have put: "new_state = (java_set state node next_persisted_state mem)\<lparr>java_messages := java_messages state \<union> msgs\<rparr>"
-    using True eq by (simp add: java_put_def next_persisted_state_def split: if_splits)
+    using put0 same_set by simp
   have startup_ok: "\<And>startup_term startup_position. startup_persisted mem = Some (startup_term, startup_position) \<Longrightarrow>
       published_position (java_messages state \<union> msgs) startup_position"
   proof -
@@ -1561,6 +1640,7 @@ lemma copies_ok_persist:
   assumes startup: "startup_persisted mem = None
                     \<or> startup_persisted mem = startup_persisted (java_memory state node)"
   assumes nonmaster: "java_started state node \<Longrightarrow> cond \<Longrightarrow> node_role mem \<noteq> Master_Eligible"
+  assumes data: "java_started state node \<Longrightarrow> cond \<Longrightarrow> node_role mem = Data_Only \<Longrightarrow> completed_persisted_state mem = Some next_persisted_state"
   shows "copies_ok initial_configuration new_state"
 proof (cases "java_running state node \<and> cond")
   case False
@@ -1581,9 +1661,11 @@ next
     then show "published_position (java_messages state) startup_position"
       using copies started unfolding copies_ok_def by blast
   qed
+  have data_ok: "node_role mem = Data_Only \<Longrightarrow> completed_persisted_state mem = Some next_persisted_state"
+    using data[OF started cond] .
   show ?thesis using step[OF started cond] nonmaster[OF started cond] unfolding persist
     by (intro copies_ok_next[where node = node and next_persisted_state = next_persisted_state])
-       (auto split: if_splits intro: startup_ok)
+       (auto simp: running_persisted_state_def data_ok split: if_splits intro: startup_ok)
 qed
 
 lemma master_persisted_state_eq:
@@ -1709,7 +1791,7 @@ proof -
               (java_persisted_state state node)
           \<and> on_disk_state_wf (java_persisted_state state node)"
       using ahead_ok_persisted_state on_disk_state_wf_state by blast
-  qed
+  qed simp
 qed
 
 lemma target_start_join:
@@ -1782,7 +1864,7 @@ proof -
               (java_persisted_state state voter)
           \<and> on_disk_state_wf (java_persisted_state state voter)"
       using ahead_ok_persisted_state on_disk_state_wf_state by blast
-  qed
+  qed simp
 qed
 
 lemma target_publish_request:
@@ -1896,7 +1978,7 @@ proof -
               (java_persisted_state state node)
           \<and> on_disk_state_wf (java_persisted_state state node)"
       using ahead_ok_persisted_state on_disk_state_wf_state by blast
-  qed
+  qed simp
 qed
 
 lemma target_commit:
@@ -1995,7 +2077,7 @@ proof -
               (java_persisted_state state node)
           \<and> on_disk_state_wf (java_persisted_state state node)"
       using ahead_ok_persisted_state on_disk_state_wf_state by blast
-  qed
+  qed simp
 qed
 
 lemma persisted_state_link_of:
@@ -2013,6 +2095,7 @@ lemma copies_ok_put_unchanged:
   assumes role: "node_role mem = node_role (java_memory state node)"
   assumes persisted_state: "node_role (java_memory state node) = Master_Eligible \<Longrightarrow> persisted_state_of mem = persisted_state_of (java_memory state node)"
   assumes startup: "startup_persisted mem = startup_persisted (java_memory state node)"
+  assumes completed: "completed_persisted_state mem = completed_persisted_state (java_memory state node)"
   shows "copies_ok initial_configuration new_state"
 proof (rule copies_ok_put[OF eq])
   assume started: "java_started state node"
@@ -2022,7 +2105,7 @@ proof (rule copies_ok_put[OF eq])
     assume "java_started state node" "cond" "node_role mem = Master_Eligible"
     then show "persisted_state_of mem = java_persisted_state state node"
       using master_persisted_state_eq role persisted_state by simp
-  qed simp
+  qed (simp_all add: role completed)
   then show "(java_persisted_state new_state node = java_persisted_state state node
               \<or> persisted_state_step
                     initial_configuration
@@ -2360,7 +2443,7 @@ proof -
         next
           show "java_started state node \<Longrightarrow> ?accepted \<Longrightarrow> node_role (?new_memory\<lparr>startup_persisted := None\<rparr>) \<noteq> Master_Eligible"
             using coordinating by (simp add: queue_state_def)
-        qed
+        qed (use coordinating in \<open>simp add: queue_state_def\<close>)
       qed
     qed
   qed
@@ -2451,7 +2534,7 @@ proof -
           node_role ?memory = Data_Only \<and> claimed_term ?memory \<noteq> None \<Longrightarrow>
           node_role (?new_memory) \<noteq> Master_Eligible"
       by simp
-  qed
+  qed simp
 qed
 
 lemma copies_ok_persist_state: "copies_ok initial_configuration (java_call state (Java_AsyncPersistedState_doRun_setLastAcceptedState node))"
@@ -2534,7 +2617,7 @@ proof -
           node_role ?memory = Data_Only \<and> claimed_term ?memory = None \<and> claimed_state ?memory \<noteq> None \<Longrightarrow>
           node_role (?new_memory) \<noteq> Master_Eligible"
       by simp
-  qed
+  qed simp
 qed
 
 lemma decommission_simps:
@@ -2798,7 +2881,7 @@ next
       next
         show "java_started state node \<Longrightarrow> ?accepted \<Longrightarrow> node_role (?new_memory\<lparr>startup_persisted := None\<rparr>) \<noteq> Master_Eligible"
           using coordinating by (simp add: queue_state_def)
-      qed
+      qed (use coordinating in \<open>simp add: queue_state_def\<close>)
     qed
   qed
 qed
@@ -2867,7 +2950,7 @@ proof -
           node_role ?memory = Data_Only \<and> claimed_term ?memory \<noteq> None \<Longrightarrow>
           node_role (?new_memory) \<noteq> Master_Eligible"
       by simp
-  qed
+  qed simp
 qed
 
 lemma target_persist_state:
@@ -2968,7 +3051,7 @@ proof -
           node_role ?memory = Data_Only \<and> claimed_term ?memory = None \<and> claimed_state ?memory \<noteq> None \<Longrightarrow>
           node_role (?new_memory) \<noteq> Master_Eligible"
       by simp
-  qed
+  qed simp
 qed
 
 lemma write_target:
@@ -3355,11 +3438,12 @@ text \<open>
 lemma put_persisted_state_unchanged:
   assumes role: "node_role mem = node_role (java_memory state node)"
   assumes persisted_state: "node_role (java_memory state node) = Master_Eligible \<Longrightarrow> persisted_state_of mem = persisted_state_of (java_memory state node)"
+  assumes completed: "completed_persisted_state mem = completed_persisted_state (java_memory state node)"
   shows "java_persisted_state (java_put state node cond mem msgs) node = java_persisted_state state node"
 proof (rule java_put_target[where predicate = "\<lambda>persisted_state. persisted_state = java_persisted_state state node"])
   assume "java_started state node" "cond" "node_role mem = Master_Eligible"
   then show "persisted_state_of mem = java_persisted_state state node" using master_persisted_state_eq role persisted_state by simp
-qed simp
+qed (simp_all add: role completed)
 
 lemma recorded_ok_plain_call:
   assumes nonstep: "\<not> write_step action" "\<not> is_start action" "\<And>node. action \<noteq> Java_Decommission node"
@@ -3642,11 +3726,12 @@ lemma put_unchanged_ok:
   assumes eq: "new_state = java_put state node cond mem msgs"
   assumes role: "node_role mem = node_role (java_memory state node)"
   assumes persisted_state_same: "node_role (java_memory state node) = Master_Eligible \<Longrightarrow> persisted_state_of mem = persisted_state_of (java_memory state node)"
+  assumes completed: "completed_persisted_state mem = completed_persisted_state (java_memory state node)"
   shows "recorded_ok new_state"
 proof (rule recorded_ok_plain[OF recorded _ _, of _ node])
   show "plain_shape state new_state node" unfolding eq by (rule plain_shape_put)
   show "java_persisted_state new_state node = java_persisted_state state node"
-    unfolding eq by (rule put_persisted_state_unchanged[OF role persisted_state_same])
+    unfolding eq by (rule put_persisted_state_unchanged[OF role persisted_state_same completed])
 qed
 
 lemma recorded_ok_join:
@@ -3741,13 +3826,12 @@ next
           and paths: "paths \<noteq> {}" by simp_all
         have unstarted_read: "\<not> java_started state node \<Longrightarrow> read_state = no_on_disk_state"
           using target unfolding start_target_def by blast
-        have master: "node_role ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
-                      = Master_Eligible \<Longrightarrow>
-                      persisted_state_of ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
-                      = (if new_role = Coordinating_Only then java_persisted_state state node else read_state)"
+        have persisted: "running_persisted_state ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                          (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+                         = (if new_role = Coordinating_Only then java_persisted_state state node else read_state)"
           by simp
         show ?thesis
-          using recorded_ok_start[OF recorded paths unstarted_read role master] alive Java_GatewayMetaState_start by simp
+          using recorded_ok_start[OF recorded paths unstarted_read role persisted] alive Java_GatewayMetaState_start by simp
       qed
     next
       case (Java_Writer_prepareCommit inner)
@@ -4677,13 +4761,10 @@ next
                 \<and> (if new_role = Coordinating_Only then java_persisted_state state node else read_state) = no_on_disk_state"
             using \<open>new_role \<noteq> Coordinating_Only\<close> paths unstarted unstarted_read[OF unstarted] by simp
         next
-          assume "node_role ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
-                  = Master_Eligible"
-          then have "new_role \<noteq> Coordinating_Only" by (simp add: memory_of_persisted_state_def)
-          with role have unstarted: "\<not> java_started state node" by simp
-          show "persisted_state_of ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+          show "running_persisted_state ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                  (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
                 = (if new_role = Coordinating_Only then java_persisted_state state node else read_state)"
-            using \<open>new_role \<noteq> Coordinating_Only\<close> by simp
+            by simp
         qed
       qed
     qed

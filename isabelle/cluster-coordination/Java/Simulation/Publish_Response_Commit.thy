@@ -405,7 +405,7 @@ next
               abstract_state
               node
               new_memory
-              new_persisted_state \<Longrightarrow>
+              (java_persisted_state (java_set state node new_persisted_state new_memory) node) \<Longrightarrow>
           linked
               initial_configuration
               (java_set state node new_persisted_state new_memory)
@@ -420,7 +420,7 @@ next
                        abstract_state
                        node
                        new_memory
-                       new_persisted_state"
+                       (java_persisted_state (java_set state node new_persisted_state new_memory) node)"
         show "linked
                   initial_configuration
                   (java_set state node new_persisted_state new_memory)
@@ -557,11 +557,18 @@ next
         have dl: "persisted_state_link initial_configuration abstract_state node ?new_node_state (java_persisted_state state node)"
           by (rule persisted_state_link_memory_update[OF old_link])
              (use fields coord_bound in \<open>simp_all add: fields\<close>)
+        have ps_same: "java_persisted_state (java_set state node (java_persisted_state state node) ?new_node_state) node
+                       = java_persisted_state state node"
+          by (rule java_set_nonmaster_same[OF started]) (use nonmaster fields in \<open>simp_all add: queue_state_def\<close>)
+        have dl': "persisted_state_link initial_configuration abstract_state node
+                       ?new_node_state
+                       (java_persisted_state (java_set state node (java_persisted_state state node) ?new_node_state) node)"
+          using dl ps_same by simp
         have "linked
                   initial_configuration
                   (java_set state node (java_persisted_state state node) ?new_node_state)
                   abstract_state"
-          by (rule gen) (use dl fields no_votes new_ml nonmaster in \<open>simp_all add: fields\<close>)
+          by (rule gen) (use dl' fields no_votes new_ml nonmaster in \<open>simp_all add: fields\<close>)
         with jc show ?thesis by (intro exI[of _ abstract_state]) simp
       qed
     qed

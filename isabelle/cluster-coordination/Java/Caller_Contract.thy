@@ -413,21 +413,59 @@ text \<open>
 lemma java_put_persisted_state:
   "java_persisted_state (java_put state node condition memory messages) node
    = (if java_running state node \<and> condition
-      then (if node_role memory = Master_Eligible then persisted_state_of memory else java_persisted_state state node)
+      then (if node_role memory = Master_Eligible then persisted_state_of memory
+            else if node_role memory = Data_Only
+            then (case completed_persisted_state memory of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_persisted_state state node)
+            else java_persisted_state state node)
       else java_persisted_state state node)"
-  by (simp add: java_put_def)
+  by (simp add: java_put_def running_persisted_state_def)
+
+text \<open>
+  A call that replaces the in-memory state of a running node that is not master-eligible by one that has its role and its \<open>completed_persisted_state\<close>
+  leaves the persisted state of the node as it is: a data node's persisted state is the completed one in memory, and a coordinating-only node's is the stored one.
+\<close>
+
+lemma java_put_nonmaster_same:
+  assumes running: "java_running state node" and cond: cond
+  assumes nonmaster: "node_role mem \<noteq> Master_Eligible"
+  assumes role: "node_role mem = node_role (java_memory state node)"
+  assumes completed: "completed_persisted_state mem = completed_persisted_state (java_memory state node)"
+  shows "java_persisted_state (java_put state node cond mem msgs) node = java_persisted_state state node"
+proof -
+  obtain paths memory where node: "java_node state node = Started paths memory" using running by (auto simp: java_running_def)
+  have fields: "node_role mem = node_role memory" "completed_persisted_state mem = completed_persisted_state memory"
+    using role completed node by (simp_all add: java_memory_def)
+  have lhs: "java_persisted_state (java_put state node cond mem msgs) node
+             = (if node_role mem = Master_Eligible then persisted_state_of mem
+                else if node_role mem = Data_Only
+                then (case completed_persisted_state mem of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_persisted_state state node)
+                else java_persisted_state state node)"
+    using java_put_persisted_state[of state node cond mem msgs] running cond by simp
+  have rhs: "java_persisted_state state node = running_persisted_state memory (paths_persisted_state paths)"
+    by (simp add: java_persisted_state_def node)
+  have stored: "java_stored_persisted_state state node = paths_persisted_state paths"
+    by (simp add: java_stored_persisted_state_def node)
+  show ?thesis
+    unfolding lhs rhs stored
+    using nonmaster fields
+    by (cases "node_role memory") (simp_all add: running_persisted_state_def)
+qed
 
 lemma java_persist_persisted_state:
   "java_persisted_state (java_persist state node condition memory on_disk) node
    = (if java_running state node \<and> condition
-      then (if node_role memory = Master_Eligible then persisted_state_of memory else on_disk)
+      then (if node_role memory = Master_Eligible then persisted_state_of memory
+            else if node_role memory = Data_Only
+            then (case completed_persisted_state memory of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_persisted_state state node)
+            else on_disk)
       else java_persisted_state state node)"
-  by (simp add: java_persist_def)
+  by (simp add: java_persist_def running_persisted_state_def)
 
 lemma java_complete_persisted_state_local:
   assumes "write_action action" "action_node action = node"
   assumes "java_running state node = java_running other node" "java_memory state node = java_memory other node"
     "java_persisted_state state node = java_persisted_state other node"
+    "java_stored_persisted_state state node = java_stored_persisted_state other node"
   shows "java_persisted_state (java_complete state action) node = java_persisted_state (java_complete other action) node"
 proof (cases "is_start action")
   case True
@@ -444,11 +482,11 @@ next
     using assms(1,2)
     apply (cases action; simp only: write_action.simps is_start.simps action_node.simps simp_thms)
     apply (simp_all only: java_complete_nonstart is_start.simps simp_thms java_call.simps Let_def
-        java_put_persisted_state java_persist_persisted_state assms(3-5))
+        java_put_persisted_state java_persist_persisted_state assms(3-6))
     apply (cases "startup_persisted (java_memory other node)";
         cases "node_role (java_memory other node) = Coordinating_Only")
     apply (simp_all only: option.case prod.case_eq_if if_True if_False java_put_persisted_state
-        java_persist_persisted_state assms(3-5) simp_thms)
+        java_persist_persisted_state assms(3-6) simp_thms)
     done
 qed
 
@@ -464,12 +502,12 @@ proof (cases action)
   case (Java_AsyncPersistedState_doRun_setCurrentTerm node')
   then show ?thesis
     using assms
-    by (cases "claimed_term (java_memory other node)") (simp_all add: Let_def java_persist_def)
+    by (cases "claimed_term (java_memory other node)") (simp_all add: Let_def java_persist_def running_persisted_state_def)
 next
   case (Java_AsyncPersistedState_doRun_setLastAcceptedState node')
   then show ?thesis
     using assms
-    by (cases "claimed_state (java_memory other node)") (simp_all add: Let_def java_persist_def)
+    by (cases "claimed_state (java_memory other node)") (simp_all add: Let_def java_persist_def running_persisted_state_def)
 qed (use assms(1) in simp_all)
 
 lemma writer_target_at_frame:
@@ -490,7 +528,8 @@ proof (intro allI impI)
                                 \<and> (worker_action action \<longrightarrow> target \<noteq> java_persisted_state state node)"
     unfolding writer_target_at_def by auto
   have "java_persisted_state (java_complete other action) node = java_persisted_state (java_complete state action) node"
-    by (rule java_complete_persisted_state_local[OF old(1,2)]) (simp_all add: fields)
+    by (rule java_complete_persisted_state_local[OF old(1,2)])
+       (simp_all add: fields java_stored_persisted_state_def java_persisted_state_def same)
   then show "write_action action
              \<and> action_node action = node
              \<and> (\<not> java_failed other node \<longrightarrow>

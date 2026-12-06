@@ -1899,6 +1899,8 @@ next
   have new_state_eq: "new_state
                       = java_set state node (java_persisted_state state node) (?new_memory_state)"
     using running True started new_state_def by (simp add: java_put_def Let_def)
+  have ps_same: "java_persisted_state new_state node = java_persisted_state state node"
+    unfolding new_state_eq by (rule java_set_nonmaster_same[OF running]) (simp_all add: data)
   have memory_link_old: "memory_link abstract_state node ?memory_state" by (rule linkedD(6)[OF link alive data])
   have persisted_state_link_old: "persisted_state_link initial_configuration abstract_state node ?memory_state (java_persisted_state state node)"
     by (rule linkedD(8)[OF link alive not_master])
@@ -1973,7 +1975,8 @@ next
             node
             (java_memory new_state node)
             (java_persisted_state new_state node)"
-      using old new_term_link new_state_link data unfolding persisted_state_link_def by (simp add: new_state_eq)
+      by (subst ps_same)
+         (use old new_term_link new_state_link data in \<open>unfold persisted_state_link_def; simp add: new_state_eq\<close>)
     show "java_messages state \<subseteq> java_messages new_state" by (simp add: new_state_eq)
     show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link abstract_state message"
       by (simp add: new_state_eq)
