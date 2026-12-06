@@ -587,12 +587,27 @@ next
   then show ?thesis using assms by (simp add: java_started_def)
 qed
 
-lemma java_to_starting_copies_disk[simp]:
+lemma java_to_starting_copies[simp]:
   "java_copies (java_to_starting state node action remaining) other = java_copies state other"
+proof (cases "other = node \<and> java_started state node")
+  case True
+  then show ?thesis using java_to_starting_same[of state node action remaining] by simp
+next
+  case False
+  then show ?thesis
+    by (cases "other = node") (simp_all add: java_to_starting_unstarted)
+qed
+
+lemma java_to_starting_disk[simp]:
   "java_disk (java_to_starting state node action remaining) other = java_disk state other"
-  by (cases "other = node"; cases "java_started state node";
-      use java_to_starting_same[of state node action remaining] in
-      \<open>simp_all add: java_to_starting_unstarted\<close>)
+proof (cases "other = node \<and> java_started state node")
+  case True
+  then show ?thesis using java_to_starting_same[of state node action remaining] by simp
+next
+  case False
+  then show ?thesis
+    by (cases "other = node") (simp_all add: java_to_starting_unstarted)
+qed
 
 text \<open>
   Acknowledging the disk and the memory that a node already has changes nothing.
