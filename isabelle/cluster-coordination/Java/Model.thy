@@ -531,7 +531,10 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    does not follow it. Java_Writer_prepareCommit is the point after which the call is committing. The writer then
    completes the commit on the paths one at a time (Java_Writer_completeCommit), and the model lets it take them in any order.
    Like the writer, it keeps the paths that it has still to write (java_remaining): it starts with the active paths of
-   the node, and each write takes one out. It also keeps the disk that it is writing, the target, which is the disk that
+   the node, and each write takes one out. The paths of a write are never empty: the paths of a start are the paths that it is
+   given, which the caller contract requires to be non-empty (paths <> {} in restart_contract), and the paths of any other
+   write are the active paths of the node, of which a node that has started has at least one (recorded_ok), so the first step
+   has no case for a write with nothing to write. It also keeps the disk that it is writing, the target, which is the disk that
    the call persists (the disk of the call, computed by the first step, before anything has been written): every step
    writes this stored disk to its path, and does not compute it again. When none is left the call returns, and does what the call
    does, which includes the messages that it returns, and the disk that the node persists becomes the target. Nothing checks what the paths hold: that every path has been
@@ -578,9 +581,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                  \<and> (node_role (java_memory (java_call state action) node) = Master_Eligible
                     \<or> java_disk (java_call state action) node \<noteq> java_disk state node)
                  \<and> java_call state action \<noteq> state))
-        then (if writer_paths state action = {}
-              then java_with_write (java_call state action) node None {} False
-              else if is_start action
+        then (if is_start action
               then java_to_starting state node action (writer_paths state action)
               else java_with_write
                        state

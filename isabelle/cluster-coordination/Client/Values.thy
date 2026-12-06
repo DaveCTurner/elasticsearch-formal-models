@@ -875,33 +875,20 @@ next
                                                                       state
                                                                       inner"
         by simp_all
-      have "values_published (java_with_write
-                                  (java_call state inner)
-                                  (action_node inner)
-                                  None
-                                  {}
-                                  False)"
-        by (rule values_published_return[OF ok inner_write inner_contract copies finite_copies])
-      moreover have "java_call state action = state
-                     \<or> (\<exists>target. java_call state action
-                         = java_with_write
-                               state
-                               (action_node inner)
-                               (Some (inner, target))
-                               (writer_paths state inner)
-                               False)
-                     \<or> (is_start inner
-                        \<and> java_started state (action_node inner)
-                        \<and> java_call state action
-                          = java_to_starting
-                                state
-                                (action_node inner)
-                                inner
-                                (writer_paths state inner))
-                     \<or> java_call state action
-                       = java_with_write (java_call state inner) (action_node inner) None {} False"
+      have "java_call state action = state
+            \<or> (\<exists>target. java_call state action
+                = java_with_write
+                      state
+                      (action_node inner)
+                      (Some (inner, target))
+                      (writer_paths state inner)
+                      False)
+            \<or> (is_start inner
+               \<and> java_started state (action_node inner)
+               \<and> java_call state action
+                 = java_to_starting state (action_node inner) inner (writer_paths state inner))"
         using Java_Writer_prepareCommit by (auto simp: Let_def split: if_splits)
-      ultimately show ?thesis using ok values_published_to_starting[OF ok] by auto
+      then show ?thesis using ok values_published_to_starting[OF ok] by auto
     next
       case (Java_Writer_completeCommit inner path)
       from cc have inner_write: "write_action inner" and inner_contract: "action_contract

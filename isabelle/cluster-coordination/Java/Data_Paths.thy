@@ -478,7 +478,8 @@ qed
 text \<open>
   \<^bold>\<open>The contract of a start.\<close> \<open>restart_contract state node paths disk\<close> is what the operator and the read promise when \<open>node\<close> is
   started with the paths \<open>paths\<close>, having read \<open>disk\<close>: \<open>disk\<close> is what \<open>loadBestOnDiskState\<close> reads from the paths
-  (\<open>load_best_on_disk_state\<close>), the paths include at least one data path (a node has a data path), and they meet the recorded
+  (\<open>load_best_on_disk_state\<close>), the paths are not empty (\<open>paths \<noteq> {}\<close>: a node has at least one data path, so a start is never
+  given none), and they meet the recorded
   paths of the node (\<open>restart_paths_ok\<close>), so the start does not lose what the node persisted. It is a condition on the state in
   which the start begins, because the writes of the start can overwrite the recorded paths. What the rest of the model needs
   of a start in every state that the start passes through is \<open>start_target\<close>: the disk that was read is one that a write of

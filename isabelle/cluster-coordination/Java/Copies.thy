@@ -2469,13 +2469,6 @@ next
         using cc by simp
       from caller_contract_prepare[OF prepare_contract copies recorded]
       have wa: "write_action inner" and ac: "action_contract initial_configuration state inner" by simp_all
-      have returned: "copies_ok initial_configuration (java_with_write
-                                                           (java_call state inner)
-                                                           (action_node inner)
-                                                           None
-                                                           {}
-                                                           False)"
-        using copies_ok_write_action[OF wa ac] by simp
       have "java_call state action = state
             \<or> (\<exists>target. java_call state action
                 = java_with_write
@@ -2487,11 +2480,9 @@ next
             \<or> (is_start inner
                \<and> java_started state (action_node inner)
                \<and> java_call state action
-                 = java_to_starting state (action_node inner) inner (writer_paths state inner))
-            \<or> java_call state action
-              = java_with_write (java_call state inner) (action_node inner) None {} False"
+                 = java_to_starting state (action_node inner) inner (writer_paths state inner))"
         using Java_Writer_prepareCommit by (auto simp: Let_def split: if_splits)
-      then show ?thesis using copies returned copies_ok_to_starting by auto
+      then show ?thesis using copies copies_ok_to_starting by auto
     next
       case (Java_Writer_completeCommit inner path)
       then have wa: "write_action inner" and ac: "action_contract initial_configuration state inner"
@@ -2933,23 +2924,6 @@ next
         using cc by simp
       from caller_contract_prepare[OF prepare_contract copies recorded]
       have wa: "write_action inner" and ac: "action_contract initial_configuration state inner" by simp_all
-      have paths: "java_started state (action_node inner) \<Longrightarrow> writer_paths state inner \<noteq> {}"
-      proof (cases "is_start inner")
-        case True
-        then obtain node new_role paths disk where "inner = Java_GatewayMetaState_start
-                                                                node
-                                                                new_role
-                                                                paths
-                                                                disk"
-          by (cases inner) simp_all
-        then show "java_started state (action_node inner) \<Longrightarrow> writer_paths state inner \<noteq> {}" using ac by simp
-      next
-        case False
-        have "\<And>node. java_started state node \<Longrightarrow> java_active state node \<noteq> {}"
-          using recorded unfolding recorded_ok_def by blast
-        then show "java_started state (action_node inner) \<Longrightarrow> writer_paths state inner \<noteq> {}"
-          using False by (cases inner) simp_all
-      qed
       have "java_call state action = state
             \<or> (\<exists>target. java_call state action
                 = java_with_write
@@ -2962,7 +2936,7 @@ next
                \<and> java_started state (action_node inner)
                \<and> java_call state action
                  = java_to_starting state (action_node inner) inner (writer_paths state inner))"
-        using Java_Writer_prepareCommit paths by (auto simp: Let_def split: if_splits)
+        using Java_Writer_prepareCommit by (auto simp: Let_def split: if_splits)
       then show ?thesis
       proof (elim disjE)
         assume "java_call state action = state"
@@ -3288,17 +3262,6 @@ proof
                 have "java_disk (java_complete (java_call state action) inner) node = disk"
                   using inner_def n_eq not_coordinating by (simp add: java_complete_start)
                 then show ?thesis using pa tg wa n_eq inner_def same_fields by simp
-              next
-                assume call_eq: "java_call state (Java_Writer_prepareCommit inner)
-                                 = java_with_write
-                                       (java_call state inner)
-                                       (action_node inner)
-                                       None
-                                       {}
-                                       False"
-                have "java_pending (java_call state action) node = None"
-                  using call_eq n_eq Java_Writer_prepareCommit by simp
-                with pend show ?thesis by simp
               qed
             next
               case (Java_Writer_completeCommit inner path)
@@ -3557,17 +3520,6 @@ proof
                 have paths: "writer_paths (java_call state action) inner = writer_paths state inner"
                   by (rule writer_paths_same) (use call_eq' n_eq st java_to_starting_same[OF started'] in simp)
                 show ?thesis using pa n_eq same_fields(2) paths by auto
-              next
-                assume call_eq: "java_call state (Java_Writer_prepareCommit inner)
-                                 = java_with_write
-                                       (java_call state inner)
-                                       (action_node inner)
-                                       None
-                                       {}
-                                       False"
-                have "java_pending (java_call state action) node = None"
-                  using call_eq n_eq Java_Writer_prepareCommit by simp
-                with pend show ?thesis by simp
               qed
             next
               case (Java_Writer_completeCommit inner path)

@@ -12,6 +12,9 @@ of a data node (`Java_AsyncPersistedState_doRun_setCurrentTerm` and `Java_AsyncP
 so the node's other calls go on while it writes; the other writers do hold it. The steps: `Java_Writer_prepareCommit` starts it,
 `Java_Writer_completeCommit` writes one of the paths that the write has still to reach (in any order), and the call
 returns when it has written the last one, as `Writer.commit` does when it has completed the commit on every path.
+The paths of a write are never empty (`paths /= {}` is a precondition of a start in the caller contract, `restart_contract`, which both
+the first step of a start and a start in one step must meet; any other write has the node's active paths, of which there is at
+least one, `recorded_ok`), so the first step has no case for a write with nothing to write.
 The node keeps those remaining paths (`java_remaining`), which start as its active paths, and the disk that the write is making
 (`java_target`, stored with the pending call in `paths_pending`: the state that the Java `Writer` holds while it writes). The first
 step computes it, every `completeCommit` step writes that stored disk to its path, and the last step persists it. It is the disk that the call

@@ -9,6 +9,11 @@ text \<open>
   ensure the following whenever a call changes the state. A call that changes nothing is always
   permitted, whether the class rejects it or not.
 
+  \<^item> A node has at least one data path: a start (\<open>Java_GatewayMetaState_start\<close>) is only supplied with a non-empty set
+    of paths, \<open>paths \<noteq> {}\<close>. It is part of \<open>restart_contract\<close>, which the first step of a start and a start in one step
+    must meet, and of \<open>action_contract\<close> of a start, which every later step must meet. So a write always has a path
+    to write to: the paths of a start are those that it is given, and the paths of any other write are the active paths of
+    the node (\<open>recorded_ok\<close>).
   \<^item> Configurations are made of node IDs (the stale marker excepted, and only the
     configurations that the caller supplies must be free of it). A node can change its roles across
     restarts (\<open>Java_GatewayMetaState_start\<close>), so any ID may be master-eligible after
@@ -163,8 +168,9 @@ text \<open>
   say about them. The calls that write are only made through the steps, and the start of a node that cannot
   write, a coordinating-only node or one that has never started, is made in one step.
 
-  The first step of a start, and a start in one step, must respect \<open>restart_contract\<close>, which is a condition on the paths
-  that the operator gives (at least one data path, including one of the recorded paths of the node, \<open>restart_paths_ok\<close>) and on
+  The first step of a start (\<open>Java_Writer_prepareCommit\<close> of a start), and a start in one step, must respect \<open>restart_contract\<close>,
+  which is a condition on the paths that the operator gives (a non-empty set, \<open>paths \<noteq> {}\<close>, including one of the recorded paths of
+  the node, \<open>restart_paths_ok\<close>) and on
   what was read from them. It is not a condition of the later steps, because those steps can
   overwrite the recorded paths; they respect \<open>action_contract\<close>, which says only that the disk that
   was read is one that a restart can read (\<open>start_target\<close>) and that the node has a data path. This holds of every state that a caller reaches after the first step: the
@@ -546,9 +552,7 @@ lemma prepare_shape:
       \<and> write_action inner
       \<and> java_started state (action_node inner)
       \<and> java_call state (Java_Writer_prepareCommit inner)
-        = java_to_starting state (action_node inner) inner (writer_paths state inner))
-   \<or> java_call state (Java_Writer_prepareCommit inner)
-     = java_with_write (java_call state inner) (action_node inner) None {} False"
+        = java_to_starting state (action_node inner) inner (writer_paths state inner))"
   by (auto simp: Let_def split: if_splits)
 
 text \<open>

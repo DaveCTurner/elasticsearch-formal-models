@@ -405,21 +405,6 @@ next
     from caller_contract_prepare[OF prepare_contract copies recorded]
     have inner_write: "write_action inner"
       and inner_contract: "action_contract initial_configuration state inner" by simp_all
-    from simulate_return[OF inner_write inner_contract copies finite_copies, of "action_node inner"]
-    obtain abstract_after where moves_after: "abstract_moves
-                                                  initial_configuration
-                                                  abstract_state
-                                                  abstract_after"
-      and linked_after: "linked
-                             initial_configuration
-                             (java_with_write
-                                  (java_call state inner)
-                                  (action_node inner)
-                                  None
-                                  {}
-                                  False)
-                             abstract_after"
-      and sent_after: "publications_sent abstract_after = publications_sent abstract_state" by blast
     have result: "java_call state action = state
                   \<or> (\<exists>target. java_call state action
                       = java_with_write
@@ -431,9 +416,7 @@ next
                   \<or> (is_start inner
                      \<and> java_started state (action_node inner)
                      \<and> java_call state action
-                       = java_to_starting state (action_node inner) inner (writer_paths state inner))
-                  \<or> java_call state action
-                    = java_with_write (java_call state inner) (action_node inner) None {} False"
+                       = java_to_starting state (action_node inner) inner (writer_paths state inner))"
       using Java_Writer_prepareCommit by (auto simp: Let_def split: if_splits)
     from result show ?thesis
     proof (elim disjE)
@@ -508,11 +491,6 @@ next
         then show ?thesis
           by (intro exI[of _ next_abstract]) (use silent sent in \<open>auto simp: abstract_moves_def\<close>)
       qed
-    next
-      assume "java_call state action
-              = java_with_write (java_call state inner) (action_node inner) None {} False"
-      then show ?thesis
-        by (intro exI[of _ abstract_after]) (use moves_after linked_after sent_after Java_Writer_prepareCommit in simp)
     qed
   next
     case (Java_Writer_completeCommit inner path)
