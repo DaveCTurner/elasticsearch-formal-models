@@ -73,6 +73,8 @@ definition unstarted_persisted_state :: "on_disk_state" where
 definition unstarted_memory :: "node_memory_state" where
   "unstarted_memory =
     \<lparr>
+      ephemeral_id                   = 0,
+      node_role                      = Coordinating_Only,
       current_term                   = 0,
       last_accepted_position         = position_zero,
       last_accepted_value            = undefined,
@@ -84,13 +86,11 @@ definition unstarted_memory :: "node_memory_state" where
       last_published_version         = 0,
       last_published_configuration   = {},
       publish_votes                  = {},
-      node_role                      = Coordinating_Only,
       new_current_term_queued        = False,
       new_state_queued               = False,
       claimed_term                   = None,
       claimed_state                  = None,
-      startup_persisted              = None,
-      ephemeral_id                   = 0
+      startup_persisted              = None
     \<rparr>"
 
 text \<open>
@@ -101,6 +101,8 @@ text \<open>
 definition memory_of_persisted_state :: "role \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state" where
   "memory_of_persisted_state new_role on_disk_state =
     \<lparr>
+      ephemeral_id                   = 0,
+      node_role                      = new_role,
       current_term                   = on_disk_term on_disk_state,
       last_accepted_position         = on_disk_position on_disk_state,
       last_accepted_value            = on_disk_value on_disk_state,
@@ -112,15 +114,13 @@ definition memory_of_persisted_state :: "role \<Rightarrow> on_disk_state \<Righ
       last_published_version         = 0,
       last_published_configuration   = on_disk_accepted_configuration on_disk_state,
       publish_votes                  = {},
-      node_role                      = new_role,
       new_current_term_queued        = False,
       new_state_queued               = False,
       claimed_term                   = None,
       claimed_state                  = None,
       startup_persisted              = (if new_role = Coordinating_Only
                                         then Some (on_disk_term on_disk_state, on_disk_position on_disk_state)
-                                        else None),
-      ephemeral_id                   = 0
+                                        else None)
     \<rparr>"
 
 definition java_memory :: "java_state \<Rightarrow> node \<Rightarrow> node_memory_state" where

@@ -148,24 +148,29 @@ text \<open>
 \<close>
 
 record node_memory_state =
+  (* Constants of the node's incarnation *)
+  ephemeral_id :: nat
+  node_role :: role
+  (* The PersistedState of CoordinationState: the current term and the last accepted state *)
   current_term :: nat
   last_accepted_position :: position
   last_accepted_value :: cluster_state
   last_accepted_configuration :: config
   last_committed_configuration :: config
+  (* The rest of CoordinationState *)
   join_votes :: "node set"
   started_join_since_last_reboot :: bool
   election_won :: bool
   last_published_version :: nat
   last_published_configuration :: config
   publish_votes :: "node set"
-  node_role :: role
+  (* AsyncPersistedState of a data node: the queued flags and the claims of the worker *)
   new_current_term_queued :: bool
   new_state_queued :: bool
   claimed_term :: "nat option"
   claimed_state :: "(position \<times> cluster_state) option"
+  (* CoordinatingOnlyPersistedState: what a coordinating-only node started with *)
   startup_persisted :: "(nat \<times> position) option"
-  ephemeral_id :: nat
 
 text \<open>
   A node that is not master-eligible but holds data persists its term and its last accepted state
