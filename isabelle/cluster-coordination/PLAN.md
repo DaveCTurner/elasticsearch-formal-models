@@ -105,7 +105,11 @@ What is lost: model state that is not Java state, and `java_with_guarantee` in `
   emits nothing). The faithful alternative is to build the memory from the loaded state (the pending write's target); that needs
   `persisted_state_link` reworked, because `position_term startup_position <= on_disk_term persisted` can fail for the target.
   A placeholder memory (ephemeral id only) is the other option. Current decision: keep the derived memory through E5d, consider
-  the faithful version as a cleanup afterwards. (The user has not yet confirmed this.)
+  the faithful version as a cleanup afterwards. (The user has not yet confirmed this.) Nothing in E5c or E5d depends on the choice.
+  The faithful memory is fixed for the whole startup, so it would remove the `java_starting` splits that the derived memory forces
+  in the frame lemmas for `java_with_copies`; it might therefore be easier to do it before E5d. Plan: after E5c, a short read-only
+  analysis of the `Starting` link rework decides before or after E5d. Check the case of a one-step start with nothing to write
+  separately: it has no pending write, and the loaded state is the one carried in the restart action.
 * Naming of the derived quantity ("what the paths guarantee"): `node_guarantee_state` for now.
 * Possible renames: the lemma `persisted_link_depends_on_disk` and the theory `Simulation/Disk` (suggested
   `Simulation/Persistence`); the `linked` clause that a running master's persisted state equals `persisted_state_of memory` is
