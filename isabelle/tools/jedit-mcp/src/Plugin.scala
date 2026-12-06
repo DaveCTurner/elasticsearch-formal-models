@@ -57,6 +57,29 @@ final class Plugin extends EBPlugin {
       "description" -> ("Reply with counts, the first error (first_error) and the other errors of its " +
         "proof (proof_errors), and only the slow running steps. No warnings are listed. Default false")))
 
+  /** The extra inputs of `check` in bulk mode. `slow_ms` is shared with the single-theory options. */
+  private val bulkOptions: List[(String, Obj)] = List(
+    "paths" -> obj("type" -> "array", "items" -> string, "minItems" -> 1,
+      "description" -> ("Bulk mode: absolute .thy paths, checked in this order. A theory must come after the " +
+        "theories it imports. Use instead of path and revision")),
+    "root" -> obj("type" -> "string",
+      "description" -> ("Bulk mode: absolute path of a ROOT file. Its theories lists are checked in order, " +
+        "relative to the session directory and its directories")),
+    "reload" -> obj("type" -> "boolean",
+      "description" -> ("Bulk mode: reload each theory from disk first, discarding unsaved edits. Default true. " +
+        "With false the current buffers, with their unsaved edits, are checked")),
+    "on_failure" -> obj("type" -> "string", "enum" -> List("continue", "stop"),
+      "description" -> ("Bulk mode: after a theory fails, continue with theories that do not depend on it " +
+        "(default), or stop and skip the rest")),
+    "on_slow" -> obj("type" -> "string", "enum" -> List("continue", "stop"),
+      "description" -> ("Bulk mode: when a step has run for slow_ms, stop and return so that it can be " +
+        "canceled (default), or keep waiting")),
+    "timeout_ms" -> obj("type" -> "integer", "minimum" -> 0,
+      "description" -> "Bulk mode: longest time for the whole call. Default 600000"),
+    "clear_required_after" -> obj("type" -> "boolean",
+      "description" -> ("Bulk mode: afterwards clear the Required flag of every theory in the session, as " +
+        "clear_required_theories does. Default false")))
+
   private val tools = List(
     tool("list_theories", "List the open local .thy buffers in jEdit. With prefix, only the buffers whose " +
       "path starts with it. With paths_only, the reply is {paths: [...]} instead of {theories: [...]}.",
@@ -91,15 +114,17 @@ final class Plugin extends EBPlugin {
         "check" -> obj("type" -> "boolean",
           "description" -> "Check the new revision after the edit, with the options of check. Default false"),
         "offset" -> offset) ++ checkOptions)*),
-    tool("check", "Report diagnostics and proof progress for a revision. Without offset, " +
+    tool("check", "Report diagnostics and proof progress for a revision. With paths or root instead of path, " +
+      "check several theories in one call (bulk mode): one at a time in order, one compact row each, with " +
+      "reload, on_failure, on_slow, slow_ms, timeout_ms and clear_required_after. Without offset, " +
       "mark the theory Required in jEdit and check the whole theory. Waits until the check is complete, " +
       "a step fails or a step has run for slow_ms, and then returns with the reason, " +
       "or returns after wait_ms. The reply counts errors and warnings. After a failure it waits for the " +
       "failing top-level proof to finish, and lists every error in that proof (the first is primary: fix it " +
       "first; the rest are secondary and may be cascades) with the proof each belongs to. Errors in later " +
       "proofs are only counted in later_errors. Warnings are listed only if warnings is true.",
-      List("path", "revision"),
-      (List("path" -> path, "revision" -> string, "offset" -> offset) ++ checkOptions)*),
+      Nil,
+      (List("path" -> path, "revision" -> string, "offset" -> offset) ++ checkOptions ++ bulkOptions)*),
     tool("clear_required_theories", "Clear the Required flag on every loaded theory in jEdit, " +
       "including theories without open buffers. Return the theory paths whose flags were cleared.", Nil),
     tool("proof_state", "Show proof state before or after the command at offset for this revision.",
@@ -214,7 +239,8 @@ final class Plugin extends EBPlugin {
 
   private def call(name: String, arguments: Obj): Obj = {
     if (name == "proof_state") proofState(arguments)
-    else if (name == "check") checkWaiting(arguments)
+    else if (name == "check")
+      (if (arguments.contains("paths") || arguments.contains("root")) bulkCheck(arguments) else checkWaiting(arguments))
     else if (name == "apply_edit" && JSON.bool(arguments, "check").getOrElse(false)) applyAndCheck(arguments)
     else if (name == "open_theory") openTheory(arguments)
     else if (name == "read_theory") readTheory(arguments)
@@ -231,16 +257,20 @@ final class Plugin extends EBPlugin {
 
         case "apply_edit" => withRevision(arguments)((buffer, _) => applyEdit(buffer, arguments))
 
-        case "clear_required_theories" =>
-          val required = Document_Model.nodes_required().iterator.filter(_.is_theory).toList.sortBy(_.node)
-          required.foreach(name => Document_Model.node_required(name, set = false))
-          result(obj("cleared" -> required.map(_.node)))
+        case "clear_required_theories" => result(obj("cleared" -> clearRequired()))
 
         case "cancel" => withRevision(arguments)((buffer, _) => cancel(buffer, arguments))
         case "save_theory" => withRevision(arguments)((buffer, _) => save(buffer, arguments))
         case _ => error(s"Unknown tool $name")
       }
     }
+  }
+
+  /** Clear the Required flag of every loaded theory in the session, and return their paths. */
+  private def clearRequired(): List[String] = {
+    val required = Document_Model.nodes_required().iterator.filter(_.is_theory).toList.sortBy(_.node)
+    required.foreach(name => Document_Model.node_required(name, set = false))
+    required.map(_.node)
   }
 
   private def localTheory(value: String): Boolean =
@@ -347,8 +377,8 @@ final class Plugin extends EBPlugin {
     buffer.load(view, true)
   }
 
-  private def reloadTheory(arguments: Obj): Obj = {
-    val requested = getPath(arguments)
+  /** Reload the buffer of a theory from disk, or open the theory if it has no buffer, and wait for the load. */
+  private def reloadedBuffer(requested: String): Buffer = {
     val buffer = GUI_Thread.now {
       jEdit.getBufferManager.getBuffer(requested).toScala.filter(!_.isClosed) match {
         case Some(open) =>
@@ -361,6 +391,11 @@ final class Plugin extends EBPlugin {
       }
     }
     awaitLoaded(buffer, 15000)
+    buffer
+  }
+
+  private def reloadTheory(arguments: Obj): Obj = {
+    val buffer = reloadedBuffer(getPath(arguments))
     GUI_Thread.now(result(if (loading(buffer)) bufferInfo(buffer)
       else bufferInfo(buffer) + ("status" -> "reloaded")))
   }
@@ -550,7 +585,7 @@ final class Plugin extends EBPlugin {
   /** The reason for ending the wait, if the reply of one look at the check gives one. A failure ends the
     * wait once the failing proof has finished (`proof_unfinished` is 0), so that the reply lists all its
     * errors. When `expired` is true, the wait is over and a failure is reported as it is. */
-  private def checkReason(reply: Obj, expired: Boolean = false): Option[String] = {
+  private def checkReason(reply: Obj, expired: Boolean = false, ignoreSlow: Boolean = false): Option[String] = {
     val state = content(reply)
     val status = JSON.string(state, "status").getOrElse("")
     val failed = status == "failed" || JSON.int(state, "errors").getOrElse(0) > 0
@@ -561,7 +596,7 @@ final class Plugin extends EBPlugin {
     }
     if (failed && (unfinished == 0 || expired)) Some("failed")
     else if (!failed && settledStatuses(status)) Some(status)
-    else if (slow) Some("slow")
+    else if (slow && !ignoreSlow) Some("slow")
     else None
   }
 
@@ -582,6 +617,162 @@ final class Plugin extends EBPlugin {
     }
     result(content(reply) + ("reason" -> reason.getOrElse("timeout")),
       failed = reply.get("isError").contains(true))
+  }
+
+  private case class BulkOptions(reload: Boolean, onFailure: String, onSlow: String, slowMillis: Int,
+    timeoutMillis: Int, clearAfter: Boolean)
+
+  private def bulkOptionsOf(arguments: Obj): BulkOptions = {
+    def choice(name: String): String = {
+      val value = JSON.string(arguments, name).getOrElse(if (name == "on_slow") "stop" else "continue")
+      require(Set("continue", "stop")(value), s"$name must be continue or stop")
+      value
+    }
+    for (name <- List("path", "revision", "offset", "since_revision"); if arguments.contains(name))
+      require(false, s"$name cannot be combined with paths or root")
+    require(!(arguments.contains("paths") && arguments.contains("root")), "Give paths or root, not both")
+    val slow = if (arguments.contains("slow_ms")) argument(JSON.int(arguments, "slow_ms"), "slow_ms") else 5000
+    val timeout = if (arguments.contains("timeout_ms"))
+      argument(JSON.int(arguments, "timeout_ms"), "timeout_ms") else 600000
+    require(slow >= 0, "slow_ms must be nonnegative")
+    require(timeout >= 0, "timeout_ms must be nonnegative")
+    BulkOptions(JSON.bool(arguments, "reload").getOrElse(true), choice("on_failure"), choice("on_slow"),
+      slow, timeout, JSON.bool(arguments, "clear_required_after").getOrElse(false))
+  }
+
+  /** The theories of a bulk call, in order: a path, or for a theory of a `ROOT` file that does not exist, its
+    * name as `Left`. */
+  private def bulkTargets(arguments: Obj): List[Either[String, String]] =
+    JSON.string(arguments, "root") match {
+      case Some(root) =>
+        val file = Path.of(root)
+        require(file.isAbsolute && file.getFileName.toString == "ROOT" && file.toFile.isFile,
+          "root must be the absolute path of an existing ROOT file")
+        val dir = file.getParent
+        val entries = Sessions.parse_root_entries(isabelle.Path.explode(file.toString)).map { entry =>
+          (dir.resolve(entry.path).normalize().toString, entry.directories,
+            entry.theories.flatMap(_._2.map(_._1._1)))
+        }
+        Bulk.resolveRoot(entries, name => new java.io.File(name).isFile)
+      case None =>
+        val paths = argument(JSON.strings(arguments, "paths"), "paths")
+        paths.foreach(value => require(localTheory(value), s"Not an absolute local .thy path: $value"))
+        Bulk.distinct(paths.map(value => Path.of(value).toAbsolutePath.normalize().toString)).map(Right(_))
+    }
+
+  /** The theories that a theory imports, as the prover resolves them, from the current text of the buffer.
+    * Empty if the text has no valid header or the buffer has no document model yet. */
+  private def headerImports(buffer: Buffer): List[String] =
+    Document_Model.get_model(buffer).toList.flatMap { model =>
+      PIDE.resources.check_thy(model.node_name, Scan.char_reader(buffer.getText(0, buffer.getLength)),
+        strict = false).imports.map(_.node)
+    }
+
+  private def openedBuffer(requested: String): Buffer = {
+    val buffer = GUI_Thread.now {
+      val view = Option(jEdit.getActiveView).getOrElse(error("jEdit has no active view"))
+      Option(jEdit.openFile(view, requested)).getOrElse(error(s"Could not open $requested"))
+    }
+    awaitLoaded(buffer, 15000)
+    buffer
+  }
+
+  /** Check one theory of a bulk call to the end. Returns its row, and what stops the call, if anything. */
+  private def bulkTheory(path: String, options: BulkOptions, deadline: Long,
+    outcomes: Map[String, String], listed: Map[String, String]): (Bulk.Row, Option[String]) = {
+    val started = System.nanoTime()
+    def elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+    def unavailable(reason: String) = (Bulk.Row(path, "unavailable", reason = Some(reason)), None)
+    try {
+      val existing = GUI_Thread.now(jEdit.getBufferManager.getBuffer(path).toScala.filter(!_.isClosed))
+      if (!new java.io.File(path).isFile && (options.reload || existing.isEmpty)) return unavailable("not_found")
+      val buffer = if (options.reload) reloadedBuffer(path) else existing.getOrElse(openedBuffer(path))
+      // The revision is the one the reload or the load produced. The plugin's disk watcher can still reload
+      // the buffer once more if the file changes again, which is handled as a conflict below.
+      def revisionNow(): Option[String] = {
+        awaitLoaded(buffer, 15000)
+        GUI_Thread.now(if (loading(buffer)) None else Some(track(buffer).revision))
+      }
+      var revision = revisionNow()
+      if (revision.isEmpty) return unavailable("loading")
+      Bulk.blockedBy(GUI_Thread.now(headerImports(buffer)), outcomes) match {
+        case Some(dependency) =>
+          return (Bulk.skipped(path, "dependency_failed", Some(listed.getOrElse(dependency, dependency))), None)
+        case None =>
+      }
+
+      val slowSteps = new Bulk.SlowSteps
+      var state: Obj = obj.empty
+      var reason: Option[String] = None
+      var conflicts = 0
+      var over = false
+      while (!over) {
+        val arguments = obj("path" -> path, "revision" -> revision.get, "slow_ms" -> options.slowMillis,
+          "summary" -> true, "max_diagnostics" -> 0)
+        val (reply, unterminated) = GUI_Thread.now {
+          revisionBuffer(arguments).fold((_, 0), (buffer, entry) => checkState(buffer, entry, arguments))
+        }
+        state = content(reply)
+        val slowNow = listOf(state.get("running")).flatMap(Bulk.slowOf)
+        slowSteps.observe(slowNow)
+        val expired = System.nanoTime() >= deadline
+        reason = checkReason(reply, expired, ignoreSlow = options.onSlow == "continue")
+        if (reason.contains("conflict") && options.reload && conflicts < 3) {
+          conflicts += 1
+          revision = revisionNow()
+          if (revision.isEmpty) { reason = Some("loading"); over = true }
+        }
+        else if (Bulk.waitOver(reason, options.onFailure, unterminated, expired)) over = true
+        else if (options.onSlow == "stop" && slowNow.nonEmpty) { reason = Some("slow"); over = true }
+        else if (expired) { reason = Some("timeout"); over = true }
+        else Thread.sleep(100)
+      }
+      val why = reason.getOrElse("timeout")
+      val errors = JSON.int(state, "errors").getOrElse(0)
+      val status = Bulk.rowStatus(why, JSON.string(state, "status").getOrElse(""), errors)
+      val running = listOf(state.get("running")).flatMap(Bulk.slowOf).map(_.execution).toSet
+      val row = Bulk.Row(path, status, revision, if (status == "running" || status == "unavailable") Some(why) else None,
+        None, errors, JSON.int(state, "warnings").getOrElse(0), Bulk.firstError(state.getOrElse("first_error", null)),
+        slowSteps.result(running), Some(elapsed))
+      (row, Bulk.stopAfter(status, options.onFailure, options.onSlow, why))
+    } catch {
+      case NonFatal(e) => (Bulk.Row(path, "unavailable", reason = Some(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))), None)
+    }
+  }
+
+  /** Bulk `check`: the theories one at a time, in order, each to the end before the next is marked required. */
+  private def bulkCheck(arguments: Obj): Obj = {
+    val options = bulkOptionsOf(arguments)
+    val targets = bulkTargets(arguments)
+    require(targets.nonEmpty, "No theories to check")
+    val started = System.nanoTime()
+    val deadline = started + TimeUnit.MILLISECONDS.toNanos(options.timeoutMillis)
+    val listed = targets.collect { case Right(path) => Bulk.canonical(path) -> path }.toMap
+    val rows = mutable.ListBuffer.empty[Bulk.Row]
+    val outcomes = mutable.Map.empty[String, String]
+    var stop: Option[String] = None
+    var remaining = targets
+    while (remaining.nonEmpty && stop.isEmpty) {
+      val target = remaining.head
+      remaining = remaining.tail
+      if (System.nanoTime() >= deadline) {
+        stop = Some(Bulk.Timeout)
+        remaining = target :: remaining
+      } else target match {
+        case Left(name) => rows += Bulk.Row(name, "unavailable", reason = Some("not_found"))
+        case Right(path) =>
+          val (row, stopped) = bulkTheory(path, options, deadline, outcomes.toMap, listed)
+          rows += row
+          outcomes(Bulk.canonical(path)) = row.status
+          stop = stopped
+      }
+    }
+    stop.foreach(why => rows ++= Bulk.skippedRest(remaining.map(_.merge), why))
+    val all = rows.toList
+    val cleared = if (Bulk.clearsRequired(options.clearAfter, all)) Some(GUI_Thread.now(clearRequired()).size) else None
+    result(obj((Bulk.summary(all, stop) ++
+      Map("theories" -> all.map(_.toMap), "elapsed_ms" -> TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)) ++
+      cleared.map("cleared_required" -> _)).toSeq*))
   }
 
   /** What `check` lists. `warnings` has no effect when `mode` is not `all`. */
@@ -657,7 +848,12 @@ final class Plugin extends EBPlugin {
     (report, keys)
   }
 
-  private def check(buffer: Buffer, entry: TrackedBuffer, arguments: Obj): Obj = {
+  private def check(buffer: Buffer, entry: TrackedBuffer, arguments: Obj): Obj =
+    checkState(buffer, entry, arguments)._1
+
+  /** One look at the check: the reply, and how many of the selected steps have not yet ended (finished,
+    * failed or canceled), which bulk mode uses to tell when a failed theory has stopped running. */
+  private def checkState(buffer: Buffer, entry: TrackedBuffer, arguments: Obj): (Obj, Int) = {
     val offset = checkedOffset(buffer, arguments)
     val slowMillis = if (arguments.contains("slow_ms"))
       argument(JSON.int(arguments, "slow_ms"), "slow_ms") else 5000
@@ -665,7 +861,7 @@ final class Plugin extends EBPlugin {
     val options = diagnosticOptions(arguments)
     val base = bufferInfo(buffer)
     if (session().isEmpty || !JEdit_Options.continuous_checking())
-      return result(base + ("status" -> "checking_unavailable"))
+      return (result(base + ("status" -> "checking_unavailable")), 0)
 
     if (offset.isEmpty) {
       Document_Model.get_model(buffer).foreach { model =>
@@ -674,7 +870,7 @@ final class Plugin extends EBPlugin {
     }
 
     stableSnapshot(buffer) match {
-      case None => result(base + ("status" -> "pending"))
+      case None => (result(base + ("status" -> "pending")), 0)
       case Some(snapshot) =>
         val current = observe(entry, snapshot)
         val target = offset.flatMap(snapshot.current_command(snapshot.node_name, _))
@@ -709,8 +905,9 @@ final class Plugin extends EBPlugin {
         val steps = if (options.summary)
           obj("running" -> running.filter(_.get("slow").contains(true)), "running_steps" -> running.size)
         else obj("running" -> running)
-        result(base ++ obj("status" -> status) ++ baselineState ++ report ++ steps ++
-          obj("commands" -> selected.size, "finished" -> selected.count(_.status.is_finished)))
+        (result(base ++ obj("status" -> status) ++ baselineState ++ report ++ steps ++
+          obj("commands" -> selected.size, "finished" -> selected.count(_.status.is_finished))),
+          selected.count(step => !step.status.is_terminated && !step.status.is_failed))
     }
   }
 

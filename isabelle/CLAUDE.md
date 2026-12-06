@@ -75,17 +75,31 @@ Keep proof attempts in the buffer while iterating. Use the
 ## Verify the whole session
 
 Once the edited theory reports `checked`, verify the complete session in
-jEdit. Open every theory listed in the target session's `ROOT`, including
-theories under subdirectories. For each path, read its current revision and
-call `check` without an `offset`. This marks all the session theories
-required, including independent theories that the one you were editing does
-not import. You can also mark them required in jEdit's **Theories** panel.
+jEdit. The quickest way is one bulk call: `check` with `root` set to the
+absolute path of the session's `ROOT` (or `paths`, in dependency order). It
+reloads each theory from disk, checks them one at a time, and returns one row
+per theory with `status`, error and warning counts, the first error and any
+slow steps, skipping theories that import a failed one
+(`dependency_failed`). Save your edits first, because `reload` discards unsaved
+buffer edits (pass `reload: false` to check the buffers instead). The call
+blocks other requests, so give `timeout_ms` enough time. By default it returns
+at a slow step (`on_slow: stop`) so you can `cancel` it. Fix the first failed
+theory, then call it again. Check a failed theory in detail with a single-path
+`check` at the row's `revision`.
+
+Without the bulk call: open every theory listed in the target session's
+`ROOT`, including theories under subdirectories. For each path, read its
+current revision and call `check` without an `offset`. This marks all the
+session theories required, including independent theories that the one you
+were editing does not import. You can also mark them required in jEdit's
+**Theories** panel.
 
 Address errors as they are reported. If you edit an imported theory, check
 its affected dependents again once that theory reports `checked`. Before
 handing off or committing, confirm every theory reports `checked`, save the
 checked revisions, and confirm they are clean.
-After full-session checks, call `clear_required_theories` to return to
+After full-session checks, call `clear_required_theories` (or pass
+`clear_required_after: true` to the bulk call) to return to
 perspective-based checking. This clears every Required flag in the shared
 jEdit session, including flags set manually.
 Use command-line verification with `isabelle build` or

@@ -47,7 +47,7 @@ def test(endpoint, theory, test_clear_required):
         return reply["result"]
 
     def tool(name, **arguments):
-        if name not in {"list_theories", "clear_required_theories"}:
+        if name not in {"list_theories", "clear_required_theories"} and not {"paths", "root"} & set(arguments):
             arguments.setdefault("path", str(theory))
         return rpc("tools/call", {"name": name, "arguments": arguments})["structuredContent"]
 
@@ -329,6 +329,109 @@ def test(endpoint, theory, test_clear_required):
         assert not reloaded["dirty"] and reloaded["revision"] != dirty["revision"], reloaded
         assert tool("check", revision=dirty["revision"], wait_ms=0)["status"] == "conflict"
         print("Reloaded a changed file without asking, discarding unsaved edits.", flush=True)
+
+        # Bulk check: a small session with a failing theory, one that imports it and one that is independent.
+        bulk = theory.parent / "bulk"
+        bulk.mkdir()
+        names = {"bad": "Mcp_Bulk_Bad", "dep": "Mcp_Bulk_Dep", "free": "Mcp_Bulk_Free", "slow": "Mcp_Bulk_Slow"}
+        files = {key: bulk / (name + ".thy") for key, name in names.items()}
+        bad_text = ('theory Mcp_Bulk_Bad\n  imports Main\nbegin\n\n'
+                    'lemma bad: "n + 0 = (n::nat)"\n  by (rule conjI)\n\nend\n')
+        files["bad"].write_text(bad_text, encoding="utf-8")
+        files["dep"].write_text('theory Mcp_Bulk_Dep\n  imports "./Mcp_Bulk_Bad"\nbegin\n\n'
+                                'lemma dep: "True"\n  by simp\n\nend\n', encoding="utf-8")
+        files["free"].write_text('theory Mcp_Bulk_Free\n  imports Main\nbegin\n\n'
+                                 'lemma free: "True"\n  by simp\n\nend\n', encoding="utf-8")
+        files["slow"].write_text('theory Mcp_Bulk_Slow\n  imports Main\nbegin\n\n'
+                                 'lemma slow: "True"\n  apply (tactic \u2039(OS.Process.sleep (Time.fromSeconds 12); all_tac)\u203a)\n'
+                                 '  by simp\n\nend\n', encoding="utf-8")
+        (bulk / "ROOT").write_text(
+            "session Mcp_Bulk_Root = HOL +\n  theories\n    Mcp_Bulk_Bad\n    Mcp_Bulk_Dep\n    Mcp_Bulk_Free\n    Mcp_Bulk_Missing\n",
+            encoding="utf-8")
+        listed = [str(files[key].resolve()) for key in ("bad", "dep", "free")]
+
+        def statuses(reply):
+            return [row["status"] for row in reply["theories"]]
+
+        def assert_compact(reply):
+            for row in reply["theories"]:
+                assert not {"diagnostics", "text", "running", "later_errors"} & set(row), row
+                assert all(isinstance(row.get(key, 0), int) for key in ("errors", "warnings")), row
+
+        first = tool("check", paths=listed)
+        assert statuses(first) == ["failed", "skipped", "checked"], first
+        assert first["status"] == "failed" and first["reason"] == "complete", first
+        assert [row["path"] for row in first["theories"]] == listed, first
+        bad_row, dep_row, free_row = first["theories"]
+        assert bad_row["errors"] >= 1 and isinstance(bad_row["revision"], str), bad_row
+        assert {"message", "command", "start", "end"} <= set(bad_row["first_error"]), bad_row
+        assert bad_row["first_error"]["start"] >= bad_text.index("by"), bad_row
+        assert dep_row["reason"] == "dependency_failed" and dep_row["dependency"] == listed[0], dep_row
+        assert "revision" not in dep_row and "errors" not in dep_row, dep_row
+        assert free_row["errors"] == 0 and free_row["warnings"] == 0 and "first_error" not in free_row, free_row
+        assert first["counts"] == {"failed": 1, "skipped": 1, "checked": 1}, first
+        assert_compact(first)
+        stopped = tool("check", paths=listed, on_failure="stop")
+        assert statuses(stopped) == ["failed", "skipped", "skipped"], stopped
+        assert [row["reason"] for row in stopped["theories"][1:]] == ["stopped", "stopped"], stopped
+        assert stopped["status"] == "failed" and stopped["reason"] == "failed", stopped
+        from_root = tool("check", root=str(bulk / "ROOT"))
+        assert statuses(from_root)[:3] == ["failed", "skipped", "checked"], from_root
+        assert from_root["theories"][3] == {"path": "Mcp_Bulk_Missing", "status": "unavailable", "reason": "not_found"}, from_root
+        for refused in (dict(paths=listed, path=listed[0]), dict(paths=listed, root=str(bulk / "ROOT")),
+                        dict(paths=listed, on_failure="never")):
+            assert "message" in tool("check", **refused), refused
+        out_of_time = tool("check", paths=listed, timeout_ms=0)
+        assert statuses(out_of_time) == ["skipped"] * 3 and out_of_time["reason"] == "timeout", out_of_time
+        assert out_of_time["status"] == "incomplete", out_of_time
+        assert {row["reason"] for row in out_of_time["theories"]} == {"timeout"}, out_of_time
+        # With reload (the default) the files are checked as they are on disk, so the repair is seen at once.
+        files["bad"].write_text(bad_text.replace("by (rule conjI)", "by simp"), encoding="utf-8")
+        repaired = tool("check", paths=listed)
+        assert statuses(repaired) == ["checked"] * 3 and repaired["status"] == "checked", repaired
+        assert repaired["reason"] == "complete" and "cleared_required" not in repaired, repaired
+        assert all(row["revision"] == tool("read_theory", path=row["path"])["revision"]
+                   for row in repaired["theories"]), repaired
+        # Without reload the buffers are checked as they are, unsaved edits included.
+        current = tool("read_theory", path=listed[0])
+        tool("apply_edit", path=listed[0], revision=current["revision"], edits=[
+            {"old_text": "by simp", "new_text": "by (rule conjI)"}])
+        unsaved_run = tool("check", paths=listed, reload=False)
+        assert statuses(unsaved_run) == ["failed", "skipped", "checked"], unsaved_run
+        reloaded_run = tool("check", paths=listed, reload=True)
+        assert statuses(reloaded_run) == ["checked"] * 3, reloaded_run
+        # A slow step stops the call by default and returns the execution to cancel; the rest is skipped.
+        slow_listed = [str(files["slow"].resolve()), listed[2]]
+        started = time.monotonic()
+        slow_run = tool("check", paths=slow_listed, slow_ms=250)
+        assert time.monotonic() - started < 10, slow_run
+        assert statuses(slow_run) == ["running", "skipped"] and slow_run["reason"] == "slow", slow_run
+        assert slow_run["status"] == "incomplete" and slow_run["theories"][1]["reason"] == "stopped", slow_run
+        slow_row = slow_run["theories"][0]
+        assert slow_row["reason"] == "slow" and slow_row["slow"][0]["command"] == "apply", slow_row
+        assert slow_row["slow"][0]["duration_ms"] >= 250 and slow_row["slow"][0]["execution"], slow_row
+        canceled = tool("cancel", path=slow_row["path"], revision=slow_row["revision"],
+                        execution=slow_row["slow"][0]["execution"])
+        assert canceled["status"] == "cancel_requested", canceled
+        assert tool("check", path=slow_row["path"], revision=slow_row["revision"])["status"] == "canceled"
+        if test_clear_required:
+            cleared_run = tool("check", paths=[listed[2]], clear_required_after=True)
+            assert cleared_run["status"] == "checked" and cleared_run["cleared_required"] >= 1, cleared_run
+            assert tool("clear_required_theories")["cleared"] == []
+        # A single-path check is as before: no bulk keys, and the same fields as the first checks of this test.
+        free = tool("open_theory", path=listed[2])
+        single = tool("check", path=listed[2], revision=free["revision"])
+        assert set(single) == {"path", "dirty", "revision", "length", "status", "errors", "warnings", "later_errors",
+                               "proof_unfinished", "diagnostics", "running", "commands", "finished", "reason"}, single
+        assert single["status"] == "checked" and single["reason"] == "checked" and single["diagnostics"] == [], single
+        broken_bad = tool("apply_edit", path=listed[0], revision=tool("open_theory", path=listed[0])["revision"],
+                          edits=[{"old_text": "by simp", "new_text": "by (rule conjI)"}])
+        bad_single = tool("check", path=listed[0], revision=broken_bad["revision"])
+        assert bad_single["status"] == "failed" and bad_single["reason"] == "failed", bad_single
+        assert not {"theories", "first_error", "counts", "elapsed_ms"} & set(bad_single), bad_single
+        assert bad_single["diagnostics"][0]["role"] == "primary", bad_single
+        print("Checked a small session in one call: skipped a dependent of a failed theory, stopped on "
+              "failure and on a slow step, and left single-path check unchanged.", flush=True)
     finally:
         client.stdin.close()
         try:

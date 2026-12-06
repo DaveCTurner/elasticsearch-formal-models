@@ -52,6 +52,7 @@ trust with editing and evaluating Isabelle theory text in your editor session.
 | `read_theory(path, offset?, limit?, find?, max_matches?)` | Read the current unsaved text, revision, dirty flag and `length`. `offset` and `limit` read part of the text. **Without `limit` the reply holds at most 4000 UTF-16 units from `offset`** (set the JVM property `jedit_mcp.read_limit` to change this); when there is more, it has `truncated: true` and a `hint`, and `length` is the total. Pass `limit` for more (an explicit `limit` is not capped). `find` returns the offsets and lines where a string occurs, without the text, and the cap does not apply to it. |
 | `reload_theory(path)` | Discard the buffer, including unsaved edits, without asking, and reload the file from disk. Use it after the file changed outside jEdit, for example after the formatter. |
 | `apply_edit(path, revision, edits? , whole_text?, check?, offset?, slow_ms?, wait_ms?, warnings?, diagnostics?, max_diagnostics?, since_revision?, summary?)` | Change the shared buffer. Each edit is `{start, end, text}`, or `{old_text, new_text}` for the one place where `old_text` occurs. `whole_text` replaces the whole buffer. **With `check: true`** it then checks the new revision in the same call (see "Edit and check in one call" below). Without `check` the reply and behaviour are unchanged, and the check options are ignored. |
+| `check(paths \| root, reload?, on_failure?, on_slow?, slow_ms?, timeout_ms?, clear_required_after?)` | **Bulk mode**: check many theories in one call, one at a time in order, with one compact row each, skipping the dependents of a failed theory. Given `paths` or `root` instead of `path` and `revision`. See "Bulk check" below. |
 | `check(path, revision, offset?, slow_ms?, wait_ms?, warnings?, diagnostics?, max_diagnostics?, since_revision?, summary?)` | Read diagnostics and running steps, and wait for the outcome (see below). An offset selects the command to check. Omitting it marks the theory **Required** in jEdit so the whole theory is processed. **The default for warnings changed: `diagnostics` no longer lists warnings unless `warnings: true`**; the reply always has the `warnings` count. **With `since_revision`** the reply lists only the diagnostics that are new since that earlier checked revision (see "Incremental diagnostics"); without it nothing changes. See "Diagnostics in `check`" below. |
 | `clear_required_theories()` | Clear every loaded theory’s **Required** flag in the shared session. Returns the paths in `cleared`. |
 | `proof_state(path, revision, offset, at)` | Read the rendered proof state before or after the selected command. `at` is `before` or `after`. |
@@ -77,6 +78,116 @@ or a running step has been running for `slow_ms` (default 5000), or when
 inspect it, then wait again or `cancel` it. `wait_ms: 0` looks once and
 returns. Other requests on the connection wait while `check` waits, so a slow
 step ends the wait early enough to send `cancel`.
+
+### Bulk check
+
+`check` with `paths` (absolute `.thy` paths) or `root` (the absolute path of a
+`ROOT` file) instead of `path` and `revision` checks several theories in one
+call. Without `paths` or `root` nothing changes: a call with `path` behaves as
+described above. `path`, `revision`, `offset` and `since_revision` cannot be
+combined with bulk mode, nor can `paths` with `root`. (`wait_ms`, `warnings`,
+`diagnostics`, `max_diagnostics` and `summary` are ignored: rows are always
+compact.)
+
+Inputs:
+
+- `paths`: the theories, checked in the order given, each once. A theory should
+  come after the theories it imports. `root`: the theories of every session in
+  the `ROOT` file, read with Isabelle's own `ROOT` parser, in file order. A name
+  is looked for relative to the session directory (its `path`) and then in each
+  of its `directories`; one with no file gets the row `unavailable`, reason
+  `not_found`. `ROOT` lists theories in dependency order, as Isabelle requires.
+- `reload` (default `true`): reload each theory from disk before checking it
+  (as `reload_theory` does, and opening it if it has no buffer), discarding
+  unsaved edits, so that the files as they are on disk are checked. With `false`
+  the current buffers are checked, unsaved edits included, and a theory with no
+  buffer is opened. Callers pass no revisions. Each row has the `revision` that
+  was checked.
+- `on_failure`: `continue` (default) goes on with theories that do not depend on
+  the failed one; `stop` returns at the first failed theory.
+- `on_slow`: `stop` (default) returns as soon as a step has run for `slow_ms`
+  (default 5000), with that theory `running`, so that the caller can `cancel`
+  the step (the row's `slow` entry has its `execution`; the revision is in the
+  row) and call again. `continue` keeps waiting.
+- `timeout_ms`: the longest time for the whole call (default 600000).
+- `clear_required_after` (default `false`): after the last theory, as
+  `clear_required_theories` does (so it clears every Required flag in the shared
+  session, including manual ones). The reply then has `cleared_required`, the
+  number cleared. It is not done if a theory is still `running`.
+
+Reply: `status` (`checked` if every theory is; `incomplete` if a theory is still
+running or the rest was left out for lack of time; otherwise `failed`),
+`reason` (`complete`, or what ended the call early: `failed`, `slow`,
+`timeout`), `counts` (rows per status), `elapsed_ms` and `theories`, one row
+per requested theory in order:
+
+- `path`, `revision`, `status`, `elapsed_ms`.
+- `status`: `checked`, `failed`, `running` (the call ended while it ran: a slow
+  step or the time was up; `reason` says which), `unavailable` (`reason`:
+  `not_found`, `loading`, `conflict` if the buffer changed during the check,
+  `checking_unavailable`, or an error message), `canceled` (a step was canceled
+  elsewhere), or `skipped`.
+- `skipped` has a `reason`: `dependency_failed` (with `dependency`, the
+  imported theory that was not `checked`), `stopped` (after `on_failure: stop`
+  or `on_slow: stop`) or `timeout`. A skipped theory is reloaded (with
+  `reload: true`) so that its header can be read, but it is not checked, has no
+  `revision` in its row, and is never marked required.
+- `errors` and `warnings` are counts only. Warnings are never listed.
+  `first_error` has the `message`, the `command`, and its `start`, `end` and
+  `line`: the first error of the failing proof, as `check`'s `first_error`.
+  `slow` lists the steps that ran for at least `slow_ms`, with `command`,
+  `start`, `end`, `line` and `duration_ms` (the longest seen), and an
+  `execution` for those still running.
+- No theory text and no diagnostics list. To see a failed theory in full, call
+  `check` with its `path` and the row's `revision`.
+
+How it runs:
+
+- **One theory at a time.** A theory is reloaded, marked Required and waited on
+  to the end, as `check` without an offset does, before the next is touched, so
+  at most one theory is newly required at a time (a theory later in the list
+  that imports earlier ones needs them anyway). After a failure with
+  `on_failure: continue` the wait goes on until the steps of the theory have
+  ended, so that the counts are complete and nothing of it is still running
+  when the next starts. With `on_failure: stop` the call returns once the
+  failing proof has finished, as `check` does, and the rest of that theory may
+  still be running. Finished theories stay Required, as after single checks;
+  `clear_required_theories` or `clear_required_after` removes the flags. The plugin does not un-require a
+  theory itself: `clear_required_theories` clears every flag in the shared
+  session, and clearing one flag gains nothing, since results of finished
+  commands are kept and a dependent keeps its imports processed.
+- **The import relation** comes from the header of each theory. After a theory
+  is reloaded, its header is read from the buffer text with
+  `PIDE.resources.check_thy`, the function that Isabelle/jEdit itself uses to
+  read a theory header and resolve its `imports`. The resolved import names are
+  file paths (`Document.Node.Name.node`), which are compared with the requested
+  paths. This was chosen over the prover's version nodes because it needs no
+  snapshot (which can be out of date just after a reload) and works for a
+  theory that has not been checked yet, and over parsing `imports` text
+  because relative and quoted imports then resolve exactly as in the prover.
+  Limits: only imports of listed theories matter, and only direct ones, but a
+  skipped theory also holds back its own dependents, so chains are covered. A
+  listed theory that is reached only through an unlisted theory that imports a
+  failed one is checked and will report cascade errors. A buffer with no document
+  model yet, or a text with a bad header, is treated as having no imports.
+  Any theory that is not `checked` (failed, canceled, unavailable) holds back
+  its dependents.
+- **Revisions.** A reload (and the load of a new buffer) changes the buffer
+  revision, so the revision is read after the load has finished and is used for
+  the check of that theory. If the plugin's disk watcher reloads the buffer
+  again meanwhile (the file changed again within about 250 ms), the check
+  sees `conflict`; with `reload: true` the revision is read again and the check
+  continues, up to three times. A buffer changed by someone else during the check
+  gives `unavailable`, reason `conflict`.
+- **Blocking.** Other requests on the connection wait while a bulk call runs,
+  exactly as for `check`, so give `timeout_ms` enough for the whole list. The
+  call returns early, in time to `cancel`, on a slow step (`on_slow: stop`), at
+  the first failure (`on_failure: stop`) or when `timeout_ms` is up. At the
+  timeout the theory being checked is `running`, and those not yet reached
+  are `skipped` with reason `timeout`. Rows already returned stay valid.
+
+Heap: because only one theory is waited on at a time and nothing is required in
+advance, a bulk call does not mark a whole session required at once.
 
 ### Edit and check in one call
 
@@ -218,7 +329,9 @@ calls through protocol revision 2025-11-25, with negotiation for older clients.
 With the plugin running in an Isabelle/jEdit HOL session, run the following
 command against its endpoint. It uses a temporary theory and tests discovery,
 diagnostics, the preceding proof state, unsaved edits, stale revision handling,
-slow-step reporting, cancellation and saving.
+slow-step reporting, cancellation, saving and bulk check (a small session of
+three theories in a temporary directory, one failing, one importing it, one
+independent, and a slow one).
 
 ```sh
 python3 smoke_test.py /absolute/path/to/jedit/plugins/jedit_mcp.Plugin/endpoint

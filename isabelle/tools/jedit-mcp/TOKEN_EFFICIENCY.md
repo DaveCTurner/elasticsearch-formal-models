@@ -1,8 +1,8 @@
 # Making the jEdit MCP server more token-efficient
 
 Ideas for changes to the tools in `isabelle/tools/jedit-mcp` (see `README.md` for the current tool list). They come from a
-long session in which agents developed and verified proofs in `isabelle/cluster-coordination` through this server. Nothing
-here has been implemented. The notes were written from the README and from the replies seen in that session. Only the
+long session in which agents developed and verified proofs in `isabelle/cluster-coordination` through this server. Items 1 to 7 are now
+implemented (see the Status line of each). The notes were written from the README and from the replies seen in that session. Only the
 description of `check` and `checkReason` in item 3 was read from `src/Plugin.scala`; check the source before relying on any
 other claim about current behaviour. A "(seen)" mark means it was
 observed in a real reply.
@@ -18,12 +18,16 @@ needs, and agents edit by `old_text` or offsets so they rarely need the text at 
 
 ### 1. `open_theory` should not return the text by default (seen)
 
+Status: implemented (commit TE1).
+
 `open_theory` returns the whole text of the buffer, as well as the revision. For `Quorum.thy` (2 KB) this was harmless, but
 for the large theories it is huge. Add an `include_text` parameter, default `false`, so the reply is `path`, `revision`,
 `length`, `dirty` and `status`. Keep `include_text: true` for the old behaviour. Update the README, which says "The revision
 in the reply is the one to edit".
 
 ### 2. A bulk mode for `check`
+
+Status: implemented (commit TE2: `check` with `paths` or `root`; `Bulk.scala` holds the pure parts).
 
 Replace the loop "reload theory, check theory" run once per theory by a single call. This is a mode of the existing `check`
 tool, not a new tool: a single-path call must behave exactly as it does today.
@@ -54,6 +58,8 @@ tool, not a new tool: a single-path call must behave exactly as it does today.
 This reduces a full verification to one call.
 
 ### 3. A compact mode for `check`
+
+Status: implemented (commit TE3, including the first-failing-proof reporting).
 
 `check` replies carry the diagnostics for the whole theory. In this model nearly every theory carries the same duplicate
 rule or intro warnings, and they are repeated on every check.
@@ -90,15 +96,22 @@ Desired behaviour: stop at the first failing proof, but report every error in th
 - In `summary` mode, replace "the first error only" by the first error plus `proof_errors` (the rest of its proof), capped by
   `max_diagnostics`.
 
-The `errors_only` filter and the cap are one-line changes at the diagnostics construction in `check`.
+The failing proof must be chosen before any filtering or cap: it is the proof of the first error among all diagnostics (after
+`since_revision` filtering, item 7), and only then are `errors_only`, `warnings` and `max_diagnostics` applied to what that proof
+holds. Applying them first would pick the wrong proof, or none. So the filter and the cap are not one-line changes at the
+diagnostics construction; the choice of the failing proof comes first (see `Proofs.plan`).
 
 ### 4. Bounded defaults for `read_theory`
+
+Status: implemented (commit TE4).
 
 `read_theory` already has `offset`, `limit`, `find` and `max_matches`. An agent that omits `limit` gets the whole buffer. Cap
 the default read at a few thousand characters (configurable) and return `truncated: true` and the total `length`, with a hint to
 use `find` or `offset`/`limit`. Keep `limit` as the way to ask for more.
 
 ### 5. `apply_edit` can check
+
+Status: implemented (commit TE5).
 
 Add an optional `check: true` (with `slow_ms`, `wait_ms`) to `apply_edit`. It applies the edits and then checks the new
 revision (whole theory, or, if an `offset` is given, that command) in the same call and returns the new revision with the
@@ -107,13 +120,23 @@ revision conflicts.
 
 ### 6. A filter on `list_theories`
 
+Status: implemented (commit TE6).
+
 `list_theories` returns every open local buffer, including scratch files (about 35 entries in the session). Add an optional
 `prefix` (path prefix) and `paths_only` flag.
 
 ### 7. Incremental diagnostics
 
+Status: implemented (commit TE7).
+
 Add `since_revision` to `check`. The reply then omits diagnostics that were already present, unchanged, at that earlier
 revision, so a re-check after a small edit returns only what changed.
+
+## Status of verification
+
+The smoke tests for all items (`smoke_test.py`) were written but have never been run against a live jEdit, and the reply sizes
+before and after (an acceptance criterion below) were not measured. Only the pure parts (`Proofs`, `Incremental`, `Bulk`) were run,
+as assertion scripts compiled outside the repo, and `test_stdio.py` passes.
 
 ## Acceptance criteria
 
