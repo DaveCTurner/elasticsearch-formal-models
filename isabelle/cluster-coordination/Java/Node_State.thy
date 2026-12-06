@@ -48,8 +48,8 @@ text \<open>
 
 datatype node_lifecycle =
     Never_Started
-  | Started "node_paths" "node_memory_state"
   | Starting "node_paths" nat
+  | Started "node_paths" "node_memory_state"
   | Decommissioned
 
 record java_state =
