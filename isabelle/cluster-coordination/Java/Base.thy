@@ -121,6 +121,18 @@ text \<open>
   they are only ever set on a data node that is not master-eligible. The worker writes what it claimed, even if the
   node has moved on since, and it writes the term before the state.
 
+  The field \<open>completed_persisted_state\<close> is the persisted state that the worker of \<open>AsyncPersistedState\<close> has completed: the in-memory
+  state of the \<open>LucenePersistedState\<close> that the \<open>AsyncPersistedState\<close> wraps (its field \<open>persistedState\<close>), that is, its \<open>currentTerm\<close> and
+  \<open>lastAcceptedState\<close> (the record has a term, a position, a value and the two configurations). The delegate is created from the state
+  that the node read when it started (\<open>GatewayMetaState\<close>, \<open>new LucenePersistedState(persistedClusterStateService, currentTerm, clusterState)\<close>
+  inside \<open>new AsyncPersistedState(...)\<close>), and \<open>LucenePersistedState.setCurrentTerm\<close> and \<open>setLastAcceptedState\<close> assign these two fields only after the
+  write to the paths has succeeded. The worker writes through the delegate and not through the \<open>InMemoryPersistedState\<close> that the
+  \<open>AsyncPersistedState\<close> itself is: so the field changes exactly when a write of the worker completes, which is to say that it is
+  \<open>Some\<close> for a node with role \<open>Data_Only\<close>, and \<open>None\<close> for a node of any other role (a master-eligible node has a
+  \<open>LucenePersistedState\<close> and no \<open>AsyncPersistedState\<close>, and its persisted state is the one in memory; a coordinating-only node has
+  \<open>CoordinatingOnlyPersistedState\<close>, which is an \<open>InMemoryPersistedState\<close> without a \<open>LucenePersistedState\<close>, and no in-memory term or state of such a
+  delegate). The invariant \<open>completed_ok\<close> (in \<open>Copies\<close>) says that it equals the persisted state of the node.
+
   The field \<open>startup_persisted\<close> is the current term and the position of the last accepted state that a
   coordinating-only node read from its on-disk state when it started, which is all that it needs to remember
   of it. It is \<open>None\<close> once the node has no more to write: it writes its persisted state once, and then never
@@ -140,6 +152,11 @@ text \<open>
   (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L456\<close>),
   whose \<open>doRun\<close> has the local variables that are claimed
   (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L523\<close>).
+  \<open>completed_persisted_state\<close> stands for the fields \<open>currentTerm\<close> and \<open>lastAcceptedState\<close> of \<open>LucenePersistedState\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L590\<close>),
+  which are assigned after the write (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L646\<close>
+  and \<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L674\<close>),
+  and which the delegate has from the state that the node read (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L205\<close>).
   \<open>startup_persisted\<close> stands for \<open>startupTerm\<close> and \<open>stateForPersistence\<close> of
   \<open>CoordinatingOnlyPersistedState\<close>
   (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L391\<close>).
@@ -164,11 +181,12 @@ record node_memory_state =
   last_published_version :: nat
   last_published_configuration :: config
   publish_votes :: "node set"
-  (* AsyncPersistedState of a data node: the queued flags and the claims of the worker *)
+  (* AsyncPersistedState of a data node: the queued flags, the claims of the worker, and what the worker has completed *)
   new_current_term_queued :: bool
   new_state_queued :: bool
   claimed_term :: "nat option"
   claimed_state :: "(position \<times> cluster_state) option"
+  completed_persisted_state :: "on_disk_state option"
   (* CoordinatingOnlyPersistedState: what a coordinating-only node started with *)
   startup_persisted :: "(nat \<times> position) option"
 
@@ -392,6 +410,8 @@ lemma queue_fields[simp]:
   "claimed_term (queue_state node_memory_state) = claimed_term node_memory_state"
   "claimed_state (queue_term node_memory_state) = claimed_state node_memory_state"
   "claimed_state (queue_state node_memory_state) = claimed_state node_memory_state"
+  "completed_persisted_state (queue_term node_memory_state) = completed_persisted_state node_memory_state"
+  "completed_persisted_state (queue_state node_memory_state) = completed_persisted_state node_memory_state"
   "new_current_term_queued (queue_term node_memory_state) = (new_current_term_queued node_memory_state
                                                              \<or> node_role node_memory_state = Data_Only)"
   "new_state_queued (queue_state node_memory_state) = (new_state_queued node_memory_state

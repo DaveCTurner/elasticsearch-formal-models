@@ -92,6 +92,7 @@ definition unstarted_memory :: "node_memory_state" where
       new_state_queued               = False,
       claimed_term                   = None,
       claimed_state                  = None,
+      completed_persisted_state      = None,
       startup_persisted              = None
     \<rparr>"
 
@@ -120,6 +121,7 @@ definition memory_of_persisted_state :: "role \<Rightarrow> on_disk_state \<Righ
       new_state_queued               = False,
       claimed_term                   = None,
       claimed_state                  = None,
+      completed_persisted_state      = (if new_role = Data_Only then Some on_disk_state else None),
       startup_persisted              = (if new_role = Coordinating_Only
                                         then Some (on_disk_term on_disk_state, on_disk_position on_disk_state)
                                         else None)

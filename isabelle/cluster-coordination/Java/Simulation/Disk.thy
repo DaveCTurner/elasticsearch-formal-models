@@ -2009,8 +2009,11 @@ next
   case True
   let ?memory_state = "java_memory state node"
   obtain claimed where claimed: "claimed_term ?memory_state = Some claimed" using True by auto
-  let ?new_memory_state = "?memory_state\<lparr>claimed_term := None\<rparr>"
   let ?new_persisted_state = "(java_persisted_state state node)\<lparr>on_disk_term := claimed\<rparr>"
+  let ?new_memory_state = "?memory_state\<lparr>
+    claimed_term              := None,
+    completed_persisted_state := Some ?new_persisted_state
+  \<rparr>"
   from True have data: "node_role ?memory_state = Data_Only" by simp
   have not_master: "node_role ?memory_state \<noteq> Master_Eligible" using data by simp
   have running: "java_running state node" by (rule java_running_of_role) (simp add: data)
@@ -2135,12 +2138,15 @@ next
   let ?memory_state = "java_memory state node"
   obtain claimed_position claimed_value where claimed: "claimed_state ?memory_state = Some (claimed_position, claimed_value)"
     using True by auto
-  let ?new_memory_state = "?memory_state\<lparr>claimed_state := None\<rparr>"
   let ?new_persisted_state = "(java_persisted_state state node)\<lparr>
     on_disk_position                := claimed_position,
     on_disk_value                   := claimed_value,
     on_disk_accepted_configuration  := stale_config,
     on_disk_committed_configuration := stale_config
+  \<rparr>"
+  let ?new_memory_state = "?memory_state\<lparr>
+    claimed_state             := None,
+    completed_persisted_state := Some ?new_persisted_state
   \<rparr>"
   from True have data: "node_role ?memory_state = Data_Only" and no_term: "claimed_term ?memory_state = None" by simp_all
   have not_master: "node_role ?memory_state \<noteq> Master_Eligible" using data by simp

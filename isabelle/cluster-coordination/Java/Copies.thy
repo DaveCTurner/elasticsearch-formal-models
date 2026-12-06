@@ -1046,6 +1046,286 @@ lemma copies_call_frame:
      (auto simp: Let_def java_put_def java_persist_def java_set_copies java_start_copies copies_decommissioned
            split: option.splits prod.splits if_splits)
 
+text \<open>
+  \<^bold>\<open>The completed persisted state of a data node.\<close> A node that is running with role \<open>Data_Only\<close> has, in its in-memory state, the persisted state that
+  its worker has completed (\<open>completed_persisted_state\<close>, the in-memory term and state of the \<open>LucenePersistedState\<close> that the
+  \<open>AsyncPersistedState\<close> wraps), and it is the persisted state of the node (the stored one, which is still what \<open>java_persisted_state\<close> reads for a
+  data node). A node that is running with another role has no such state. The two change together: a start gives the delegate the on-disk state that was read,
+  which is what the node persists then, and the last step of a write of the worker sets both to the persisted state that the worker has written
+  (a worker that is writing has not changed either yet). Nothing reads the field.
+\<close>
+
+definition completed_at :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
+  "completed_at state node \<longleftrightarrow>
+    (java_running state node \<longrightarrow>
+       completed_persisted_state (java_memory state node)
+       = (if node_role (java_memory state node) = Data_Only then Some (java_persisted_state state node) else None))"
+
+definition completed_ok :: "java_state \<Rightarrow> bool" where
+  "completed_ok state \<longleftrightarrow> (\<forall>node. completed_at state node)"
+
+lemma completed_ok_initial: "completed_ok java_initial"
+  by (simp add: completed_ok_def completed_at_def java_running_def java_initial_def)
+
+lemma completed_at_cong:
+  assumes "java_node first node = java_node second node"
+  shows "completed_at first node = completed_at second node"
+  by (simp add: completed_at_def java_running_def java_memory_def java_persisted_state_def assms)
+
+lemma completed_ok_update:
+  assumes ok: "completed_ok state"
+  assumes others: "\<And>other. other \<noteq> node \<Longrightarrow> java_node next_state other = java_node state other"
+  assumes node: "completed_at next_state node"
+  shows "completed_ok next_state"
+  unfolding completed_ok_def
+proof
+  fix other
+  show "completed_at next_state other"
+  proof (cases "other = node")
+    case True
+    then show ?thesis using node by simp
+  next
+    case False
+    then show ?thesis using completed_at_cong[OF others[OF False]] ok unfolding completed_ok_def by blast
+  qed
+qed
+
+lemma completed_old:
+  assumes ok: "completed_ok state" and running: "java_running state node"
+  shows "completed_persisted_state (java_memory state node)
+         = (if node_role (java_memory state node) = Data_Only then Some (java_persisted_state state node) else None)"
+  using ok running unfolding completed_ok_def completed_at_def by blast
+
+lemma completed_ok_with_write[simp]:
+  "completed_ok (java_with_write state node pending remaining failed) = completed_ok state"
+  by (simp add: completed_ok_def completed_at_def)
+
+lemma completed_ok_with_copies[simp]:
+  "completed_ok (java_with_copies state node copies) = completed_ok state"
+  by (simp add: completed_ok_def completed_at_def)
+
+lemma completed_ok_with_recorded[simp]:
+  "completed_ok (java_with_recorded state node recorded) = completed_ok state"
+  by (simp add: completed_ok_def completed_at_def)
+
+lemma completed_ok_decommission:
+  assumes ok: "completed_ok state"
+  shows "completed_ok (state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>)"
+proof (rule completed_ok_update[OF ok, of node])
+  fix other
+  assume "other \<noteq> node"
+  then show "java_node (state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>) other = java_node state other"
+    by simp
+next
+  show "completed_at (state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>) node"
+    by (simp add: completed_at_def java_running_def)
+qed
+
+lemma completed_ok_to_starting:
+  assumes ok: "completed_ok state" and started: "java_started state node"
+  shows "completed_ok (java_to_starting state node action remaining)"
+proof (rule completed_ok_update[OF ok, of node])
+  fix other
+  assume "other \<noteq> node"
+  then show "java_node (java_to_starting state node action remaining) other = java_node state other"
+    by (simp add: java_node_to_starting)
+next
+  show "completed_at (java_to_starting state node action remaining) node"
+    using java_to_starting_same[OF started] by (simp add: completed_at_def)
+qed
+
+lemma completed_ok_put:
+  assumes ok: "completed_ok state"
+  assumes role: "node_role mem = node_role (java_memory state node)"
+  assumes same: "completed_persisted_state mem = completed_persisted_state (java_memory state node)"
+  shows "completed_ok (java_put state node cond mem msgs)"
+proof (cases "java_running state node \<and> cond")
+  case False
+  then have "java_put state node cond mem msgs = state" by (simp only: java_put_def if_not_P[OF False] if_False)
+  then show ?thesis using ok by simp
+next
+  case True
+  then have running: "java_running state node" by simp
+  have old: "completed_persisted_state (java_memory state node)
+             = (if node_role (java_memory state node) = Data_Only then Some (java_persisted_state state node) else None)"
+    by (rule completed_old[OF ok running])
+  show ?thesis
+  proof (rule completed_ok_update[OF ok, of node])
+    fix other
+    assume "other \<noteq> node"
+    then show "java_node (java_put state node cond mem msgs) other = java_node state other"
+      using True by (simp add: java_put_def)
+  next
+    have eq: "java_put state node cond mem msgs
+              = (java_set
+                     state
+                     node
+                     (if node_role mem = Master_Eligible then persisted_state_of mem else java_persisted_state state node)
+                     mem)\<lparr>java_messages := java_messages state \<union> msgs\<rparr>"
+      using True by (simp add: java_put_def)
+    show "completed_at (java_put state node cond mem msgs) node"
+      unfolding eq completed_at_def
+      by (intro impI) (cases "node_role mem = Master_Eligible"; simp_all add: old role same)
+  qed
+qed
+
+lemma completed_ok_persist:
+  assumes ok: "completed_ok state"
+  assumes not_master: "java_running state node \<Longrightarrow> cond \<Longrightarrow> node_role mem \<noteq> Master_Eligible"
+  assumes data: "java_running state node \<Longrightarrow> cond \<Longrightarrow> node_role mem = Data_Only \<Longrightarrow> completed_persisted_state mem = Some persisted_state"
+  assumes other: "java_running state node \<Longrightarrow> cond \<Longrightarrow> node_role mem \<noteq> Data_Only \<Longrightarrow> completed_persisted_state mem = None"
+  shows "completed_ok (java_persist state node cond mem persisted_state)"
+proof (cases "java_running state node \<and> cond")
+  case False
+  then have "java_persist state node cond mem persisted_state = state" by (simp only: java_persist_def if_not_P[OF False] if_False)
+  then show ?thesis using ok by simp
+next
+  case True
+  show ?thesis
+  proof (rule completed_ok_update[OF ok, of node])
+    fix other
+    assume "other \<noteq> node"
+    then show "java_node (java_persist state node cond mem persisted_state) other = java_node state other"
+      using True by (simp add: java_persist_def)
+  next
+    have running: "java_running state node" and cond: cond using True by simp_all
+    have eq: "java_persist state node cond mem persisted_state = (java_set
+                                                                      state
+                                                                      node
+                                                                      persisted_state
+                                                                      mem)\<lparr>java_messages := java_messages state\<rparr>"
+      using True by (simp add: java_persist_def)
+    show "completed_at (java_persist state node cond mem persisted_state) node"
+      unfolding eq completed_at_def
+      using not_master[OF running cond] data[OF running cond] other[OF running cond]
+      by (intro impI) (cases "node_role mem = Data_Only"; simp_all)
+  qed
+qed
+
+lemma completed_ok_java_start:
+  assumes ok: "completed_ok state"
+  assumes data: "node_role memory = Data_Only \<Longrightarrow> completed_persisted_state memory = Some persisted_state"
+  assumes other: "node_role memory \<noteq> Data_Only \<Longrightarrow> completed_persisted_state memory = None"
+  shows "completed_ok (java_start state node persisted_state memory paths recorded)"
+proof (rule completed_ok_update[OF ok, of node])
+  fix other
+  assume "other \<noteq> node"
+  then show "java_node (java_start state node persisted_state memory paths recorded) other = java_node state other" by simp
+next
+  show "completed_at (java_start state node persisted_state memory paths recorded) node"
+    using data other by (cases "node_role memory = Data_Only")
+       (simp_all add: completed_at_def java_running_def java_start_def java_memory_def java_persisted_state_def)
+qed
+
+lemma completed_ok_start_call:
+  assumes ok: "completed_ok state"
+  shows "completed_ok (java_start
+                           state
+                           node
+                           (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+                           ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := eph\<rparr>)
+                           paths
+                           recorded)"
+  by (rule completed_ok_java_start[OF ok]) (simp_all add: memory_of_persisted_state_def)
+
+text \<open>
+  A call that is not a step of a write, a start or a decommission keeps \<open>completed_ok\<close>: it replaces the in-memory state of a node by an updated copy
+  that keeps the field, or, if it is a write of the worker, it sets the field and the persisted state that the node persists to the same on-disk state.
+  This holds of every call, whether or not it respects the caller contract.
+\<close>
+
+lemma completed_ok_plain_call:
+  assumes ok: "completed_ok state"
+  assumes nonstep: "\<not> write_step action" "\<not> is_start action" "\<And>node. action \<noteq> Java_Decommission node"
+  shows "completed_ok (java_call state action)"
+proof (cases action)
+  case (Java_CoordinationState_setInitialState node initial_position new_value initial_accepted initial_committed)
+  show ?thesis unfolding Java_CoordinationState_setInitialState java_call.simps Let_def by (rule completed_ok_put[OF ok]) simp_all
+next
+  case (Java_CoordinationState_handleStartJoin voter candidate new_term)
+  show ?thesis unfolding Java_CoordinationState_handleStartJoin java_call.simps Let_def by (rule completed_ok_put[OF ok]) simp_all
+next
+  case (Java_CoordinationState_handleJoin voter voter_role candidate join_term voter_position)
+  show ?thesis unfolding Java_CoordinationState_handleJoin java_call.simps Let_def by (rule completed_ok_put[OF ok]) simp_all
+next
+  case (Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config)
+  show ?thesis unfolding Java_CoordinationState_handleClientValue java_call.simps Let_def by (rule completed_ok_put[OF ok]) simp_all
+next
+  case (Java_CoordinationState_handlePublishRequest node request new_value)
+  show ?thesis unfolding Java_CoordinationState_handlePublishRequest java_call.simps Let_def by (rule completed_ok_put[OF ok]) simp_all
+next
+  case (Java_CoordinationState_handlePublishResponse voter voter_role leader position)
+  show ?thesis unfolding Java_CoordinationState_handlePublishResponse java_call.simps Let_def by (rule completed_ok_put[OF ok]) simp_all
+next
+  case (Java_CoordinationState_handleCommit node leader position)
+  show ?thesis
+  proof (cases "startup_persisted (java_memory state node)")
+    case None
+    show ?thesis
+      unfolding Java_CoordinationState_handleCommit java_call.simps Let_def None option.case
+      by (rule completed_ok_put[OF ok]) simp_all
+  next
+    case (Some startup)
+    obtain startup_term startup_position where startup_def: "startup = (startup_term, startup_position)" by (cases startup) simp
+    show ?thesis
+    proof (cases "node_role (java_memory state node) = Coordinating_Only")
+      case coordinating: True
+      show ?thesis
+        unfolding Java_CoordinationState_handleCommit java_call.simps Let_def Some startup_def option.case prod.case if_P[OF coordinating]
+        by (rule completed_ok_persist[OF ok]) (use completed_old[OF ok] coordinating in simp_all)
+    next
+      case False
+      show ?thesis
+        unfolding Java_CoordinationState_handleCommit java_call.simps Let_def Some startup_def option.case prod.case if_not_P[OF False]
+        by (rule completed_ok_put[OF ok]) simp_all
+    qed
+  qed
+next
+  case (Java_GatewayMetaState_start node new_role paths read_state)
+  then show ?thesis using nonstep by simp
+next
+  case (Java_Writer_prepareCommit inner)
+  then show ?thesis using nonstep by simp
+next
+  case (Java_Writer_completeCommit inner path)
+  then show ?thesis using nonstep by simp
+next
+  case (Java_Writer_completeCommit_fails inner)
+  then show ?thesis using nonstep by simp
+next
+  case (Java_Decommission node)
+  then show ?thesis using nonstep by simp
+next
+  case (Java_AsyncPersistedState_doRun_claim node)
+  show ?thesis unfolding Java_AsyncPersistedState_doRun_claim java_call.simps Let_def by (rule completed_ok_put[OF ok]) simp_all
+next
+  case (Java_AsyncPersistedState_doRun_setCurrentTerm node)
+  show ?thesis unfolding Java_AsyncPersistedState_doRun_setCurrentTerm java_call.simps Let_def by (rule completed_ok_persist[OF ok]) simp_all
+next
+  case (Java_AsyncPersistedState_doRun_setLastAcceptedState node)
+  show ?thesis unfolding Java_AsyncPersistedState_doRun_setLastAcceptedState java_call.simps Let_def by (rule completed_ok_persist[OF ok]) simp_all
+qed
+
+lemma completed_ok_complete:
+  assumes ok: "completed_ok state" and wa: "write_action action"
+  shows "completed_ok (java_complete state action)"
+proof (cases "is_start action")
+  case True
+  then obtain node new_role paths read_state where action_def: "action = Java_GatewayMetaState_start
+                                                                             node
+                                                                             new_role
+                                                                             paths
+                                                                             read_state"
+    by (cases action) simp_all
+  show ?thesis unfolding action_def java_complete_start by (rule completed_ok_start_call[OF ok])
+next
+  case False
+  have nonstep: "\<not> write_step action" using wa by (cases action) simp_all
+  have not_decommission: "\<And>node. action \<noteq> Java_Decommission node" using wa by auto
+  show ?thesis
+    unfolding java_complete_nonstart[OF False] by (rule completed_ok_plain_call[OF ok nonstep False not_decommission])
+qed
+
 locale copies_state = simulation +
   assumes copies: "copies_ok initial_configuration state"
   assumes recorded: "recorded_ok state"
@@ -1055,6 +1335,7 @@ locale copies_state = simulation +
   assumes published: "values_published state"
   assumes derived: "derived_ok state"
   assumes stale: "stale_copies_ok state"
+  assumes completed: "completed_ok state"
   assumes nonstale: "initial_configuration \<noteq> stale_config"
 
 context copies_state
@@ -2123,12 +2404,16 @@ lemma copies_ok_claim: "copies_ok initial_configuration (java_call state (Java_A
 lemma copies_ok_persist_term: "copies_ok initial_configuration (java_call state (Java_AsyncPersistedState_doRun_setCurrentTerm node))"
 proof -
   let ?memory = "java_memory state node"
+  let ?new_memory = "?memory\<lparr>
+    claimed_term              := None,
+    completed_persisted_state := Some ((java_persisted_state state node)\<lparr>on_disk_term := the (claimed_term ?memory)\<rparr>)
+  \<rparr>"
   have call: "java_call state (Java_AsyncPersistedState_doRun_setCurrentTerm node)
               = java_persist
                     state
                     node
                     (node_role ?memory = Data_Only \<and> claimed_term ?memory \<noteq> None)
-                    (?memory\<lparr>claimed_term := None\<rparr>)
+                    (?new_memory)
                     ((java_persisted_state state node)\<lparr>on_disk_term := the (claimed_term ?memory)\<rparr>)"
     by (simp add: Let_def)
   show ?thesis
@@ -2158,13 +2443,13 @@ proof -
                \<and> on_disk_state_wf ((java_persisted_state state node)\<lparr>on_disk_term := the (claimed_term ?memory)\<rparr>)"
       using claimed persisted_state_step_ahead_ok wf_claimed by simp
   next
-    show "startup_persisted (?memory\<lparr>claimed_term := None\<rparr>) = None
-          \<or> startup_persisted (?memory\<lparr>claimed_term := None\<rparr>) = startup_persisted ?memory"
+    show "startup_persisted (?new_memory) = None
+          \<or> startup_persisted (?new_memory) = startup_persisted ?memory"
       by simp
   next
     show "java_started state node \<Longrightarrow>
           node_role ?memory = Data_Only \<and> claimed_term ?memory \<noteq> None \<Longrightarrow>
-          node_role (?memory\<lparr>claimed_term := None\<rparr>) \<noteq> Master_Eligible"
+          node_role (?new_memory) \<noteq> Master_Eligible"
       by simp
   qed
 qed
@@ -2172,6 +2457,15 @@ qed
 lemma copies_ok_persist_state: "copies_ok initial_configuration (java_call state (Java_AsyncPersistedState_doRun_setLastAcceptedState node))"
 proof -
   let ?memory = "java_memory state node"
+  let ?new_memory = "?memory\<lparr>
+    claimed_state             := None,
+    completed_persisted_state := Some ((java_persisted_state state node)\<lparr>
+      on_disk_position                := fst (the (claimed_state ?memory)),
+      on_disk_value                   := snd (the (claimed_state ?memory)),
+      on_disk_accepted_configuration  := stale_config,
+      on_disk_committed_configuration := stale_config
+    \<rparr>)
+  \<rparr>"
   have call: "java_call state (Java_AsyncPersistedState_doRun_setLastAcceptedState node)
               = java_persist
                     state
@@ -2179,7 +2473,7 @@ proof -
                     (node_role ?memory = Data_Only
                      \<and> claimed_term ?memory = None
                      \<and> claimed_state ?memory \<noteq> None)
-                    (?memory\<lparr>claimed_state := None\<rparr>)
+                    (?new_memory)
                     ((java_persisted_state state node)\<lparr>
                       on_disk_position                := fst (the (claimed_state ?memory)),
                       on_disk_value                   := snd (the (claimed_state ?memory)),
@@ -2232,13 +2526,13 @@ proof -
                \<rparr>)"
       using claimed claim_facts unfolding persisted_state_step_def on_disk_state_wf_def by simp
   next
-    show "startup_persisted (?memory\<lparr>claimed_state := None\<rparr>) = None
-          \<or> startup_persisted (?memory\<lparr>claimed_state := None\<rparr>) = startup_persisted ?memory"
+    show "startup_persisted (?new_memory) = None
+          \<or> startup_persisted (?new_memory) = startup_persisted ?memory"
       by simp
   next
     show "java_started state node \<Longrightarrow>
           node_role ?memory = Data_Only \<and> claimed_term ?memory = None \<and> claimed_state ?memory \<noteq> None \<Longrightarrow>
-          node_role (?memory\<lparr>claimed_state := None\<rparr>) \<noteq> Master_Eligible"
+          node_role (?new_memory) \<noteq> Master_Eligible"
       by simp
   qed
 qed
@@ -2518,12 +2812,16 @@ lemma target_persist_term:
          \<and> on_disk_state_wf (java_persisted_state (java_call state (Java_AsyncPersistedState_doRun_setCurrentTerm node)) node)"
 proof -
   let ?memory = "java_memory state node"
+  let ?new_memory = "?memory\<lparr>
+    claimed_term              := None,
+    completed_persisted_state := Some ((java_persisted_state state node)\<lparr>on_disk_term := the (claimed_term ?memory)\<rparr>)
+  \<rparr>"
   have call: "java_call state (Java_AsyncPersistedState_doRun_setCurrentTerm node)
               = java_persist
                     state
                     node
                     (node_role ?memory = Data_Only \<and> claimed_term ?memory \<noteq> None)
-                    (?memory\<lparr>claimed_term := None\<rparr>)
+                    (?new_memory)
                     ((java_persisted_state state node)\<lparr>on_disk_term := the (claimed_term ?memory)\<rparr>)"
     by (simp add: Let_def)
   show ?thesis unfolding call
@@ -2567,7 +2865,7 @@ proof -
   next
     show "java_started state node \<Longrightarrow>
           node_role ?memory = Data_Only \<and> claimed_term ?memory \<noteq> None \<Longrightarrow>
-          node_role (?memory\<lparr>claimed_term := None\<rparr>) \<noteq> Master_Eligible"
+          node_role (?new_memory) \<noteq> Master_Eligible"
       by simp
   qed
 qed
@@ -2581,6 +2879,15 @@ lemma target_persist_state:
          \<and> on_disk_state_wf (java_persisted_state (java_call state (Java_AsyncPersistedState_doRun_setLastAcceptedState node)) node)"
 proof -
   let ?memory = "java_memory state node"
+  let ?new_memory = "?memory\<lparr>
+    claimed_state             := None,
+    completed_persisted_state := Some ((java_persisted_state state node)\<lparr>
+      on_disk_position                := fst (the (claimed_state ?memory)),
+      on_disk_value                   := snd (the (claimed_state ?memory)),
+      on_disk_accepted_configuration  := stale_config,
+      on_disk_committed_configuration := stale_config
+    \<rparr>)
+  \<rparr>"
   have call: "java_call state (Java_AsyncPersistedState_doRun_setLastAcceptedState node)
               = java_persist
                     state
@@ -2588,7 +2895,7 @@ proof -
                     (node_role ?memory = Data_Only
                      \<and> claimed_term ?memory = None
                      \<and> claimed_state ?memory \<noteq> None)
-                    (?memory\<lparr>claimed_state := None\<rparr>)
+                    (?new_memory)
                     ((java_persisted_state state node)\<lparr>
                       on_disk_position                := fst (the (claimed_state ?memory)),
                       on_disk_value                   := snd (the (claimed_state ?memory)),
@@ -2659,7 +2966,7 @@ proof -
   next
     show "java_started state node \<Longrightarrow>
           node_role ?memory = Data_Only \<and> claimed_term ?memory = None \<and> claimed_state ?memory \<noteq> None \<Longrightarrow>
-          node_role (?memory\<lparr>claimed_state := None\<rparr>) \<noteq> Master_Eligible"
+          node_role (?new_memory) \<noteq> Master_Eligible"
       by simp
   qed
 qed
@@ -4584,6 +4891,136 @@ next
     then have notcc: "\<And>inner path. action \<noteq> Java_Writer_completeCommit inner path" by blast
     show ?thesis
       by (rule stale_copies_ok_sub[OF stale call_messages_mono]) (use copies_call_frame[OF notcc] in blast) 
+  qed
+qed
+
+text \<open>
+  \<^bold>\<open>The completed persisted state is preserved by every call.\<close> A call that is not a step of a write, a start or a decommission is made of
+  \<open>java_put\<close> and \<open>java_persist\<close> (\<open>completed_ok_plain_call\<close>). The steps of a write change neither the in-memory state nor the persisted state that the node persists,
+  except the last, which returns the call (\<open>complete_commit_last\<close>): that is a call of the kind just described, or a start.
+\<close>
+
+lemma completed_ok_write_path:
+  assumes wa: "write_action action"
+  shows "completed_ok (java_call state (Java_Writer_completeCommit action path))"
+proof (cases "java_pending state (action_node action) = Some action
+              \<and> \<not> java_failed state (action_node action)
+              \<and> path \<in> java_remaining state (action_node action)")
+  case False
+  then have "java_call state (Java_Writer_completeCommit action path) = state" by (auto simp: Let_def)
+  then show ?thesis using completed by simp
+next
+  case True
+  then have pending: "java_pending state (action_node action) = Some action"
+    and nf: "\<not> java_failed state (action_node action)"
+    and pa: "path \<in> java_remaining state (action_node action)" by simp_all
+  show ?thesis
+  proof (cases "java_remaining state (action_node action) = {path}")
+    case more: False
+    show ?thesis using complete_commit_more[OF writer pending nf pa more] completed by simp
+  next
+    case last: True
+    show ?thesis
+      using complete_commit_last[OF writer pending nf pa last] completed_ok_complete[OF completed wa] by simp
+  qed
+qed
+
+theorem completed_ok_call:
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  shows "completed_ok (java_call state action)"
+proof (cases "java_call state action = state")
+  case True
+  then show ?thesis using completed by simp
+next
+  case changed: False
+  with contract have cc: "caller_contract initial_configuration state action" by simp
+  show ?thesis
+  proof (cases "write_step action")
+    case False
+    show ?thesis
+    proof (cases "is_start action")
+      case nonstart: False
+      show ?thesis
+      proof (cases "\<exists>node. action = Java_Decommission node")
+        case True
+        then obtain node where "action = Java_Decommission node" by blast
+        then show ?thesis using completed_ok_decommission[OF completed] by simp
+      next
+        case nodecom: False
+        then have notdecom: "\<And>node. action \<noteq> Java_Decommission node" by blast
+        then show ?thesis using completed_ok_plain_call[OF completed \<open>\<not> write_step action\<close> nonstart] by blast
+      qed
+    next
+      case True
+      then obtain node new_role paths read_state where action_def:
+        "action = Java_GatewayMetaState_start node new_role paths read_state"
+        by (cases action) simp_all
+      show ?thesis
+      proof (cases "java_decommissioned state node")
+        case True
+        then show ?thesis using action_def completed by simp
+      next
+        case alive: False
+        have call: "java_call state action
+                    = java_start
+                          state
+                          node
+                          (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
+                          ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                          paths
+                          (if new_role = Coordinating_Only then java_recorded state node else paths)"
+          using alive action_def by simp
+        show ?thesis unfolding call by (rule completed_ok_start_call[OF completed])
+      qed
+    qed
+  next
+    case True
+    then show ?thesis
+    proof (cases rule: write_step_cases)
+      case (Java_Writer_prepareCommit inner)
+      have shape: "java_call state action = state
+                   \<or> (java_started state (action_node inner)
+                      \<and> (\<exists>pending. java_call state action
+                          = java_with_write
+                                state
+                                (action_node inner)
+                                pending
+                                (writer_paths state inner)
+                                False))
+                   \<or> (java_started state (action_node inner)
+                      \<and> java_call state action
+                        = java_to_starting
+                              state
+                              (action_node inner)
+                              inner
+                              (writer_paths state inner))"
+        using Java_Writer_prepareCommit by (auto simp: Let_def split: if_splits)
+      from shape show ?thesis
+      proof (elim disjE conjE exE)
+        assume "java_call state action = state"
+        then show ?thesis using completed by simp
+      next
+        fix pending
+        assume "java_call state action
+                = java_with_write state (action_node inner) pending (writer_paths state inner) False"
+        then show ?thesis using completed by simp
+      next
+        assume started: "java_started state (action_node inner)"
+          and call: "java_call state action
+                     = java_to_starting state (action_node inner) inner (writer_paths state inner)"
+        show ?thesis unfolding call by (rule completed_ok_to_starting[OF completed started])
+      qed
+    next
+      case (Java_Writer_completeCommit inner path)
+      then have wa: "write_action inner" using cc by simp
+      show ?thesis unfolding Java_Writer_completeCommit by (rule completed_ok_write_path[OF wa])
+    next
+      case (Java_Writer_completeCommit_fails inner)
+      then show ?thesis using completed by (auto simp: Let_def split: if_splits)
+    qed
   qed
 qed
 

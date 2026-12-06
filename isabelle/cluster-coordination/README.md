@@ -92,6 +92,13 @@ position at term zero can differ (`derived_persisted_state` picks one). `stale_t
 persisted state is only a lower bound of the recorded copies (`derived_not_below`); the derived persisted state is the target of the pending write when the write
 has reached every recorded path (`java_derived_covered`).
 
+The in-memory state of a node has a field `completed_persisted_state` (`Java/Base`, group `AsyncPersistedState of a data node`): the persisted state that the worker
+of an `AsyncPersistedState` has completed, which is the in-memory `currentTerm` and `lastAcceptedState` of the `LucenePersistedState` that it wraps (assigned only after a write succeeded).
+It is `Some` of the on-disk state that the node read when it started for a node with role `Data_Only`, and `None` otherwise, and the last step of each write of the worker sets it to the
+persisted state that was written. The invariant `completed_ok` (`Java/Copies`; `completed_ok_call`, an assumption of the `copies_state` locale, a conjunct of `java_invariants`, exported as `java_completed_ok`) says that,
+for a node that is running, the field is `Some (java_persisted_state state node)` if its role is `Data_Only` and `None` otherwise. Nothing reads the field yet; it is the in-memory persisted state that a running data node
+will read instead of the stored `paths_persisted_state`.
+
 The model's order of copies (`on_disk_state_order`) does not include the current term, which the restart
 raises to the greatest on any path, uses the normalized position (a position at term zero is that of a node that has
 accepted nothing), and prefers a committed copy among copies that tie on position.

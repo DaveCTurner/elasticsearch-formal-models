@@ -800,7 +800,12 @@ next
                                              state
                                              node
                                              ((java_persisted_state state node)\<lparr>on_disk_term := the (claimed_term (java_memory state node))\<rparr>)
-                                             ((java_memory state node)\<lparr>claimed_term := None\<rparr>)"
+                                             ((java_memory state node)\<lparr>
+                                               claimed_term              := None,
+                                               completed_persisted_state := Some ((java_persisted_state state node)\<lparr>
+                                                 on_disk_term := the (claimed_term (java_memory state node))
+                                               \<rparr>)
+                                             \<rparr>)"
         using True unfolding Java_AsyncPersistedState_doRun_setCurrentTerm java_call.simps Let_def java_persist_def by simp
       show ?thesis unfolding eq
         by (rule values_published_set[OF ok _ _ _]) (use pairs in simp_all)
@@ -838,7 +843,15 @@ next
                                                on_disk_accepted_configuration  := stale_config,
                                                on_disk_committed_configuration := stale_config
                                              \<rparr>)
-                                             ((java_memory state node)\<lparr>claimed_state := None\<rparr>)"
+                                             ((java_memory state node)\<lparr>
+                                               claimed_state             := None,
+                                               completed_persisted_state := Some ((java_persisted_state state node)\<lparr>
+                                                 on_disk_position                := claimed_position,
+                                                 on_disk_value                   := claimed_value,
+                                                 on_disk_accepted_configuration  := stale_config,
+                                                 on_disk_committed_configuration := stale_config
+                                               \<rparr>)
+                                             \<rparr>)"
         using True claimed unfolding Java_AsyncPersistedState_doRun_setLastAcceptedState java_call.simps Let_def java_persist_def by simp
       show ?thesis unfolding eq
         by (rule values_published_set[OF ok]) (use pairs claimed in \<open>simp_all add: held_pair_def claim_pair_def\<close>)

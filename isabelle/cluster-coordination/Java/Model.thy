@@ -650,6 +650,10 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    flag is set and that the previous task has written everything that it claimed (so its claims
    are clear), says that a task is waiting and that the thread is free.
 
+   When a write of the worker completes, the in-memory state of the LucenePersistedState that it writes through (the field
+   completed_persisted_state of the memory) becomes the persisted state that it has written, together with the persisted state that
+   the node persists: LucenePersistedState assigns its currentTerm and lastAcceptedState only after the write succeeded.
+
    The worker's writes to the data paths are made of steps, like those of a master-eligible node (see Java_Writer_prepareCommit),
    but the node goes on with its other calls while a worker writes, because the worker does not hold the mutex. A write
    of the worker can fail part way through, as one of a master-eligible node can: the worker logs the exception and the
@@ -679,7 +683,10 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
             state
             node
             (node_role node_memory_state = Data_Only \<and> claimed_term node_memory_state \<noteq> None)
-            (node_memory_state\<lparr>claimed_term := None\<rparr>)
+            (node_memory_state\<lparr>
+              claimed_term              := None,
+              completed_persisted_state := Some ((java_persisted_state state node)\<lparr>on_disk_term := the (claimed_term node_memory_state)\<rparr>)
+            \<rparr>)
             ((java_persisted_state state node)\<lparr>on_disk_term := the (claimed_term node_memory_state)\<rparr>))"
 | "java_call state (Java_AsyncPersistedState_doRun_setLastAcceptedState node) =
     (let node_memory_state = java_memory state node
@@ -689,7 +696,15 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
             (node_role node_memory_state = Data_Only
              \<and> claimed_term node_memory_state = None
              \<and> claimed_state node_memory_state \<noteq> None)
-            (node_memory_state\<lparr>claimed_state := None\<rparr>)
+            (node_memory_state\<lparr>
+              claimed_state             := None,
+              completed_persisted_state := Some ((java_persisted_state state node)\<lparr>
+                on_disk_position                := fst (the (claimed_state node_memory_state)),
+                on_disk_value                   := snd (the (claimed_state node_memory_state)),
+                on_disk_accepted_configuration  := stale_config,
+                on_disk_committed_configuration := stale_config
+              \<rparr>)
+            \<rparr>)
             ((java_persisted_state state node)\<lparr>
               on_disk_position                := fst (the (claimed_state node_memory_state)),
               on_disk_value                   := snd (the (claimed_state node_memory_state)),
