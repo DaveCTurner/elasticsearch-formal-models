@@ -248,6 +248,42 @@ def test(endpoint, theory, test_clear_required):
         assert "applied" not in plain and "later_errors" not in plain, plain
         print("Applied edits and checked the new revision in one call.", flush=True)
 
+        # since_revision: diagnostics already present, unchanged, at an earlier checked revision are omitted.
+        # The counts describe the whole state, a new error is listed, and an unchanged failure stays failed.
+        base_revision = replace(multi, tool("read_theory"))["revision"]
+        settled = poll(lambda: tool("check", revision=base_revision, wait_ms=0),
+                       lambda reply: reply["commands"] > 0 and reply["finished"] == reply["commands"])
+        assert settled["errors"] >= 3 and "since_revision" not in settled and "baseline" not in settled, settled
+        lemma_three = "lemma three: \"False\"\n  by (rule conjI)\n\n"
+        grown = tool("apply_edit", revision=base_revision, check=True, since_revision=base_revision,
+                     edits=[{"old_text": "\nend\n", "new_text": "\n" + lemma_three + "end\n"}])
+        assert grown["applied"] is True and grown["baseline"] == "available", grown
+        assert grown["since_revision"] == base_revision and grown["status"] == "failed", grown
+        assert grown["reason"] == "failed" and grown["proof_unfinished"] == 0, grown
+        new_start = (multi.replace("\nend\n", "\n" + lemma_three + "end\n")).index("lemma three")
+        assert grown["diagnostics"] and all(item["proof"]["start"] == new_start for item in grown["diagnostics"]), grown
+        assert grown["diagnostics"][0]["role"] == "primary", grown
+        assert grown["omitted_unchanged"] == {"errors": settled["errors"], "warnings": settled["warnings"]}, grown
+        assert grown["errors"] == settled["errors"] + len(grown["diagnostics"]), grown
+        assert grown["later_errors"] == settled["errors"], grown
+        # Unknown and current revisions give no baseline, so everything is listed.
+        unknown = tool("check", revision=grown["revision"], since_revision="no-such-revision")
+        assert unknown["baseline"] == "unknown" and "omitted_unchanged" not in unknown, unknown
+        assert unknown["diagnostics"] == grown["diagnostics"], unknown
+        same = tool("check", revision=grown["revision"], since_revision=grown["revision"])
+        assert same["baseline"] == "current" and same["diagnostics"] == grown["diagnostics"], same
+        # Removing the new lemma leaves only unchanged errors: nothing is listed, but the check has failed.
+        reverted = tool("apply_edit", revision=grown["revision"], check=True, since_revision=base_revision,
+                        edits=[{"old_text": lemma_three, "new_text": ""}])
+        assert reverted["baseline"] == "available" and reverted["status"] == "failed", reverted
+        assert reverted["reason"] == "failed" and reverted["diagnostics"] == [], reverted
+        assert reverted["errors"] == settled["errors"], reverted
+        assert reverted["omitted_unchanged"]["errors"] == settled["errors"], reverted
+        assert "first_error" not in tool("check", revision=reverted["revision"], since_revision=base_revision,
+                                         summary=True), "unchanged errors are not first_error"
+        replace(fixed, tool("read_theory"))
+        print("Reported only the diagnostics that changed since an earlier revision.", flush=True)
+
         unsaved = replace(fixed.replace("by simp", "by auto"), tool("read_theory"))
         external = fixed + "\n"
         time.sleep(0.02)

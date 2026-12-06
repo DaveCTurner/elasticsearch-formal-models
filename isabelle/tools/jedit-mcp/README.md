@@ -51,8 +51,8 @@ trust with editing and evaluating Isabelle theory text in your editor session.
 | `open_theory(path, include_text?)` | Open or select a theory in jEdit, and wait for its buffer to load. The reply has `path`, `revision`, `length`, `dirty` and `status`, and the revision is the one to edit. **The reply no longer includes the text by default**; pass `include_text: true` for the old behaviour, or call `read_theory`. |
 | `read_theory(path, offset?, limit?, find?, max_matches?)` | Read the current unsaved text, revision, dirty flag and `length`. `offset` and `limit` read part of the text. **Without `limit` the reply holds at most 4000 UTF-16 units from `offset`** (set the JVM property `jedit_mcp.read_limit` to change this); when there is more, it has `truncated: true` and a `hint`, and `length` is the total. Pass `limit` for more (an explicit `limit` is not capped). `find` returns the offsets and lines where a string occurs, without the text, and the cap does not apply to it. |
 | `reload_theory(path)` | Discard the buffer, including unsaved edits, without asking, and reload the file from disk. Use it after the file changed outside jEdit, for example after the formatter. |
-| `apply_edit(path, revision, edits? , whole_text?, check?, offset?, slow_ms?, wait_ms?, warnings?, diagnostics?, max_diagnostics?, summary?)` | Change the shared buffer. Each edit is `{start, end, text}`, or `{old_text, new_text}` for the one place where `old_text` occurs. `whole_text` replaces the whole buffer. **With `check: true`** it then checks the new revision in the same call (see "Edit and check in one call" below). Without `check` the reply and behaviour are unchanged, and the check options are ignored. |
-| `check(path, revision, offset?, slow_ms?, wait_ms?, warnings?, diagnostics?, max_diagnostics?, summary?)` | Read diagnostics and running steps, and wait for the outcome (see below). An offset selects the command to check. Omitting it marks the theory **Required** in jEdit so the whole theory is processed. **The default for warnings changed: `diagnostics` no longer lists warnings unless `warnings: true`**; the reply always has the `warnings` count. See "Diagnostics in `check`" below. |
+| `apply_edit(path, revision, edits? , whole_text?, check?, offset?, slow_ms?, wait_ms?, warnings?, diagnostics?, max_diagnostics?, since_revision?, summary?)` | Change the shared buffer. Each edit is `{start, end, text}`, or `{old_text, new_text}` for the one place where `old_text` occurs. `whole_text` replaces the whole buffer. **With `check: true`** it then checks the new revision in the same call (see "Edit and check in one call" below). Without `check` the reply and behaviour are unchanged, and the check options are ignored. |
+| `check(path, revision, offset?, slow_ms?, wait_ms?, warnings?, diagnostics?, max_diagnostics?, since_revision?, summary?)` | Read diagnostics and running steps, and wait for the outcome (see below). An offset selects the command to check. Omitting it marks the theory **Required** in jEdit so the whole theory is processed. **The default for warnings changed: `diagnostics` no longer lists warnings unless `warnings: true`**; the reply always has the `warnings` count. **With `since_revision`** the reply lists only the diagnostics that are new since that earlier checked revision (see "Incremental diagnostics"); without it nothing changes. See "Diagnostics in `check`" below. |
 | `clear_required_theories()` | Clear every loaded theory’s **Required** flag in the shared session. Returns the paths in `cleared`. |
 | `proof_state(path, revision, offset, at)` | Read the rendered proof state before or after the selected command. `at` is `before` or `after`. |
 | `cancel(path, revision, execution)` | Request cancellation of a running execution reported by `check`. |
@@ -82,7 +82,7 @@ step ends the wait early enough to send `cancel`.
 
 `apply_edit` with `check: true` applies the edits and then runs `check` on the
 new revision, with the same options (`offset`, `slow_ms`, `wait_ms`, `warnings`,
-`diagnostics`, `max_diagnostics`, `summary`). `offset`, if given, is in the
+`diagnostics`, `max_diagnostics`, `since_revision`, `summary`). `offset`, if given, is in the
 buffer after the edit. The reply is the `check` reply, with the new `revision`,
 plus `applied: true`; it has no separate apply part. If the revision conflicts
 (or the buffer is still loading) nothing is edited and the reply is the one
@@ -125,6 +125,54 @@ Errors cascade, so `check` reports the first failing top-level proof (the
   capped by `max_diagnostics`), and `running` holds only the slow steps (the
   ones to inspect or `cancel`) with `running_steps` giving the number of
   running steps.
+
+### Incremental diagnostics (`since_revision`)
+
+`since_revision` is an earlier revision of the same buffer, typically the one
+before an edit. The reply then leaves out the diagnostics that were already
+present, unchanged, at that revision, so a re-check after a small edit shows
+only what changed. Without it the reply is exactly as before.
+
+- What the server remembers: for each tracked buffer, the diagnostics (all
+  errors and warnings, whatever `warnings`, `diagnostics` or `summary` asked
+  for) seen by the latest whole-theory look at each of the last 5 revisions. A
+  look with `offset` is not remembered, because it sees one command only. A
+  revision that was never checked, is older than the last 5 checked ones, or
+  belongs to a buffer that was closed has no baseline. A reload changes the
+  revision but earlier revisions stay remembered, though what a reload loaded
+  from disk usually differs from them.
+- What "unchanged" means: the same severity, the same message text, and the
+  same enclosing proof, where the proof is identified by the source text of its
+  top-level goal command (`lemma ...`), or by the command's own text for a
+  diagnostic outside a proof. Offsets are not used, because an edit shifts them.
+  Editing a lemma's statement makes all its diagnostics new; editing inside its
+  proof does not, so an error whose message is the same as before in the same
+  proof counts as unchanged even if the step moved or was rewritten. Messages
+  usually quote the failing goal or method, which limits this. If a message
+  occurs twice now and once at the baseline, one is reported as new.
+- The reply has `since_revision` and `baseline`: `available`; `unknown` (no
+  baseline remembered, so everything is listed, as without `since_revision`);
+  or `current` (the revision is the one being checked, which is no baseline, so
+  everything is listed). With a baseline it has `omitted_unchanged`, the
+  `errors` and `warnings` left out. Warnings are counted there even if
+  `warnings` is false and they would not have been listed anyway.
+- Counts (`errors`, `warnings`, `later_errors`) still describe the whole
+  current state. The failing proof, `primary` and `secondary`, `max_diagnostics`
+  and `summary` apply to what is left after filtering, so the failing proof is
+  the one with the first error that is not unchanged. `later_errors` counts
+  every error outside that proof, including unchanged ones. An error that was
+  not at the baseline is always listed (unless `diagnostics` is `none` or a cap
+  applies).
+- Waiting is not affected: `status`, `reason` and the wait for the failing proof
+  to finish use the full counts. A theory whose only errors are unchanged still
+  has `status: "failed"` and `reason: "failed"`, with an empty `diagnostics`
+  and `omitted_unchanged.errors` above 0; check `errors`, not the list, to see
+  that it did not pass. (With no new error, `proof_unfinished` refers to the
+  proof of the first unchanged error.)
+- `apply_edit` with `check: true` takes `since_revision` too, but there is no
+  default. Pass the revision you gave to `apply_edit` (the one before the edit)
+  to get only what the edit changed; that revision must have been checked as a
+  whole theory before, or the baseline is `unknown`.
 
 With `offset`, only the selected command is looked at, so the failing proof is
 the part of it that the command covers.

@@ -33,6 +33,9 @@ final class Plugin extends EBPlugin {
         "old_text" -> string, "new_text" -> string),
       "additionalProperties" -> false))
 
+  /** How many revisions' diagnostics are remembered for each buffer, for `since_revision`. */
+  private val baselineRevisions = 5
+
   private val checkOptions: List[(String, Obj)] = List(
     "slow_ms" -> obj("type" -> "integer", "minimum" -> 0,
       "description" -> "A running step this old ends the wait. Default 5000"),
@@ -45,6 +48,11 @@ final class Plugin extends EBPlugin {
     "max_diagnostics" -> obj("type" -> "integer", "minimum" -> 0,
       "description" -> ("List at most this many diagnostics. The reply then has truncated and " +
         "total_diagnostics")),
+    "since_revision" -> obj("type" -> "string",
+      "description" -> ("An earlier revision of this buffer that was checked as a whole theory. List only " +
+        "the diagnostics not already present, unchanged, at that revision (same message in the same proof). " +
+        "The counts still describe the whole current state and omitted_unchanged counts what was left out. " +
+        "If that revision is unknown or too old, everything is listed and baseline says so")),
     "summary" -> obj("type" -> "boolean",
       "description" -> ("Reply with counts, the first error (first_error) and the other errors of its " +
         "proof (proof_errors), and only the slow running steps. No warnings are listed. Default false")))
@@ -123,6 +131,8 @@ final class Plugin extends EBPlugin {
   private final class TrackedBuffer {
     var revision: String = UUID.random_string()
     val runningSince = mutable.Map.empty[Document_ID.Exec, Long]
+    /** The diagnostics seen by whole-theory checks of the last few revisions, for `since_revision`. */
+    val history = new Incremental.History(baselineRevisions)
     val listener: BufferAdapter = new BufferAdapter {
       override def contentInserted(buffer: JEditBuffer, line: Int, offset: Int,
         lines: Int, length: Int): Unit = changed()
@@ -575,7 +585,8 @@ final class Plugin extends EBPlugin {
   }
 
   /** What `check` lists. `warnings` has no effect when `mode` is not `all`. */
-  private case class DiagnosticOptions(warnings: Boolean, mode: String, max: Option[Int], summary: Boolean)
+  private case class DiagnosticOptions(warnings: Boolean, mode: String, max: Option[Int], summary: Boolean,
+    since: Option[String])
 
   private def diagnosticOptions(arguments: Obj): DiagnosticOptions = {
     val mode = JSON.string(arguments, "diagnostics").getOrElse("all")
@@ -583,15 +594,20 @@ final class Plugin extends EBPlugin {
     val max = if (arguments.contains("max_diagnostics"))
       Some(argument(JSON.int(arguments, "max_diagnostics"), "max_diagnostics")) else None
     require(max.forall(_ >= 0), "max_diagnostics must be nonnegative")
+    val since = if (arguments.contains("since_revision"))
+      Some(argument(JSON.string(arguments, "since_revision"), "since_revision")) else None
     DiagnosticOptions(JSON.bool(arguments, "warnings").getOrElse(false), mode, max,
-      JSON.bool(arguments, "summary").getOrElse(false))
+      JSON.bool(arguments, "summary").getOrElse(false), since)
   }
 
   /** The diagnostics of the selected steps, as fields of the `check` reply: the counts, the failing proof and
     * the listed diagnostics. `all` holds every step of the snapshot, in order, to find each step's proof.
-    * Only errors from the proof with the first error are listed. */
+    * Only errors from the proof with the first error are listed. With a `baseline` (the diagnostics of an
+    * earlier revision), diagnostics that match it are not listed, and the failing proof is the one with the
+    * first error that does not match; the counts still cover all diagnostics. Also returns the keys of all
+    * the diagnostics, to remember them as a baseline. */
   private def diagnosticsReport(buffer: Buffer, snapshot: Document.Snapshot, all: List[Step],
-    selected: List[Step], options: DiagnosticOptions): Obj = {
+    selected: List[Step], options: DiagnosticOptions, baseline: Option[Incremental.Tally]): (Obj, List[Incremental.Key]) = {
     val proofs = Proofs.enclosing(all.map(_.command.span.kind.keyword_kind))
     val position = all.iterator.zipWithIndex.map((step, i) => step.command.id -> i).toMap
     def group(step: Step): Int = proofs(position(step.command.id)).getOrElse(position(step.command.id))
@@ -600,10 +616,18 @@ final class Plugin extends EBPlugin {
       elem <- snapshot.command_results(step.command).iterator.map(_._2).toList
       if Protocol.is_error(elem) || Protocol.is_warning_or_legacy(elem)
     } yield (step, elem)
-    val plan = Proofs.plan(found.map((step, elem) => Proofs.Item(group(step), Protocol.is_error(elem))),
+    val keys = found.map { (step, elem) =>
+      Incremental.Key(Protocol.is_error(elem), Protocol.message_text(elem, recode = Symbol.decode),
+        all(group(step)).command.source)
+    }
+    val same = baseline.map(Incremental.unchanged(keys, _)).getOrElse(Vector.fill(found.size)(false))
+    val fresh = found.indices.filterNot(same).toList
+    val plan = Proofs.plan(
+      fresh.map(i => Proofs.Item(group(found(i)._1), Protocol.is_error(found(i)._2))),
       options.mode, options.warnings, options.summary, options.max)
-    val listed = plan.listed.map { (index, role) =>
-      val (step, elem) = found(index)
+    val failing = plan.failing.orElse(found.collectFirst { case (step, elem) if Protocol.is_error(elem) => group(step) })
+    val listed = plan.listed.map { (position0, role) =>
+      val (step, elem) = found(fresh(position0))
       val error = Protocol.is_error(elem)
       commandInfo(buffer, step) ++
         obj("severity" -> (if (error) "error" else "warning"),
@@ -612,18 +636,25 @@ final class Plugin extends EBPlugin {
           .getOrElse(obj.empty) ++
         role.map(r => obj("role" -> r)).getOrElse(obj.empty)
     }
-    val unfinished = plan.failing.fold(0) { failing =>
+    val unfinished = failing.fold(0) { failing =>
       selected.count(step => group(step) == failing && !step.status.is_terminated && !step.status.is_failed)
     }
+    val laterErrors = found.count((step, elem) => Protocol.is_error(elem) && !failing.contains(group(step)))
     val counts = obj("errors" -> found.count((_, elem) => Protocol.is_error(elem)),
       "warnings" -> found.count((_, elem) => !Protocol.is_error(elem)),
-      "later_errors" -> plan.laterErrors, "proof_unfinished" -> unfinished)
+      "later_errors" -> laterErrors, "proof_unfinished" -> unfinished)
     val capped = if (options.max.isEmpty) obj.empty
       else obj("truncated" -> plan.truncated, "total_diagnostics" -> plan.total)
-    if (options.summary)
-      counts ++ capped ++ listed.headOption.map(e => obj("first_error" -> e)).getOrElse(obj.empty) ++
-        obj("proof_errors" -> listed.drop(1))
-    else counts ++ capped ++ obj("diagnostics" -> listed)
+    val omitted = if (baseline.isEmpty) obj.empty
+      else obj("omitted_unchanged" -> obj(
+        "errors" -> found.indices.count(i => same(i) && keys(i).error),
+        "warnings" -> found.indices.count(i => same(i) && !keys(i).error)))
+    val report =
+      if (options.summary)
+        counts ++ capped ++ omitted ++ listed.headOption.map(e => obj("first_error" -> e)).getOrElse(obj.empty) ++
+          obj("proof_errors" -> listed.drop(1))
+      else counts ++ capped ++ omitted ++ obj("diagnostics" -> listed)
+    (report, keys)
   }
 
   private def check(buffer: Buffer, entry: TrackedBuffer, arguments: Obj): Obj = {
@@ -654,7 +685,18 @@ final class Plugin extends EBPlugin {
           commandInfo(buffer, step) ++ obj("running_ms" -> elapsed, "slow" -> (elapsed >= slowMillis),
             "execution" -> step.executions.headOption.map(_.toString).orNull)
         }
-        val report = diagnosticsReport(buffer, snapshot, current, selected, options)
+        // The baseline is looked up before this look is remembered. The current revision is no baseline for
+        // itself, since the repeated looks of one wait would then hide what an earlier look listed.
+        val (baselineState, baseline) = options.since match {
+          case None => (obj.empty, None)
+          case Some(since) =>
+            val found = if (since == entry.revision) None else entry.history.get(since)
+            val state = if (since == entry.revision) "current" else if (found.isDefined) "available" else "unknown"
+            (obj("since_revision" -> since, "baseline" -> state), found)
+        }
+        val (report, keys) = diagnosticsReport(buffer, snapshot, current, selected, options, baseline)
+        // Only whole-theory looks see every diagnostic, so only they can serve as a baseline.
+        if (offset.isEmpty) entry.history.record(entry.revision, Incremental.tally(keys))
         val status =
           if (JSON.int(report, "errors").getOrElse(0) > 0) "failed"
           else if (selected.exists(_.status.is_canceled)) "canceled"
@@ -667,7 +709,7 @@ final class Plugin extends EBPlugin {
         val steps = if (options.summary)
           obj("running" -> running.filter(_.get("slow").contains(true)), "running_steps" -> running.size)
         else obj("running" -> running)
-        result(base ++ obj("status" -> status) ++ report ++ steps ++
+        result(base ++ obj("status" -> status) ++ baselineState ++ report ++ steps ++
           obj("commands" -> selected.size, "finished" -> selected.count(_.status.is_finished)))
     }
   }
