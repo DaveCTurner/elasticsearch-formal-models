@@ -1074,8 +1074,8 @@ proof -
     have invoke_edge: "(Invoke second, Publish second_history) \<in> before client"
       using bspec[OF invariant_tasks_invoked[OF inv, unfolded tasks_invoked_def] second_sent] second_task by simp
     have chain: "(Publish first_history, Publish second_history) \<in> (before client)\<^sup>+"
-      using publish_edge commit_edge dependency_edge invoke_edge
-      by (blast intro: r_into_trancl trancl_into_trancl)
+      by (rule trancl_trans[OF r_into_trancl[OF publish_edge] trancl_trans[OF r_into_trancl[OF commit_edge]
+            trancl_trans[OF r_into_trancl[OF dependency_edge] r_into_trancl[OF invoke_edge]]]])
     have first_anc: "ancestor_of first_history top" using ancestor_of_top[OF committed_effective[OF first_committed]] .
     from suffix_same_cases[OF first_anc second_anc(1)]
     have comparable: "ancestor_of first_history second_history
