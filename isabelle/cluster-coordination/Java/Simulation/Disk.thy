@@ -998,12 +998,15 @@ lemma simulate_restart_reads:
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
-                                     (java_restart state node new_role paths)
+                                     (java_call state (Java_GatewayMetaState_start
+                                                           node
+                                                           new_role
+                                                           paths))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "java_decommissioned state node")
   case True
-  then have "java_restart state node new_role paths = state" by (simp add: java_restart_def)
+  then have "java_call state (Java_GatewayMetaState_start node new_role paths) = state" by simp
   then show ?thesis using link by (intro exI[of _ abstract_state]) simp
 next
   case alive: False
@@ -1024,9 +1027,12 @@ next
   qed
   let ?old_disk = "best_on_disk_state (java_copies state node) paths"
   let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
-  have call_result: "java_restart state node new_role paths = java_start state node ?old_disk ?new_memory paths"
-    using alive readable_disk by (simp add: java_restart_def Let_def)
-  obtain new_state where new_state_def: "new_state = java_restart state node new_role paths" by simp
+  have call_result: "java_call state (Java_GatewayMetaState_start node new_role paths) = java_start state node ?old_disk ?new_memory paths"
+    using alive readable_disk by (simp add: Let_def)
+  obtain new_state where new_state_def: "new_state = java_call state (Java_GatewayMetaState_start
+                                                                          node
+                                                                          new_role
+                                                                          paths)" by simp
   have new_state_eq: "new_state = java_start state node ?old_disk ?new_memory paths"
     using call_result new_state_def by simp
   have cu_acked: "java_started state node \<Longrightarrow> disk_catch_up

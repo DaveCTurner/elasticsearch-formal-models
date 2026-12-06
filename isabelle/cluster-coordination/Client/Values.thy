@@ -316,10 +316,10 @@ lemma values_published_restart_reads:
                       (java_messages state)
                       (java_disk state node)
                       (best_on_disk_state (java_copies state node) paths)"
-  shows "values_published (java_restart state node new_role paths)"
+  shows "values_published (java_call state (Java_GatewayMetaState_start node new_role paths))"
 proof (cases "java_decommissioned state node")
   case True
-  then show ?thesis using ok by (simp add: java_restart_def)
+  then show ?thesis using ok by simp
 next
   case alive: False
   have readable_disk: "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk"
@@ -435,9 +435,9 @@ next
       show ?thesis using claim unfolding claim_pair_def held_pair_def by (auto simp: old_eq base_eq)
     qed
   qed
-  have eq: "java_restart state node new_role paths = java_start state node ?old_disk
+  have eq: "java_call state (Java_GatewayMetaState_start node new_role paths) = java_start state node ?old_disk
       ((memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>) paths"
-    using alive readable_disk by (simp add: java_restart_def Let_def)
+    using alive readable_disk by (simp add: Let_def)
   show ?thesis unfolding eq
     by (rule values_published_start[OF ok _ old_pair])
        (use old_pair in \<open>simp_all add: memory_of_disk_def\<close>)
@@ -544,7 +544,7 @@ next
                                         (java_disk state node)"
       using contract unfolding Java_GatewayMetaState_start by simp
     from restart_paths_ok_reads[OF this copies]
-    show ?thesis unfolding Java_GatewayMetaState_start java_call.simps by (rule values_published_restart_reads[OF ok finite_copies])
+    show ?thesis unfolding Java_GatewayMetaState_start by (rule values_published_restart_reads[OF ok finite_copies])
   next
     case (Java_Writer_prepareCommit inner)
     then show ?thesis using plain by simp
@@ -810,7 +810,7 @@ text \<open>
 
 lemma call_messages_mono: "java_messages state \<subseteq> java_messages (java_call state action)"
   by (induction action)
-     (auto simp: java_put_def java_persist_def java_restart_def Let_def split: if_splits option.splits prod.splits)
+     (auto simp: java_put_def java_persist_def Let_def split: if_splits option.splits prod.splits)
 
 lemma call_no_publish_messages_plain:
   assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.
@@ -830,7 +830,7 @@ proof (cases action)
   case (Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config)
   with not_publish have "java_call state action = state" by blast
   with sent show ?thesis by simp
-qed (auto simp: java_put_def java_persist_def java_restart_def Let_def split: if_splits option.splits prod.splits)
+qed (auto simp: java_put_def java_persist_def Let_def split: if_splits option.splits prod.splits)
 
 lemma call_no_publish_messages:
   assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.

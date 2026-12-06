@@ -309,24 +309,6 @@ lemma java_persist_changed:
   by (cases "java_started state node \<and> condition") (simp_all add: java_persist_def)
 
 text \<open>
-  A restart reads the paths that it is given (see \<open>load_best_on_disk_state\<close>) and writes what it read to every one of them,
-  which become the node's active paths. A node that is decommissioned does nothing.
-\<close>
-
-definition java_restart :: "java_state \<Rightarrow> node \<Rightarrow> role \<Rightarrow> data_path set \<Rightarrow> java_state" where
-  "java_restart state node new_role paths =
-    (if java_decommissioned state node
-     then state
-     else
-       let old_disk = best_on_disk_state (java_copies state node) paths
-       in java_start
-              state
-              node
-              old_disk
-              ((memory_of_disk new_role old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)
-              paths)"
-
-text \<open>
   Initially no node has started.
 \<close>
 
@@ -507,8 +489,19 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                      (replaced_disk startup_term startup_position)
             else java_put state node accepted committed_memory_state {}
         | None \<Rightarrow> java_put state node accepted committed_memory_state {})"
-| "java_call state (Java_GatewayMetaState_start node new_role paths)
-   = java_restart state node new_role paths"
+(* A restart reads the paths that it is given (see load_best_on_disk_state) and writes what it read to every one of
+   them, which become the node's active paths. A node that is decommissioned does nothing. *)
+| "java_call state (Java_GatewayMetaState_start node new_role paths) =
+    (if java_decommissioned state node
+     then state
+     else
+       let old_disk = best_on_disk_state (java_copies state node) paths
+       in java_start
+              state
+              node
+              old_disk
+              ((memory_of_disk new_role old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)
+              paths)"
 (* A call of a master-eligible node that writes its persisted state to the data paths (write_action) is made of
    several steps. The writer prepares its commit on every path, which writes nothing that a restart reads: if it
    fails then the call throws an exception, nothing has changed on disk, and the node carries on, so the model

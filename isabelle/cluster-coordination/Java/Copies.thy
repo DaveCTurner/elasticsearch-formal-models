@@ -280,10 +280,6 @@ lemma copies_finite_persist:
   "copies_finite state \<Longrightarrow> copies_finite (java_persist state node condition memory disk)"
   by (simp add: java_persist_def copies_finite_set)
 
-lemma copies_finite_restart:
-  "copies_finite state \<Longrightarrow> copies_finite (java_restart state node new_role paths)"
-  by (simp add: java_restart_def Let_def copies_finite_start)
-
 theorem copies_finite_call:
   assumes "copies_finite state"
   shows "copies_finite (java_call state action)"
@@ -320,7 +316,7 @@ next
 next
   case (Java_Decommission node)
   then show ?case by (simp add: copies_finite_decommission)
-qed (auto simp: Let_def copies_finite_put copies_finite_persist copies_finite_restart
+qed (auto simp: Let_def copies_finite_put copies_finite_persist copies_finite_start
          split: option.splits prod.splits if_splits)
 
 locale copies_state = simulation +
@@ -1494,19 +1490,21 @@ lemma copies_ok_restart:
                                                                node
                                                                new_role
                                                                paths))"
-  unfolding java_call.simps
 proof (cases "java_decommissioned state node")
   case True
-  show "copies_ok initial_configuration (java_restart state node new_role paths)"
-    using True copies by (simp add: java_restart_def)
+  show "copies_ok initial_configuration (java_call state (Java_GatewayMetaState_start
+                                                              node
+                                                              new_role
+                                                              paths))"
+    using True copies by simp
 next
   case alive: False
   have readable_disk: "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk"
     by (rule load_best_on_disk_state_exists_of_copies_finite[OF finite_copies])
   let ?old_disk = "best_on_disk_state (java_copies state node) paths"
   let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
-  have eq: "java_restart state node new_role paths = java_start state node ?old_disk ?new_memory paths"
-    using alive readable_disk by (simp add: java_restart_def Let_def)
+  have eq: "java_call state (Java_GatewayMetaState_start node new_role paths) = java_start state node ?old_disk ?new_memory paths"
+    using alive readable_disk by (simp add: Let_def)
   have ok: "java_started state node \<longrightarrow> restart_paths_ok
                                           (java_copies state node)
                                           paths
@@ -1553,7 +1551,10 @@ next
       startup_persisted ?new_memory = Some (startup_term, startup_position) \<Longrightarrow>
       published_position (java_messages state) startup_position"
     using published_old by (auto simp: memory_of_disk_def split: if_splits)
-  show "copies_ok initial_configuration (java_restart state node new_role paths)" unfolding eq
+  show "copies_ok initial_configuration (java_call state (Java_GatewayMetaState_start
+                                                              node
+                                                              new_role
+                                                              paths))" unfolding eq
     by (rule copies_ok_next[where node = node and next_disk = ?old_disk and active = paths])
        (use reads readable_disk wf disk_step_ahead_ok published_old startup_ok in \<open>simp_all\<close>)
 qed
