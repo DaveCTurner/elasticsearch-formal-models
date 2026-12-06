@@ -136,6 +136,10 @@ lemma copies_ok_with_write[simp]:
   "copies_ok initial_configuration (java_with_write state node pending remaining failed) = copies_ok initial_configuration state"
   unfolding copies_ok_def by simp
 
+lemma copies_ok_with_recorded[simp]:
+  "copies_ok initial_configuration (java_with_recorded state node recorded) = copies_ok initial_configuration state"
+  unfolding copies_ok_def by simp
+
 lemma ahead_ok_published_position:
   assumes "ahead_ok initial_configuration messages acked next_disk"
   assumes "published_position messages (disk_position acked)"
@@ -1531,7 +1535,8 @@ lemma copies_ok_start:
                                               node
                                               (if new_role = Coordinating_Only then java_disk state node else disk)
                                               ((memory_of_disk new_role disk)\<lparr>ephemeral_id := ephemeral\<rparr>)
-                                              paths)"
+                                              paths
+                                              recorded)"
 proof -
   let ?new_memory = "(memory_of_disk new_role disk)\<lparr>ephemeral_id := ephemeral\<rparr>"
   have target: "start_target initial_configuration state node disk" using contract by simp
@@ -2099,14 +2104,17 @@ proof -
     proof (cases "java_remaining state ?node = {path}")
       case last: True
       let ?returned = "java_with_write (java_complete state action) ?node None {} False"
-      have call: "java_call state (Java_Writer_completeCommit action path)
-                  = java_with_copies ?returned ?node ((java_copies ?returned ?node)(path := Some (java_disk ?returned ?node)))"
+      obtain recorded where call: "java_call state (Java_Writer_completeCommit action path)
+                  = java_with_recorded
+                        (java_with_copies ?returned ?node ((java_copies ?returned ?node)(path := Some (java_disk ?returned ?node))))
+                        ?node
+                        recorded"
         using True last by (simp add: Let_def)
       have "copies_ok initial_configuration ?returned"
         using copies_ok_write_complete[OF assms(1,2) started] by simp
       moreover have "java_started ?returned ?node"
         using java_complete_write_started[OF assms(1) started started] by simp
-      ultimately show ?thesis unfolding call by (rule copies_ok_patch_acked)
+      ultimately show ?thesis unfolding call copies_ok_with_recorded by (rule copies_ok_patch_acked)
     next
       case more: False
       have target: "ahead_ok initial_configuration (java_messages state) (java_disk state ?node) ?target"

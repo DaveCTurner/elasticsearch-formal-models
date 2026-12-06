@@ -219,25 +219,46 @@ lemma values_published_start:
                    (disk_accepted_configuration disk)"
     and claims: "\<forall>position value. claimed_state memory = Some (position, value) \<longrightarrow>
       claim_pair (java_messages state) position value"
-  shows "values_published (java_start state node disk memory paths)"
+  shows "values_published (java_start state node disk memory paths recorded)"
   unfolding values_published_def
 proof (intro allI impI)
   fix other
-  assume started: "java_started (java_start state node disk memory paths) other"
+  assume started: "java_started (java_start state node disk memory paths recorded) other"
   show "held_pair
-            (java_messages (java_start state node disk memory paths))
-            (last_accepted_position (java_memory (java_start state node disk memory paths) other))
-            (last_accepted_value (java_memory (java_start state node disk memory paths) other))
-            (last_accepted_configuration (java_memory (java_start state node disk memory paths) other))
+            (java_messages (java_start state node disk memory paths recorded))
+            (last_accepted_position (java_memory (java_start state node disk memory paths recorded) other))
+            (last_accepted_value (java_memory (java_start state node disk memory paths recorded) other))
+            (last_accepted_configuration (java_memory (java_start
+                                                           state
+                                                           node
+                                                           disk
+                                                           memory
+                                                           paths
+                                                           recorded) other))
         \<and> held_pair
-              (java_messages (java_start state node disk memory paths))
-              (disk_position (java_disk (java_start state node disk memory paths) other))
-              (disk_value (java_disk (java_start state node disk memory paths) other))
-              (disk_accepted_configuration (java_disk (java_start state node disk memory paths) other))
-        \<and> (\<forall>position value. claimed_state (java_memory (java_start state node disk memory paths) other)
+              (java_messages (java_start state node disk memory paths recorded))
+              (disk_position (java_disk (java_start state node disk memory paths recorded) other))
+              (disk_value (java_disk (java_start state node disk memory paths recorded) other))
+              (disk_accepted_configuration (java_disk (java_start
+                                                           state
+                                                           node
+                                                           disk
+                                                           memory
+                                                           paths
+                                                           recorded) other))
+        \<and> (\<forall>position value. claimed_state (java_memory (java_start
+                                                            state
+                                                            node
+                                                            disk
+                                                            memory
+                                                            paths
+                                                            recorded) other)
                             =
                              Some (position, value) \<longrightarrow>
-              claim_pair (java_messages (java_start state node disk memory paths)) position value)"
+              claim_pair
+                  (java_messages (java_start state node disk memory paths recorded))
+                  position
+                  value)"
   proof (cases "other = node")
     case True
     then show ?thesis using memory disk claims by simp
@@ -351,6 +372,10 @@ proof -
   qed
 qed
 
+lemma values_published_with_recorded[simp]:
+  "values_published (java_with_recorded other_state node recorded) = values_published other_state"
+  unfolding values_published_def by simp
+
 lemma values_published_with_write[simp]:
   "values_published (java_with_write other_state node pending remaining failed) = values_published other_state"
   unfolding values_published_def by simp
@@ -368,7 +393,8 @@ lemma values_published_start_reads:
                                node
                                (if new_role = Coordinating_Only then java_disk state node else disk)
                                ((memory_of_disk new_role disk)\<lparr>ephemeral_id := ephemeral\<rparr>)
-                               paths)"
+                               paths
+                               recorded)"
 proof -
   let ?old_disk = "disk"
   have old: "java_started state node \<Longrightarrow> held_pair
@@ -902,16 +928,19 @@ next
                                 (Some inner)
                                 remaining
                                 False)
-                     \<or> (\<exists>copies. java_call state action
-                          = java_with_copies
-                                (java_with_write
-                                     (java_complete state inner)
+                     \<or> (\<exists>copies recorded. java_call state action
+                          = java_with_recorded
+                                (java_with_copies
+                                     (java_with_write
+                                          (java_complete state inner)
+                                          (action_node inner)
+                                          None
+                                          {}
+                                          False)
                                      (action_node inner)
-                                     None
-                                     {}
-                                     False)
+                                     copies)
                                 (action_node inner)
-                                copies)"
+                                recorded)"
         using Java_Writer_completeCommit by (auto simp: Let_def split: if_splits)
       ultimately show ?thesis using ok by auto
     next

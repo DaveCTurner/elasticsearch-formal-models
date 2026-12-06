@@ -531,7 +531,10 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    Like the writer, it keeps the paths that it has still to write (java_remaining): it starts with the active paths of
    the node, and each write takes one out. When none is left the call returns, and does what the call
    does, which includes the messages that it returns. Nothing checks what the paths hold: that every path has been
-   written is what an empty set of remaining paths says. While the call is writing it holds the mutex, and the node does nothing
+   written is what an empty set of remaining paths says. The last step also sets the recorded paths of the node
+   (paths_recorded): the path that it writes, and the active paths that hold the disk that the call has written, which
+   is every active path, since every one of them has been written. The model computes the set from what the paths hold,
+   rather than taking the active paths, so that it does not need an invariant about the progress of a write. While the call is writing it holds the mutex, and the node does nothing
    else. The node's disk, which is the one that it has acknowledged, and its in-memory state do not change until
    the call returns. The call is only a call of the node that the paths belong to and that changes its state.
 
@@ -584,10 +587,21 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
            \<and> \<not> java_failed state node
            \<and> path \<in> java_remaining state node
         then (if java_remaining state node = {path}
-              then java_with_copies
-                       (java_with_write completed node None {} False)
+              then java_with_recorded
+                       (java_with_copies
+                            (java_with_write completed node None {} False)
+                            node
+                            ((java_copies completed node)(path := Some target)))
                        node
-                       ((java_copies completed node)(path := Some target))
+                       (insert path {other \<in> java_active
+                                                 completed
+                                                 node.
+                                                 java_copies
+                                                 completed
+                                                 node
+                                                 other
+                                     =
+                                      Some target})
               else java_with_write
                        (java_with_copies state node ((java_copies state node)(path := Some target)))
                        node
@@ -696,7 +710,8 @@ lemma java_complete_start:
          node
          (if new_role = Coordinating_Only then java_disk state node else disk)
          ((memory_of_disk new_role disk)\<lparr>ephemeral_id := java_ephemeral_id state node\<rparr>)
-         paths"
+         paths
+         (if new_role = Coordinating_Only then java_recorded state node else paths)"
   by (simp add: java_complete_def java_completed_def java_finish_start_def)
 
 lemma java_complete_messages[simp]: "java_messages (java_complete state action) = java_messages (java_call state action)"

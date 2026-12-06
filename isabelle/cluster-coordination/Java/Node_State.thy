@@ -154,6 +154,18 @@ definition java_active :: "java_state \<Rightarrow> node \<Rightarrow> data_path
      | Starting paths _ \<Rightarrow> paths_active paths
      | _ \<Rightarrow> {})"
 
+text \<open>
+  The recorded paths of a node: the paths that held its disk when its last write completed. A node that has not started has
+  none.
+\<close>
+
+definition java_recorded :: "java_state \<Rightarrow> node \<Rightarrow> data_path set" where
+  "java_recorded state node =
+    (case java_node state node of
+       Started paths _ \<Rightarrow> paths_recorded paths
+     | Starting paths _ \<Rightarrow> paths_recorded paths
+     | _ \<Rightarrow> {})"
+
 definition java_pending :: "java_state \<Rightarrow> node \<Rightarrow> java_action option" where
   "java_pending state node =
     (case java_node state node of
@@ -214,8 +226,8 @@ abbreviation address_of :: "java_state \<Rightarrow> node \<Rightarrow> address"
   \<rparr>"
 
 text \<open>
-  \<open>java_start state node disk memory paths\<close> is \<open>state\<close> with \<open>node\<close> started with the given disk and in-memory
-  state, and the set \<open>paths\<close> of active paths. It writes nothing: every path keeps what it held. A node that writes its
+  \<open>java_start state node disk memory paths recorded\<close> is \<open>state\<close> with \<open>node\<close> started with the given disk and in-memory
+  state, the set \<open>paths\<close> of active paths, and the set \<open>recorded\<close> of recorded paths. It writes nothing: every path keeps what it held. A node that writes its
   state when it starts does so in the steps of a write that come before it starts, one path at a time
   (\<open>Java_Writer_completeCommit\<close>); a coordinating-only node writes nothing until its first commit; and a node that has
   never started has nothing to write, because the empty disk that it reads is read in the same way as no disk.
@@ -236,13 +248,14 @@ text \<open>
 \<close>
 
 definition java_start ::
-  "java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state \<Rightarrow> data_path set \<Rightarrow> java_state" where
-  "java_start state node disk memory paths =
+  "java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state \<Rightarrow> data_path set \<Rightarrow> data_path set \<Rightarrow> java_state" where
+  "java_start state node disk memory paths recorded =
     state\<lparr>java_node := (java_node state)(node := Started
       \<lparr>
         paths_acked     = disk,
         paths_copies    = java_copies state node,
         paths_active    = paths,
+        paths_recorded  = recorded,
         paths_pending   = None,
         paths_remaining = {},
         paths_failed    = False
@@ -257,6 +270,7 @@ definition java_set ::
         paths_acked     = disk,
         paths_copies    = java_copies state node,
         paths_active    = java_active state node,
+        paths_recorded  = java_recorded state node,
         paths_pending   = java_pending state node,
         paths_remaining = java_remaining state node,
         paths_failed    = java_failed state node
@@ -264,28 +278,30 @@ definition java_set ::
       memory)\<rparr>"
 
 lemma java_start_simps[simp]:
-  "java_memory (java_start state node disk memory paths) node = memory"
-  "java_disk (java_start state node disk memory paths) node = disk"
-  "other \<noteq> node \<Longrightarrow> java_memory (java_start state node disk memory paths) other = java_memory state other"
-  "other \<noteq> node \<Longrightarrow> java_disk (java_start state node disk memory paths) other = java_disk state other"
-  "java_messages (java_start state node disk memory paths) = java_messages state"
-  "java_started (java_start state node disk memory paths) node"
-  "other \<noteq> node \<Longrightarrow> java_started (java_start state node disk memory paths) other = java_started state other"
-  "\<not> java_decommissioned (java_start state node disk memory paths) node"
-  "other \<noteq> node \<Longrightarrow> java_decommissioned (java_start state node disk memory paths) other = java_decommissioned state other"
-  "other \<noteq> node \<Longrightarrow> java_node (java_start state node disk memory paths) other = java_node state other"
-  "java_active (java_start state node disk memory paths) node = paths"
-  "java_copies (java_start state node disk memory paths) node = java_copies state node"
-  "other \<noteq> node \<Longrightarrow> java_active (java_start state node disk memory paths) other = java_active state other"
-  "other \<noteq> node \<Longrightarrow> java_copies (java_start state node disk memory paths) other = java_copies state other"
-  "java_pending (java_start state node disk memory paths) node = None"
-  "other \<noteq> node \<Longrightarrow> java_pending (java_start state node disk memory paths) other = java_pending state other"
-  "java_remaining (java_start state node disk memory paths) node = {}"
-  "other \<noteq> node \<Longrightarrow> java_remaining (java_start state node disk memory paths) other = java_remaining state other"
-  "java_failed (java_start state node disk memory paths) node = False"
-  "other \<noteq> node \<Longrightarrow> java_failed (java_start state node disk memory paths) other = java_failed state other"
+  "java_memory (java_start state node disk memory paths recorded) node = memory"
+  "java_disk (java_start state node disk memory paths recorded) node = disk"
+  "other \<noteq> node \<Longrightarrow> java_memory (java_start state node disk memory paths recorded) other = java_memory state other"
+  "other \<noteq> node \<Longrightarrow> java_disk (java_start state node disk memory paths recorded) other = java_disk state other"
+  "java_messages (java_start state node disk memory paths recorded) = java_messages state"
+  "java_started (java_start state node disk memory paths recorded) node"
+  "other \<noteq> node \<Longrightarrow> java_started (java_start state node disk memory paths recorded) other = java_started state other"
+  "\<not> java_decommissioned (java_start state node disk memory paths recorded) node"
+  "other \<noteq> node \<Longrightarrow> java_decommissioned (java_start state node disk memory paths recorded) other = java_decommissioned state other"
+  "other \<noteq> node \<Longrightarrow> java_node (java_start state node disk memory paths recorded) other = java_node state other"
+  "java_active (java_start state node disk memory paths recorded) node = paths"
+  "java_copies (java_start state node disk memory paths recorded) node = java_copies state node"
+  "other \<noteq> node \<Longrightarrow> java_active (java_start state node disk memory paths recorded) other = java_active state other"
+  "other \<noteq> node \<Longrightarrow> java_copies (java_start state node disk memory paths recorded) other = java_copies state other"
+  "java_pending (java_start state node disk memory paths recorded) node = None"
+  "other \<noteq> node \<Longrightarrow> java_pending (java_start state node disk memory paths recorded) other = java_pending state other"
+  "java_remaining (java_start state node disk memory paths recorded) node = {}"
+  "other \<noteq> node \<Longrightarrow> java_remaining (java_start state node disk memory paths recorded) other = java_remaining state other"
+  "java_failed (java_start state node disk memory paths recorded) node = False"
+  "java_recorded (java_start state node disk memory paths recorded) node = recorded"
+  "other \<noteq> node \<Longrightarrow> java_failed (java_start state node disk memory paths recorded) other = java_failed state other"
+  "other \<noteq> node \<Longrightarrow> java_recorded (java_start state node disk memory paths recorded) other = java_recorded state other"
   by (simp_all add: java_start_def java_memory_def java_disk_def java_started_def java_decommissioned_def
-        java_copies_def java_active_def java_pending_def java_remaining_def java_failed_def)
+        java_copies_def java_active_def java_recorded_def java_pending_def java_remaining_def java_failed_def)
 
 lemma java_set_simps[simp]:
   "java_memory (java_set state node disk memory) node = memory"
@@ -308,8 +324,10 @@ lemma java_set_simps[simp]:
   "other \<noteq> node \<Longrightarrow> java_remaining (java_set state node disk memory) other = java_remaining state other"
   "java_failed (java_set state node disk memory) node = java_failed state node"
   "other \<noteq> node \<Longrightarrow> java_failed (java_set state node disk memory) other = java_failed state other"
+  "java_recorded (java_set state node disk memory) node = java_recorded state node"
+  "other \<noteq> node \<Longrightarrow> java_recorded (java_set state node disk memory) other = java_recorded state other"
   by (simp_all add: java_set_def java_memory_def java_disk_def java_started_def java_decommissioned_def
-        java_copies_def java_active_def java_pending_def java_remaining_def java_failed_def)
+        java_copies_def java_active_def java_recorded_def java_pending_def java_remaining_def java_failed_def)
 
 lemma java_set_messages[simp]:
   "java_memory (state\<lparr>java_messages := new_messages\<rparr>) node = java_memory state node"
@@ -322,8 +340,9 @@ lemma java_set_messages[simp]:
   "java_pending (state\<lparr>java_messages := new_messages\<rparr>) node = java_pending state node"
   "java_remaining (state\<lparr>java_messages := new_messages\<rparr>) node = java_remaining state node"
   "java_failed (state\<lparr>java_messages := new_messages\<rparr>) node = java_failed state node"
+  "java_recorded (state\<lparr>java_messages := new_messages\<rparr>) node = java_recorded state node"
   by (simp_all add: java_memory_def java_disk_def java_started_def java_decommissioned_def java_copies_def
-        java_active_def java_pending_def java_remaining_def java_failed_def)
+        java_active_def java_recorded_def java_pending_def java_remaining_def java_failed_def)
 
 text \<open>
   \<open>java_with_copies state node copies\<close> is \<open>state\<close> in which the paths of \<open>node\<close> hold \<open>copies\<close>, if \<open>node\<close> has
@@ -373,6 +392,11 @@ lemma java_with_copies_active[simp]:
   "java_active (java_with_copies state node copies) other = java_active state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_copies java_active_def)
+
+lemma java_with_copies_recorded[simp]:
+  "java_recorded (java_with_copies state node copies) other = java_recorded state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_copies java_recorded_def)
 
 lemma java_with_copies_copies_same[simp]:
   "java_started state node \<Longrightarrow> java_copies (java_with_copies state node copies) node = copies"
@@ -464,6 +488,11 @@ lemma java_with_write_active[simp]:
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_write java_active_def)
 
+lemma java_with_write_recorded[simp]:
+  "java_recorded (java_with_write state node pending remaining failed) other = java_recorded state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_write java_recorded_def)
+
 lemma java_with_write_copies[simp]:
   "java_copies (java_with_write state node pending remaining failed) other = java_copies state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
@@ -491,6 +520,89 @@ lemma java_with_write_other[simp]:
   by (simp_all add: java_node_with_write java_pending_def java_remaining_def java_failed_def)
 
 text \<open>
+  \<open>java_with_recorded state node recorded\<close> is \<open>state\<close> in which the recorded paths of \<open>node\<close>, if it has started, are
+  \<open>recorded\<close>. It changes nothing else. The last step of a write sets them (\<open>Java_Writer_completeCommit\<close> in \<open>Model\<close>).
+\<close>
+
+fun lifecycle_with_recorded :: "data_path set \<Rightarrow> node_lifecycle \<Rightarrow> node_lifecycle" where
+  "lifecycle_with_recorded recorded Never_Started = Never_Started"
+| "lifecycle_with_recorded recorded (Started paths memory) = Started (paths\<lparr>paths_recorded := recorded\<rparr>) memory"
+| "lifecycle_with_recorded recorded (Starting paths ephemeral) = Starting (paths\<lparr>paths_recorded := recorded\<rparr>) ephemeral"
+| "lifecycle_with_recorded recorded Decommissioned = Decommissioned"
+
+definition java_with_recorded :: "java_state \<Rightarrow> node \<Rightarrow> data_path set \<Rightarrow> java_state" where
+  "java_with_recorded state node recorded =
+    state\<lparr>java_node := (java_node state)(node := lifecycle_with_recorded recorded (java_node state node))\<rparr>"
+
+lemma java_node_with_recorded:
+  "java_node (java_with_recorded state node recorded) other
+    = (if other = node then lifecycle_with_recorded recorded (java_node state node) else java_node state other)"
+  by (simp add: java_with_recorded_def)
+
+lemma java_with_recorded_memory[simp]:
+  "java_memory (java_with_recorded state node recorded) other = java_memory state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_recorded java_memory_def)
+
+lemma java_with_recorded_disk[simp]:
+  "java_disk (java_with_recorded state node recorded) other = java_disk state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_recorded java_disk_def)
+
+lemma java_with_recorded_messages[simp]:
+  "java_messages (java_with_recorded state node recorded) = java_messages state"
+  by (simp add: java_with_recorded_def)
+
+lemma java_with_recorded_started[simp]:
+  "java_started (java_with_recorded state node recorded) other = java_started state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_recorded java_started_def)
+
+lemma java_with_recorded_running[simp]:
+  "java_running (java_with_recorded state node recorded) other = java_running state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_recorded java_running_def)
+
+lemma java_with_recorded_decommissioned[simp]:
+  "java_decommissioned (java_with_recorded state node recorded) other = java_decommissioned state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_recorded java_decommissioned_def)
+
+lemma java_with_recorded_active[simp]:
+  "java_active (java_with_recorded state node recorded) other = java_active state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_recorded java_active_def)
+
+lemma java_with_recorded_copies[simp]:
+  "java_copies (java_with_recorded state node recorded) other = java_copies state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_recorded java_copies_def)
+
+lemma java_with_recorded_pending[simp]:
+  "java_pending (java_with_recorded state node recorded) other = java_pending state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_recorded java_pending_def)
+
+lemma java_with_recorded_remaining[simp]:
+  "java_remaining (java_with_recorded state node recorded) other = java_remaining state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_recorded java_remaining_def)
+
+lemma java_with_recorded_failed[simp]:
+  "java_failed (java_with_recorded state node recorded) other = java_failed state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_recorded java_failed_def)
+
+lemma java_with_recorded_same[simp]:
+  "java_started state node \<Longrightarrow> java_recorded (java_with_recorded state node recorded) node = recorded"
+  by (cases "java_node state node")
+     (simp_all add: java_node_with_recorded java_recorded_def java_started_def)
+
+lemma java_with_recorded_other[simp]:
+  "other \<noteq> node \<Longrightarrow> java_recorded (java_with_recorded state node recorded) other = java_recorded state other"
+  by (simp add: java_node_with_recorded java_recorded_def)
+
+text \<open>
   \<open>java_to_starting state node action remaining\<close> is \<open>state\<close> in which \<open>node\<close> is starting up and writing \<open>action\<close>,
   with the paths \<open>remaining\<close> still to reach. This is the first step of every start: the process has restarted, so the
   in-memory state of the node is gone, and what stays is its paths and the disk that it acknowledged. The new process has
@@ -502,7 +614,10 @@ text \<open>
   was given when it started up, with \<open>paths\<close> as its active paths. A node that starts as coordinating-only has written
   nothing: it keeps the persisted disk that it had (which, for a node that has never started, is the empty disk
   \<open>unstarted_disk\<close>), and its in-memory state is the disk that it read, which a restart finds ahead of the persisted
-  one. Any other node has written the disk that it read to every path, and that is its persisted disk.
+  one, and it keeps its recorded paths. Any other node has written the disk that it read to every path, and that is its
+  persisted disk, and its recorded paths are \<open>paths\<close> (a node that has never started, whose paths hold nothing and whose
+  persisted disk is the empty disk, records the paths that it is given in the same way; and when the start has written
+  the paths, the last step of the write sets the recorded paths again, see \<open>Java_Writer_completeCommit\<close>).
 \<close>
 
 fun lifecycle_to_starting :: "java_action \<Rightarrow> data_path set \<Rightarrow> node_lifecycle \<Rightarrow> node_lifecycle" where
@@ -512,6 +627,7 @@ fun lifecycle_to_starting :: "java_action \<Rightarrow> data_path set \<Rightarr
           paths_acked     = unstarted_disk,
           paths_copies    = (\<lambda>_. None),
           paths_active    = {},
+          paths_recorded  = {},
           paths_pending   = Some action,
           paths_remaining = remaining,
           paths_failed    = False
@@ -553,6 +669,7 @@ lemma java_to_starting_other[simp]:
     "java_disk (java_to_starting state node action remaining) other = java_disk state other"
     "java_copies (java_to_starting state node action remaining) other = java_copies state other"
     "java_active (java_to_starting state node action remaining) other = java_active state other"
+    "java_recorded (java_to_starting state node action remaining) other = java_recorded state other"
     "java_pending (java_to_starting state node action remaining) other = java_pending state other"
     "java_remaining (java_to_starting state node action remaining) other = java_remaining state other"
     "java_failed (java_to_starting state node action remaining) other = java_failed state other"
@@ -562,8 +679,8 @@ lemma java_to_starting_other[simp]:
     "java_decommissioned (java_to_starting state node action remaining) other = java_decommissioned state other"
   using assms
   by (simp_all add: java_node_to_starting java_memory_def java_disk_def java_copies_def java_active_def
-        java_pending_def java_remaining_def java_failed_def java_started_def java_running_def java_starting_def
-        java_decommissioned_def)
+        java_recorded_def java_pending_def java_remaining_def java_failed_def java_started_def java_running_def
+        java_starting_def java_decommissioned_def)
 
 lemma java_to_starting_decommissioned:
   assumes "java_decommissioned state node"
@@ -581,6 +698,7 @@ lemma java_to_starting_same:
          \<and> java_disk (java_to_starting state node action remaining) node = java_disk state node
          \<and> java_copies (java_to_starting state node action remaining) node = java_copies state node
          \<and> java_active (java_to_starting state node action remaining) node = java_active state node
+         \<and> java_recorded (java_to_starting state node action remaining) node = java_recorded state node
          \<and> java_pending (java_to_starting state node action remaining) node = Some action
          \<and> java_remaining (java_to_starting state node action remaining) node = remaining
          \<and> java_failed (java_to_starting state node action remaining) node = False
@@ -595,14 +713,14 @@ next
   case Started
   then show ?thesis
     by (simp_all add: java_node_to_starting java_memory_def java_disk_def java_copies_def java_active_def
-          java_pending_def java_remaining_def java_failed_def java_started_def java_running_def java_starting_def
-          java_decommissioned_def)
+          java_recorded_def java_pending_def java_remaining_def java_failed_def java_started_def java_running_def
+          java_starting_def java_decommissioned_def)
 next
   case Starting
   then show ?thesis
     by (simp_all add: java_node_to_starting java_memory_def java_disk_def java_copies_def java_active_def
-          java_pending_def java_remaining_def java_failed_def java_started_def java_running_def java_starting_def
-          java_decommissioned_def)
+          java_recorded_def java_pending_def java_remaining_def java_failed_def java_started_def java_running_def
+          java_starting_def java_decommissioned_def)
 next
   case Decommissioned
   then show ?thesis using assms by (simp add: java_started_def)
@@ -618,6 +736,11 @@ lemma java_to_starting_disk[simp]:
   by (cases "other = node"; cases "java_node state node")
      (simp_all add: java_node_to_starting java_disk_def)
 
+lemma java_to_starting_recorded[simp]:
+  "java_recorded (java_to_starting state node action remaining) other = java_recorded state other"
+  by (cases "other = node"; cases "java_node state node")
+     (simp_all add: java_node_to_starting java_recorded_def)
+
 definition java_finish_start ::
   "java_state \<Rightarrow> node \<Rightarrow> role \<Rightarrow> on_disk_state \<Rightarrow> data_path set \<Rightarrow> java_state" where
   "java_finish_start state node new_role disk paths =
@@ -626,7 +749,8 @@ definition java_finish_start ::
         node
         (if new_role = Coordinating_Only then java_disk state node else disk)
         ((memory_of_disk new_role disk)\<lparr>ephemeral_id := java_ephemeral_id state node\<rparr>)
-        paths"
+        paths
+        (if new_role = Coordinating_Only then java_recorded state node else paths)"
 
 text \<open>
   A start that has no write phase goes through both steps at once. Its result is what the start of a node that is running,
@@ -641,22 +765,23 @@ lemma java_finish_start_to_starting[simp]:
                node
                (if new_role = Coordinating_Only then java_disk state node else disk)
                ((memory_of_disk new_role disk)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
-               paths"
+               paths
+               (if new_role = Coordinating_Only then java_recorded state node else paths)"
 proof (cases "java_node state node")
   case Never_Started
   then show ?thesis
     by (simp add: java_finish_start_def java_start_def java_to_starting_def java_memory_def java_copies_def
-          java_disk_def unstarted_memory_def)
+          java_disk_def java_recorded_def unstarted_memory_def)
 next
   case Started
   then show ?thesis
     by (simp add: java_finish_start_def java_start_def java_to_starting_def java_memory_def java_copies_def
-          java_disk_def)
+          java_disk_def java_recorded_def)
 next
   case Starting
   then show ?thesis
     by (simp add: java_finish_start_def java_start_def java_to_starting_def java_memory_def java_copies_def
-          java_disk_def)
+          java_disk_def java_recorded_def)
 next
   case Decommissioned
   then show ?thesis using assms by (simp add: java_decommissioned_def)
@@ -673,8 +798,8 @@ proof (cases "java_node state node")
   case (Started paths memory)
   then show ?thesis
     by (cases paths)
-       (simp add: java_set_def java_memory_def java_disk_def java_copies_def java_active_def java_pending_def
-                  java_remaining_def java_failed_def fun_upd_idem_iff)
+       (simp add: java_set_def java_memory_def java_disk_def java_copies_def java_active_def java_recorded_def
+                  java_pending_def java_remaining_def java_failed_def fun_upd_idem_iff)
 qed (use assms in \<open>simp_all add: java_running_def\<close>)
 
 text \<open>

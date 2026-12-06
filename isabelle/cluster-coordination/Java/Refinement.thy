@@ -497,7 +497,8 @@ next
                          (java_disk state node)
                          ((memory_of_disk Coordinating_Only (java_disk state node))
                           \<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)
-                         paths"
+                         paths
+                         (java_recorded state node)"
           using alive by simp
         have "linked initial_configuration (java_call state action) next_abstract"
           using starting inner_def linked_to_starting[OF started] next_link call by simp
@@ -544,16 +545,19 @@ next
                              (Some inner)
                              remaining
                              False)
-                  \<or> (\<exists>written. java_call state action
-                       = java_with_copies
-                             (java_with_write
-                                  (java_complete state inner)
+                  \<or> (\<exists>written recorded. java_call state action
+                       = java_with_recorded
+                             (java_with_copies
+                                  (java_with_write
+                                       (java_complete state inner)
+                                       (action_node inner)
+                                       None
+                                       {}
+                                       False)
                                   (action_node inner)
-                                  None
-                                  {}
-                                  False)
+                                  written)
                              (action_node inner)
-                             written)"
+                             recorded)"
       using Java_Writer_completeCommit by (auto simp: Let_def split: if_splits)
     from result show ?thesis
     proof (elim disjE exE)
@@ -575,12 +579,20 @@ next
       then have "linked initial_configuration (java_call state action) abstract_state" using link by simp
       then show ?thesis by (intro exI[of _ abstract_state]) (simp add: abstract_moves_def)
     next
-      fix written
+      fix written recorded
       assume "java_call state action
-              = java_with_copies
-                    (java_with_write (java_complete state inner) (action_node inner) None {} False)
+              = java_with_recorded
+                    (java_with_copies
+                         (java_with_write
+                              (java_complete state inner)
+                              (action_node inner)
+                              None
+                              {}
+                              False)
+                         (action_node inner)
+                         written)
                     (action_node inner)
-                    written"
+                    recorded"
       then have "linked initial_configuration (java_call state action) abstract_after" using linked_after by simp
       then show ?thesis
         by (intro exI[of _ abstract_after]) (use moves_after sent_after Java_Writer_completeCommit in simp)

@@ -1350,12 +1350,13 @@ lemma simulate_restart_reads_coordinating:
                   node
                   (java_disk state node)
                   ((memory_of_disk Coordinating_Only disk)\<lparr>ephemeral_id := ephemeral\<rparr>)
-                  paths)
+                  paths
+                  recorded)
              abstract_state"
 proof -
   let ?new_memory = "(memory_of_disk Coordinating_Only disk)\<lparr>ephemeral_id := ephemeral\<rparr>"
   obtain new_state where new_state_eq:
-    "new_state = java_start state node (java_disk state node) ?new_memory paths" by simp
+    "new_state = java_start state node (java_disk state node) ?new_memory paths recorded" by simp
   have disk_link_holds: "disk_link initial_configuration abstract_state node ?new_memory (java_disk state node)"
   proof (cases "java_started state node")
     case started: True
@@ -1441,7 +1442,8 @@ lemma simulate_restart_reads_moving:
                                           node
                                           disk
                                           ((memory_of_disk new_role disk)\<lparr>ephemeral_id := ephemeral\<rparr>)
-                                          paths)
+                                          paths
+                                          recorded)
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof -
@@ -1449,8 +1451,8 @@ proof -
     using target unfolding start_target_def by blast
   let ?old_disk = "disk"
   let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := ephemeral\<rparr>"
-  obtain new_state where new_state_def: "new_state = java_start state node ?old_disk ?new_memory paths" by simp
-  have new_state_eq: "new_state = java_start state node ?old_disk ?new_memory paths" by (rule new_state_def)
+  obtain new_state where new_state_def: "new_state = java_start state node ?old_disk ?new_memory paths recorded" by simp
+  have new_state_eq: "new_state = java_start state node ?old_disk ?new_memory paths recorded" by (rule new_state_def)
   have cu_acked: "java_started state node \<Longrightarrow> disk_catch_up
                                                 initial_configuration
                                                 abstract_state
@@ -1610,17 +1612,20 @@ lemma simulate_restart_reads:
                                           node
                                           (if new_role = Coordinating_Only then java_disk state node else disk)
                                           ((memory_of_disk new_role disk)\<lparr>ephemeral_id := ephemeral\<rparr>)
-                                          paths)
+                                          paths
+                                          (if new_role = Coordinating_Only then java_recorded state node else paths))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "new_role = Coordinating_Only")
   case True
   then show ?thesis
-    using simulate_restart_reads_coordinating[OF target alive, where ephemeral = ephemeral and paths = paths]
+    using simulate_restart_reads_coordinating[OF target alive, where ephemeral = ephemeral and paths = paths
+                                                                     and recorded = "java_recorded state node"]
     by (intro exI[of _ abstract_state]) simp
 next
   case False
-  then show ?thesis using simulate_restart_reads_moving[OF target alive, where new_role = new_role and ephemeral = ephemeral and paths = paths]
+  then show ?thesis using simulate_restart_reads_moving[OF target alive, where new_role = new_role and ephemeral = ephemeral and paths = paths
+                                                                               and recorded = paths]
     by simp
 qed
 

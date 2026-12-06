@@ -414,11 +414,11 @@ qed
 
 lemma copies_finite_start:
   assumes "copies_finite state"
-  shows "copies_finite (java_start state node disk memory paths)"
+  shows "copies_finite (java_start state node disk memory paths recorded)"
   unfolding copies_finite_def
 proof
   fix other
-  show "finite (ran (java_copies (java_start state node disk memory paths) other))"
+  show "finite (ran (java_copies (java_start state node disk memory paths recorded) other))"
     using assms unfolding copies_finite_def by (cases "other = node") simp_all
 qed
 
@@ -449,6 +449,10 @@ qed
 
 lemma copies_finite_to_starting[simp]:
   "copies_finite (java_to_starting state node action remaining) = copies_finite state"
+  by (simp add: copies_finite_def)
+
+lemma copies_finite_with_recorded[simp]:
+  "copies_finite (java_with_recorded state node recorded) = copies_finite state"
   by (simp add: copies_finite_def)
 
 lemma copies_finite_with_write:

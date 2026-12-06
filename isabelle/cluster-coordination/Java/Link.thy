@@ -1415,7 +1415,8 @@ lemma linked_to_starting:
                     node
                     (java_disk state node)
                     ((memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := ephemeral\<rparr>)
-                    paths)
+                    paths
+                    recorded)
                abstract_state"
   shows "linked initial_configuration (java_to_starting state node action remaining) abstract_state"
 proof -
@@ -1424,7 +1425,8 @@ proof -
                       node
                       (java_disk state node)
                       ((memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := ephemeral\<rparr>)
-                      paths"
+                      paths
+                      recorded"
   have same: "java_memory (java_to_starting state node action remaining) node
               = (memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
     "java_disk (java_to_starting state node action remaining) node = java_disk state node"
@@ -1462,6 +1464,11 @@ qed
 
 lemma linked_with_copies[simp]:
   "linked initial_configuration (java_with_copies other_state node copies) other_abstract
+   = linked initial_configuration other_state other_abstract"
+  unfolding linked_def by simp
+
+lemma linked_with_recorded[simp]:
+  "linked initial_configuration (java_with_recorded other_state node recorded) other_abstract
    = linked initial_configuration other_state other_abstract"
   unfolding linked_def by simp
 
