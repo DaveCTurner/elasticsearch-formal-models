@@ -92,7 +92,9 @@ and equal to the copy of some recorded path). The greatest lower bound is unique
 rank, term, configurations and position, and are equal unless the persisted state is stale, where only `on_disk_value`
 can differ (`derived_persisted_state` picks one). `stale_tie` (`Java/Data_Paths`) names this relation; the invariant `stale_copies_ok` (every stale copy on any path claims a position and value and is well-formed; proved by `stale_copies_ok_call` in `Java/Copies`, a conjunct of `java_invariants`) makes any two greatest lower bounds a stale tie (`glb_stale_tie`), and `ahead_any`, `ahead_ok`, `persisted_state_step`, `start_target` and `recorded_holds` do not distinguish the members of a tie (`ahead_base_stale_tie` and the lemmas after it); `java_derived_persisted_state_tie` says that the derived persisted state and the persisted state are a stale tie. For the other started nodes (starting up, or coordinating-only) the persisted
 persisted state is only a lower bound of the recorded copies (`derived_not_below`); the derived persisted state is the target of the pending write when the write
-has reached every recorded path (`java_derived_covered`).
+has reached every recorded path (`java_derived_covered`). The same, as a term and a position only, is `node_guarantee` (`guarantee_of_paths`: the least term and the least position of the recorded copies):
+it is never below the persisted state (`java_guarantee_not_below`), equals it for a running node that is not coordinating-only (`java_guarantee_running`), and is strictly above it in a component
+exactly when every recorded copy is strictly above in that component (`java_guarantee_holder`), which happens only for a starting node or a running coordinating-only node (`java_guarantee_gap_node`).
 
 The in-memory state of a node has a field `completed_persisted_state` (`Java/Base`, group `AsyncPersistedState of a data node`): the persisted state that the worker
 of an `AsyncPersistedState` has completed, which is the in-memory `currentTerm` and `lastAcceptedState` of the `LucenePersistedState` that it wraps (assigned only after a write succeeded).

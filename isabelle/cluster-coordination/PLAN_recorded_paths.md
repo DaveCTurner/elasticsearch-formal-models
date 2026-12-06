@@ -207,6 +207,22 @@ on-disk states, no tie-breaking, no canonical value.
 * **E3: the pair-valued guarantee.** Define the minimum (term, position) over the recorded paths. Prove that, for started
   coordinating-only and `Starting` nodes, the stored persisted state's term and position are that minimum
   (replaces the full-state `derived_ok`; removes nothing yet).
+  **Done (E3).** No new invariant and no change outside `Java/Persisted_State`: everything follows from `recorded_ok`, `derived_ok` and
+  `writer_progress_ok`. `guarantee_of_paths store paths = (guarantee_term, guarantee_position)` is the componentwise least term and least position of the
+  copies on `paths` (a path with no copy counts as `no_on_disk_state`; no paths gives term 0 and `position_zero`). Componentwise because
+  `recorded_holds` bounds the persisted state in each component, and the two least values need not come from one path (`glb_of_paths` asks for one).
+  `node_guarantee state node` is it for the recorded paths. For every reachable state and started node (`Started` or `Starting`):
+  `java_guarantee_not_below`: term and position of `java_persisted_state` are `<=` those of `node_guarantee`;
+  `java_guarantee_running`: for a running node with role not coordinating-only the guarantee is exactly the term and position of the persisted state (from `derived_at`);
+  `java_guarantee_holder`: the guarantee has the stored term (resp. position) iff no path is recorded or some recorded path holds that term (resp. position),
+  so it is strictly above exactly when every recorded copy is strictly above in that component; by the previous fact this happens only for a `Starting` node
+  or a running coordinating-only node (`java_guarantee_gap_node`); `java_guarantee_covered`: in the covered state of `java_derived_covered` it is the target's term and position.
+  The guessed form "equal unless covered by the pending write" is false in both directions of the word "only": (a) the guarantee can rise while a recorded path is
+  still remaining (a restart's target takes the greatest term of any given path, which can exceed the term of the best recorded copy, so overwriting the one recorded path that held
+  the stored term raises the guarantee with another recorded path unwritten); (b) a restart of a coordinating-only node drops the pending write and keeps the stored persisted
+  state and the recorded paths (`java_finish_start`), so the gap can persist with nothing pending. For E4: the gap is a property of the copies of the recorded paths, not of the pending write,
+  so E4 should set the stored field to the new guarantee at every step that changes the copies of a recorded path of a `Starting` or coordinating-only node (its non-last `Java_Writer_completeCommit` steps), computed from the copies after the step,
+  not to the target.
 * **E4: update the stored field at covering steps.** A covering `Java_Writer_completeCommit` step, including a non-last
   step, updates the stored persisted state to the new minimum; the simulation moves the abstract term and position by
   a silent catch-up (value and configuration are irrelevant, being stale). Every invariant that mentions the persisted state gets a
