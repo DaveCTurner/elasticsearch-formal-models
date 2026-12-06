@@ -640,7 +640,8 @@ theorem java_invariants:
          \<and> copies_finite state
          \<and> derived_ok state
          \<and> stale_copies_ok state
-         \<and> completed_ok state"
+         \<and> completed_ok state
+         \<and> nonstale_agree_ok state"
   using reach
 proof (induction rule: java_reachable.induct)
   case init
@@ -648,6 +649,7 @@ proof (induction rule: java_reachable.induct)
     by (intro conjI copies_ok_initial recorded_ok_java_initial writer_target_ok_initial writer_progress_ok_initial
               values_published_initial
               copies_finite_java_initial derived_ok_initial stale_copies_ok_java_initial completed_ok_initial
+              nonstale_agree_ok_java_initial
               exI[of _ "abstract_model.bootstrapped initial_configuration"])
        (rule abstract_model.abstract_reachable.boot[OF init.hyps(2)], rule linked_initial)
 next
@@ -657,7 +659,7 @@ next
     and abstract_state: "abstract_model.abstract_reachable initial_configuration abstract_state"
     "linked initial_configuration state abstract_state"
     and finite_inv: "copies_finite state" and derived_inv: "derived_ok state" and stale_inv: "stale_copies_ok state"
-    and completed_inv: "completed_ok state" by blast
+    and completed_inv: "completed_ok state" and agree_inv: "nonstale_agree_ok state" by blast
   have contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
                                                        initial_configuration
                                                        state
@@ -669,7 +671,7 @@ next
   have nonstale: "initial_configuration \<noteq> stale_config" using config by (auto simp: stale_config_def)
   interpret simulation initial_configuration state abstract_state by (unfold_locales; fact)
   interpret copies_state initial_configuration state abstract_state
-    by (unfold_locales) (use inv finite_inv derived_inv stale_inv completed_inv nonstale in simp_all)
+    by (unfold_locales) (use inv finite_inv derived_inv stale_inv completed_inv agree_inv nonstale in simp_all)
   have finite_next: "copies_finite (java_call state action)" by (rule copies_finite_call[OF finite_inv])
   have copies_next: "copies_ok initial_configuration (java_call state action)"
     by (rule copies_ok_call[OF contract])
@@ -685,12 +687,14 @@ next
     by (rule stale_copies_ok_call[OF contract])
   have completed_next: "completed_ok (java_call state action)"
     by (rule completed_ok_call[OF contract])
+  have agree_next: "nonstale_agree_ok (java_call state action)"
+    by (rule nonstale_agree_ok_call[OF contract])
   have values_next: "values_published (java_call state action)"
     by (rule values_published_call[OF inv(5) contract inv(1) inv(2) inv(3) finite_inv])
   show ?case
   proof (cases "java_call state action = state")
     case True
-    then show ?thesis using inv abstract_state finite_inv derived_inv stale_inv completed_inv by (intro conjI) (simp_all, blast)
+    then show ?thesis using inv abstract_state finite_inv derived_inv stale_inv completed_inv agree_inv by (intro conjI) (simp_all, blast)
   next
     case False
     from simulate_call[OF contract[rule_format, OF False] inv(1) inv(2) inv(3) finite_inv]
@@ -699,7 +703,7 @@ next
       and link: "linked initial_configuration (java_call state action) next_abstract_state" by blast
     have "abstract_model.abstract_reachable initial_configuration next_abstract_state"
       using abstract_state(1) step by (rule abstract_moves_reachable)
-    with link show ?thesis using copies_next recorded_next writer_next progress_next values_next finite_next derived_next stale_next completed_next by blast
+    with link show ?thesis using copies_next recorded_next writer_next progress_next values_next finite_next derived_next stale_next completed_next agree_next by blast
   qed
 qed
 
@@ -753,5 +757,32 @@ theorem java_completed_ok:
   assumes reach: "java_reachable initial_configuration state"
   shows "completed_ok state"
   using java_invariants[OF reach] by blast
+
+text \<open>
+  Non-stale copies on the paths of one node that have the same rank (\<open>on_disk_state_order\<close>: position, whether the accepted configuration is empty,
+  whether the state is committed, whether it is stale) and the same term have the same value, accepted configuration and
+  committed configuration (\<open>copies_agree\<close>). The same holds between the persisted state of a started node and any copy on its paths.
+\<close>
+
+theorem java_nonstale_agree_ok:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "nonstale_agree_ok state"
+  using java_invariants[OF reach] by blast
+
+theorem java_persisted_state_copy_agree:
+  assumes reach: "java_reachable initial_configuration state"
+  assumes copy: "java_copies state node path = Some copy"
+  shows "copies_agree (java_persisted_state state node) copy"
+proof -
+  from java_invariants[OF reach] obtain abstract_state where
+    inv: "copies_ok initial_configuration state"
+    and link: "linked initial_configuration state abstract_state"
+    and reach_abstract: "abstract_model.abstract_reachable initial_configuration abstract_state"
+    by blast
+  have boot: "initial_configuration \<noteq> {}" using reach_abstract abstract_model.abstract_reachable_nonempty by blast
+  show ?thesis
+    by (rule persisted_state_copy_agree[OF linkedD(4)[OF link] boot])
+       (use inv copy in \<open>unfold copies_ok_def, blast\<close>)
+qed
 
 end

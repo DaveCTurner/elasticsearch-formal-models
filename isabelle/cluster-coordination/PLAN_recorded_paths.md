@@ -175,6 +175,18 @@ on-disk states, no tie-breaking, no canonical value.
 
 * **E1: non-stale agreement.** Add the invariant that non-stale copies at equal term and position have equal value
   and configurations. Purely additive (in `java_invariants`), from `stale_copy_ok` and the existing facts.
+  **Done (E1).** Final form, in `Copies` and as the last conjunct of `java_invariants`: `nonstale_agree_ok state` says that
+  for any two copies `a`, `b` on the paths of one node (`java_copies`, `Starting` nodes included), `copies_agree a b`: if
+  `on_disk_state_order a = on_disk_state_order b`, `on_disk_term a = on_disk_term b` and `a` is not stale, then value, accepted
+  configuration and committed configuration are equal. Equal term and position alone is false: a committed copy and an
+  uncommitted copy at one position differ in the committed configuration (the publish request's previous configuration against
+  the accepted one), and an empty copy and a bootstrapped copy can share the zero position and a term. So the statement is at
+  equal rank (the rank also contains the stale flag, so the copies are both stale or both not). The persisted state against a
+  copy needs no invariant: `persisted_state_copy_agree` (`copies_agree` of `java_persisted_state` and any copy of the node)
+  follows from `copies_ok` and `wire_unique` alone, exported as `java_persisted_state_copy_agree`. Preservation:
+  `nonstale_agree_ok_call` (copies change only in completeCommit steps, `copies_call_frame`; the written copy is `ahead_ok` of the
+  persisted state and every other copy is below it or `ahead_any` of it, `legit_copy_agree`; core: `ahead_base_agree`,
+  `ahead_any_agree`). `copies_state` has the new assumption `agree`.
 * **E2: message bound.** Add the invariant that the stored persisted state's term and position are at least those of every
   message the node emitted under a master role (stated over `java_messages`; no new state). Additive.
 * **E3: the pair-valued guarantee.** Define the minimum (term, position) over the recorded paths. Prove that, for started

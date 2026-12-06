@@ -1344,6 +1344,230 @@ next
     unfolding java_complete_nonstart[OF False] by (rule completed_ok_plain_call[OF ok nonstep False not_decommission])
 qed
 
+section \<open>Non-stale copies of equal rank and term agree\<close>
+
+text \<open>
+  \<^bold>\<open>One published state per term and position.\<close> A master publishes one state for each position (\<open>wire_unique\<close>), and a copy that is not stale is
+  written from a published state: the state that accepting a publish request makes, that applying a commit to it makes (the committed
+  configuration becomes the accepted one), or the state that bootstrapping makes. So two copies that are not stale and have the same
+  term and the same position can differ only in whether the state has been committed, which is what \<open>on_disk_state_order\<close> reads, along
+  with whether the accepted configuration is empty. The statement is therefore about copies with the same rank \<open>on_disk_state_order\<close>
+  and the same term, not about the same position and term alone. A committed copy and a copy that is not yet committed at the same
+  position can differ in \<open>on_disk_committed_configuration\<close> (a publish request carries the previous configuration, which the commit replaces with the accepted
+  one), and a node that has not accepted anything can have an empty copy and a bootstrapped copy at the zero position and the same term.
+  The rank also contains whether the copy is stale, so two copies of the same rank are both stale or both not. A stale copy's value and configurations
+  are irrelevant, so the statement is of the copies that are not stale.
+
+  \<open>copies_agree first second\<close> says that if \<open>first\<close> and \<open>second\<close> have the same rank and term and are not stale, then they have the same value, accepted
+  configuration and committed configuration. \<open>nonstale_agree_ok\<close> says it of every two copies on the paths of one node (the paths of a node that is
+  \<open>Starting\<close> included, which \<open>java_copies\<close> reads). It is preserved by every call (\<open>nonstale_agree_ok_call\<close>): the copies change only in the
+  steps of a write, and the new copy is ahead of the persisted state (\<open>ahead_ok\<close>), where two copies of the same rank and term agree
+  (\<open>ahead_any_agree\<close>) and a copy that is below the persisted state has a lower rank. The persisted state of the node agrees with every copy by the same argument, from
+  \<open>copies_ok\<close> alone (\<open>persisted_state_copy_agree\<close>), so it needs no invariant of its own.
+\<close>
+
+definition copies_agree :: "on_disk_state \<Rightarrow> on_disk_state \<Rightarrow> bool" where
+  "copies_agree first second \<longleftrightarrow>
+    (on_disk_state_order first = on_disk_state_order second
+     \<and> on_disk_term first = on_disk_term second
+     \<and> on_disk_accepted_configuration first \<noteq> stale_config)
+    \<longrightarrow> on_disk_value first = on_disk_value second
+      \<and> on_disk_accepted_configuration first = on_disk_accepted_configuration second
+      \<and> on_disk_committed_configuration first = on_disk_committed_configuration second"
+
+definition nonstale_agree_ok :: "java_state \<Rightarrow> bool" where
+  "nonstale_agree_ok state \<longleftrightarrow>
+    (\<forall>node path_a path_b copy_a copy_b.
+       java_copies state node path_a = Some copy_a \<longrightarrow> java_copies state node path_b = Some copy_b \<longrightarrow>
+       copies_agree copy_a copy_b)"
+
+lemma copies_agree_sym:
+  assumes "copies_agree first second"
+  shows "copies_agree second first"
+  unfolding copies_agree_def
+proof (intro impI)
+  assume prem: "on_disk_state_order second = on_disk_state_order first
+                \<and> on_disk_term second = on_disk_term first
+                \<and> on_disk_accepted_configuration second \<noteq> stale_config"
+  then have first_ok: "on_disk_accepted_configuration first \<noteq> stale_config"
+    unfolding on_disk_state_order_def by blast
+  from assms first_ok prem show "on_disk_value second = on_disk_value first
+                                 \<and> on_disk_accepted_configuration second = on_disk_accepted_configuration first
+                                 \<and> on_disk_committed_configuration second = on_disk_committed_configuration first"
+    unfolding copies_agree_def by simp
+qed
+
+lemma nonstale_agree_ok_java_initial: "nonstale_agree_ok java_initial"
+  by (simp add: nonstale_agree_ok_def java_initial_def java_copies_def)
+
+lemma ahead_base_agree:
+  assumes unique: "wire_unique messages" and boot: "initial_configuration \<noteq> {}"
+  assumes first: "ahead_base initial_configuration messages persisted_state first_base"
+  assumes second: "ahead_base initial_configuration messages persisted_state second_base"
+  assumes rank: "on_disk_state_order first_base = on_disk_state_order second_base"
+  assumes nonstale: "on_disk_accepted_configuration first_base \<noteq> stale_config"
+  shows "on_disk_value first_base = on_disk_value second_base
+         \<and> on_disk_accepted_configuration first_base = on_disk_accepted_configuration second_base
+         \<and> on_disk_committed_configuration first_base = on_disk_committed_configuration second_base"
+proof -
+  have uniq: "\<And>sender destination request payload sender' destination' request' payload'.
+      Publish_Msg sender destination request payload \<in> messages \<Longrightarrow>
+      Publish_Msg sender' destination' request' payload' \<in> messages \<Longrightarrow>
+      publication_position request = publication_position request' \<Longrightarrow>
+      request = request' \<and> payload = payload'"
+    using unique unfolding wire_unique_def by blast
+  from first show ?thesis
+  proof (cases rule: ahead_base_cases)
+    case same
+    note outer = same
+    from second show ?thesis
+    proof (cases rule: ahead_base_cases)
+      case same
+      then show ?thesis using outer by simp
+    next
+      case (publish s d r p)
+      then show ?thesis using outer rank unfolding on_disk_state_order_def by simp
+    next
+      case (commit l d c)
+      then show ?thesis using outer rank unfolding on_disk_state_order_def by (cases persisted_state) simp
+    next
+      case bootstrap
+      then show ?thesis using outer rank boot unfolding on_disk_state_order_def by simp
+    next
+      case (stale_write q v)
+      then show ?thesis using outer rank nonstale unfolding on_disk_state_order_def by simp
+    qed
+  next
+    case (publish s d r p)
+    note outer = publish
+    from second show ?thesis
+    proof (cases rule: ahead_base_cases)
+      case same
+      then show ?thesis using outer rank unfolding on_disk_state_order_def by simp
+    next
+      case (publish s1 d1 r1 p1)
+      have "publication_position r = publication_position r1"
+        using outer publish rank unfolding on_disk_state_order_def by simp
+      from uniq[OF outer(1) publish(1) this] show ?thesis using outer publish by simp
+    next
+      case (commit l d c)
+      then show ?thesis using outer rank unfolding on_disk_state_order_def by simp
+    next
+      case bootstrap
+      then show ?thesis using outer rank unfolding on_disk_state_order_def by simp
+    next
+      case (stale_write q v)
+      then show ?thesis using outer rank nonstale unfolding on_disk_state_order_def by simp
+    qed
+  next
+    case (commit l d c)
+    note outer = commit
+    from second show ?thesis
+    proof (cases rule: ahead_base_cases)
+      case same
+      then show ?thesis using outer rank unfolding on_disk_state_order_def by (cases persisted_state) simp
+    next
+      case (publish s d r p)
+      then show ?thesis using outer rank unfolding on_disk_state_order_def by simp
+    next
+      case (commit l1 d1 c1)
+      then show ?thesis using outer by simp
+    next
+      case bootstrap
+      then show ?thesis using outer by simp
+    next
+      case (stale_write q v)
+      then show ?thesis using outer rank nonstale unfolding on_disk_state_order_def by simp
+    qed
+  next
+    case bootstrap
+    note outer = bootstrap
+    from second show ?thesis
+    proof (cases rule: ahead_base_cases)
+      case same
+      then show ?thesis using outer rank boot unfolding on_disk_state_order_def by simp
+    next
+      case (publish s d r p)
+      then show ?thesis using outer rank unfolding on_disk_state_order_def by simp
+    next
+      case (commit l d c)
+      then show ?thesis using outer by simp
+    next
+      case bootstrap
+      then show ?thesis using outer by simp
+    next
+      case (stale_write q v)
+      then show ?thesis using outer rank nonstale unfolding on_disk_state_order_def by simp
+    qed
+  next
+    case (stale_write q v)
+    then show ?thesis using nonstale by simp
+  qed
+qed
+
+lemma ahead_any_agree:
+  assumes unique: "wire_unique messages" and boot: "initial_configuration \<noteq> {}"
+  assumes first: "ahead_any initial_configuration messages persisted_state first_copy"
+  assumes second: "ahead_any initial_configuration messages persisted_state second_copy"
+  shows "copies_agree first_copy second_copy"
+proof -
+  from first obtain first_base first_term where fb: "ahead_base
+                                                         initial_configuration
+                                                         messages
+                                                         persisted_state
+                                                         first_base"
+    and fc: "first_copy = first_base\<lparr>on_disk_term := first_term\<rparr>" unfolding ahead_any_def by blast
+  from second obtain second_base second_term where sb: "ahead_base
+                                                            initial_configuration
+                                                            messages
+                                                            persisted_state
+                                                            second_base"
+    and sc: "second_copy = second_base\<lparr>on_disk_term := second_term\<rparr>" unfolding ahead_any_def by blast
+  show ?thesis unfolding copies_agree_def
+  proof (intro impI)
+    assume prem: "on_disk_state_order first_copy = on_disk_state_order second_copy
+                  \<and> on_disk_term first_copy = on_disk_term second_copy
+                  \<and> on_disk_accepted_configuration first_copy \<noteq> stale_config"
+    then have "on_disk_state_order first_base = on_disk_state_order second_base"
+      "on_disk_accepted_configuration first_base \<noteq> stale_config" using fc sc by simp_all
+    from ahead_base_agree[OF unique boot fb sb this]
+    show "on_disk_value first_copy = on_disk_value second_copy
+          \<and> on_disk_accepted_configuration first_copy = on_disk_accepted_configuration second_copy
+          \<and> on_disk_committed_configuration first_copy = on_disk_committed_configuration second_copy"
+      using fc sc by simp
+  qed
+qed
+
+text \<open>
+  A copy that is a legitimate copy of \<open>persisted_state\<close> (below it, or ahead of it) agrees with a copy that is ahead of it: a copy below it ranks lower than
+  any copy that is ahead of it. This is the step of a write, and it also gives that the persisted state agrees with every copy.
+\<close>
+
+lemma legit_copy_agree:
+  assumes unique: "wire_unique messages" and boot: "initial_configuration \<noteq> {}"
+  assumes legit: "on_disk_state_order copy < on_disk_state_order persisted_state
+                  \<or> ahead_any initial_configuration messages persisted_state copy"
+  assumes ahead: "ahead_any initial_configuration messages persisted_state other"
+  shows "copies_agree copy other"
+proof (cases "on_disk_state_order copy < on_disk_state_order persisted_state")
+  case True
+  have "on_disk_state_order persisted_state \<le> on_disk_state_order other" by (rule ahead_any_rank_le[OF ahead])
+  with True have "on_disk_state_order copy < on_disk_state_order other" by (rule less_le_trans)
+  then show ?thesis unfolding copies_agree_def by auto
+next
+  case False
+  with legit have "ahead_any initial_configuration messages persisted_state copy" by simp
+  then show ?thesis using ahead_any_agree[OF unique boot _ ahead] by blast
+qed
+
+lemma persisted_state_copy_agree:
+  assumes unique: "wire_unique messages" and boot: "initial_configuration \<noteq> {}"
+  assumes legit: "on_disk_state_order copy < on_disk_state_order persisted_state
+                  \<or> ahead_any initial_configuration messages persisted_state copy"
+  shows "copies_agree persisted_state copy"
+  using copies_agree_sym[OF legit_copy_agree[OF unique boot legit
+                            ahead_ok_ahead_any[OF ahead_ok_persisted_state]]] .
+
 locale copies_state = simulation +
   assumes copies: "copies_ok initial_configuration state"
   assumes recorded: "recorded_ok state"
@@ -1354,6 +1578,7 @@ locale copies_state = simulation +
   assumes derived: "derived_ok state"
   assumes stale: "stale_copies_ok state"
   assumes completed: "completed_ok state"
+  assumes agree: "nonstale_agree_ok state"
   assumes nonstale: "initial_configuration \<noteq> stale_config"
 
 context copies_state
@@ -5070,6 +5295,215 @@ next
     then have notcc: "\<And>inner path. action \<noteq> Java_Writer_completeCommit inner path" by blast
     show ?thesis
       by (rule stale_copies_ok_sub[OF stale call_messages_mono]) (use copies_call_frame[OF notcc] in blast) 
+  qed
+qed
+
+text \<open>
+  \<^bold>\<open>Non-stale copies of equal rank and term agree after every call.\<close> The copies change only in the steps of a write. A step writes a copy that is ahead of
+  the persisted state of the node (\<open>write_target_complete\<close>), and every other copy of the node is below the persisted state or ahead of it (\<open>copies_ok\<close>), so
+  \<open>legit_copy_agree\<close> gives that the new copy agrees with it. Every other call leaves the copies as they were (\<open>copies_call_frame\<close>).
+\<close>
+
+lemma nonstale_agree_ok_sub:
+  assumes new: "\<And>node path copy. java_copies next_state node path = Some copy \<Longrightarrow>
+      java_copies state node path = Some copy
+      \<or> (node = written
+         \<and> ahead_any
+               initial_configuration
+               (java_messages state)
+               (java_persisted_state state written)
+               copy)"
+  shows "nonstale_agree_ok next_state"
+  unfolding nonstale_agree_ok_def
+proof (intro allI impI)
+  fix node path_a path_b copy_a copy_b
+  assume a: "java_copies next_state node path_a = Some copy_a" and b: "java_copies
+                                                                           next_state
+                                                                           node
+                                                                           path_b
+                                                                       =
+                                                                        Some copy_b"
+  from new[OF a] show "copies_agree copy_a copy_b"
+  proof
+    assume old_a: "java_copies state node path_a = Some copy_a"
+    from new[OF b] show ?thesis
+    proof
+      assume "java_copies state node path_b = Some copy_b"
+      then show ?thesis using old_a agree unfolding nonstale_agree_ok_def by blast
+    next
+      assume new_b: "node = written
+                     \<and> ahead_any
+                           initial_configuration
+                           (java_messages state)
+                           (java_persisted_state state written)
+                           copy_b"
+      then have "ahead_any
+                     initial_configuration
+                     (java_messages state)
+                     (java_persisted_state state node)
+                     copy_b" by simp
+      then show ?thesis using legit_copy_agree[OF unique boot copy_legit[OF old_a]] by blast
+    qed
+  next
+    assume new_a: "node = written
+                   \<and> ahead_any
+                         initial_configuration
+                         (java_messages state)
+                         (java_persisted_state state written)
+                         copy_a"
+    then have ahead_a: "ahead_any
+                            initial_configuration
+                            (java_messages state)
+                            (java_persisted_state state node)
+                            copy_a" by simp
+    from new[OF b] show ?thesis
+    proof
+      assume old_b: "java_copies state node path_b = Some copy_b"
+      show ?thesis
+        by (rule copies_agree_sym[OF legit_copy_agree[OF unique boot copy_legit[OF old_b] ahead_a]])
+    next
+      assume new_b: "node = written
+                     \<and> ahead_any
+                           initial_configuration
+                           (java_messages state)
+                           (java_persisted_state state written)
+                           copy_b"
+      then have "ahead_any
+                     initial_configuration
+                     (java_messages state)
+                     (java_persisted_state state node)
+                     copy_b" by simp
+      then show ?thesis using ahead_any_agree[OF unique boot ahead_a] by blast
+    qed
+  qed
+qed
+
+lemma persisted_state_copy_agree_state:
+  assumes "java_copies state node path = Some copy"
+  shows "copies_agree (java_persisted_state state node) copy"
+  by (rule persisted_state_copy_agree[OF unique boot copy_legit[OF assms]])
+
+lemma nonstale_agree_ok_write_path:
+  assumes wa: "write_action action" "action_contract initial_configuration state action"
+  shows "nonstale_agree_ok (java_call state (Java_Writer_completeCommit action path))"
+proof -
+  let ?node = "action_node action"
+  let ?target = "java_persisted_state (java_complete state action) ?node"
+  show ?thesis
+  proof (cases "java_pending state ?node = Some action
+                \<and> \<not> java_failed state ?node
+                \<and> path \<in> java_remaining state ?node")
+    case False
+    then have "java_call state (Java_Writer_completeCommit action path) = state" by (auto simp: Let_def)
+    then show ?thesis using agree by simp
+  next
+    case True
+    then have pending: "java_pending state ?node = Some action" by simp
+    have nf: "\<not> java_failed state ?node" and pa: "path \<in> java_remaining state ?node" using True by simp_all
+    have started: "java_started state ?node" by (rule java_pending_started) (simp add: pending)
+    have target: "ahead_ok
+                      initial_configuration
+                      (java_messages state)
+                      (java_persisted_state state ?node) ?target"
+      using write_target_complete[OF wa(1,2) started] by blast
+    show ?thesis
+    proof (cases "java_remaining state ?node = {path}")
+      case more: False
+      have call: "java_call state (Java_Writer_completeCommit action path)
+                  = java_with_write
+                      (java_with_copies state ?node ((java_copies state ?node)(path := Some ?target)))
+                      ?node (Some (action, ?target)) (java_remaining state ?node - {path}) False"
+        using complete_commit_more[OF writer pending nf pa more] by simp
+      show ?thesis
+      proof (rule nonstale_agree_ok_sub[where written = ?node])
+        fix node other_path copy
+        assume "java_copies
+                    (java_call state (Java_Writer_completeCommit action path))
+                    node
+                    other_path
+                =
+                 Some copy"
+        then show "java_copies state node other_path = Some copy
+                   \<or> (node = ?node
+                      \<and> ahead_any
+                            initial_configuration
+                            (java_messages state)
+                            (java_persisted_state state ?node)
+                            copy)"
+          using call started ahead_ok_ahead_any[OF target]
+          by (cases "node = ?node"; cases "other_path = path") auto
+      qed
+    next
+      case last: True
+      let ?returned = "java_with_write (java_complete state action) ?node None {} False"
+      obtain recorded where call: "java_call state (Java_Writer_completeCommit action path)
+                  = java_with_recorded
+                        (java_with_copies ?returned ?node ((java_copies ?returned ?node)(path := Some (java_persisted_state ?returned ?node))))
+                        ?node
+                        recorded"
+        using complete_commit_last[OF writer pending nf pa last] by simp
+      have completed_started: "java_started (java_complete state action) ?node"
+        by (rule java_complete_write_started[OF wa(1) started started])
+      have completed_copies: "java_copies (java_complete state action) ?node = java_copies state ?node"
+        using java_complete_node[OF wa(1,2) started] by simp
+      have others: "\<And>other. other \<noteq> ?node \<Longrightarrow> java_node (java_complete state action) other = java_node state other"
+        by (rule java_complete_other[OF wa(1)])
+      show ?thesis
+      proof (rule nonstale_agree_ok_sub[where written = ?node])
+        fix node other_path copy
+        assume copy: "java_copies
+                          (java_call state (Java_Writer_completeCommit action path))
+                          node
+                          other_path
+                      =
+                       Some copy"
+        show "java_copies state node other_path = Some copy
+              \<or> (node = ?node
+                 \<and> ahead_any
+                       initial_configuration
+                       (java_messages state)
+                       (java_persisted_state state ?node)
+                       copy)"
+        proof (cases "node = ?node")
+          case True
+          then show ?thesis
+            using copy call completed_started completed_copies ahead_ok_ahead_any[OF target]
+            by (cases "other_path = path") auto
+        next
+          case False
+          have "java_copies (java_complete state action) node = java_copies state node"
+            using java_node_fields(2)[OF others[OF False]] .
+          then show ?thesis using copy call False by (auto simp: java_node_with_recorded java_node_with_copies java_node_with_write java_copies_def)
+        qed
+      qed
+    qed
+  qed
+qed
+
+theorem nonstale_agree_ok_call:
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  shows "nonstale_agree_ok (java_call state action)"
+proof (cases "java_call state action = state")
+  case True
+  then show ?thesis using agree by simp
+next
+  case changed: False
+  with contract have cc: "caller_contract initial_configuration state action" by simp
+  show ?thesis
+  proof (cases "\<exists>inner path. action = Java_Writer_completeCommit inner path")
+    case True
+    then obtain inner path where action: "action = Java_Writer_completeCommit inner path" by blast
+    then have wa: "write_action inner" and ac: "action_contract initial_configuration state inner"
+      using cc by simp_all
+    show ?thesis unfolding action by (rule nonstale_agree_ok_write_path[OF wa ac])
+  next
+    case False
+    then have notcc: "\<And>inner path. action \<noteq> Java_Writer_completeCommit inner path" by blast
+    show ?thesis
+      by (rule nonstale_agree_ok_sub[where written = undefined]) (use copies_call_frame[OF notcc] in blast)
   qed
 qed
 

@@ -101,6 +101,8 @@ persisted state that was written. The invariant `completed_ok` (`Java/Copies`; `
 for a node that is running, the field is `Some` if its role is `Data_Only` and `None` otherwise. `java_persisted_state` of a running data node reads the field (`running_persisted_state`, `Java/Node_State`)
 and not the stored `paths_persisted_state`, which `java_set` and `java_with_persisted_state` leave alone for it.
 
+The invariant `nonstale_agree_ok` (`Java/Copies`; `nonstale_agree_ok_call`, an assumption `agree` of the `copies_state` locale, a conjunct of `java_invariants`, exported as `java_nonstale_agree_ok`) says that two copies on the paths of one node that are not stale and have the same rank (`on_disk_state_order`) and term have the same value, accepted configuration and committed configuration (`copies_agree`); equal term and position alone would be false, because a committed and an uncommitted copy at one position differ in the committed configuration. The persisted state agrees with every copy in the same way (`java_persisted_state_copy_agree`), from `copies_ok` alone.
+
 The model's order of copies (`on_disk_state_order`) does not include the current term, which the restart
 raises to the greatest on any path, uses the raw position (a position at term zero is always the zero position, as in Java: `setInitialState` asserts it
 and the caller contract gives it, and `Java/Copies` derives it for the positions that a node holds), and prefers a committed copy among copies that tie on position.
