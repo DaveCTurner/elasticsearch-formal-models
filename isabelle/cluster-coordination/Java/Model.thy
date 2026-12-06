@@ -310,14 +310,12 @@ lemma java_persist_changed:
 
 text \<open>
   A restart reads the paths that it is given (see \<open>load_best_on_disk_state\<close>) and writes what it read to every one of them,
-  which become the node's active paths. A node that cannot start, because it is decommissioned or because the
-  paths are inconsistent, does nothing.
+  which become the node's active paths. A node that is decommissioned does nothing.
 \<close>
 
 definition java_restart :: "java_state \<Rightarrow> node \<Rightarrow> role \<Rightarrow> data_path set \<Rightarrow> java_state" where
   "java_restart state node new_role paths =
     (if java_decommissioned state node
-        \<or> \<not> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk)
      then state
      else
        let old_disk = best_on_disk_state (java_copies state node) paths

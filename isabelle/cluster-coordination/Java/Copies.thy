@@ -263,8 +263,69 @@ qed
 lemma unstarted_copies: "\<not> java_started state node \<Longrightarrow> java_copies state node path = None"
   by (cases "java_node state node") (simp_all add: java_copies_def java_started_def)
 
+text \<open>
+  The paths of a node hold finitely many different copies in every reachable state (\<open>copies_finite\<close>, see
+  \<open>Data_Paths\<close>), because every call that changes them is one of the steps of \<open>Node_State\<close>. This holds of every
+  call, whether or not it respects the caller contract.
+\<close>
+
+lemma copies_finite_initial: "copies_finite java_initial"
+  by (simp add: copies_finite_def java_initial_def java_copies_def)
+
+lemma copies_finite_put:
+  "copies_finite state \<Longrightarrow> copies_finite (java_put state node condition memory new_messages)"
+  by (simp add: java_put_def copies_finite_set copies_finite_messages)
+
+lemma copies_finite_persist:
+  "copies_finite state \<Longrightarrow> copies_finite (java_persist state node condition memory disk)"
+  by (simp add: java_persist_def copies_finite_set)
+
+lemma copies_finite_restart:
+  "copies_finite state \<Longrightarrow> copies_finite (java_restart state node new_role paths)"
+  by (simp add: java_restart_def Let_def copies_finite_start)
+
+theorem copies_finite_call:
+  assumes "copies_finite state"
+  shows "copies_finite (java_call state action)"
+  using assms
+proof (induction action)
+  case (Java_Writer_prepareCommit inner)
+  then show ?case
+    by (simp add: Let_def copies_finite_with_write split: if_splits)
+next
+  case (Java_Writer_completeCommit inner path)
+  have inner: "copies_finite (java_call state inner)"
+    using Java_Writer_completeCommit by blast
+  have returned: "\<And>node target. copies_finite
+      (java_with_copies
+           (java_with_write (java_call state inner) node None {} False)
+           node
+           ((java_copies (java_call state inner) node)(path := Some target)))"
+    by (rule copies_finite_update_path[OF copies_finite_with_write[OF inner] inner])
+  have waiting: "\<And>node target remaining. copies_finite
+      (java_with_write
+           (java_with_copies state node ((java_copies state node)(path := Some target)))
+           node
+           (Some inner)
+           remaining
+           False)"
+    by (rule copies_finite_with_write[OF copies_finite_update_path[OF Java_Writer_completeCommit.prems Java_Writer_completeCommit.prems]])
+  show ?case
+    using Java_Writer_completeCommit.prems returned waiting
+    by (auto simp: Let_def split: if_splits)
+next
+  case (Java_Writer_completeCommit_fails inner)
+  then show ?case
+    by (simp add: Let_def copies_finite_with_write split: if_splits)
+next
+  case (Java_Decommission node)
+  then show ?case by (simp add: copies_finite_decommission)
+qed (auto simp: Let_def copies_finite_put copies_finite_persist copies_finite_restart
+         split: option.splits prod.splits if_splits)
+
 locale copies_state = simulation +
   assumes copies: "copies_ok initial_configuration state"
+  assumes finite_copies: "copies_finite state"
   assumes published: "values_published state"
   assumes nonstale: "initial_configuration \<noteq> stale_config"
 
@@ -1434,15 +1495,14 @@ lemma copies_ok_restart:
                                                                new_role
                                                                paths))"
   unfolding java_call.simps
-proof (cases "java_decommissioned state node
-              \<or> \<not> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk)")
+proof (cases "java_decommissioned state node")
   case True
   show "copies_ok initial_configuration (java_restart state node new_role paths)"
     using True copies by (simp add: java_restart_def)
 next
-  case readable: False
-  then have alive: "\<not> java_decommissioned state node"
-    and readable_disk: "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk" by simp_all
+  case alive: False
+  have readable_disk: "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk"
+    by (rule load_best_on_disk_state_exists_of_copies_finite[OF finite_copies])
   let ?old_disk = "best_on_disk_state (java_copies state node) paths"
   let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
   have eq: "java_restart state node new_role paths = java_start state node ?old_disk ?new_memory paths"

@@ -985,6 +985,7 @@ lemma catch_up_stutter:
   using assms by (simp add: catch_up_def advance_term_def)
 
 lemma simulate_restart_reads:
+  assumes finite_copies: "copies_finite state"
   assumes reads: "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state
                                                         (java_copies state node)
                                                         paths
@@ -1000,15 +1001,14 @@ lemma simulate_restart_reads:
                                      (java_restart state node new_role paths)
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
-proof (cases "java_decommissioned state node
-              \<or> \<not> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk)")
+proof (cases "java_decommissioned state node")
   case True
   then have "java_restart state node new_role paths = state" by (simp add: java_restart_def)
   then show ?thesis using link by (intro exI[of _ abstract_state]) simp
 next
-  case readable: False
-  then have alive: "\<not> java_decommissioned state node"
-    and readable_disk: "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk" by simp_all
+  case alive: False
+  have readable_disk: "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk"
+    by (rule load_best_on_disk_state_exists_of_copies_finite[OF finite_copies])
   have unstarted_read: "\<not> java_started state node \<Longrightarrow> best_on_disk_state (java_copies state node) paths = no_on_disk_state"
   proof -
     assume unstarted: "\<not> java_started state node"
@@ -1501,6 +1501,7 @@ lemma simulate_restart_node:
                          state
                          (Java_GatewayMetaState_start node new_role paths)"
   assumes copies: "copies_ok initial_configuration state"
+  assumes finite_copies: "copies_finite state"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
@@ -1516,7 +1517,7 @@ proof -
                                           paths
                                           (java_disk state node)"
     using contract by simp
-  from simulate_restart_reads[OF restart_paths_ok_reads[OF ok copies], of new_role]
+  from simulate_restart_reads[OF finite_copies restart_paths_ok_reads[OF ok copies], of new_role]
   show ?thesis unfolding java_call.simps by simp
 qed
 

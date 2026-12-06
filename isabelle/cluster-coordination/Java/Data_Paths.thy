@@ -20,8 +20,8 @@ text \<open>
   time does. Otherwise it keeps a copy that is greatest in \<open>on_disk_state_order\<close>, and catches its current term up to the
   greatest current term that any of the paths holds. Several copies can be greatest, because the order does not tell
   them apart, and the relation allows each of them: which one the implementation keeps depends on the order of
-  the paths. A node has finitely many paths, so a node that has not been decommissioned can always restart
-  (\<open>load_best_on_disk_state_exists\<close>).
+  the paths. A restart can read whatever paths it is given in every reachable state
+  (\<open>load_best_on_disk_state_exists\<close>, \<open>copies_finite\<close>).
 
   \<^bold>\<open>This is a change to Elasticsearch.\<close> \<open>loadBestOnDiskState\<close> throws a \<open>CorruptStateException\<close>, and the node does
   not start, if the current term of the best state is below the greatest current term on any path ("inconsistent
@@ -225,12 +225,12 @@ definition copies_ok :: "config \<Rightarrow> java_state \<Rightarrow> bool" whe
          \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy)"
 
 text \<open>
-  The contract of a restart, which is what the operator chooses: the set of paths is finite, and some path that is
-  given holds the disk that the node acknowledged, so a restart does not lose it.
+  The contract of a restart, which is what the operator chooses: some path that is given holds the disk that the node
+  acknowledged, so a restart does not lose it.
 \<close>
 
 definition restart_paths_ok :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state \<Rightarrow> bool" where
-  "restart_paths_ok store paths acked \<longleftrightarrow> finite paths \<and> (\<exists>path\<in>paths. store path = Some acked)"
+  "restart_paths_ok store paths acked \<longleftrightarrow> (\<exists>path\<in>paths. store path = Some acked)"
 
 lemma ahead_ok_acked: "ahead_ok initial_configuration messages acked acked"
 proof -
@@ -270,23 +270,13 @@ proof -
 qed
 
 lemma load_best_on_disk_state_exists:
-  assumes paths: "finite paths"
+  assumes finite_copies: "finite (path_copies store paths)"
   shows "\<exists>disk. load_best_on_disk_state store paths disk"
 proof (cases "path_copies store paths = {}")
   case True
   then show ?thesis unfolding load_best_on_disk_state_def by auto
 next
   case nonempty: False
-  have finite_copies: "finite (path_copies store paths)"
-  proof (rule finite_subset)
-    show "path_copies store paths \<subseteq> (\<lambda>path. the (store path)) ` paths"
-    proof (rule subsetI)
-      fix copy assume "copy \<in> path_copies store paths"
-      then obtain path where "path \<in> paths" "store path = Some copy" unfolding path_copies_def by blast
-      then show "copy \<in> (\<lambda>path. the (store path)) ` paths" by (intro image_eqI[of _ _ path]) simp_all
-    qed
-    show "finite ((\<lambda>path. the (store path)) ` paths)" using paths by (rule finite_imageI)
-  qed
   obtain best where best_in: "best \<in> path_copies store paths"
     and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> on_disk_state_order other \<le> on_disk_state_order best"
     using position_maximum[OF finite_copies nonempty, of on_disk_state_order] by blast
@@ -300,6 +290,127 @@ next
   show ?thesis unfolding load_best_on_disk_state_def
     by (rule exI[of _ "best\<lparr>disk_term := ?top\<rparr>"], rule disjI2, rule bexI[OF _ best_in])
        (use top_in top_ge best_max in auto)
+qed
+
+text \<open>
+  A node starts with nothing on its paths, and every call writes at most one disk to some of them. So the paths of a
+  node hold finitely many different copies in every reachable state, however many paths the operator gives it. This
+  is what lets a restart read any paths that it is given (\<open>load_best_on_disk_state_exists\<close>): the copies that the
+  paths hold are among those of the node. \<open>copies_finite\<close> is preserved by every call, whether or not it respects the
+  caller contract (\<open>copies_finite_call\<close> in \<open>Copies\<close>), because every change to the paths of a node is one of the steps below.
+\<close>
+
+definition copies_finite :: "java_state \<Rightarrow> bool" where
+  "copies_finite state \<longleftrightarrow> (\<forall>node. finite (ran (java_copies state node)))"
+
+lemma ran_write_paths: "ran (write_paths store paths disk) \<subseteq> insert disk (ran store)"
+  unfolding write_paths_def ran_def by auto
+
+lemma ran_update_some: "ran (store(path := Some disk)) \<subseteq> insert disk (ran store)"
+  unfolding ran_def by auto
+
+lemma finite_ran_write_paths:
+  "finite (ran store) \<Longrightarrow> finite (ran (write_paths store paths disk))"
+  by (rule finite_subset[OF ran_write_paths]) simp
+
+lemma finite_ran_update_some:
+  "finite (ran store) \<Longrightarrow> finite (ran (store(path := Some disk)))"
+  by (rule finite_subset[OF ran_update_some]) simp
+
+lemma copies_finite_set:
+  assumes "copies_finite state"
+  shows "copies_finite (java_set state node disk memory)"
+  unfolding copies_finite_def
+proof
+  fix other
+  show "finite (ran (java_copies (java_set state node disk memory) other))"
+  proof (cases "other = node")
+    case True
+    then show ?thesis using assms finite_ran_write_paths unfolding copies_finite_def by auto
+  next
+    case False
+    then show ?thesis using assms unfolding copies_finite_def by simp
+  qed
+qed
+
+lemma copies_finite_start:
+  assumes "copies_finite state"
+  shows "copies_finite (java_start state node disk memory paths)"
+  unfolding copies_finite_def
+proof
+  fix other
+  show "finite (ran (java_copies (java_start state node disk memory paths) other))"
+  proof (cases "other = node")
+    case True
+    then show ?thesis using assms finite_ran_write_paths unfolding copies_finite_def by auto
+  next
+    case False
+    then show ?thesis using assms unfolding copies_finite_def by simp
+  qed
+qed
+
+lemma copies_finite_with_copies:
+  assumes "copies_finite state" "finite (ran new_store)"
+  shows "copies_finite (java_with_copies state node new_store)"
+  unfolding copies_finite_def
+proof
+  fix other
+  show "finite (ran (java_copies (java_with_copies state node new_store) other))"
+  proof (cases "other = node")
+    case other: False
+    then show ?thesis using assms(1) unfolding copies_finite_def by simp
+  next
+    case True
+    show ?thesis
+    proof (cases "java_started state node")
+      case True
+      with \<open>other = node\<close> assms(2) show ?thesis by simp
+    next
+      case False
+      with \<open>other = node\<close> assms(1) show ?thesis
+        by (cases "java_node state node")
+           (simp_all add: copies_finite_def java_node_with_copies java_copies_def java_started_def)
+    qed
+  qed
+qed
+
+lemma copies_finite_with_write:
+  "copies_finite state \<Longrightarrow> copies_finite (java_with_write state node pending remaining failed)"
+  by (simp add: copies_finite_def)
+
+lemma copies_finite_messages:
+  "copies_finite state \<Longrightarrow> copies_finite (state\<lparr>java_messages := new_messages\<rparr>)"
+  by (simp add: copies_finite_def)
+
+lemma copies_finite_decommission:
+  assumes "copies_finite state"
+  shows "copies_finite (state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>)"
+  unfolding copies_finite_def
+proof
+  fix other
+  show "finite (ran (java_copies (state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>) other))"
+    using assms unfolding copies_finite_def by (cases "other = node") (simp_all add: java_copies_def)
+qed
+
+lemma copies_finite_update_path:
+  assumes "copies_finite state" "copies_finite other_state"
+  shows "copies_finite (java_with_copies
+                            state
+                            node
+                            ((java_copies other_state node)(path := Some target)))"
+proof (rule copies_finite_with_copies[OF assms(1)])
+  show "finite (ran ((java_copies other_state node)(path := Some target)))"
+    using assms(2) unfolding copies_finite_def by (blast intro: finite_ran_update_some)
+qed
+
+lemma load_best_on_disk_state_exists_of_copies_finite:
+  assumes "copies_finite state"
+  shows "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk"
+proof (rule load_best_on_disk_state_exists)
+  have "path_copies (java_copies state node) paths \<subseteq> ran (java_copies state node)"
+    unfolding path_copies_def ran_def by auto
+  moreover have "finite (ran (java_copies state node))" using assms unfolding copies_finite_def by blast
+  ultimately show "finite (path_copies (java_copies state node) paths)" by (rule finite_subset)
 qed
 
 lemma restart_paths_ok_reads:

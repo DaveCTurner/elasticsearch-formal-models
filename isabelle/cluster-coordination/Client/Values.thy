@@ -306,6 +306,7 @@ text \<open>
 
 lemma values_published_restart_reads:
   assumes ok: "values_published state"
+    and finite_copies: "copies_finite state"
     and reads: "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state
                                                       (java_copies state node)
                                                       paths
@@ -316,14 +317,13 @@ lemma values_published_restart_reads:
                       (java_disk state node)
                       (best_on_disk_state (java_copies state node) paths)"
   shows "values_published (java_restart state node new_role paths)"
-proof (cases "java_decommissioned state node
-              \<or> \<not> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk)")
+proof (cases "java_decommissioned state node")
   case True
   then show ?thesis using ok by (simp add: java_restart_def)
 next
-  case readable: False
-  then have alive: "\<not> java_decommissioned state node"
-    and readable_disk: "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk" by simp_all
+  case alive: False
+  have readable_disk: "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk"
+    by (rule load_best_on_disk_state_exists_of_copies_finite[OF finite_copies])
   let ?old_disk = "best_on_disk_state (java_copies state node) paths"
   have old: "java_started state node \<Longrightarrow> held_pair
                                            (java_messages state)
@@ -451,6 +451,7 @@ lemma values_published_plain_call:
                                                           action"
   assumes plain: "\<not> write_step action"
   assumes copies: "copies_ok initial_configuration state"
+  assumes finite_copies: "copies_finite state"
   shows "values_published (java_call state action)"
 proof (cases "java_call state action = state")
   case True
@@ -543,7 +544,7 @@ next
                                         (java_disk state node)"
       using contract unfolding Java_GatewayMetaState_start by simp
     from restart_paths_ok_reads[OF this copies]
-    show ?thesis unfolding Java_GatewayMetaState_start java_call.simps by (rule values_published_restart_reads[OF ok])
+    show ?thesis unfolding Java_GatewayMetaState_start java_call.simps by (rule values_published_restart_reads[OF ok finite_copies])
   next
     case (Java_Writer_prepareCommit inner)
     then show ?thesis using plain by simp
@@ -692,6 +693,7 @@ lemma values_published_return:
   assumes inner_write: "write_action inner"
   assumes inner_contract: "action_contract initial_configuration state inner"
   assumes copies: "copies_ok initial_configuration state"
+  assumes finite_copies: "copies_finite state"
   shows "values_published (java_with_write (java_call state inner) node None {} False)"
 proof -
   have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
@@ -701,7 +703,7 @@ proof -
                                                             inner"
     using inner_contract by simp
   have "values_published (java_call state inner)"
-    by (rule values_published_plain_call[OF ok contract_inner plain_inner copies])
+    by (rule values_published_plain_call[OF ok contract_inner plain_inner copies finite_copies])
   then show ?thesis by simp
 qed
 
@@ -712,12 +714,13 @@ lemma values_published_call:
                                                           state
                                                           action"
   assumes copies: "copies_ok initial_configuration state"
+  assumes finite_copies: "copies_finite state"
   shows "values_published (java_call state action)"
 proof (cases "write_step action")
   case False
   have "java_call state action \<noteq> state \<longrightarrow> action_contract initial_configuration state action"
     using contract False caller_contract_action by blast
-  then show ?thesis by (rule values_published_plain_call[OF ok _ False copies])
+  then show ?thesis by (rule values_published_plain_call[OF ok _ False copies finite_copies])
 next
   case step: True
   show ?thesis
@@ -742,7 +745,7 @@ next
                                   None
                                   {}
                                   False)"
-        by (rule values_published_return[OF ok inner_write inner_contract copies])
+        by (rule values_published_return[OF ok inner_write inner_contract copies finite_copies])
       moreover have "java_call state action = state
                      \<or> java_call state action
                        = java_with_write
@@ -768,7 +771,7 @@ next
                                   None
                                   {}
                                   False)"
-        by (rule values_published_return[OF ok inner_write inner_contract copies])
+        by (rule values_published_return[OF ok inner_write inner_contract copies finite_copies])
       moreover have "java_call state action = state
                      \<or> (\<exists>pending remaining.
                           java_call state action
