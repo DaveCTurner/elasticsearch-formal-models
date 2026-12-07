@@ -34,7 +34,10 @@ only ghost data is `paths_recorded`, and the proofs are safety-only. All 27 `ROO
   without checking `isPerformingIO`. If a save or reload overlaps another operation on the same buffer, jEdit opens a modal
   dialog (it does not support multiple I/O operations on one buffer), the GUI thread blocks, and every MCP call hangs without a
   timeout. Fix: wait for an idle buffer or return a `busy` status, never reach a path that can open a dialog, and put a timeout on
-  `GUI_Thread.now`. `TOKEN_EFFICIENCY.md` (untracked) has ideas for cheaper verification.
+  `GUI_Thread.now`.
+* **Plugin tests and measurements.** The smoke tests in `isabelle/tools/jedit-mcp/smoke_test.py` have never been run against a
+  live jEdit, and the reply sizes of `open_theory`, `check` with warnings and a full bulk `check` on a large theory were never
+  measured (the token-efficiency changes, TE1 to TE7, were made without that measurement).
 
 ## Facts about the process
 

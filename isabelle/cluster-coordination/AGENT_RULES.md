@@ -65,8 +65,8 @@ comment. Do not silently weaken it. About half of the statements given so far ne
 * **No `Co-Authored-By` trailer or any attribution line.** Never push.
 * Format the changed theories first: `python3 -I isabelle/scripts/format_isabelle.py <file>` from the repo root, then
   `reload_theory`, then recheck.
-* `git add` only the files you changed. Never `git add -A`: the untracked `REPORT_copies_ok.md` and `NOTES_S3_removal.md` (and
-  `isabelle/tools/jedit-mcp/TOKEN_EFFICIENCY.md`) are not part of this work.
+* `git add` only the files you changed. Never `git add -A`: jEdit's autosave files (`#Name.thy#`) and backups (`Name.thy~`) are
+  not part of the work.
 * Update the doc comments that describe what you changed (`Model`, `Node_State`, `Link`, `Data_Paths`, `Caller_Contract`,
   README), and update `PLAN.md` if the step changes the remaining work.
 * Fidelity to the Java code is a requirement: say in the report where the model diverges.
