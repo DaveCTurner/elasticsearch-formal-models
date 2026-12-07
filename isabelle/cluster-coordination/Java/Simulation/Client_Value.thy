@@ -105,7 +105,6 @@ next
   let ?next_state = "(java_set
                           state
                           leader
-                          (persisted_state_of ?next_leader_state)
                           (?next_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
   from checks have won: "election_won ?leader_state"
     and published_version: "last_published_version ?leader_state = position_version (last_accepted_position ?leader_state)"

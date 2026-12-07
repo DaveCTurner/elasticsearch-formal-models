@@ -838,6 +838,64 @@ proof -
   show ?thesis unfolding java_write_target_def mem per assms(4,5) ..
 qed
 
+text \<open>
+  The same for a node that is not coordinating-only, which does not read the persisted state that is derived from its paths: the paths of the node may differ.
+\<close>
+
+lemma java_put_cong_noncoord:
+  assumes "java_running state node = java_running other node"
+    "java_persisted_state state node = java_persisted_state other node" "node_role mem \<noteq> Coordinating_Only"
+  shows "java_persisted_state (java_put state node condition mem msgs) node
+         = java_persisted_state (java_put other node condition mem msgs') node"
+  using assms by (simp add: java_put_persisted_state)
+
+lemma java_persist_cong_noncoord:
+  assumes "java_running state node = java_running other node"
+    "java_persisted_state state node = java_persisted_state other node" "node_role mem \<noteq> Coordinating_Only"
+  shows "java_persisted_state (java_persist state node condition mem) node
+         = java_persisted_state (java_persist other node condition mem) node"
+  using assms by (simp add: java_persist_persisted_state)
+
+lemma java_call_persisted_state_local_noncoord:
+  assumes "write_action action" "\<not> is_start action" "action_node action = node"
+  assumes "java_running state node = java_running other node" "java_memory state node = java_memory other node"
+    "java_persisted_state state node = java_persisted_state other node"
+  assumes noncoord: "node_role (java_memory state node) \<noteq> Coordinating_Only"
+  shows "java_persisted_state (java_call state action) node = java_persisted_state (java_call other action) node"
+proof -
+  have noncoord': "node_role (java_memory other node) \<noteq> Coordinating_Only" using noncoord assms(5) by simp
+  show ?thesis
+    using assms(1-3)
+    apply (cases action; simp only: write_action.simps is_start.simps action_node.simps simp_thms)
+    apply (simp_all only: java_call.simps Let_def assms(4-6))
+    apply (rule java_put_cong_noncoord; simp add: noncoord' assms(4,6))
+    apply (rule java_put_cong_noncoord; simp add: noncoord' assms(4,6) queue_term_def)
+    apply (rule java_put_cong_noncoord; simp add: noncoord' assms(4,6) queue_state_def)
+    apply (cases "startup_persisted (java_memory other node)")
+    apply (simp only: option.case)
+    apply (rule java_put_cong_noncoord; simp add: noncoord' assms(4,6) queue_state_def)
+    apply (simp only: option.case prod.case_eq_if if_not_P[OF noncoord'])
+    apply (rule java_put_cong_noncoord; simp add: noncoord' assms(4,6) queue_state_def)
+    apply (rule java_persist_cong_noncoord; simp add: noncoord' assms(4,6))
+    apply (rule java_persist_cong_noncoord; simp add: noncoord' assms(4,6))
+    done
+qed
+
+lemma java_call_target_local_noncoord:
+  assumes wa: "write_action a" and nonstart: "\<not> is_start a"
+  assumes "java_running state (action_node a) = java_running other (action_node a)"
+    "java_memory state (action_node a) = java_memory other (action_node a)"
+    "java_persisted_state state (action_node a) = java_persisted_state other (action_node a)"
+    "node_role (java_memory state (action_node a)) \<noteq> Coordinating_Only"
+  shows "java_call_target state a = java_call_target other a"
+proof -
+  have mem: "java_memory (java_call state a) (action_node a) = java_memory (java_call other a) (action_node a)"
+    by (rule java_call_memory_local[OF wa nonstart assms(3,4)]) (use assms(5) in simp)
+  have per: "java_persisted_state (java_call state a) (action_node a) = java_persisted_state (java_call other a) (action_node a)"
+    by (rule java_call_persisted_state_local_noncoord[OF wa nonstart refl assms(3-5) assms(6)])
+  show ?thesis unfolding java_write_target_def mem per assms(4,5) ..
+qed
+
 lemma java_call_target_local_coord:
   assumes wa: "write_action a" and nonstart: "\<not> is_start a"
   assumes "node_role (java_memory state (action_node a)) = Coordinating_Only"

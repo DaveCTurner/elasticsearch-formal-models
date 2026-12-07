@@ -544,7 +544,6 @@ next
                                 (java_start
                                      state
                                      node
-                                     (java_persisted_state state node)
                                      ((memory_of_persisted_state Coordinating_Only read_state)
                                       \<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)
                                      paths
@@ -635,9 +634,9 @@ next
                                      state
                                      (action_node inner)
                                      ((java_copies state (action_node inner))
-                                      (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
+                                      (path \<mapsto> complete_target state inner)))
                                 (action_node inner)
-                                (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
+                                (Some (inner, complete_target state inner))
                                 remaining
                                 False)
                            (action_node inner)
@@ -697,9 +696,9 @@ next
                               state
                               (action_node inner)
                               ((java_copies state (action_node inner))
-                               (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
+                               (path \<mapsto> complete_target state inner)))
                          (action_node inner)
-                         (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
+                         (Some (inner, complete_target state inner))
                          remaining
                          False)
                     (action_node inner)"
@@ -713,9 +712,9 @@ next
                            state
                            (action_node inner)
                            ((java_copies state (action_node inner))
-                            (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
+                            (path \<mapsto> complete_target state inner)))
                       (action_node inner)
-                      (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
+                      (Some (inner, complete_target state inner))
                       remaining
                       False"
       show ?thesis
@@ -729,7 +728,7 @@ next
         have bounds_all: "more_rise_bounds initial_configuration state inner path" using rise_ok stored by blast
         let ?guarantee = "guarantee_state
                             ((java_copies state (action_node inner))
-                             (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner)))
+                             (path \<mapsto> complete_target state inner))
                             (java_recorded state (action_node inner))"
         have ahead: "ahead_ok
                          initial_configuration

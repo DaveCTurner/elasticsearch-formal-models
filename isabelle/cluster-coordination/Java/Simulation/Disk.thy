@@ -1017,7 +1017,7 @@ next
                                           initial_accepted_config
                                           initial_committed_config)
                      =
-      (java_set state node (persisted_state_of ?new_node_state) ?new_node_state)\<lparr>java_messages := java_messages state\<rparr>"
+      (java_set state node ?new_node_state)\<lparr>java_messages := java_messages state\<rparr>"
     using running cfg master started by (simp add: java_put_def)
   have node_linked: "node_link initial_configuration abstract_state node ?node_state" by (rule linkedD(1)[OF link alive master])
   have empty: "publications_accepted abstract_state node = []" "last_committed_configuration ?node_state = {}"
@@ -1467,7 +1467,6 @@ lemma simulate_restart_reads_coordinating:
              (java_start
                   state
                   node
-                  (java_persisted_state state node)
                   ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>)
                   paths
                   recorded)
@@ -1475,7 +1474,7 @@ lemma simulate_restart_reads_coordinating:
 proof -
   let ?new_memory = "(memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>"
   obtain new_state where new_state_eq:
-    "new_state = java_start state node (java_persisted_state state node) ?new_memory paths recorded" by simp
+    "new_state = java_start state node ?new_memory paths recorded" by simp
   have persisted_state_link_holds: "persisted_state_link initial_configuration abstract_state node ?new_memory (java_persisted_state state node)"
   proof (cases "java_started state node")
     case started: True
@@ -1571,7 +1570,6 @@ lemma simulate_restart_reads_moving:
                                      (java_start
                                           state
                                           node
-                                          read_state
                                           ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := ephemeral\<rparr>)
                                           paths
                                           recorded)
@@ -1582,8 +1580,8 @@ proof -
     using target unfolding start_target_def by blast
   let ?old_persisted_state = "read_state"
   let ?new_memory = "(memory_of_persisted_state new_role ?old_persisted_state)\<lparr>ephemeral_id := ephemeral\<rparr>"
-  obtain new_state where new_state_def: "new_state = java_start state node ?old_persisted_state ?new_memory paths recorded" by simp
-  have new_state_eq: "new_state = java_start state node ?old_persisted_state ?new_memory paths recorded" by (rule new_state_def)
+  obtain new_state where new_state_def: "new_state = java_start state node ?new_memory paths recorded" by simp
+  have new_state_eq: "new_state = java_start state node ?new_memory paths recorded" by (rule new_state_def)
   have cu_persisted_state: "java_started state node \<Longrightarrow> persisted_state_catch_up
                                                           initial_configuration
                                                           abstract_state
@@ -1947,7 +1945,6 @@ lemma simulate_restart_reads:
                                      (java_start
                                           state
                                           node
-                                          (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
                                           ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := ephemeral\<rparr>)
                                           paths
                                           (if new_role = Coordinating_Only then java_recorded state node else paths))
@@ -2007,7 +2004,6 @@ next
                           (java_start
                                state
                                node
-                               (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
                                ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
                                paths
                                (if new_role = Coordinating_Only then java_recorded state node else paths))
@@ -2018,7 +2014,6 @@ next
                   (java_start
                        state
                        node
-                       (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
                        ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
                        paths
                        (if new_role = Coordinating_Only then java_recorded state node else paths))
@@ -2034,7 +2029,6 @@ next
       "start_state = java_start
                          state
                          node
-                         (java_persisted_state state node)
                          ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
                          paths
                          (java_recorded state node)" by simp
@@ -2171,7 +2165,7 @@ next
   then have alive: "\<not> java_decommissioned state node" by simp
   obtain new_state where new_state_def: "new_state = java_call state (Java_AsyncPersistedState_doRun_claim node)" by simp
   have new_state_eq: "new_state
-                      = java_set state node (java_persisted_state state node) (?new_memory_state)"
+                      = java_set state node (?new_memory_state)"
     using running True started new_state_def by (simp add: java_put_def Let_def)
   have ps_same: "java_persisted_state new_state node = java_persisted_state state node"
     unfolding new_state_eq by (rule java_set_nonmaster_same[OF running]) (simp_all add: data)
@@ -2297,7 +2291,7 @@ next
   then have started: "java_started state node" by simp
   then have alive: "\<not> java_decommissioned state node" by simp
   obtain new_state where new_state_def: "new_state = java_call state (Java_AsyncPersistedState_doRun_setCurrentTerm node)" by simp
-  have new_state_eq: "new_state = java_set state node ?new_persisted_state ?new_memory_state"
+  have new_state_eq: "new_state = java_set state node ?new_memory_state"
     using running True claimed started new_state_def by (simp add: java_persist_def Let_def)
   have memory_link_old: "memory_link abstract_state node ?memory_state" by (rule linkedD(6)[OF link alive data])
   have persisted_state_link_old: "persisted_state_link initial_configuration abstract_state node ?memory_state (java_persisted_state state node)"
@@ -2431,7 +2425,7 @@ next
   then have started: "java_started state node" by simp
   then have alive: "\<not> java_decommissioned state node" by simp
   obtain new_state where new_state_def: "new_state = java_call state (Java_AsyncPersistedState_doRun_setLastAcceptedState node)" by simp
-  have new_state_eq: "new_state = java_set state node ?new_persisted_state ?new_memory_state"
+  have new_state_eq: "new_state = java_set state node ?new_memory_state"
     using running True claimed started new_state_def by (simp add: java_persist_def Let_def)
   have memory_link_old: "memory_link abstract_state node ?memory_state" by (rule linkedD(6)[OF link alive data])
   have persisted_state_link_old: "persisted_state_link initial_configuration abstract_state node ?memory_state (java_persisted_state state node)"

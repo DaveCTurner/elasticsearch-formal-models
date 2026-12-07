@@ -90,7 +90,6 @@ proof -
     let ?new_state = "(java_set
                            state
                            leader
-                           (persisted_state_of ?new_leader_state)
                            (?new_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
     have jc: "java_call state (Java_CoordinationState_handlePublishResponse
                                    voter
@@ -271,7 +270,7 @@ next
       have ydef: "?new_node_state = ?node_state\<lparr>last_committed_configuration := last_accepted_configuration ?node_state\<rparr>"
         using master by (simp add: queue_state_def)
       have master': "node_role ?new_node_state = Master_Eligible" using master by (simp add: ydef)
-      let ?new_state = "java_set state node (persisted_state_of ?new_node_state) (?new_node_state)"
+      let ?new_state = "java_set state node (?new_node_state)"
       have jc: "java_call state (Java_CoordinationState_handleCommit node leader position) = ?new_state"
         unfolding java_call.simps Let_def
         by (cases "startup_persisted ?node_state")
@@ -405,10 +404,10 @@ next
               abstract_state
               node
               new_memory
-              (java_persisted_state (java_set state node new_persisted_state new_memory) node) \<Longrightarrow>
+              (java_persisted_state (java_set state node new_memory) node) \<Longrightarrow>
           linked
               initial_configuration
-              (java_set state node new_persisted_state new_memory)
+              (java_set state node new_memory)
               abstract_state"
       proof -
         fix new_memory new_persisted_state
@@ -420,10 +419,10 @@ next
                        abstract_state
                        node
                        new_memory
-                       (java_persisted_state (java_set state node new_persisted_state new_memory) node)"
+                       (java_persisted_state (java_set state node new_memory) node)"
         show "linked
                   initial_configuration
-                  (java_set state node new_persisted_state new_memory)
+                  (java_set state node new_memory)
                   abstract_state"
           by (rule link_update[where node=node, OF link grows_refl])
              (use nm nw jv pv ml dl linkedD(4)[OF link] alive in \<open>auto simp: node_frame_def\<close>)
@@ -447,7 +446,7 @@ next
         have t0': "position_term (last_accepted_position ?node_state) = current_term ?node_state"
           using t0 position by metis
         have jc: "java_call state (Java_CoordinationState_handleCommit node leader position)
-                  = java_set state node (replaced_on_disk_state t p) ?new_memory"
+                  = java_set state node ?new_memory"
           unfolding java_call.simps Let_def
           using started True t0' sp coord by (simp add: java_persist_def)
         have bounds: "on_disk_term (java_persisted_state state node) \<le> t"
@@ -527,7 +526,7 @@ next
           using refl bounds coord fields by (simp add: replaced_on_disk_state_def)
         have "linked
                   initial_configuration
-                  (java_set state node (replaced_on_disk_state t p) ?new_memory)
+                  (java_set state node ?new_memory)
                   next_abstract_state"
           by (rule link_update[where node = node, OF link grown])
              (use dl fields no_votes coord frame linkedD(4)[OF link] alive
@@ -540,10 +539,10 @@ next
                        node
                        (position_term position = current_term ?node_state
                         \<and> position = last_accepted_position ?node_state) ?new_node_state {}
-                   = java_set state node (java_persisted_state state node) ?new_node_state"
+                   = java_set state node ?new_node_state"
           by (subst java_put_accepted[OF started True]) (simp add: nonmaster fields)
         have jc: "java_call state (Java_CoordinationState_handleCommit node leader position)
-                  = java_set state node (java_persisted_state state node) ?new_node_state"
+                  = java_set state node ?new_node_state"
         proof (cases "startup_persisted ?node_state")
           case None
           then show ?thesis unfolding java_call.simps Let_def using put by simp
@@ -557,16 +556,16 @@ next
         have dl: "persisted_state_link initial_configuration abstract_state node ?new_node_state (java_persisted_state state node)"
           by (rule persisted_state_link_memory_update[OF old_link])
              (use fields coord_bound in \<open>simp_all add: fields\<close>)
-        have ps_same: "java_persisted_state (java_set state node (java_persisted_state state node) ?new_node_state) node
+        have ps_same: "java_persisted_state (java_set state node ?new_node_state) node
                        = java_persisted_state state node"
           by (rule java_set_nonmaster_same[OF started]) (use nonmaster fields in \<open>simp_all add: queue_state_def\<close>)
         have dl': "persisted_state_link initial_configuration abstract_state node
                        ?new_node_state
-                       (java_persisted_state (java_set state node (java_persisted_state state node) ?new_node_state) node)"
+                       (java_persisted_state (java_set state node ?new_node_state) node)"
           using dl ps_same by simp
         have "linked
                   initial_configuration
-                  (java_set state node (java_persisted_state state node) ?new_node_state)
+                  (java_set state node ?new_node_state)
                   abstract_state"
           by (rule gen) (use dl' fields no_votes new_ml nonmaster in \<open>simp_all add: fields\<close>)
         with jc show ?thesis by (intro exI[of _ abstract_state]) simp

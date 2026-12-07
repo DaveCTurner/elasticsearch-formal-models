@@ -70,7 +70,6 @@ next
         (java_set
              state
              node
-             (if node_role ?new_node_memory = Master_Eligible then persisted_state_of ?new_node_memory else java_persisted_state state node)
              ?new_node_memory)
           \<lparr>java_messages := java_messages state \<union> ?msgs\<rparr>"
       unfolding java_call.simps Let_def java_put_def by (rule if_P) (rule conjI[OF started True])
@@ -486,7 +485,7 @@ next
                 (java_memory ?after node)
                 (java_persisted_state ?after node)"
         proof -
-          have ps_core: "java_persisted_state (java_set state node (java_persisted_state state node) ?new_node_memory) node
+          have ps_core: "java_persisted_state (java_set state node ?new_node_memory) node
                          = java_persisted_state state node"
             by (rule java_set_nonmaster_same[OF started]) (use nonmaster role' in \<open>simp_all add: queue_state_def\<close>)
           have ps_same: "java_persisted_state ?after node = java_persisted_state state node"
