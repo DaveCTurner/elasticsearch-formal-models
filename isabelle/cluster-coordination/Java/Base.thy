@@ -311,16 +311,7 @@ datatype java_action =
   | Java_AsyncPersistedState_doRun_setLastAcceptedState node
 
 text \<open>
-  What a node that has started keeps about its persisted states: \<open>paths_guaranteed\<close>, what the recorded paths of the node guarantee a restart. It is
-  bookkeeping of the model, not Java state, and it is a function of \<open>paths_copies\<close> and \<open>paths_recorded\<close> (\<open>guarantee_state\<close> of the copies on the recorded paths): it is
-  read as the persisted state of a node that is starting up and of a node that is running as a coordinating-only node (\<open>java_persisted_state\<close>), and
-  \<open>java_stored_guarantee_state\<close> and \<open>java_guaranteed_field\<close> in \<open>Persisted_State\<close> prove, for every reachable state, that it equals \<open>node_guarantee_state\<close> there. The
-  persisted state of a node that is running and master-eligible is not this field: it is the persisted state in memory
-  (the \<open>PersistedState\<close> of \<open>CoordinationState\<close>, \<open>persisted_state_of memory\<close>), and \<open>java_persisted_state\<close> reads it from there; the
-  field is not read for such a node, and is the empty persisted state while it runs (a start leaves it so, and nothing writes it). The same holds for a running data node,
-  whose persisted state is \<open>completed_persisted_state\<close> of its memory (what its worker has completed). For a node that is starting up or running as a
-  coordinating-only node the field follows what the recorded paths guarantee after each step that changes it (\<open>java_with_guarantee\<close>, \<open>lifecycle_to_starting\<close>, and the
-  last step of a write); removing it altogether, so that \<open>java_persisted_state\<close> reads \<open>node_guarantee_state\<close> of such a node, is step E5d of \<open>PLAN.md\<close>;
+  What a node that has started keeps about its data paths:
   \<open>paths_copies\<close>, what every path holds; \<open>paths_active\<close>, the paths that the node writes to;
   \<open>paths_recorded\<close>, the paths that held the on-disk state of the node when its last write completed (the paths of the last
   successful start or write: every path that was active then holds a copy that is not below what the node
@@ -350,7 +341,6 @@ text \<open>
 \<close>
 
 record node_paths =
-  paths_guaranteed :: on_disk_state
   paths_copies :: path_store
   paths_active :: "data_path set"
   paths_recorded :: "data_path set"
