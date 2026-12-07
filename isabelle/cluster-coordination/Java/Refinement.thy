@@ -1090,6 +1090,45 @@ proof -
   show ?thesis by (rule guarantee_ahead_holds)
 qed
 
+text \<open>
+  The facts about the last step of a write that \<open>simulate_call\<close> and \<open>values_published_call\<close> ask for (\<open>last_rise\<close>), for every reachable state.
+\<close>
+
+theorem java_rise_last:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "\<And>action inner path. action = Java_Writer_completeCommit inner path \<Longrightarrow>
+      write_action inner \<Longrightarrow> action_contract initial_configuration state inner \<Longrightarrow>
+      java_pending state (action_node inner) = Some inner
+      \<and> \<not> java_failed state (action_node inner)
+      \<and> path \<in> java_remaining state (action_node inner) \<Longrightarrow>
+      java_remaining state (action_node inner) = {path} \<Longrightarrow>
+      last_rise initial_configuration state inner path"
+proof -
+  from java_invariants[OF reach] obtain abstract_state where inv: "copies_ok initial_configuration state" "recorded_ok state"
+    "writer_target_ok state" "writer_progress_ok state" "values_published state"
+    and abstract_state: "abstract_model.abstract_reachable initial_configuration abstract_state"
+    "linked initial_configuration state abstract_state"
+    and finite_inv: "copies_finite state" and derived_inv: "derived_ok state" and stale_inv: "stale_copies_ok state"
+    and completed_inv: "completed_ok state" and agree_inv: "nonstale_agree_ok state"
+    and meets_inv: "recorded_meets_ok state" and copies_bounded_inv: "copies_bounded_ok state"
+    and pending_inv: "pending_shape_ok state" by blast
+  have config: "initial_configuration \<subseteq> range ConfigNode" by (rule java_reachable_config[OF reach])
+  have nonstale: "initial_configuration \<noteq> stale_config" using config by (auto simp: stale_config_def)
+  have nonempty: "initial_configuration \<noteq> {}"
+    using abstract_state(1) abstract_model.abstract_reachable_nonempty by blast
+  interpret simulation initial_configuration state abstract_state by (unfold_locales; fact)
+  interpret copies_state initial_configuration state abstract_state
+    by (unfold_locales) (use inv finite_inv derived_inv stale_inv completed_inv agree_inv pending_inv nonstale in simp_all)
+  show "\<And>action inner path. action = Java_Writer_completeCommit inner path \<Longrightarrow>
+      write_action inner \<Longrightarrow> action_contract initial_configuration state inner \<Longrightarrow>
+      java_pending state (action_node inner) = Some inner
+      \<and> \<not> java_failed state (action_node inner)
+      \<and> path \<in> java_remaining state (action_node inner) \<Longrightarrow>
+      java_remaining state (action_node inner) = {path} \<Longrightarrow>
+      last_rise initial_configuration state inner path"
+    using last_rise_holds by blast
+qed
+
 theorem java_rise:
   assumes reach: "java_reachable initial_configuration state"
   shows "\<And>action inner path. action = Java_Writer_completeCommit inner path \<Longrightarrow>
