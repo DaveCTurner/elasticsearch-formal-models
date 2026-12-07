@@ -441,6 +441,18 @@ next
   show ?thesis by auto
 qed
 
+lemma complete_target_noncoord:
+  assumes wa: "write_action a" and nonstart: "\<not> is_start a"
+  assumes noncoord: "node_role (java_memory state (action_node a)) \<noteq> Coordinating_Only"
+  shows "complete_target state a = java_persisted_state (java_call state a) (action_node a)"
+proof (cases "java_call_target state a")
+  case None
+  then show ?thesis using java_call_target_none_persisted[OF wa nonstart None] nonstart by (simp add: complete_target_def)
+next
+  case (Some target)
+  then show ?thesis using java_call_target_persisted[OF wa nonstart Some noncoord] nonstart by (simp add: complete_target_def)
+qed
+
 lemma writer_target_persisted:
   assumes writer: "writer_target_ok state"
   assumes pending: "java_pending state node = Some action" "java_target state node = Some target"
@@ -561,6 +573,41 @@ proof -
   then show ?thesis
     using pending path last target by (simp add: Let_def)
 qed
+
+text \<open>
+  \<open>last_state state inner path\<close> is the state after the last step of the write \<open>inner\<close>, which writes \<open>path\<close> (\<open>complete_commit_last_state\<close>). \<open>last_rise ic state inner path\<close>: the target of the write is ahead of the persisted state of the
+  node, and is the persisted state that the node has after the last step (for a node that reads the derived persisted state, because every path of the write holds the target and the paths of the write are recorded; for any other
+  node, because it persists the target), and the node has started. It is proved of every reachable state in \<open>Copies\<close> (\<open>last_rise_holds\<close>).
+\<close>
+
+definition last_state :: "java_state \<Rightarrow> java_action \<Rightarrow> data_path \<Rightarrow> java_state" where
+  "last_state state inner path =
+    java_with_recorded
+        (java_with_copies
+             (java_with_write (java_complete state inner) (action_node inner) None {} False)
+             (action_node inner)
+             ((java_copies (java_complete state inner) (action_node inner))
+              (path \<mapsto> complete_target state inner)))
+        (action_node inner)
+        (writer_paths state inner)"
+
+lemma complete_commit_last_state:
+  assumes writer: "writer_target_ok state"
+  assumes pending: "java_pending state (action_node inner) = Some inner" "\<not> java_failed state (action_node inner)"
+  assumes path: "path \<in> java_remaining state (action_node inner)"
+  assumes last: "java_remaining state (action_node inner) = {path}"
+  shows "java_call state (Java_Writer_completeCommit inner path) = last_state state inner path"
+  unfolding last_state_def using complete_commit_last[OF assms] by simp
+
+definition last_rise :: "config \<Rightarrow> java_state \<Rightarrow> java_action \<Rightarrow> data_path \<Rightarrow> bool" where
+  "last_rise initial_configuration state inner path \<longleftrightarrow>
+    ahead_ok
+        initial_configuration
+        (java_messages state)
+        (java_persisted_state state (action_node inner))
+        (complete_target state inner)
+    \<and> java_persisted_state (last_state state inner path) (action_node inner) = complete_target state inner
+    \<and> java_started (last_state state inner path) (action_node inner)"
 
 text \<open>
   \<^bold>\<open>The progress of a write.\<close> The paths of the write that the write has already reached, that is, that are not remaining, hold its

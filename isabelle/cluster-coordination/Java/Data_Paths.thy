@@ -1273,6 +1273,33 @@ lemma node_guarantee_with_write[simp]:
 lemma guarantee_state_empty[simp]: "guarantee_state store {} = no_on_disk_state"
   by (simp add: guarantee_state_def)
 
+lemma guarantee_state_const:
+  assumes nonempty: "paths \<noteq> {}"
+  assumes same: "\<And>path. path \<in> paths \<Longrightarrow> store path = Some copy"
+  shows "guarantee_state store paths = copy"
+proof -
+  have cond: "\<not> (paths = {} \<or> (\<exists>path\<in>paths. store path = None))" using nonempty same by auto
+  have term_eq: "guarantee_term store paths = on_disk_term copy"
+    using guarantee_of_paths_const[OF nonempty, of store copy] same
+    by (metis fst_conv guarantee_of_paths_fst option.simps(5) path_on_disk_state_def)
+  have best: "(SOME best. (\<exists>path\<in>paths. store path = Some best)
+               \<and> (\<forall>path\<in>paths. \<forall>other. store path = Some other \<longrightarrow> on_disk_state_order best \<le> on_disk_state_order other))
+              = copy"
+  proof (rule some_equality)
+    obtain path where path: "path \<in> paths" using nonempty by blast
+    show "(\<exists>path\<in>paths. store path = Some copy)
+          \<and> (\<forall>path\<in>paths. \<forall>other. store path = Some other \<longrightarrow> on_disk_state_order copy \<le> on_disk_state_order other)"
+      using path same by auto
+  next
+    fix best
+    assume "(\<exists>path\<in>paths. store path = Some best)
+            \<and> (\<forall>path\<in>paths. \<forall>other. store path = Some other \<longrightarrow> on_disk_state_order best \<le> on_disk_state_order other)"
+    then obtain path where "path \<in> paths" "store path = Some best" by blast
+    with same show "best = copy" by force
+  qed
+  show ?thesis unfolding guarantee_state_def if_not_P[OF cond] best term_eq by (cases copy) simp
+qed
+
 lemma node_guarantee_state_to_starting[simp]:
   "node_guarantee_state (java_to_starting state node action remaining) other = node_guarantee_state state other"
   by (simp add: node_guarantee_state_def)
@@ -1280,6 +1307,58 @@ lemma node_guarantee_state_to_starting[simp]:
 lemma node_guarantee_to_starting[simp]:
   "node_guarantee (java_to_starting state node action remaining) other = node_guarantee state other"
   by (simp add: node_guarantee_def)
+
+text \<open>
+  A start that has no write phase goes through both steps at once. The node that it makes starting up is replaced at once by the node that starts running, which keeps the copies of the node and, for a coordinating-only
+  start, its recorded paths (so the persisted state of the node, derived from them, is the guarantee of the paths it had), and has the next ephemeral ID.
+\<close>
+
+lemma java_finish_start_to_starting[simp]:
+  assumes "\<not> java_decommissioned state node"
+  shows "java_finish_start
+             (java_to_starting state node action remaining)
+             node
+             new_role
+             read_state
+             paths
+         =
+          java_start
+              state
+              node
+              ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+              paths
+              (if new_role = Coordinating_Only then java_recorded state node else paths)"
+proof (cases "java_node state node")
+  case Never_Started
+  then show ?thesis
+    by (cases new_role)
+       (simp_all add: java_finish_start_def java_start_def java_to_starting_def java_memory_def java_copies_def java_recorded_def
+          unstarted_memory_def)
+next
+  case Started
+  then show ?thesis
+    by (cases new_role)
+       (simp_all add: java_finish_start_def java_start_def java_to_starting_def java_memory_def java_copies_def java_recorded_def)
+next
+  case Starting
+  then show ?thesis
+    by (cases new_role)
+       (simp_all add: java_finish_start_def java_start_def java_to_starting_def java_memory_def java_copies_def java_recorded_def)
+next
+  case Decommissioned
+  then show ?thesis using assms by (simp add: java_decommissioned_def)
+qed
+
+lemma stored_node_start_coordinating[simp]:
+  "stored_node
+       (java_start
+            state
+            node
+            ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := eph\<rparr>)
+            paths
+            recorded)
+       node"
+  by (simp add: stored_node_def java_running_def java_memory_def java_start_def memory_of_persisted_state_def)
 
 lemma position_zero_least: "position_zero \<le> (position :: position)"
   by (cases "position_term position = 0") (auto simp: position_le_iff)

@@ -680,33 +680,6 @@ text \<open>
   For a node that is running with another role the persisted state is in memory, and its term and position are the guarantee (\<open>java_guarantee_running\<close>).
 \<close>
 
-lemma guarantee_state_const:
-  assumes nonempty: "paths \<noteq> {}"
-  assumes same: "\<And>path. path \<in> paths \<Longrightarrow> store path = Some copy"
-  shows "guarantee_state store paths = copy"
-proof -
-  have cond: "\<not> (paths = {} \<or> (\<exists>path\<in>paths. store path = None))" using nonempty same by auto
-  have term_eq: "guarantee_term store paths = on_disk_term copy"
-    using guarantee_of_paths_const[OF nonempty, of store copy] same
-    by (metis fst_conv guarantee_of_paths_fst option.simps(5) path_on_disk_state_def)
-  have best: "(SOME best. (\<exists>path\<in>paths. store path = Some best)
-               \<and> (\<forall>path\<in>paths. \<forall>other. store path = Some other \<longrightarrow> on_disk_state_order best \<le> on_disk_state_order other))
-              = copy"
-  proof (rule some_equality)
-    obtain path where path: "path \<in> paths" using nonempty by blast
-    show "(\<exists>path\<in>paths. store path = Some copy)
-          \<and> (\<forall>path\<in>paths. \<forall>other. store path = Some other \<longrightarrow> on_disk_state_order copy \<le> on_disk_state_order other)"
-      using path same by auto
-  next
-    fix best
-    assume "(\<exists>path\<in>paths. store path = Some best)
-            \<and> (\<forall>path\<in>paths. \<forall>other. store path = Some other \<longrightarrow> on_disk_state_order best \<le> on_disk_state_order other)"
-    then obtain path where "path \<in> paths" "store path = Some best" by blast
-    with same show "best = copy" by force
-  qed
-  show ?thesis unfolding guarantee_state_def if_not_P[OF cond] best term_eq by (cases copy) simp
-qed
-
 lemma node_guarantee_state_same:
   assumes "java_copies next_state node = java_copies state node" "java_recorded next_state node = java_recorded state node"
   shows "node_guarantee_state next_state node = node_guarantee_state state node"
@@ -774,7 +747,6 @@ proof -
           and eq: "java_call state action = (java_set
                                                  state
                                                  (action_node action)
-                                                 persisted_state
                                                  memory)\<lparr>java_messages := messages\<rparr>"
           unfolding plain_shape_def by blast
         have persisted_same: "java_persisted_state (java_call state action) (action_node action) = java_persisted_state state (action_node action)"
@@ -806,7 +778,6 @@ proof -
                      = java_start
                            state
                            node
-                           read_state
                            ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
                            paths
                            paths"
@@ -820,7 +791,6 @@ proof -
                         (java_start
                              state
                              node
-                             (java_persisted_state state node)
                              ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
                              paths
                              (java_recorded state node))
@@ -830,7 +800,6 @@ proof -
                             (java_start
                                  state
                                  node
-                                 (java_persisted_state state node)
                                  ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
                                  paths
                                  (java_recorded state node))
@@ -864,7 +833,7 @@ proof -
     next
       case (more inner path)
       have n: "node = action_node inner" using node_eq more(1) by simp
-      let ?target = "java_persisted_state (java_complete state inner) (action_node inner)"
+      let ?target = "complete_target state inner"
       let ?mid = "java_with_write
                       (java_with_copies
                            state
@@ -884,7 +853,7 @@ proof -
     next
       case (last inner path)
       have n: "node = action_node inner" using node_eq last(1) by simp
-      let ?target = "java_persisted_state (java_complete state inner) (action_node inner)"
+      let ?target = "complete_target state inner"
       have started_complete: "java_started (java_complete state inner) (action_node inner)"
         by (rule java_complete_write_started[OF last(2) last(4) last(4)])
       have complete_facts: "java_active (java_complete state inner) (action_node inner) \<noteq> {}
@@ -920,7 +889,7 @@ proof -
       have nonempty: "writer_paths state inner \<noteq> {}" using complete_facts active_eq by simp
       have g: "node_guarantee_state (java_call state action) (action_node inner) = ?target"
         unfolding node_guarantee_state_def recorded_eq copies_eq by (rule guarantee_state_const[OF nonempty same])
-      have p: "java_persisted_state (java_call state action) (action_node inner) = java_persisted_state (java_complete state inner) (action_node inner)"
+      have p: "java_persisted_state (java_call state action) (action_node inner) = complete_target state inner"
         using last(10) by (simp add: java_with_persisted_state_idem)
       show ?thesis unfolding stored_guarantee_at_def using g p n by simp
     qed
