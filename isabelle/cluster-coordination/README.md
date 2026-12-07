@@ -29,7 +29,7 @@ A restart (`Java_GatewayMetaState_start node role paths read_state`) is possible
 whatever the node was doing: it drops any write in progress and reads the paths that it is given. The action carries the
 `read_state` that was read, which the contract says is the best copy (`load_best_on_disk_state`). A coordinating-only node writes nothing to
 its paths when it starts (until its first commit), so its start is a stutter of the persisted state: the node's in-memory state is the
-`read_state` that it read (with `startup_persisted` remembering its term and position), but its persisted state (`paths_persisted_state`) and its abstract
+`read_state` that it read (with `startup_persisted` remembering its term and position), but its persisted state (`paths_guaranteed`) and its abstract
 node stay what they were, and the on-disk state that it read is only known to be ahead of the persisted one (`persisted_state_link`). Its first commit
 replaces the persisted state by the state that it started with, and the abstract node catches up with it by silent transitions
 (`simulate_handle_commit`), in the way that a restart catches up. Any other node that has started writes `read_state` back to every path one at a time, in the steps of a write
@@ -45,7 +45,7 @@ state that it read and its next ephemeral ID, when the last path has been writte
 abstract model needs of it (`linked_to_starting`). The persisted state of a node that is running and master-eligible is the one in its memory
 (`persisted_state_of memory`, the `PersistedState` of `CoordinationState`), which is what `java_persisted_state` reads for it, and that of a node that is
 running with role `Data_Only` is the one in the memory of its `AsyncPersistedState` delegate (`completed_persisted_state`); the stored field
-`paths_persisted_state` is read for every other node, and is copied from the memory when a running master-eligible or data node starts up again
+`paths_guaranteed` is read for every other node, and is copied from the memory when a running master-eligible or data node starts up again
 (`java_to_starting`). `java_start` stores the persisted state it is given only for a coordinating-only node; for a master-eligible or data node the stored field is
 the empty persisted state until the node stops, since the started node's persisted state lives only in its memory.
 The set of paths can change at a restart. It also catches the current term up to the greatest that any path holds, where
@@ -108,7 +108,7 @@ of an `AsyncPersistedState` has completed, which is the in-memory `currentTerm` 
 It is `Some` of the on-disk state that the node read when it started for a node with role `Data_Only`, and `None` otherwise, and the last step of each write of the worker sets it to the
 persisted state that was written. The invariant `completed_ok` (`Java/Copies`; `completed_ok_call`, an assumption of the `copies_state` locale, a conjunct of `java_invariants`, exported as `java_completed_ok`) says that,
 for a node that is running, the field is `Some` if its role is `Data_Only` and `None` otherwise. `java_persisted_state` of a running data node reads the field (`running_persisted_state`, `Java/Node_State`)
-and not the stored `paths_persisted_state`, which `java_set` and `java_with_persisted_state` leave alone for it.
+and not the stored `paths_guaranteed`, which `java_set` and `java_with_persisted_state` leave alone for it.
 
 The invariant `nonstale_agree_ok` (`Java/Copies`; `nonstale_agree_ok_call`, an assumption `agree` of the `copies_state` locale, a conjunct of `java_invariants`, exported as `java_nonstale_agree_ok`) says that two copies on the paths of one node that are not stale and have the same rank (`on_disk_state_order`) and term have the same value, accepted configuration and committed configuration (`copies_agree`); equal term and position alone would be false, because a committed and an uncommitted copy at one position differ in the committed configuration. The persisted state agrees with every copy in the same way (`java_persisted_state_copy_agree`), from `copies_ok` alone.
 

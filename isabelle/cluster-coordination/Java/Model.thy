@@ -291,7 +291,7 @@ text \<open>
   call changes the persisted state that it persists (a write of its worker), and writes that state. A coordinating-only node writes
   once: at its first commit, which replaces the persisted state that it started with (\<open>replaced_on_disk_state\<close>, see above) and forgets
   the term and the position that it started with (\<open>startup_persisted\<close> goes from \<open>Some (startup_term, startup_position)\<close> to \<open>None\<close>). The target of that write does not
-  depend on the persisted state that the model stores for a coordinating-only node (\<open>paths_persisted_state\<close>), only on the memory of the node.
+  depend on the persisted state that the model stores for a coordinating-only node (\<open>paths_guaranteed\<close>), only on the memory of the node.
 \<close>
 
 definition java_write_target :: "java_state \<Rightarrow> java_state \<Rightarrow> node \<Rightarrow> on_disk_state option" where
@@ -573,7 +573,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    startup_persisted from Some (startup_term, startup_position) to None (its first commit), and otherwise does not write. In Java the first commit of a
    CoordinatingOnlyPersistedState always writes its stateForPersistence, so a first commit whose replaced state equals the persisted state is a write here too (an earlier
    version of the model saw no write, because it compared persisted states). The target of a coordinating-only node no longer reads the stored persisted state
-   (paths_persisted_state).
+   (paths_guaranteed).
 
    THE STORED PERSISTED STATE OF A NODE THAT IS STARTING OR COORDINATING-ONLY. The persisted state of a node that is running and master-eligible or
    data is in memory, and no step of a write changes it. The persisted state of a node that is starting up, or running as a coordinating-only

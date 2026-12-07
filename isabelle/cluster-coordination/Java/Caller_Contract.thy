@@ -250,7 +250,7 @@ lemma java_put_persisted_state:
    = (if java_running state node \<and> condition
       then (if node_role memory = Master_Eligible then persisted_state_of memory
             else if node_role memory = Data_Only
-            then (case completed_persisted_state memory of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_persisted_state state node)
+            then (case completed_persisted_state memory of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_guaranteed state node)
             else java_persisted_state state node)
       else java_persisted_state state node)"
   by (simp add: java_put_def running_persisted_state_def)
@@ -260,7 +260,7 @@ lemma java_persist_persisted_state:
    = (if java_running state node \<and> condition
       then (if node_role memory = Master_Eligible then persisted_state_of memory
             else if node_role memory = Data_Only
-            then (case completed_persisted_state memory of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_persisted_state state node)
+            then (case completed_persisted_state memory of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_guaranteed state node)
             else on_disk)
       else java_persisted_state state node)"
   by (simp add: java_persist_def running_persisted_state_def)
@@ -662,13 +662,13 @@ proof -
   have lhs: "java_persisted_state (java_put state node cond mem msgs) node
              = (if node_role mem = Master_Eligible then persisted_state_of mem
                 else if node_role mem = Data_Only
-                then (case completed_persisted_state mem of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_persisted_state state node)
+                then (case completed_persisted_state mem of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_guaranteed state node)
                 else java_persisted_state state node)"
     using java_put_persisted_state[of state node cond mem msgs] running cond by simp
-  have rhs: "java_persisted_state state node = running_persisted_state memory (paths_persisted_state paths)"
+  have rhs: "java_persisted_state state node = running_persisted_state memory (paths_guaranteed paths)"
     by (simp add: java_persisted_state_def node)
-  have stored: "java_stored_persisted_state state node = paths_persisted_state paths"
-    by (simp add: java_stored_persisted_state_def node)
+  have stored: "java_stored_guaranteed state node = paths_guaranteed paths"
+    by (simp add: java_stored_guaranteed_def node)
   show ?thesis
     unfolding lhs rhs stored
     using nonmaster fields
@@ -679,7 +679,7 @@ lemma java_complete_persisted_state_local:
   assumes "write_action action" "action_node action = node"
   assumes "java_running state node = java_running other node" "java_memory state node = java_memory other node"
     "java_persisted_state state node = java_persisted_state other node"
-    "java_stored_persisted_state state node = java_stored_persisted_state other node"
+    "java_stored_guaranteed state node = java_stored_guaranteed other node"
   shows "java_persisted_state (java_complete state action) node = java_persisted_state (java_complete other action) node"
 proof (cases "is_start action")
   case True
@@ -801,7 +801,7 @@ lemma java_call_target_local:
   assumes "java_running state (action_node a) = java_running other (action_node a)"
     "java_memory state (action_node a) = java_memory other (action_node a)"
     "java_persisted_state state (action_node a) = java_persisted_state other (action_node a)"
-    "java_stored_persisted_state state (action_node a) = java_stored_persisted_state other (action_node a)"
+    "java_stored_guaranteed state (action_node a) = java_stored_guaranteed other (action_node a)"
   shows "java_call_target state a = java_call_target other a"
 proof -
   have mem: "java_memory (java_call state a) (action_node a) = java_memory (java_call other a) (action_node a)"
@@ -846,8 +846,8 @@ proof (intro allI impI)
     unfolding writer_target_at_def by auto
   have loc: "java_running state node = java_running other node" "java_memory state node = java_memory other node"
     "java_persisted_state state node = java_persisted_state other node"
-    "java_stored_persisted_state state node = java_stored_persisted_state other node"
-    using fields same by (simp_all add: java_stored_persisted_state_def)
+    "java_stored_guaranteed state node = java_stored_guaranteed other node"
+    using fields same by (simp_all add: java_stored_guaranteed_def)
   have complete: "java_persisted_state (java_complete other action) node = java_persisted_state (java_complete state action) node"
     by (rule java_complete_persisted_state_local[OF old(1,2)]) (use loc in simp_all)
   have call: "\<not> is_start action \<Longrightarrow> java_call_target other action = java_call_target state action"

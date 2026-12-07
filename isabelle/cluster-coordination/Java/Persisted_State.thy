@@ -5,7 +5,7 @@ begin
 section \<open>The persisted state is the greatest lower bound of the copies on the recorded paths\<close>
 
 text \<open>
-  \<^bold>\<open>Purpose.\<close> The model stores the persisted state of every node (\<open>paths_persisted_state\<close>). The aim of the later sessions is to
+  \<^bold>\<open>Purpose.\<close> The model stores, for every node that reads it, what its recorded paths guarantee (\<open>paths_guaranteed\<close>, a function of the copies and the recorded set, \<open>java_guaranteed_field\<close>). The aim of the later sessions is to
   remove that field and to derive the on-disk state from what the paths hold, with no ghost field. This theory proves, as invariants of
   every reachable state and without changing the model, that the derivation is justified: for a node that is running with a
   role that is not coordinating-only, the persisted state is the greatest lower bound of the copies that its recorded paths hold.
@@ -942,6 +942,38 @@ proof -
       by (intro allI java_stored_guarantee_step[OF advance.hyps(1) advance.hyps(2)]) (rule spec[OF advance.IH])
   qed
   then show "stored_node state node \<Longrightarrow> ?thesis" unfolding stored_guarantee_at_def by blast
+qed
+
+text \<open>
+  \<^bold>\<open>The stored field is a function of the copies and the recorded paths.\<close> For every node that reads it (\<open>stored_node\<close>), \<open>paths_guaranteed\<close> (read by
+  \<open>java_stored_guaranteed\<close>) is \<open>guarantee_state\<close> of the copies on the recorded paths: the field carries no information that the paths record does not (it is
+  not Java state, and \<open>java_persisted_state\<close> could read the right-hand side instead, which is step E5d of \<open>PLAN.md\<close>).
+\<close>
+
+theorem java_guaranteed_field:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "stored_node state node \<Longrightarrow>
+         java_stored_guaranteed state node = guarantee_state (java_copies state node) (java_recorded state node)"
+proof -
+  assume stored: "stored_node state node"
+  note eq = java_stored_guarantee_state[OF reach stored]
+  show ?thesis
+  proof (cases "java_node state node")
+    case Never_Started
+    then show ?thesis using stored by (simp add: stored_node_def java_running_def java_starting_def)
+  next
+    case (Started paths memory)
+    then have "node_role memory = Coordinating_Only"
+      using stored_node_running[of state node] stored by (simp add: java_running_def java_memory_def)
+    then show ?thesis
+      using eq Started by (simp add: java_persisted_state_def java_stored_guaranteed_def node_guarantee_state_def)
+  next
+    case (Starting paths loaded ephemeral)
+    then show ?thesis using eq by (simp add: java_persisted_state_def java_stored_guaranteed_def node_guarantee_state_def)
+  next
+    case Decommissioned
+    then show ?thesis using stored by (simp add: stored_node_def java_running_def java_starting_def)
+  qed
 qed
 
 text \<open>

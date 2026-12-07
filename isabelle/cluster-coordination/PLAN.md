@@ -10,7 +10,7 @@ The Java-level model of Elasticsearch cluster coordination (`Java/Model.thy` and
 ("fidelity is key"). Startup does not write the loaded state atomically (it can fail part-way, one path at a time, in any
 order), and a coordinating-only node does not write the loaded state until its first commit. The proofs are safety-only. The
 model should carry no ghost data apart from `paths_recorded`. The last planned step removes the stored persisted state
-(`paths_persisted_state`) that is now a function of the copies.
+(`paths_guaranteed`) that is now a function of the copies.
 
 ## The model now (all committed, all 27 `ROOT` theories verified)
 
@@ -22,7 +22,7 @@ model should carry no ghost data apart from `paths_recorded`. The last planned s
   the node `Starting`.
 * `java_persisted_state` (the accessor) reads: `persisted_state_of memory` for a running master-eligible node,
   `completed_persisted_state` for a running data node (the `AsyncPersistedState` delegate's in-memory state), and the stored
-  field `paths_persisted_state` for `Starting` nodes and started coordinating-only nodes.
+  field `paths_guaranteed` for `Starting` nodes and started coordinating-only nodes.
 * `paths_recorded` (the recorded set): set when a write completes (`recorded := writer_paths`) and by a start that is not
   coordinating-only. The restart contract is `restart_paths_ok` (recorded set empty, or it meets the restart's paths) and
   `restart_contract`/`start_target` (the state a restart reads is `ahead_ok` of the persisted state).
@@ -70,24 +70,53 @@ Done: `java_write_target` and `java_call_target` (`Model`); `prepareCommit`, `ca
 (`Copies`). Left for E5d: `writer_target_persisted` and `java_call_target_persisted` still derive the persisted state of the call from the target (many proofs use `java_persisted_state (java_complete ..)` as the target; for a coordinating-only node this is
 the stored field and must go), and `pending_shape_ok` is kept (only its first clause is still used; it can be folded into `writer_target_at` and removed). See `PLAN_recorded_paths.md`.
 
-### E5d: remove the field (one flag day)
+### E5d: remove the field (NOT DONE: blocked, see below; the Cheap variant was taken)
 
-`java_persisted_state` of `Starting` and started coordinating-only nodes becomes `node_guarantee_state` of the paths record; remove
-`paths_persisted_state` from `node_paths` (`Base`), `java_with_stored`, `java_with_guarantee`, `java_with_persisted_state`, and the
-persisted-state arguments of `java_set` (about 90 call sites) and `java_start` (about 90); `running_persisted_state` loses
-its `stored` argument (its fallback for a data node with `completed_persisted_state = None` is unreachable by `completed_ok`).
-`java_put` loses its if-expression and `java_persist` its on-disk argument. The E4b2 lemma set (`copies_ok_with_stored`,
-`recorded_ok_with_stored`, `values_published_with_stored`, `lifecycle_mono_more_guarantee`, `derived_ok_with_guarantee`,
-`mid_guarantee`, `more_ahead`, `simulate_stored_rise`, `more_rise*`) should survive by dropping the wrapper. The argument removal
-can be a separate prior green step once the arguments are unused. Most `java_persisted_state` occurrences are untouched because
-the definition changes under them; proofs break where they unfold `java_persisted_state_def`, `running_persisted_state_def` or
-a `java_set`/`java_start`/`java_with_*` simp lemma (Node_State, Copies call dispatchers and frame lemmas, Disk, Values).
+Goal as planned: `java_persisted_state` of `Starting` and started coordinating-only nodes becomes `node_guarantee_state`; remove
+`paths_persisted_state` from `node_paths`, `java_with_stored`, `java_with_guarantee`, `java_with_persisted_state` and the
+persisted-state arguments of `java_set` (about 90 call sites) and `java_start` (about 90); `running_persisted_state` loses its `stored`
+argument; `java_put` loses its if-expression and `java_persist` its on-disk argument.
 
-### Cheap variant (if E5c or E5d stalls)
+**Why it is blocked (found by an attempt; the diff is not committed, see the agent report for its place).** The argument removal
+itself is mechanical (a script removes the argument from every call site) and so are the definitions. What is not mechanical is that
+the E4b2 lemma set cannot "survive by dropping the wrapper". Every call proof of a step that changes what the recorded paths
+guarantee is split into two states: `mid`, the state after the step with the persisted state *unchanged* (copies written,
+`java_persisted_state mid = java_persisted_state state`, by frame lemmas), and then the rise (`java_with_guarantee mid`; `copies_ok_more_guarantee`,
+`recorded_ok_more_guarantee`, `lifecycle_mono_more_guarantee`, `values_published_with_stored`, `simulate_stored_rise`). With the field
+gone the persisted state of a stored node is `guarantee_state (java_copies ..) (java_recorded ..)`, so `mid` is not a state of the model:
+every frame lemma `java_persisted_state (java_with_copies ..) = java_persisted_state ..` (and the same for `java_with_recorded`,
+`java_to_starting_keep`, `java_set`, `java_start`) becomes false for a stored node, and `java_to_starting_keep` (the first step of a start
+with the persisted state kept) has no meaning. Also false in the brief: `java_with_stored_persisted_state`, `java_with_persisted_state_same`
+and `java_set_nonmaster_same` change statement, not just shape.
 
-Keep the field and rename it for what it is (what the recorded paths guarantee a restart, for example `paths_guaranteed`),
-document it, and state `java_stored_guarantee_state` as the theorem that it is a function of the copies and `paths_recorded`.
-What is lost: model state that is not Java state, and `java_with_guarantee` in `Model` still computing it.
+**What it takes (estimate, not done).** Restate each invariant's rise lemma as one fused lemma per transition type, over the state
+after the step, with the old persisted state and the new copies as hypotheses (for example `copies_ok_with_copies_and_rise`: `copies_ok state`,
+`java_started state node`, `stored_node state node`, every new copy is an old copy, below the persisted state or `ahead_any` it, and
+`ahead_ok` of the persisted state and `guarantee_state` of the new copies, gives `copies_ok (java_with_copies state node new_copies)`; the proof is the
+sum of `copies_ok_set_copies` and `copies_ok_with_stored`, the fusion being that new copies pass through `ahead_trans` like old ones).
+The transitions are: (T1) a non-last `Java_Writer_completeCommit` step (copies change, the guarantee rises); (T2) the first step of a start
+of a node that is running as a master-eligible or data node (the memory changes to `starting_memory` and the persisted state goes from
+`persisted_state_of memory` or `completed_persisted_state` to the guarantee); (T3) the last step of a write of a stored node (copies and recorded set
+change, the persisted state goes to the target); (T4) `java_finish_start` of a non-coordinating node (the persisted state goes from the guarantee to `persisted_state_of`
+the read state, which is the target). The invariants that read the persisted state of a node are `copies_ok`, `recorded_ok`,
+`values_published`, `messages_bounded_ok` (monotone, so easy), `lifecycle_mono` (monotone) and `linked` (`simulate_stored_rise`, about 190 lines,
+restated for any state that agrees with the old one except for copies and the persisted state of the node); `derived_ok`, `completed_ok`,
+`stale_copies_ok`, `nonstale_agree_ok`, `recorded_meets_ok`, `copies_bounded_ok` and `pending_shape_ok` do not read it and only need their frame
+proofs. That is about twenty fused lemmas and the rewriting of the roughly twenty call sites of `java_with_guarantee` in `Copies`, `Values` and
+`Refinement`, then `writer_target_persisted` and `java_call_target_persisted` as the E5c report says; each recheck of `Copies` (500 KB) is long.
+An alternative that keeps the old proofs: parametrise the five invariants that read the persisted state by a function `pf :: node => on_disk_state`
+(`copies_ok_with pf`, defined so that `copies_ok state = copies_ok_with (java_persisted_state state) state`), prove the `mid` lemmas for `pf`, and
+discharge the call sites with a rise lemma from `pf` to `pf'`. Either way it needs a session of its own, with the E5d definitions
+changed last.
+
+### Cheap variant (taken)
+
+The field is renamed for what it is: `paths_persisted_state` is now `paths_guaranteed` (what the recorded paths guarantee a restart) and
+`java_stored_persisted_state` is `java_stored_guaranteed`, documented in `Base`, `Node_State`, `Model` and the README as bookkeeping that is
+a function of the copies and the recorded set, and `Persisted_State.java_guaranteed_field` states it: for every reachable state and every
+node that reads it (`stored_node`), `java_stored_guaranteed state node = guarantee_state (java_copies state node) (java_recorded state node)`
+(together with `java_stored_guarantee_state`, `java_persisted_state = node_guarantee_state`). What is lost: the model state that is not Java state
+stays, and `java_with_guarantee` in `Model` still computes it.
 
 ## Open decisions
 

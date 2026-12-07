@@ -2461,7 +2461,7 @@ next
   have ps: "java_persisted_state new_state node
             = (if node_role mem = Master_Eligible then persisted_state_of mem
                else if node_role mem = Data_Only
-               then (case completed_persisted_state mem of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_persisted_state state node)
+               then (case completed_persisted_state mem of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_guaranteed state node)
                else java_persisted_state state node)"
     using True eq by (simp add: java_put_def running_persisted_state_def)
   have put0: "new_state = (java_set

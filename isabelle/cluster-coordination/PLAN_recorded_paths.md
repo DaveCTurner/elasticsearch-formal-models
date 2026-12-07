@@ -341,6 +341,16 @@ on-disk states, no tie-breaking, no canonical value.
   pending-shape invariant relating it to the target is needed anyway; with the loaded state the memory is a function of the lifecycle. (2) `startup_persisted := None` for a node that is starting up is bookkeeping of the model only: Java has no such field on the starting node, and nothing observable depends on it. The loaded state is the state the start reads
   (the pending target), not the guarantee. Java is unchanged. The stored field `paths_persisted_state` is still present and read (E5d removes it).
 
+  **E5d (blocked; Cheap variant taken).** Not done: removing the field. An attempt (the argument removal by script; new definitions
+  `java_persisted_state` = `node_guarantee_state` for `Starting` and coordinating-only nodes, `running_persisted_state memory` without `stored`
+  (a data node with no completed state reads `unstarted_persisted_state`, unreachable by `completed_ok`), `java_with_copies` etc. without the
+  persisted-state frame) showed that the E4b2 lemma set cannot just drop its wrapper, because the state `mid` of its proofs (the write done,
+  the persisted state still the old one) is no longer a state; the statement in the brief that "the lemma set should survive by dropping the
+  wrapper" is false. The details and the plan for doing it are in `PLAN.md`. Done instead: `paths_persisted_state` renamed `paths_guaranteed`,
+  `java_stored_persisted_state` renamed `java_stored_guaranteed`, documentation, and `Persisted_State.java_guaranteed_field`
+  (`stored_node state node ==> java_stored_guaranteed state node = guarantee_state (java_copies state node) (java_recorded state node)` for every
+  reachable state).
+
 * **E5: remove the stored field.** `java_persisted_state` of a coordinating-only node is `persisted_state_of memory`; what the
   paths guarantee is derived from the copies and used only by the link (name still to choose). A `Starting` node's
   memory is built from the pending target. Drop the persisted-state argument of `java_set` and `java_start`.
