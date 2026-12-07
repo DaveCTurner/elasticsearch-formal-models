@@ -1142,6 +1142,21 @@ lemma java_to_starting_persisted_state_other[simp]:
   "other \<noteq> node \<Longrightarrow> java_persisted_state (java_to_starting state node action remaining) other = java_persisted_state state other"
   by (simp add: java_node_to_starting java_persisted_state_def node_guarantee_state_def)
 
+lemma java_to_starting_other[simp]:
+  assumes "other \<noteq> node"
+  shows "java_active (java_to_starting state node action remaining) other = java_active state other"
+    "java_pending (java_to_starting state node action remaining) other = java_pending state other"
+    "java_target (java_to_starting state node action remaining) other = java_target state other"
+    "java_remaining (java_to_starting state node action remaining) other = java_remaining state other"
+    "java_failed (java_to_starting state node action remaining) other = java_failed state other"
+    "java_started (java_to_starting state node action remaining) other = java_started state other"
+    "java_running (java_to_starting state node action remaining) other = java_running state other"
+    "java_starting (java_to_starting state node action remaining) other = java_starting state other"
+    "java_decommissioned (java_to_starting state node action remaining) other = java_decommissioned state other"
+  using assms
+  by (simp_all add: java_node_to_starting java_active_def java_pending_def java_target_def java_remaining_def java_failed_def
+        java_started_def java_running_def java_starting_def java_decommissioned_def)
+
 lemma java_to_starting_memory_other[simp]:
   "other \<noteq> node \<Longrightarrow> java_memory (java_to_starting state node action remaining) other = java_memory state other"
   by (simp add: java_node_to_starting java_memory_def)

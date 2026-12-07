@@ -1436,61 +1436,57 @@ text \<open>
   the node, its role is not master-eligible, and its in-memory state differs from that of the restarted node only in its ephemeral ID and in not remembering its startup state.
 \<close>
 
-lemma linked_to_starting_keep:
+lemma linked_to_starting:
   assumes started: "java_started state node"
   assumes read: "start_on_disk_state action = read_state"
+  assumes recorded: "recorded = java_recorded state node"
   assumes "linked
                initial_configuration
                (java_start
                     state
                     node
-                    (java_persisted_state state node)
                     ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>)
                     paths
                     recorded)
                abstract_state"
-  shows "linked
-             initial_configuration
-             (java_to_starting_keep state node action remaining)
-             abstract_state"
+  shows "linked initial_configuration (java_to_starting state node action remaining) abstract_state"
 proof -
   let ?started = "java_start
                       state
                       node
-                      (java_persisted_state state node)
                       ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>)
                       paths
                       recorded"
-  have same: "java_memory (java_to_starting_keep state node action remaining) node
+  have same: "java_memory (java_to_starting state node action remaining) node
               = starting_memory read_state (Suc (ephemeral_id (java_memory state node)))"
-    "java_persisted_state (java_to_starting_keep state node action remaining) node = java_persisted_state state node"
-    "\<not> java_decommissioned (java_to_starting_keep state node action remaining) node"
-    using java_to_starting_keep_same[OF started, of action remaining] read by simp_all
+    "java_persisted_state (java_to_starting state node action remaining) node = node_guarantee_state state node"
+    "\<not> java_decommissioned (java_to_starting state node action remaining) node"
+    using java_to_starting_same[OF started, of action remaining] read by simp_all
   have alive: "\<not> java_decommissioned ?started node" using started by (simp add: java_start_def java_decommissioned_def)
   have mem_started: "java_memory ?started node = (memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>"
     by (simp add: java_start_def java_memory_def)
-  have pers_started: "java_persisted_state ?started node = java_persisted_state state node"
-    by (simp add: java_start_def java_persisted_state_def java_with_persisted_state_def running_persisted_state_def)
+  have pers_started: "java_persisted_state ?started node = node_guarantee_state state node"
+    by (simp add: recorded node_guarantee_state_def)
   show ?thesis
-  proof (rule linked_memory_of_node[OF assms(3)])
-    show "java_messages (java_to_starting_keep state node action remaining) = java_messages ?started" by simp
+  proof (rule linked_memory_of_node[OF assms(4)])
+    show "java_messages (java_to_starting state node action remaining) = java_messages ?started" by simp
   next
     fix n
-    show "java_decommissioned (java_to_starting_keep state node action remaining) n = java_decommissioned ?started n"
+    show "java_decommissioned (java_to_starting state node action remaining) n = java_decommissioned ?started n"
       using same by (cases "n = node") simp_all
   next
     fix n
-    show "java_persisted_state (java_to_starting_keep state node action remaining) n = java_persisted_state ?started n"
+    show "java_persisted_state (java_to_starting state node action remaining) n = java_persisted_state ?started n"
       using same pers_started by (cases "n = node") simp_all
   next
     fix n
     assume "n \<noteq> node"
-    then show "java_memory (java_to_starting_keep state node action remaining) n = java_memory ?started n" by simp
+    then show "java_memory (java_to_starting state node action remaining) n = java_memory ?started n" by simp
   next
-    show "node_role (java_memory (java_to_starting_keep state node action remaining) node) = Coordinating_Only" by (simp add: same)
-    show "\<not> election_won (java_memory (java_to_starting_keep state node action remaining) node)"
-      "join_votes (java_memory (java_to_starting_keep state node action remaining) node) = {}"
-      "publish_votes (java_memory (java_to_starting_keep state node action remaining) node) = {}" by (simp_all add: same)
+    show "node_role (java_memory (java_to_starting state node action remaining) node) = Coordinating_Only" by (simp add: same)
+    show "\<not> election_won (java_memory (java_to_starting state node action remaining) node)"
+      "join_votes (java_memory (java_to_starting state node action remaining) node) = {}"
+      "publish_votes (java_memory (java_to_starting state node action remaining) node) = {}" by (simp_all add: same)
   next
     assume "\<not> java_decommissioned ?started node"
     have "persisted_state_link
@@ -1499,27 +1495,29 @@ proof -
               node
               (java_memory ?started node)
               (java_persisted_state ?started node)"
-      using linkedD(8)[OF assms(3) alive] mem_started by simp
+      using linkedD(8)[OF assms(4) alive] mem_started by simp
     then show "persisted_state_link
                    initial_configuration
                    abstract_state
                    node
-                   (java_memory (java_to_starting_keep state node action remaining) node)
+                   (java_memory (java_to_starting state node action remaining) node)
                    (java_persisted_state ?started node)"
       unfolding same pers_started mem_started
       by (rule persisted_state_link_starting_memory)
   qed
 qed
 
-lemma linked_with_copies[simp]:
-  "linked initial_configuration (java_with_copies other_state node copies) other_abstract
-   = linked initial_configuration other_state other_abstract"
-  unfolding linked_def by simp
+lemma linked_with_copies:
+  assumes "\<not> stored_node other_state node"
+  shows "linked initial_configuration (java_with_copies other_state node copies) other_abstract
+         = linked initial_configuration other_state other_abstract"
+  unfolding linked_def using assms by simp
 
-lemma linked_with_recorded[simp]:
-  "linked initial_configuration (java_with_recorded other_state node recorded) other_abstract
-   = linked initial_configuration other_state other_abstract"
-  unfolding linked_def by simp
+lemma linked_with_recorded:
+  assumes "\<not> stored_node other_state node"
+  shows "linked initial_configuration (java_with_recorded other_state node recorded) other_abstract
+         = linked initial_configuration other_state other_abstract"
+  unfolding linked_def using assms by simp
 
 lemma linked_with_write[simp]:
   "linked
@@ -2190,11 +2188,7 @@ lemma java_put_accepted:
                                              new_node_memory_state
                                              new_messages
                                          =
-    (java_set
-         state
-         node
-         (if node_role new_node_memory_state = Master_Eligible then persisted_state_of new_node_memory_state else java_persisted_state state node)
-         new_node_memory_state)
+    (java_set state node new_node_memory_state)
       \<lparr>java_messages := java_messages state \<union> new_messages\<rparr>"
   by (simp add: java_put_def)
 
@@ -2246,32 +2240,24 @@ lemma master_node_update:
   assumes same_ephemeral_id: "ephemeral_id new_node_state = ephemeral_id (java_memory state node)"
   shows "linked
              initial_configuration
-             ((java_set state node (persisted_state_of new_node_state) new_node_state)\<lparr>java_messages := new_messages\<rparr>)
+             ((java_set state node new_node_state)\<lparr>java_messages := new_messages\<rparr>)
              next_abstract_state"
 proof (rule link_update[OF link grown _ _ frame])
   show "\<And>other_node. other_node \<noteq> node \<Longrightarrow>
-      java_memory ((java_set state node (persisted_state_of new_node_state) new_node_state)\<lparr>java_messages := new_messages\<rparr>) other_node
+      java_memory ((java_set state node new_node_state)\<lparr>java_messages := new_messages\<rparr>) other_node
         = java_memory state other_node
-      \<and> java_persisted_state ((java_set
-                                   state
-                                   node
-                                   (persisted_state_of new_node_state)
-                                   new_node_state)\<lparr>java_messages := new_messages\<rparr>) other_node
+      \<and> java_persisted_state ((java_set state node new_node_state)\<lparr>java_messages := new_messages\<rparr>) other_node
         =
          java_persisted_state state other_node"
     by simp
-  show "node_role (java_memory ((java_set
-                                     state
-                                     node
-                                     (persisted_state_of new_node_state)
-                                     new_node_state)\<lparr>java_messages := new_messages\<rparr>) node)
+  show "node_role (java_memory ((java_set state node new_node_state)\<lparr>java_messages := new_messages\<rparr>) node)
         =
          Master_Eligible \<Longrightarrow>
         node_link
             initial_configuration
             next_abstract_state
             node
-            (java_memory ((java_set state node (persisted_state_of new_node_state) new_node_state)\<lparr>java_messages := new_messages\<rparr>) node)"
+            (java_memory ((java_set state node new_node_state)\<lparr>java_messages := new_messages\<rparr>) node)"
     using node_linked master(1) by simp
 qed (use master replies messages news unique same_ephemeral_id in \<open>simp_all\<close>)
 
