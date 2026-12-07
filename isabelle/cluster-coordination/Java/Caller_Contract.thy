@@ -407,6 +407,67 @@ lemma write_call_role:
   by (cases a) (simp_all add: Let_def java_put_def java_persist_def split: if_splits option.splits prod.splits)
 
 text \<open>
+  The first commit of a coordinating-only node (\<open>handleCommit\<close> of a node that remembers the state that it started with) changes the memory of the node and nothing else: the term and the accepted position that it
+  has, its votes and its role are as they were, it no longer remembers the state that it started with, and it sends no message. (The persisted state, which is derived from the paths, is not changed by the call, and the last step of the write
+  makes it the replaced on-disk state.)
+\<close>
+
+lemma coord_commit_fields:
+  assumes role: "node_role (java_memory state node) = Coordinating_Only"
+    and startup: "startup_persisted (java_memory state node) = Some (startup_term, startup_position)"
+    and changed: "java_call state (Java_CoordinationState_handleCommit node leader position) \<noteq> state"
+  shows "current_term (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
+         = current_term (java_memory state node)"
+    "last_accepted_position (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
+     = last_accepted_position (java_memory state node)"
+    "election_won (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
+     = election_won (java_memory state node)"
+    "join_votes (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
+     = join_votes (java_memory state node)"
+    "publish_votes (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
+     = publish_votes (java_memory state node)"
+    "node_role (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node) = Coordinating_Only"
+    "startup_persisted (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node) = None"
+    "java_messages (java_call state (Java_CoordinationState_handleCommit node leader position)) = java_messages state"
+proof -
+  let ?memory = "java_memory state node"
+  let ?accepted = "position_term position = current_term ?memory \<and> position = last_accepted_position ?memory"
+  have call: "java_call state (Java_CoordinationState_handleCommit node leader position)
+              = java_persist state node ?accepted
+                  ((queue_state (?memory\<lparr>last_committed_configuration := last_accepted_configuration ?memory\<rparr>))
+                   \<lparr>startup_persisted := None\<rparr>)"
+    using role startup by (simp add: Let_def)
+  have ran: "java_running state node \<and> ?accepted"
+  proof (rule ccontr)
+    assume not_ran: "\<not> (java_running state node \<and> ?accepted)"
+    have "java_persist state node ?accepted
+                  ((queue_state (?memory\<lparr>last_committed_configuration := last_accepted_configuration ?memory\<rparr>))
+                   \<lparr>startup_persisted := None\<rparr>) = state"
+      by (simp only: java_persist_def if_not_P[OF not_ran])
+    with call changed show False by simp
+  qed
+  have call2: "java_call state (Java_CoordinationState_handleCommit node leader position)
+               = java_set state node
+                   ((queue_state (?memory\<lparr>last_committed_configuration := last_accepted_configuration ?memory\<rparr>))
+                    \<lparr>startup_persisted := None\<rparr>)"
+    unfolding call java_persist_def by (rule if_P[OF ran])
+  show "current_term (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
+         = current_term (java_memory state node)"
+    "last_accepted_position (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
+     = last_accepted_position (java_memory state node)"
+    "election_won (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
+     = election_won (java_memory state node)"
+    "join_votes (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
+     = join_votes (java_memory state node)"
+    "publish_votes (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
+     = publish_votes (java_memory state node)"
+    "node_role (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node) = Coordinating_Only"
+    "startup_persisted (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node) = None"
+    "java_messages (java_call state (Java_CoordinationState_handleCommit node leader position)) = java_messages state"
+    unfolding call2 using role by (simp_all add: queue_state_def java_set_def java_memory_def)
+qed
+
+text \<open>
   The target of a call that writes is the persisted state that the call returns, and a call that has no target leaves the persisted state of the node as it was. (For a coordinating-only node this
   uses the stored persisted state of the model, which is what \<open>java_persisted_state\<close> reads; the target itself does not.)
 \<close>
