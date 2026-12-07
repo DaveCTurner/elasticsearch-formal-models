@@ -245,25 +245,24 @@ proof (cases inner)
   then show ?thesis using Java_GatewayMetaState_start assms by (simp del: java_call.simps)
 qed (use assms in \<open>simp_all del: java_call.simps\<close>)
 
+lemma node_guarantee_state_running_coord[simp]:
+  "java_running state node \<Longrightarrow> node_role (java_memory state node) = Coordinating_Only \<Longrightarrow>
+    node_guarantee_state state node = java_persisted_state state node"
+  by (simp add: java_persisted_state_stored stored_node_def)
+
 lemma java_put_persisted_state:
   "java_persisted_state (java_put state node condition memory messages) node
    = (if java_running state node \<and> condition
-      then (if node_role memory = Master_Eligible then persisted_state_of memory
-            else if node_role memory = Data_Only
-            then (case completed_persisted_state memory of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_guaranteed state node)
-            else java_persisted_state state node)
+      then (if node_role memory = Coordinating_Only then node_guarantee_state state node else running_persisted_state memory)
       else java_persisted_state state node)"
-  by (simp add: java_put_def running_persisted_state_def)
+  by (simp add: java_put_def)
 
 lemma java_persist_persisted_state:
-  "java_persisted_state (java_persist state node condition memory on_disk) node
+  "java_persisted_state (java_persist state node condition memory) node
    = (if java_running state node \<and> condition
-      then (if node_role memory = Master_Eligible then persisted_state_of memory
-            else if node_role memory = Data_Only
-            then (case completed_persisted_state memory of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_guaranteed state node)
-            else on_disk)
+      then (if node_role memory = Coordinating_Only then node_guarantee_state state node else running_persisted_state memory)
       else java_persisted_state state node)"
-  by (simp add: java_persist_def running_persisted_state_def)
+  by (simp add: java_persist_def)
 
 text \<open>
   \<^bold>\<open>What the target function says about the calls that write.\<close> A call that writes, on a node that is running as a coordinating-only node, either has no target and leaves the persisted state
@@ -279,7 +278,13 @@ lemma java_put_coord:
     "java_persisted_state (java_put state node cond mem msgs) node = java_persisted_state state node"
 proof -
   show "java_persisted_state (java_put state node cond mem msgs) node = java_persisted_state state node"
-    using role by (simp add: java_put_persisted_state)
+  proof (cases "java_running state node")
+    case True
+    then show ?thesis unfolding java_put_persisted_state using role by simp
+  next
+    case False
+    then show ?thesis by (simp add: java_put_persisted_state)
+  qed
   show "java_write_target state (java_put state node cond mem msgs) node = None"
   proof (cases "java_running state node \<and> cond")
     case True
@@ -303,7 +308,7 @@ lemma coord_call_cases:
                \<and> position_term position = current_term (java_memory state (action_node a))
                \<and> position = last_accepted_position (java_memory state (action_node a))
                \<and> java_call_target state a = Some (replaced_on_disk_state startup_term startup_position)
-               \<and> java_persisted_state (java_call state a) (action_node a) = replaced_on_disk_state startup_term startup_position)"
+               \<and> java_persisted_state (java_call state a) (action_node a) = java_persisted_state state (action_node a))"
   using wa
 proof (cases a)
   case (Java_CoordinationState_setInitialState node initial_position new_value initial_accepted initial_committed)
@@ -347,9 +352,8 @@ next
                      (position_term position = current_term (java_memory state node)
                       \<and> position = last_accepted_position (java_memory state node))
                      mem
-                     on_disk
                  =
-                  state" for mem on_disk
+                  state" for mem
         by (auto simp: java_persist_def)
       then show ?thesis using a_def some role_node
         by (intro disjI1) (cases "startup_persisted (java_memory state node)"; simp add: Let_def java_write_target_def)
@@ -386,7 +390,7 @@ definition writer_target_at :: "java_state \<Rightarrow> node \<Rightarrow> bool
        write_action action
        \<and> action_node action = node
        \<and> (\<not> java_failed state node \<longrightarrow>
-            (is_start action \<longrightarrow> target = java_persisted_state (java_complete state action) node)
+            (is_start action \<longrightarrow> target = start_on_disk_state action)
             \<and> (\<not> is_start action \<longrightarrow> java_call_target state action = Some target)
             \<and> (worker_action action \<longrightarrow> target \<noteq> java_persisted_state state node)))"
 
@@ -409,6 +413,7 @@ text \<open>
 
 lemma java_call_target_persisted:
   assumes wa: "write_action a" and nonstart: "\<not> is_start a" and target: "java_call_target state a = Some target"
+  assumes noncoord: "node_role (java_memory state (action_node a)) \<noteq> Coordinating_Only"
   shows "target = java_persisted_state (java_call state a) (action_node a)"
 proof (cases "node_role (java_memory state (action_node a))")
   case Master_Eligible
@@ -418,8 +423,7 @@ next
   then show ?thesis using target write_call_role[OF wa nonstart] by (simp add: java_write_target_def split: if_splits)
 next
   case Coordinating_Only
-  from coord_call_cases[OF Coordinating_Only wa nonstart] target
-  show ?thesis by auto
+  then show ?thesis using noncoord by simp
 qed
 
 lemma java_call_target_none_persisted:
@@ -441,14 +445,13 @@ lemma writer_target_persisted:
   assumes writer: "writer_target_ok state"
   assumes pending: "java_pending state node = Some action" "java_target state node = Some target"
     "\<not> java_failed state node"
-  shows "target = java_persisted_state (java_complete state action) node"
+  shows "target = complete_target state action"
 proof -
   have "write_action action" "action_node action = node"
-    and rest: "(is_start action \<longrightarrow> target = java_persisted_state (java_complete state action) node)"
+    and rest: "(is_start action \<longrightarrow> target = start_on_disk_state action)"
               "(\<not> is_start action \<longrightarrow> java_call_target state action = Some target)"
     using writer pending unfolding writer_target_ok_def writer_target_at_def by blast+
-  then show ?thesis
-    using java_call_target_persisted[of action state target] by (cases "is_start action") (simp_all add: java_complete_nonstart)
+  then show ?thesis by (cases "is_start action") (simp_all add: complete_target_def)
 qed
 
 lemma writer_target_call:
@@ -470,22 +473,20 @@ lemma complete_commit_more:
   assumes path: "path \<in> java_remaining state (action_node inner)"
   assumes more: "java_remaining state (action_node inner) \<noteq> {path}"
   shows "java_call state (Java_Writer_completeCommit inner path)
-         = java_with_guarantee
-             (java_with_write
-                  (java_with_copies
-                       state
-                       (action_node inner)
-                       ((java_copies state (action_node inner))
-                        (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
-                  (action_node inner)
-                  (Some (inner, java_persisted_state (java_complete state inner) (action_node inner)))
-                  (java_remaining state (action_node inner) - {path})
-                  False)
-             (action_node inner)"
+         = java_with_write
+               (java_with_copies
+                    state
+                    (action_node inner)
+                    ((java_copies state (action_node inner))
+                     (path \<mapsto> complete_target state inner)))
+               (action_node inner)
+               (Some (inner, complete_target state inner))
+               (java_remaining state (action_node inner) - {path})
+               False"
 proof -
   obtain target where target: "java_target state (action_node inner) = Some target"
     using java_pending_target[OF pending(1)] by blast
-  have "target = java_persisted_state (java_complete state inner) (action_node inner)"
+  have "target = complete_target state inner"
     using writer_target_persisted[OF writer pending(1) target pending(2)] .
   then show ?thesis using pending path more target by (simp add: Let_def)
 qed
@@ -493,7 +494,7 @@ qed
 text \<open>
   \<open>more_rise initial_configuration state inner path\<close>: the on-disk state that the recorded paths of the node guarantee after a step of the write \<open>inner\<close> that is not the last, which
   writes \<open>path\<close>, is ahead (\<open>ahead_ok\<close>) of the persisted state of the node. It is what the stored persisted state of a node that is starting up, or running as a coordinating-only
-  node, is raised to by that step (\<open>java_with_guarantee\<close> in \<open>Data_Paths\<close>); it is proved of every reachable state in \<open>Copies\<close> (\<open>more_rise_holds\<close>).
+  node, rises to by that step (the persisted state of such a node is derived from the copies: \<open>node_guarantee_state\<close>); it is proved of every reachable state in \<open>Copies\<close> (\<open>more_rise_holds\<close>).
 \<close>
 
 definition more_rise :: "config \<Rightarrow> java_state \<Rightarrow> java_action \<Rightarrow> data_path \<Rightarrow> bool" where
@@ -504,7 +505,7 @@ definition more_rise :: "config \<Rightarrow> java_state \<Rightarrow> java_acti
         (java_persisted_state state (action_node inner))
         (guarantee_state
              ((java_copies state (action_node inner))
-              (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner)))
+              (path \<mapsto> complete_target state inner))
              (java_recorded state (action_node inner)))"
 
 text \<open>
@@ -522,20 +523,20 @@ definition more_rise_bounds :: "config \<Rightarrow> java_state \<Rightarrow> ja
             startup_persisted (java_memory state (action_node inner)) = Some (startup_term, startup_position)
             \<and> on_disk_term (guarantee_state
                   ((java_copies state (action_node inner))
-                   (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner)))
+                   (path \<mapsto> complete_target state inner))
                   (java_recorded state (action_node inner))) \<le> startup_term
             \<and> on_disk_position (guarantee_state
                   ((java_copies state (action_node inner))
-                   (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner)))
+                   (path \<mapsto> complete_target state inner))
                   (java_recorded state (action_node inner))) \<le> startup_position))
     \<and> (java_starting state (action_node inner) \<longrightarrow>
          on_disk_term (guarantee_state
                ((java_copies state (action_node inner))
-                (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner)))
+                (path \<mapsto> complete_target state inner))
                (java_recorded state (action_node inner))) \<le> current_term (java_memory state (action_node inner))
          \<and> on_disk_position (guarantee_state
                ((java_copies state (action_node inner))
-                (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner)))
+                (path \<mapsto> complete_target state inner))
                (java_recorded state (action_node inner))) \<le> last_accepted_position (java_memory state (action_node inner)))"
 
 lemma complete_commit_last:
@@ -549,16 +550,16 @@ lemma complete_commit_last:
                     (java_with_write (java_complete state inner) (action_node inner) None {} False)
                     (action_node inner)
                     ((java_copies (java_complete state inner) (action_node inner))
-                     (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner))))
+                     (path \<mapsto> complete_target state inner)))
                (action_node inner)
                (writer_paths state inner)"
 proof -
   obtain target where target: "java_target state (action_node inner) = Some target"
     using java_pending_target[OF pending(1)] by blast
-  have "target = java_persisted_state (java_complete state inner) (action_node inner)"
+  have "target = complete_target state inner"
     using writer_target_persisted[OF writer pending(1) target pending(2)] .
   then show ?thesis
-    using pending path last target by (simp add: Let_def java_with_persisted_state_idem)
+    using pending path last target by (simp add: Let_def)
 qed
 
 text \<open>
@@ -624,7 +625,7 @@ lemma java_put_other_node:
   by (simp add: java_put_def)
 
 lemma java_persist_other_node:
-  "node \<noteq> other \<Longrightarrow> java_node (java_persist state other condition memory on_disk) node = java_node state node"
+  "node \<noteq> other \<Longrightarrow> java_node (java_persist state other condition memory) node = java_node state node"
   by (simp add: java_persist_def)
 
 lemma java_complete_other_node:
@@ -636,7 +637,7 @@ lemma java_call_other_node:
   "node \<noteq> action_node action \<Longrightarrow> java_node (java_call state action) node = java_node state node"
   by (induction action)
      (simp_all add: Let_def java_put_other_node java_persist_other_node java_node_with_write java_node_with_copies
-        java_node_with_recorded java_node_with_persisted_state java_node_to_starting
+        java_node_with_recorded java_node_to_starting java_finish_start_def
         java_complete_other_node split: if_splits option.splits prod.splits)
 
 text \<open>
@@ -659,50 +660,29 @@ proof -
   obtain paths memory where node: "java_node state node = Started paths memory" using running by (auto simp: java_running_def)
   have fields: "node_role mem = node_role memory" "completed_persisted_state mem = completed_persisted_state memory"
     using role completed node by (simp_all add: java_memory_def)
-  have lhs: "java_persisted_state (java_put state node cond mem msgs) node
-             = (if node_role mem = Master_Eligible then persisted_state_of mem
-                else if node_role mem = Data_Only
-                then (case completed_persisted_state mem of Some completed \<Rightarrow> completed | None \<Rightarrow> java_stored_guaranteed state node)
-                else java_persisted_state state node)"
-    using java_put_persisted_state[of state node cond mem msgs] running cond by simp
-  have rhs: "java_persisted_state state node = running_persisted_state memory (paths_guaranteed paths)"
-    by (simp add: java_persisted_state_def node)
-  have stored: "java_stored_guaranteed state node = paths_guaranteed paths"
-    by (simp add: java_stored_guaranteed_def node)
+  have rhs: "java_persisted_state state node
+             = (if node_role memory = Coordinating_Only then node_guarantee_state state node else running_persisted_state memory)"
+    by (simp add: java_persisted_state_def node node_guarantee_state_def java_copies_def java_recorded_def)
   show ?thesis
-    unfolding lhs rhs stored
-    using nonmaster fields
+    unfolding java_put_persisted_state rhs
+    using running cond nonmaster fields
     by (cases "node_role memory") (simp_all add: running_persisted_state_def)
 qed
 
-lemma java_complete_persisted_state_local:
-  assumes "write_action action" "action_node action = node"
+lemma java_call_persisted_state_local:
+  assumes "write_action action" "\<not> is_start action" "action_node action = node"
   assumes "java_running state node = java_running other node" "java_memory state node = java_memory other node"
     "java_persisted_state state node = java_persisted_state other node"
-    "java_stored_guaranteed state node = java_stored_guaranteed other node"
-  shows "java_persisted_state (java_complete state action) node = java_persisted_state (java_complete other action) node"
-proof (cases "is_start action")
-  case True
-  then obtain start_node new_role paths read_state where "action = Java_GatewayMetaState_start
-                                                                       start_node
-                                                                       new_role
-                                                                       paths
-                                                                       read_state"
-    by (cases action) simp_all
-  then show ?thesis using assms(1,2) by (simp add: java_complete_start)
-next
-  case False
-  then show ?thesis
-    using assms(1,2)
-    apply (cases action; simp only: write_action.simps is_start.simps action_node.simps simp_thms)
-    apply (simp_all only: java_complete_nonstart is_start.simps simp_thms java_call.simps Let_def
-        java_put_persisted_state java_persist_persisted_state assms(3-6))
-    apply (cases "startup_persisted (java_memory other node)";
-        cases "node_role (java_memory other node) = Coordinating_Only")
-    apply (simp_all only: option.case prod.case_eq_if if_True if_False java_put_persisted_state
-        java_persist_persisted_state assms(3-6) simp_thms)
-    done
-qed
+    "node_guarantee_state state node = node_guarantee_state other node"
+  shows "java_persisted_state (java_call state action) node = java_persisted_state (java_call other action) node"
+  using assms(1-3)
+  apply (cases action; simp only: write_action.simps is_start.simps action_node.simps simp_thms)
+  apply (simp_all only: java_call.simps Let_def java_put_persisted_state java_persist_persisted_state assms(4-7))
+  apply (cases "startup_persisted (java_memory other node)";
+      cases "node_role (java_memory other node) = Coordinating_Only")
+  apply (simp_all only: option.case prod.case_eq_if if_True if_False java_put_persisted_state
+      java_persist_persisted_state assms(4-7) simp_thms)
+  done
 
 lemma java_call_worker_persisted_state_local:
   assumes "worker_action action" "action_node action = node"
@@ -729,7 +709,7 @@ lemma java_put_memory:
   by (simp add: java_put_def)
 
 lemma java_persist_memory:
-  "java_memory (java_persist state node cond mem on_disk) node = (if java_running state node \<and> cond then mem else java_memory state node)"
+  "java_memory (java_persist state node cond mem) node = (if java_running state node \<and> cond then mem else java_memory state node)"
   by (simp add: java_persist_def)
 
 lemma java_call_memory_local:
@@ -801,13 +781,13 @@ lemma java_call_target_local:
   assumes "java_running state (action_node a) = java_running other (action_node a)"
     "java_memory state (action_node a) = java_memory other (action_node a)"
     "java_persisted_state state (action_node a) = java_persisted_state other (action_node a)"
-    "java_stored_guaranteed state (action_node a) = java_stored_guaranteed other (action_node a)"
+    "node_guarantee_state state (action_node a) = node_guarantee_state other (action_node a)"
   shows "java_call_target state a = java_call_target other a"
 proof -
   have mem: "java_memory (java_call state a) (action_node a) = java_memory (java_call other a) (action_node a)"
     by (rule java_call_memory_local[OF wa nonstart assms(3,4)]) (use assms(5) in simp)
   have per: "java_persisted_state (java_call state a) (action_node a) = java_persisted_state (java_call other a) (action_node a)"
-    using java_complete_persisted_state_local[OF wa refl assms(3-6)] nonstart by (simp add: java_complete_nonstart)
+    by (rule java_call_persisted_state_local[OF wa nonstart refl assms(3-6)])
   show ?thesis unfolding java_write_target_def mem per assms(4,5) ..
 qed
 
@@ -825,6 +805,24 @@ proof -
   show ?thesis unfolding java_write_target_def using mem role assms(3,5) by simp
 qed
 
+lemma complete_target_local:
+  assumes wa: "write_action action" "action_node action = node"
+  assumes "java_running state node = java_running other node" "java_memory state node = java_memory other node"
+    "java_persisted_state state node = java_persisted_state other node"
+    "node_guarantee_state state node = node_guarantee_state other node"
+  shows "complete_target state action = complete_target other action"
+proof (cases "is_start action")
+  case True
+  then show ?thesis by (simp add: complete_target_def)
+next
+  case False
+  have "java_call_target state action = java_call_target other action"
+    by (rule java_call_target_local[OF wa(1) False]) (use wa(2) assms in simp_all)
+  moreover have "java_persisted_state state (action_node action) = java_persisted_state other (action_node action)"
+    using wa(2) assms by simp
+  ultimately show ?thesis using False by (cases "java_call_target other action") (simp_all add: complete_target_def)
+qed
+
 lemma writer_target_at_frame:
   assumes same: "java_node other node = java_node state node"
   assumes ok: "writer_target_at state node"
@@ -840,25 +838,23 @@ proof (intro allI impI)
                      java_memory_def)
   from ok pending fields(1,2) have old: "write_action action" "action_node action = node"
     "\<not> java_failed state node \<Longrightarrow>
-       (is_start action \<longrightarrow> target = java_persisted_state (java_complete state action) node)
+       (is_start action \<longrightarrow> target = start_on_disk_state action)
        \<and> (\<not> is_start action \<longrightarrow> java_call_target state action = Some target)
        \<and> (worker_action action \<longrightarrow> target \<noteq> java_persisted_state state node)"
     unfolding writer_target_at_def by auto
   have loc: "java_running state node = java_running other node" "java_memory state node = java_memory other node"
     "java_persisted_state state node = java_persisted_state other node"
-    "java_stored_guaranteed state node = java_stored_guaranteed other node"
-    using fields same by (simp_all add: java_stored_guaranteed_def)
-  have complete: "java_persisted_state (java_complete other action) node = java_persisted_state (java_complete state action) node"
-    by (rule java_complete_persisted_state_local[OF old(1,2)]) (use loc in simp_all)
+    "node_guarantee_state state node = node_guarantee_state other node"
+    using fields same by (simp_all add: node_guarantee_state_def java_copies_def java_recorded_def)
   have call: "\<not> is_start action \<Longrightarrow> java_call_target other action = java_call_target state action"
     by (rule sym, rule java_call_target_local[OF old(1)]) (use loc old(2) in simp_all)
   show "write_action action
         \<and> action_node action = node
         \<and> (\<not> java_failed other node \<longrightarrow>
-             (is_start action \<longrightarrow> target = java_persisted_state (java_complete other action) node)
+             (is_start action \<longrightarrow> target = start_on_disk_state action)
              \<and> (\<not> is_start action \<longrightarrow> java_call_target other action = Some target)
              \<and> (worker_action action \<longrightarrow> target \<noteq> java_persisted_state other node))"
-    using old fields complete call by auto
+    using old fields call by auto
 qed
 
 lemma java_with_write_none_pending[simp]:

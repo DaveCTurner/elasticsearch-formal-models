@@ -775,6 +775,19 @@ abbreviation java_call_target :: "java_state \<Rightarrow> java_action \<Rightar
                                        (java_call state action)
                                        (action_node action)"
 
+text \<open>
+  \<open>complete_target state action\<close> is the on-disk state that the write of the call \<open>action\<close> in \<open>state\<close> makes, which the call persists when it returns: the state that a start reads, and for any
+  other call its target (\<open>java_call_target\<close>), or the persisted state of the node if the call writes nothing. For a master-eligible or data node it is the persisted state that the call returns
+  (\<open>java_complete\<close>); for a coordinating-only node the persisted state is derived from the copies and the recorded paths and the call does not return the target in it, which is why the proofs name the target.
+\<close>
+
+definition complete_target :: "java_state \<Rightarrow> java_action \<Rightarrow> on_disk_state" where
+  "complete_target state action =
+    (if is_start action then start_on_disk_state action
+     else case java_call_target state action of
+            Some target \<Rightarrow> target
+          | None \<Rightarrow> java_persisted_state state (action_node action))"
+
 definition java_return :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state" where
   "java_return state action
    = java_with_write (java_complete state action) (action_node action) None {} False"
