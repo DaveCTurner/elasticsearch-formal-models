@@ -2,8 +2,7 @@
 
 Standing rules for every step. A brief for one step should say "follow `AGENT_RULES.md`" and give only the goal, the
 boundaries and anything specific to the step. Read `isabelle/CLAUDE.md` (jEdit MCP workflow, formatter, naming) and `PLAN.md`
-(current state, remaining steps) first. `PLAN_recorded_paths.md` is the history: read a step's entry there only if you need
-its detail.
+(remaining work) first; `README.md` describes the model, and git has the history.
 
 ## Working in jEdit
 
@@ -69,7 +68,7 @@ comment. Do not silently weaken it. About half of the statements given so far ne
 * `git add` only the files you changed. Never `git add -A`: the untracked `REPORT_copies_ok.md` and `NOTES_S3_removal.md` (and
   `isabelle/tools/jedit-mcp/TOKEN_EFFICIENCY.md`) are not part of this work.
 * Update the doc comments that describe what you changed (`Model`, `Node_State`, `Link`, `Data_Paths`, `Caller_Contract`,
-  README) and add the step's final statements to `PLAN_recorded_paths.md` (history) and a line to `PLAN.md`.
+  README), and update `PLAN.md` if the step changes the remaining work.
 * Fidelity to the Java code is a requirement: say in the report where the model diverges.
 
 ## Stop rule

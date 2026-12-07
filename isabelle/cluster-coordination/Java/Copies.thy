@@ -7281,8 +7281,8 @@ section \<open>The recorded paths meet the active paths, and the copies on the p
 text \<open>
   \<^bold>\<open>Why the paths guarantee anything to a coordinating-only or starting node.\<close> The guarantee of a node (\<open>node_guarantee\<close>) is the least term and the least
   position of the copies on its recorded paths. The two invariants below say what it is at most, and the last results of this section
-  (\<open>node_guarantee_mono_call\<close>, \<open>java_restart_reads_guarantee\<close> in \<open>Persisted_State\<close>) what it is at least. They are used when the stored persisted state of a coordinating-only or
-  starting node follows the guarantee (the later steps of the plan in \<open>PLAN_recorded_paths.md\<close>).
+  (\<open>node_guarantee_mono_call\<close>, \<open>java_restart_reads_guarantee\<close> in \<open>Persisted_State\<close>) what it is at least. They are used because the persisted state of a coordinating-only or
+  starting node is derived from the guarantee (\<open>java_persisted_state_stored\<close>).
 
   \<open>recorded_meets_ok\<close>: for every node that has started the recorded paths are empty or meet its active paths, and, while a write is pending, they are empty or meet the paths of that
   write (\<open>writer_paths\<close>: the active paths for an ordinary write, the paths that it is given for a start). A start meets them by the contract of a restart (\<open>restart_paths_ok\<close>); the last
