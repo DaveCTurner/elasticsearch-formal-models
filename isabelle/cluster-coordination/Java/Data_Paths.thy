@@ -1341,12 +1341,8 @@ lemma java_with_guarantee_noop:
   "\<not> stored_node state node \<Longrightarrow> java_with_guarantee state node = state"
   by (simp add: java_with_guarantee_def java_with_stored_noop)
 
-lemma java_with_guarantee_memory_running[simp]:
-  "java_running state node \<Longrightarrow> java_memory (java_with_guarantee state node) other = java_memory state other"
-  by (simp add: java_with_guarantee_def)
-
-lemma java_with_guarantee_memory_other[simp]:
-  "other \<noteq> node \<Longrightarrow> java_memory (java_with_guarantee state node) other = java_memory state other"
+lemma java_with_guarantee_memory[simp]:
+  "java_memory (java_with_guarantee state node) other = java_memory state other"
   by (simp add: java_with_guarantee_def)
 
 lemma java_with_guarantee_persisted_state_other[simp]:
@@ -1356,11 +1352,6 @@ lemma java_with_guarantee_persisted_state_other[simp]:
 lemma java_with_guarantee_persisted_state:
   "stored_node state node \<Longrightarrow> java_persisted_state (java_with_guarantee state node) node = node_guarantee_state state node"
   by (simp add: java_with_guarantee_def java_with_stored_persisted_state)
-
-lemma java_with_guarantee_memory_starting:
-  "java_starting state node \<Longrightarrow> java_memory (java_with_guarantee state node) node
-   = (memory_of_persisted_state Coordinating_Only (node_guarantee_state state node))\<lparr>ephemeral_id := ephemeral_id (java_memory state node)\<rparr>"
-  by (simp add: java_with_guarantee_def java_with_stored_memory_starting)
 
 
 lemma guarantee_state_empty[simp]: "guarantee_state store {} = no_on_disk_state"
@@ -1416,13 +1407,13 @@ lemma node_guarantee_to_starting[simp]:
   by (simp add: node_guarantee_def)
 
 text \<open>
-  What the first step of a start makes of the node: it is starting up with the pending write, and it stores the guarantee state of its recorded paths, from which its in-memory state is built.
+  What the first step of a start makes of the node: it is starting up with the pending write, and it stores the guarantee state of its recorded paths. Its in-memory state is built once, from the state that the start reads (\<open>starting_memory\<close>), and does not depend on the stored persisted state.
 \<close>
 
 lemma java_to_starting_same:
   assumes started: "java_started state node"
   shows "java_memory (java_to_starting state node action remaining) node
-         = (memory_of_persisted_state Coordinating_Only (node_guarantee_state state node))\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>
+         = starting_memory (start_on_disk_state action) (Suc (ephemeral_id (java_memory state node)))
          \<and> java_persisted_state (java_to_starting state node action remaining) node = node_guarantee_state state node
          \<and> java_copies (java_to_starting state node action remaining) node = java_copies state node
          \<and> java_active (java_to_starting state node action remaining) node = java_active state node
@@ -1439,11 +1430,9 @@ proof -
   note keep = java_to_starting_keep_same[OF started, of action remaining]
   have starting: "java_starting (java_to_starting_keep state node action remaining) node" using keep by blast
   have stored: "stored_node (java_to_starting_keep state node action remaining) node" using starting unfolding stored_node_def by blast
-  have eph: "ephemeral_id (java_memory (java_to_starting_keep state node action remaining) node)
-             = Suc (ephemeral_id (java_memory state node))" using keep by simp
   show ?thesis
     unfolding java_to_starting_eq
-    using keep java_with_guarantee_memory_starting[OF starting] java_with_guarantee_persisted_state[OF stored] eph by simp
+    using keep java_with_guarantee_persisted_state[OF stored] by simp
 qed
 
 text \<open>

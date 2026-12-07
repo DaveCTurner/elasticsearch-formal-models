@@ -41,27 +41,7 @@ proof -
     using assms by (simp add: stored_node_def)
   have mem: "\<And>n. java_memory (java_with_stored other_state node new_persisted_state) n
                   = java_memory (java_with_stored state node new_persisted_state) n"
-  proof -
-    fix n
-    show "java_memory (java_with_stored other_state node new_persisted_state) n
-          = java_memory (java_with_stored state node new_persisted_state) n"
-    proof (cases "n = node \<and> java_starting state node")
-      case True
-      then show ?thesis using assms java_with_stored_memory_starting[of other_state node new_persisted_state]
-        java_with_stored_memory_starting[of state node new_persisted_state] by simp
-    next
-      case False
-      then show ?thesis
-      proof (cases "n = node")
-        case True
-        with False have "\<not> java_starting state node" by simp
-        then show ?thesis using assms True by simp
-      next
-        case other: False
-        then show ?thesis using assms by simp
-      qed
-    qed
-  qed
+    using assms(2) by simp
   have pers: "\<And>n. java_persisted_state (java_with_stored other_state node new_persisted_state) n
                    = java_persisted_state (java_with_stored state node new_persisted_state) n"
   proof -
@@ -554,19 +534,18 @@ next
       proof -
         have started: "java_started state node" using starting inner_def by simp
         have alive: "\<not> java_decommissioned state node" using started by simp
-        have target: "start_target
-                          initial_configuration
-                          state
-                          node
-                          (java_persisted_state state node)"
-          using started by (simp add: start_target_def ahead_ok_persisted_state)
+        have target: "start_target initial_configuration state node read_state"
+          using inner_contract inner_def by simp
+        have restart: "restart_contract state node paths read_state"
+          using prepare_contract inner_def by (simp del: java_call.simps)
+        have read_start: "start_on_disk_state inner = read_state" using inner_def by simp
         have stutter_link: "linked
                                 initial_configuration
                                 (java_start
                                      state
                                      node
                                      (java_persisted_state state node)
-                                     ((memory_of_persisted_state Coordinating_Only (java_persisted_state state node))
+                                     ((memory_of_persisted_state Coordinating_Only read_state)
                                       \<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)
                                      paths
                                      (java_recorded state node))
@@ -575,7 +554,7 @@ next
         obtain keep_state where keep_state_eq:
           "keep_state = java_to_starting_keep state node inner (writer_paths state inner)" by simp
         have keep_link: "linked initial_configuration keep_state abstract_state"
-          unfolding keep_state_eq by (rule linked_to_starting_keep[OF started stutter_link])
+          unfolding keep_state_eq by (rule linked_to_starting_keep[OF started read_start stutter_link])
         interpret keep_sim: simulation initial_configuration keep_state abstract_state
           by (unfold_locales) (use boot reach keep_link in simp_all)
         have started_keep: "java_started keep_state node"
@@ -593,13 +572,30 @@ next
           using start_rise[unfolded guarantee_ahead_ok_def, THEN spec, THEN mp, OF started, THEN conjunct1]
                 keep_state_eq java_to_starting_keep_same[OF started, of inner "writer_paths state inner"]
           by simp
+        have read_ahead: "ahead_ok
+                              initial_configuration
+                              (java_messages state)
+                              (node_guarantee_state state node)
+                              read_state"
+          using start_rise[unfolded guarantee_ahead_ok_def, THEN spec, THEN mp, OF started, THEN conjunct2, rule_format, OF restart] .
+        have bounds_starting: "java_starting keep_state node \<Longrightarrow>
+            on_disk_term (node_guarantee_state state node) \<le> current_term (java_memory keep_state node)
+            \<and> on_disk_position (node_guarantee_state state node) \<le> last_accepted_position (java_memory keep_state node)"
+          using ahead_ok_rank_term(2)[OF read_ahead] on_disk_state_order_position_le[OF ahead_ok_rank_term(1)[OF read_ahead]]
+                keep_state_eq java_to_starting_keep_same[OF started, of inner "writer_paths state inner"] read_start
+          by simp
+        have bounds_running: "java_running keep_state node \<Longrightarrow> \<exists>startup_term startup_position.
+            startup_persisted (java_memory keep_state node) = Some (startup_term, startup_position)
+            \<and> on_disk_term (node_guarantee_state state node) \<le> startup_term
+            \<and> on_disk_position (node_guarantee_state state node) \<le> startup_position"
+          using not_running by blast
         obtain next_abstract where silent: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract"
           and next_link: "linked
                               initial_configuration
                               (java_with_stored keep_state node (node_guarantee_state state node))
                               next_abstract"
           and sent: "publications_sent next_abstract = publications_sent abstract_state"
-          using keep_sim.simulate_stored_rise[OF started_keep stored_keep ahead] not_running by blast
+          using keep_sim.simulate_stored_rise[OF started_keep stored_keep ahead bounds_running bounds_starting] by blast
         have call_eq: "java_call state action
                        = java_with_stored keep_state node (node_guarantee_state state node)"
           using starting inner_def keep_state_eq
@@ -745,7 +741,11 @@ next
                         \<and> on_disk_term ?guarantee \<le> startup_term
                         \<and> on_disk_position ?guarantee \<le> startup_position"
           using bounds_all stored_node_running[OF _ stored] unfolding more_rise_bounds_def by blast
-        from simulate_stored_rise[OF started stored ahead bounds]
+        have bounds_starting: "java_starting state (action_node inner) \<Longrightarrow>
+                        on_disk_term ?guarantee \<le> current_term (java_memory state (action_node inner))
+                        \<and> on_disk_position ?guarantee \<le> last_accepted_position (java_memory state (action_node inner))"
+          using bounds_all unfolding more_rise_bounds_def by blast
+        from simulate_stored_rise[OF started stored ahead bounds bounds_starting]
         obtain next_state where silent: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_state"
           and next_link: "linked
                               initial_configuration

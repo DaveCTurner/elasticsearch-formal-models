@@ -14,7 +14,7 @@ model should carry no ghost data apart from `paths_recorded`. The last planned s
 
 ## The model now (all committed, all 27 `ROOT` theories verified)
 
-* Lifecycle (`Node_State`): `Never_Started | Started node_paths node_memory_state | Starting node_paths nat | Decommissioned`.
+* Lifecycle (`Node_State`): `Never_Started | Started node_paths node_memory_state | Starting node_paths on_disk_state nat | Decommissioned` (the loaded state and the ephemeral ID; the memory of a `Starting` node is `starting_memory`, fixed for the whole startup).
   A start is two steps: `java_to_starting` (bumps the ephemeral id, node becomes `Starting`, in-memory state dropped) and
   `java_finish_start` (`Starting` to `Started`). A start with nothing to write (coordinating-only, or never started) is both in
   one step. A start that writes goes through `Java_Writer_prepareCommit` (= `java_to_starting`), one
@@ -60,7 +60,7 @@ S3.3a/b `f60fae5`, `82ff90d`; S3.4a (rename `disk` to `persisted_state`) `04d48b
 memory `9a95fa7`; S3.5d `java_start` stores the persisted state only for coordinating-only `76d50d6`; term-zero cleanup TZ1 `fc37478`,
 TZ2 `9abdb01`; E1 non-stale agreement `3400149`; E2 message bound `96c79c2`; E3 pair guarantee `acefe10`; E4a `guarantee_state`
 `7d3dca5`; E4b1 additive invariants `ddb445f`, `bdc276c`; E4b2 update rule and rise simulation `33d64b7`; E5a move
-definitions `59cd9bf`; E5b stored field equals `node_guarantee_state` `30a9e57`; E5c explicit write target `java_write_target` `056651ea`.
+definitions `59cd9bf`; E5b stored field equals `node_guarantee_state` `30a9e57`; E5c explicit write target `java_write_target` `056651ea`; F faithful `Starting` memory (`Starting node_paths on_disk_state nat`, `starting_memory`).
 
 ## Remaining
 
@@ -91,17 +91,7 @@ What is lost: model state that is not Java state, and `java_with_guarantee` in `
 
 ## Open decisions
 
-* **A `Starting` node's memory.** `java_memory` of a `Starting` node is `memory_of_persisted_state Coordinating_Only` of the
-  stored (so, after E5d, derived) persisted state, so it moves with every non-last write step. In Java the loaded state a
-  starting node holds in memory does not change as the writes progress. Nothing observable depends on it (a `Starting` node
-  emits nothing). The faithful alternative is to build the memory from the loaded state (the pending write's target); that needs
-  `persisted_state_link` reworked, because `position_term startup_position <= on_disk_term persisted` can fail for the target.
-  A placeholder memory (ephemeral id only) is the other option. Current decision: keep the derived memory through E5d, consider
-  the faithful version as a cleanup afterwards. (The user has not yet confirmed this.) Nothing in E5c or E5d depends on the choice.
-  The faithful memory is fixed for the whole startup, so it would remove the `java_starting` splits that the derived memory forces
-  in the frame lemmas for `java_with_copies`; it might therefore be easier to do it before E5d. Plan: after E5c, a short read-only
-  analysis of the `Starting` link rework decides before or after E5d. Check the case of a one-step start with nothing to write
-  separately: it has no pending write, and the loaded state is the one carried in the restart action.
+* **A `Starting` node's memory.** Done (step F): `java_memory` of a `Starting` node is `starting_memory loaded ephemeral`, built once from the state the start reads and fixed for the whole startup; it has `startup_persisted = None` (model-only bookkeeping). `Starting` carries the loaded state and the ephemeral ID rather than the memory. See `PLAN_recorded_paths.md`.
 * Naming of the derived quantity ("what the paths guarantee"): `node_guarantee_state` for now.
 * Possible renames: the lemma `persisted_link_depends_on_disk` and the theory `Simulation/Disk` (suggested
   `Simulation/Persistence`); the `linked` clause that a running master's persisted state equals `persisted_state_of memory` is

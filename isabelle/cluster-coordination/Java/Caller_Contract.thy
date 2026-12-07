@@ -510,7 +510,8 @@ definition more_rise :: "config \<Rightarrow> java_state \<Rightarrow> java_acti
 text \<open>
   \<open>more_rise_bounds\<close> adds what the simulation of such a step needs when the node is running as a coordinating-only node: it still remembers the state that it started with, and
   the term and position of the state that the recorded paths guarantee do not exceed it. (The guarantee never exceeds the state that the node started with, so the in-memory state of the node,
-  which has not changed, is not behind its stored persisted state; \<open>persisted_state_link\<close>.) It is proved in \<open>Copies\<close> (\<open>more_rise_bounds_holds\<close>).
+  which has not changed, is not behind its stored persisted state; \<open>persisted_state_link\<close>.) The same holds of a node that is starting up, whose in-memory state does not change either and is built from the state that its start is writing
+  (\<open>starting_memory\<close>, the target of the pending write): the guarantee does not exceed its term and position. It is proved in \<open>Copies\<close> (\<open>more_rise_bounds_holds\<close>).
 \<close>
 
 definition more_rise_bounds :: "config \<Rightarrow> java_state \<Rightarrow> java_action \<Rightarrow> data_path \<Rightarrow> bool" where
@@ -526,7 +527,16 @@ definition more_rise_bounds :: "config \<Rightarrow> java_state \<Rightarrow> ja
             \<and> on_disk_position (guarantee_state
                   ((java_copies state (action_node inner))
                    (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner)))
-                  (java_recorded state (action_node inner))) \<le> startup_position))"
+                  (java_recorded state (action_node inner))) \<le> startup_position))
+    \<and> (java_starting state (action_node inner) \<longrightarrow>
+         on_disk_term (guarantee_state
+               ((java_copies state (action_node inner))
+                (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner)))
+               (java_recorded state (action_node inner))) \<le> current_term (java_memory state (action_node inner))
+         \<and> on_disk_position (guarantee_state
+               ((java_copies state (action_node inner))
+                (path \<mapsto> java_persisted_state (java_complete state inner) (action_node inner)))
+               (java_recorded state (action_node inner))) \<le> last_accepted_position (java_memory state (action_node inner)))"
 
 lemma complete_commit_last:
   assumes writer: "writer_target_ok state"

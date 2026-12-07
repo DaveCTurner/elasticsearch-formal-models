@@ -41,14 +41,17 @@ text \<open>
   paths still have to be able to give back, and its new ephemeral ID, which Java makes before it writes anything: the ID is bumped when the node starts
   up, and not when the start returns (a restart that interrupts the start gives yet another one). A message that is
   addressed to the node is not handled until it is running, because none of its calls does anything. A start that has nothing to write is
-  the same two steps, one straight after the other. A node that is starting up has no in-memory state:
-  \<open>java_memory\<close> is that of a coordinating-only node that has just read the persisted state of the previous incarnation,
-  which is what the link to the abstract model needs of a node that is not running.
+  the same two steps, one straight after the other. A node that is starting up has no running in-memory state. What \<open>java_memory\<close>
+  gives for it (\<open>starting_memory\<close>) is that of a coordinating-only node that has just read the state that the start reads (the loaded state, which \<open>Starting\<close> carries and which
+  is also the target of the write that the start makes), with the new ephemeral ID. It is built once, when the node starts up, and does not change while the start writes the paths,
+  as in Java, where the loaded state that the starting node holds does not move. It remembers no startup state (\<open>startup_persisted = None\<close>); that is bookkeeping of the model, and nothing that a node
+  that is starting up does depends on it. \<open>Starting\<close> carries the loaded state and the ephemeral ID, and not the in-memory state itself, so that the in-memory state is a function of the lifecycle and has the role of a
+  coordinating-only node whatever the node has done.
 \<close>
 
 datatype node_lifecycle =
     Never_Started
-  | Starting "node_paths" nat
+  | Starting "node_paths" "on_disk_state" nat
   | Started "node_paths" "node_memory_state"
   | Decommissioned
 
@@ -137,12 +140,40 @@ lemma node_role_memory_of_persisted_state[simp]: "node_role (memory_of_persisted
 lemma persisted_state_of_ephemeral_id[simp]: "persisted_state_of (memory\<lparr>ephemeral_id := i\<rparr>) = persisted_state_of memory"
   by (simp add: persisted_state_of_def)
 
+text \<open>
+  \<open>starting_memory loaded ephemeral\<close>: the in-memory state of a node that is starting up. It is a function of the state that the start reads, \<open>loaded\<close> (the state that \<open>Java_GatewayMetaState_start\<close> carries, and that the start is writing),
+  and of the new ephemeral ID \<open>ephemeral\<close>, and both are fixed when the node starts up (\<open>lifecycle_to_starting\<close> stores them in \<open>Starting\<close>), so it does not change while the start writes the paths (in Java the
+  state that the starting node holds does not change as the writes progress). It is the state that a coordinating-only node has just after it reads \<open>loaded\<close>, without \<open>startup_persisted\<close>: that field says what a running
+  coordinating-only node still has to replace on disk at its first commit, which is not a notion of a node that is still starting up. This is bookkeeping of the model, and only that: nothing observable depends on it (a node that is starting up emits nothing),
+  and \<open>java_finish_start\<close> builds the in-memory state of the node that it starts from the state that it read.
+\<close>
+
+definition starting_memory :: "on_disk_state \<Rightarrow> nat \<Rightarrow> node_memory_state" where
+  "starting_memory loaded ephemeral =
+    (memory_of_persisted_state Coordinating_Only loaded)\<lparr>
+      ephemeral_id      := ephemeral,
+      startup_persisted := None
+    \<rparr>"
+
+lemma starting_memory_fields[simp]:
+  "ephemeral_id (starting_memory loaded ephemeral) = ephemeral"
+  "node_role (starting_memory loaded ephemeral) = Coordinating_Only"
+  "current_term (starting_memory loaded ephemeral) = on_disk_term loaded"
+  "last_accepted_position (starting_memory loaded ephemeral) = on_disk_position loaded"
+  "startup_persisted (starting_memory loaded ephemeral) = None"
+  "election_won (starting_memory loaded ephemeral) = False"
+  "join_votes (starting_memory loaded ephemeral) = {}"
+  "publish_votes (starting_memory loaded ephemeral) = {}"
+  "claimed_term (starting_memory loaded ephemeral) = None"
+  "claimed_state (starting_memory loaded ephemeral) = None"
+  "completed_persisted_state (starting_memory loaded ephemeral) = None"
+  by (simp_all add: starting_memory_def memory_of_persisted_state_def)
+
 definition java_memory :: "java_state \<Rightarrow> node \<Rightarrow> node_memory_state" where
   "java_memory state node =
     (case java_node state node of
        Started _ memory \<Rightarrow> memory
-     | Starting paths ephemeral \<Rightarrow>
-         (memory_of_persisted_state Coordinating_Only (paths_persisted_state paths))\<lparr>ephemeral_id := ephemeral\<rparr>
+     | Starting _ loaded ephemeral \<Rightarrow> starting_memory loaded ephemeral
      | _ \<Rightarrow> unstarted_memory)"
 
 text \<open>
@@ -153,7 +184,7 @@ text \<open>
   stored \<open>paths_persisted_state\<close>; and the empty persisted state for a node that has not started.
   The stored state of a node that is starting up, or running as a coordinating-only node (\<open>stored_node\<close>), follows what the recorded paths guarantee a restart: every step of a write that is not
   the last raises it to the guarantee of the copies after the step (\<open>java_with_stored\<close>, applied as \<open>java_with_guarantee\<close> in \<open>Java_Writer_completeCommit\<close>), and no other call changes it
-  (\<open>java_set\<close> and \<open>java_start\<close> keep the stored field), and so does the first step of a start (\<open>lifecycle_to_starting\<close> stores the guarantee state of the paths of the node that it makes starting up, and a start of a node that writes nothing follows it with the same update). The in-memory state of a node that is starting up is built from it. This is bookkeeping of the model; Java is unchanged.
+  (\<open>java_set\<close> and \<open>java_start\<close> keep the stored field), and so does the first step of a start (\<open>lifecycle_to_starting\<close> stores the guarantee state of the paths of the node that it makes starting up, and a start of a node that writes nothing follows it with the same update). The in-memory state of a node that is starting up does not read it (\<open>starting_memory\<close>). This is bookkeeping of the model; Java is unchanged.
   \<open>running_persisted_state memory stored\<close> is that persisted state of a running node with in-memory state \<open>memory\<close> and stored state \<open>stored\<close>.
 \<close>
 
@@ -188,7 +219,7 @@ definition java_persisted_state :: "java_state \<Rightarrow> node \<Rightarrow> 
   "java_persisted_state state node =
     (case java_node state node of
        Started paths memory \<Rightarrow> running_persisted_state memory (paths_persisted_state paths)
-     | Starting paths _ \<Rightarrow> paths_persisted_state paths
+     | Starting paths _ _ \<Rightarrow> paths_persisted_state paths
      | _ \<Rightarrow> unstarted_persisted_state)"
 
 text \<open>
@@ -201,7 +232,7 @@ definition java_stored_persisted_state :: "java_state \<Rightarrow> node \<Right
   "java_stored_persisted_state state node =
     (case java_node state node of
        Started paths _ \<Rightarrow> paths_persisted_state paths
-     | Starting paths _ \<Rightarrow> paths_persisted_state paths
+     | Starting paths _ _ \<Rightarrow> paths_persisted_state paths
      | _ \<Rightarrow> unstarted_persisted_state)"
 
 text \<open>
@@ -213,14 +244,14 @@ definition java_copies :: "java_state \<Rightarrow> node \<Rightarrow> path_stor
   "java_copies state node =
     (case java_node state node of
        Started paths _ \<Rightarrow> paths_copies paths
-     | Starting paths _ \<Rightarrow> paths_copies paths
+     | Starting paths _ _ \<Rightarrow> paths_copies paths
      | _ \<Rightarrow> (\<lambda>_. None))"
 
 definition java_active :: "java_state \<Rightarrow> node \<Rightarrow> data_path set" where
   "java_active state node =
     (case java_node state node of
        Started paths _ \<Rightarrow> paths_active paths
-     | Starting paths _ \<Rightarrow> paths_active paths
+     | Starting paths _ _ \<Rightarrow> paths_active paths
      | _ \<Rightarrow> {})"
 
 text \<open>
@@ -232,7 +263,7 @@ definition java_recorded :: "java_state \<Rightarrow> node \<Rightarrow> data_pa
   "java_recorded state node =
     (case java_node state node of
        Started paths _ \<Rightarrow> paths_recorded paths
-     | Starting paths _ \<Rightarrow> paths_recorded paths
+     | Starting paths _ _ \<Rightarrow> paths_recorded paths
      | _ \<Rightarrow> {})"
 
 text \<open>
@@ -244,35 +275,35 @@ definition java_writing :: "java_state \<Rightarrow> node \<Rightarrow> (java_ac
   "java_writing state node =
     (case java_node state node of
        Started paths _ \<Rightarrow> paths_pending paths
-     | Starting paths _ \<Rightarrow> paths_pending paths
+     | Starting paths _ _ \<Rightarrow> paths_pending paths
      | _ \<Rightarrow> None)"
 
 definition java_pending :: "java_state \<Rightarrow> node \<Rightarrow> java_action option" where
   "java_pending state node =
     (case java_node state node of
        Started paths _ \<Rightarrow> map_option fst (paths_pending paths)
-     | Starting paths _ \<Rightarrow> map_option fst (paths_pending paths)
+     | Starting paths _ _ \<Rightarrow> map_option fst (paths_pending paths)
      | _ \<Rightarrow> None)"
 
 definition java_target :: "java_state \<Rightarrow> node \<Rightarrow> on_disk_state option" where
   "java_target state node =
     (case java_node state node of
        Started paths _ \<Rightarrow> map_option snd (paths_pending paths)
-     | Starting paths _ \<Rightarrow> map_option snd (paths_pending paths)
+     | Starting paths _ _ \<Rightarrow> map_option snd (paths_pending paths)
      | _ \<Rightarrow> None)"
 
 definition java_remaining :: "java_state \<Rightarrow> node \<Rightarrow> data_path set" where
   "java_remaining state node =
     (case java_node state node of
        Started paths _ \<Rightarrow> paths_remaining paths
-     | Starting paths _ \<Rightarrow> paths_remaining paths
+     | Starting paths _ _ \<Rightarrow> paths_remaining paths
      | _ \<Rightarrow> {})"
 
 definition java_failed :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
   "java_failed state node =
     (case java_node state node of
        Started paths _ \<Rightarrow> paths_failed paths
-     | Starting paths _ \<Rightarrow> paths_failed paths
+     | Starting paths _ _ \<Rightarrow> paths_failed paths
      | _ \<Rightarrow> False)"
 
 text \<open>
@@ -284,13 +315,14 @@ text \<open>
 definition java_started :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
   "java_started state node \<longleftrightarrow>
     (\<exists>paths memory. java_node state node = Started paths memory)
-    \<or> (\<exists>paths ephemeral. java_node state node = Starting paths ephemeral)"
+    \<or> (\<exists>paths loaded ephemeral. java_node state node = Starting paths loaded ephemeral)"
 
 definition java_running :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
   "java_running state node \<longleftrightarrow> (\<exists>paths memory. java_node state node = Started paths memory)"
 
 definition java_starting :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
-  "java_starting state node \<longleftrightarrow> (\<exists>paths ephemeral. java_node state node = Starting paths ephemeral)"
+  "java_starting state node \<longleftrightarrow> (\<exists>paths loaded ephemeral. java_node state node
+                                                        = Starting paths loaded ephemeral)"
 
 definition java_decommissioned :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
   "java_decommissioned state node \<longleftrightarrow> java_node state node = Decommissioned"
@@ -401,6 +433,28 @@ lemma java_start_simps[simp]:
         java_copies_def java_active_def java_recorded_def java_pending_def java_target_def java_remaining_def
         java_failed_def)
 
+lemma java_start_running[simp]: "java_running (java_start
+                                                   state
+                                                   node
+                                                   persisted_state
+                                                   memory
+                                                   paths
+                                                   recorded) node"
+  by (simp add: java_running_def java_start_def)
+
+lemma java_start_not_starting[simp]: "\<not> java_starting (java_start
+                                                           state
+                                                           node
+                                                           persisted_state
+                                                           memory
+                                                           paths
+                                                           recorded) node"
+  by (simp add: java_starting_def java_start_def)
+
+lemma java_start_other_starting[simp]:
+  "other \<noteq> node \<Longrightarrow> java_starting (java_start state node persisted_state memory paths recorded) other = java_starting state other"
+  by (simp add: java_starting_def java_start_def)
+
 lemma java_set_simps[simp]:
   "java_memory (java_set state node persisted_state memory) node = memory"
   "java_persisted_state (java_set state node persisted_state memory) node
@@ -477,7 +531,8 @@ text \<open>
 fun lifecycle_with_copies :: "path_store \<Rightarrow> node_lifecycle \<Rightarrow> node_lifecycle" where
   "lifecycle_with_copies copies Never_Started = Never_Started"
 | "lifecycle_with_copies copies (Started paths memory) = Started (paths\<lparr>paths_copies := copies\<rparr>) memory"
-| "lifecycle_with_copies copies (Starting paths ephemeral) = Starting (paths\<lparr>paths_copies := copies\<rparr>) ephemeral"
+| "lifecycle_with_copies copies (Starting paths loaded ephemeral)
+   = Starting (paths\<lparr>paths_copies := copies\<rparr>) loaded ephemeral"
 | "lifecycle_with_copies copies Decommissioned = Decommissioned"
 
 definition java_with_copies :: "java_state \<Rightarrow> node \<Rightarrow> path_store \<Rightarrow> java_state" where
@@ -576,12 +631,15 @@ fun lifecycle_with_write ::
       paths_remaining := remaining,
       paths_failed    := failed
     \<rparr>) memory"
-| "lifecycle_with_write pending remaining failed (Starting paths ephemeral) =
-    Starting (paths\<lparr>
-      paths_pending   := pending,
-      paths_remaining := remaining,
-      paths_failed    := failed
-    \<rparr>) ephemeral"
+| "lifecycle_with_write pending remaining failed (Starting paths loaded ephemeral) =
+    Starting
+        (paths\<lparr>
+          paths_pending   := pending,
+          paths_remaining := remaining,
+          paths_failed    := failed
+        \<rparr>)
+        loaded
+        ephemeral"
 | "lifecycle_with_write pending remaining failed Decommissioned = Decommissioned"
 
 definition java_with_write ::
@@ -694,7 +752,8 @@ fun lifecycle_with_persisted_state :: "on_disk_state \<Rightarrow> node_lifecycl
   "lifecycle_with_persisted_state persisted_state Never_Started = Never_Started"
 | "lifecycle_with_persisted_state persisted_state (Started paths memory) =
     Started (if node_role memory = Coordinating_Only then paths\<lparr>paths_persisted_state := persisted_state\<rparr> else paths) memory"
-| "lifecycle_with_persisted_state persisted_state (Starting paths ephemeral) = Starting paths ephemeral"
+| "lifecycle_with_persisted_state persisted_state (Starting paths loaded ephemeral)
+   = Starting paths loaded ephemeral"
 | "lifecycle_with_persisted_state persisted_state Decommissioned = Decommissioned"
 
 definition java_with_persisted_state :: "java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> java_state" where
@@ -790,7 +849,7 @@ next
   case (Started paths memory)
   then show ?thesis by (simp add: java_with_persisted_state_def java_persisted_state_def running_persisted_state_def fun_upd_idem_iff)
 next
-  case (Starting paths ephemeral)
+  case (Starting paths loaded ephemeral)
   then show ?thesis by (simp add: java_with_persisted_state_def java_persisted_state_def fun_upd_idem_iff)
 next
   case Decommissioned
@@ -799,7 +858,7 @@ qed
 
 text \<open>
   \<open>java_with_stored state node persisted_state\<close> is \<open>state\<close> in which the stored persisted state (\<open>paths_persisted_state\<close>) of \<open>node\<close> is \<open>persisted_state\<close>, if the
-  node reads it: a node that is starting up (its in-memory state is then built from the stored state, \<open>java_memory\<close>) and a node that is
+  node reads it: a node that is starting up (its in-memory state is fixed, \<open>starting_memory\<close>, and does not read the stored state) and a node that is
   running as a coordinating-only node (\<open>running_persisted_state\<close>). For any other node it changes nothing (a running master-eligible or
   data node persists in memory). It is the bookkeeping step of \<open>java_with_guarantee\<close> (\<open>Data_Paths\<close>): the model's stored persisted state of such a
   node follows what its paths guarantee. The in-memory state of a running node does not change, and nothing Java does changes.
@@ -809,7 +868,8 @@ fun lifecycle_with_stored :: "on_disk_state \<Rightarrow> node_lifecycle \<Right
   "lifecycle_with_stored persisted_state Never_Started = Never_Started"
 | "lifecycle_with_stored persisted_state (Started paths memory) =
     Started (if node_role memory = Coordinating_Only then paths\<lparr>paths_persisted_state := persisted_state\<rparr> else paths) memory"
-| "lifecycle_with_stored persisted_state (Starting paths ephemeral) = Starting (paths\<lparr>paths_persisted_state := persisted_state\<rparr>) ephemeral"
+| "lifecycle_with_stored persisted_state (Starting paths loaded ephemeral)
+   = Starting (paths\<lparr>paths_persisted_state := persisted_state\<rparr>) loaded ephemeral"
 | "lifecycle_with_stored persisted_state Decommissioned = Decommissioned"
 
 definition java_with_stored :: "java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> java_state" where
@@ -891,8 +951,7 @@ lemma java_with_stored_failed[simp]:
 
 text \<open>
   A node reads the stored persisted state when it is starting up or running as a coordinating-only node (\<open>stored_node\<close>). For any other node
-  \<open>java_with_stored\<close> is the identity. For a node that is running, the in-memory state does not change; for one that is starting up it is
-  built from the new stored state.
+  \<open>java_with_stored\<close> is the identity. The in-memory state of a node does not change, whether it is running or starting up.
 \<close>
 
 definition stored_node :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
@@ -919,32 +978,17 @@ next
   then show ?thesis using assms
     by (simp add: java_with_stored_def stored_node_def java_running_def java_memory_def java_starting_def fun_upd_idem_iff)
 next
-  case (Starting paths ephemeral)
+  case (Starting paths loaded ephemeral)
   then show ?thesis using assms by (simp add: stored_node_def java_starting_def)
 next
   case Decommissioned
   then show ?thesis by (simp add: java_with_stored_def fun_upd_idem_iff)
 qed
 
-lemma java_with_stored_memory_running[simp]:
-  "java_running state node \<Longrightarrow> java_memory (java_with_stored state node persisted_state) other = java_memory state other"
+lemma java_with_stored_memory[simp]:
+  "java_memory (java_with_stored state node persisted_state) other = java_memory state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_stored java_memory_def java_running_def)
-
-lemma java_with_stored_memory_not_starting[simp]:
-  "\<not> java_starting state node \<Longrightarrow> java_memory (java_with_stored state node persisted_state) other = java_memory state other"
-  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
-      simp_all add: java_node_with_stored java_memory_def java_starting_def)
-
-lemma java_with_stored_memory_other[simp]:
-  "other \<noteq> node \<Longrightarrow> java_memory (java_with_stored state node persisted_state) other = java_memory state other"
-  by (cases "java_node state node"; cases "java_node state other"; simp_all add: java_node_with_stored java_memory_def)
-
-lemma java_with_stored_memory_starting:
-  assumes "java_starting state node"
-  shows "java_memory (java_with_stored state node persisted_state) node
-         = (memory_of_persisted_state Coordinating_Only persisted_state)\<lparr>ephemeral_id := ephemeral_id (java_memory state node)\<rparr>"
-  using assms by (cases "java_node state node") (simp_all add: java_node_with_stored java_memory_def java_starting_def)
+      simp_all add: java_node_with_stored java_memory_def)
 
 lemma java_with_stored_persisted_state_other[simp]:
   "other \<noteq> node \<Longrightarrow> java_persisted_state (java_with_stored state node persisted_state) other = java_persisted_state state other"
@@ -990,7 +1034,8 @@ text \<open>
 fun lifecycle_with_recorded :: "data_path set \<Rightarrow> node_lifecycle \<Rightarrow> node_lifecycle" where
   "lifecycle_with_recorded recorded Never_Started = Never_Started"
 | "lifecycle_with_recorded recorded (Started paths memory) = Started (paths\<lparr>paths_recorded := recorded\<rparr>) memory"
-| "lifecycle_with_recorded recorded (Starting paths ephemeral) = Starting (paths\<lparr>paths_recorded := recorded\<rparr>) ephemeral"
+| "lifecycle_with_recorded recorded (Starting paths loaded ephemeral)
+   = Starting (paths\<lparr>paths_recorded := recorded\<rparr>) loaded ephemeral"
 | "lifecycle_with_recorded recorded Decommissioned = Decommissioned"
 
 definition java_with_recorded :: "java_state \<Rightarrow> node \<Rightarrow> data_path set \<Rightarrow> java_state" where
@@ -1025,6 +1070,11 @@ lemma java_with_recorded_started[simp]:
   "java_started (java_with_recorded state node recorded) other = java_started state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_recorded java_started_def)
+
+lemma java_with_recorded_starting[simp]:
+  "java_starting (java_with_recorded state node recorded) other = java_starting state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_recorded java_starting_def)
 
 lemma java_with_recorded_running[simp]:
   "java_running (java_with_recorded state node recorded) other = java_running state other"
@@ -1290,20 +1340,27 @@ fun lifecycle_to_starting_keep :: "java_action \<Rightarrow> data_path set \<Rig
           paths_remaining       = remaining,
           paths_failed          = False
         \<rparr>
+        (start_on_disk_state action)
         (Suc 0)"
 | "lifecycle_to_starting_keep action remaining (Started paths memory) =
-    Starting (paths\<lparr>
-      paths_persisted_state := running_persisted_state memory (paths_persisted_state paths),
-      paths_pending         := Some (action, start_on_disk_state action),
-      paths_remaining       := remaining,
-      paths_failed          := False
-    \<rparr>) (Suc (ephemeral_id memory))"
-| "lifecycle_to_starting_keep action remaining (Starting paths ephemeral) =
-    Starting (paths\<lparr>
-      paths_pending   := Some (action, start_on_disk_state action),
-      paths_remaining := remaining,
-      paths_failed    := False
-    \<rparr>) (Suc ephemeral)"
+    Starting
+        (paths\<lparr>
+          paths_persisted_state := running_persisted_state memory (paths_persisted_state paths),
+          paths_pending         := Some (action, start_on_disk_state action),
+          paths_remaining       := remaining,
+          paths_failed          := False
+        \<rparr>)
+        (start_on_disk_state action)
+        (Suc (ephemeral_id memory))"
+| "lifecycle_to_starting_keep action remaining (Starting paths loaded ephemeral) =
+    Starting
+        (paths\<lparr>
+          paths_pending   := Some (action, start_on_disk_state action),
+          paths_remaining := remaining,
+          paths_failed    := False
+        \<rparr>)
+        (start_on_disk_state action)
+        (Suc ephemeral)"
 | "lifecycle_to_starting_keep action remaining Decommissioned = Decommissioned"
 
 definition java_to_starting_keep :: "java_state \<Rightarrow> node \<Rightarrow> java_action \<Rightarrow> data_path set \<Rightarrow> java_state" where
@@ -1354,7 +1411,7 @@ qed
 lemma java_to_starting_keep_same:
   assumes "java_started state node"
   shows "java_memory (java_to_starting_keep state node action remaining) node
-         = (memory_of_persisted_state Coordinating_Only (java_persisted_state state node))\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>
+         = starting_memory (start_on_disk_state action) (Suc (ephemeral_id (java_memory state node)))
          \<and> java_persisted_state (java_to_starting_keep state node action remaining) node = java_persisted_state state node
          \<and> java_copies (java_to_starting_keep state node action remaining) node = java_copies state node
          \<and> java_active (java_to_starting_keep state node action remaining) node = java_active state node
@@ -1405,8 +1462,8 @@ lemma java_to_starting_keep_recorded[simp]:
 
 text \<open>
   \<open>java_to_starting state node action remaining\<close> is the first step of a start as the model has it: \<open>java_to_starting_keep\<close> followed by the update of the stored persisted state to what the recorded paths guarantee (\<open>lifecycle_to_starting\<close> stores
-  \<open>guarantee_state\<close> of the copies and the recorded paths of the node that it makes starting up, a function of the paths and nothing else). The in-memory state of a node that is starting up is built
-  from the stored persisted state (\<open>java_memory\<close>), so it is built from the guarantee. This is bookkeeping of the model, as for every step of a write that is not the last (\<open>java_with_guarantee\<close>, in \<open>Data_Paths\<close>):
+  \<open>guarantee_state\<close> of the copies and the recorded paths of the node that it makes starting up, a function of the paths and nothing else). The in-memory state of a node that is starting up is built once, here, from the state that the start reads
+  (\<open>starting_memory\<close>), and does not follow the stored persisted state. This is bookkeeping of the model, as for every step of a write that is not the last (\<open>java_with_guarantee\<close>, in \<open>Data_Paths\<close>):
   the stored persisted state of a node that reads it follows what the paths guarantee a restart, and Java does not change. \<open>java_to_starting_eq\<close> in \<open>Data_Paths\<close> says that this is \<open>java_to_starting_keep\<close> followed by \<open>java_with_guarantee\<close>.
 \<close>
 
@@ -1414,19 +1471,25 @@ fun lifecycle_to_starting :: "java_action \<Rightarrow> data_path set \<Rightarr
   "lifecycle_to_starting action remaining Never_Started
    = lifecycle_to_starting_keep action remaining Never_Started"
 | "lifecycle_to_starting action remaining (Started paths memory) =
-    Starting (paths\<lparr>
-      paths_persisted_state := guarantee_state (paths_copies paths) (paths_recorded paths),
-      paths_pending         := Some (action, start_on_disk_state action),
-      paths_remaining       := remaining,
-      paths_failed          := False
-    \<rparr>) (Suc (ephemeral_id memory))"
-| "lifecycle_to_starting action remaining (Starting paths ephemeral) =
-    Starting (paths\<lparr>
-      paths_persisted_state := guarantee_state (paths_copies paths) (paths_recorded paths),
-      paths_pending         := Some (action, start_on_disk_state action),
-      paths_remaining       := remaining,
-      paths_failed          := False
-    \<rparr>) (Suc ephemeral)"
+    Starting
+        (paths\<lparr>
+          paths_persisted_state := guarantee_state (paths_copies paths) (paths_recorded paths),
+          paths_pending         := Some (action, start_on_disk_state action),
+          paths_remaining       := remaining,
+          paths_failed          := False
+        \<rparr>)
+        (start_on_disk_state action)
+        (Suc (ephemeral_id memory))"
+| "lifecycle_to_starting action remaining (Starting paths loaded ephemeral) =
+    Starting
+        (paths\<lparr>
+          paths_persisted_state := guarantee_state (paths_copies paths) (paths_recorded paths),
+          paths_pending         := Some (action, start_on_disk_state action),
+          paths_remaining       := remaining,
+          paths_failed          := False
+        \<rparr>)
+        (start_on_disk_state action)
+        (Suc ephemeral)"
 | "lifecycle_to_starting action remaining Decommissioned = Decommissioned"
 
 definition java_to_starting :: "java_state \<Rightarrow> node \<Rightarrow> java_action \<Rightarrow> data_path set \<Rightarrow> java_state" where

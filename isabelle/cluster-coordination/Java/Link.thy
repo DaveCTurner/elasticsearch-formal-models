@@ -1206,7 +1206,7 @@ text \<open>
     in-memory state (\<open>persisted_state_link\<close>). The stored persisted state of a node that is starting up, or running as a
     coordinating-only node, follows what the recorded paths guarantee (\<open>java_with_guarantee\<close>, \<open>java_with_stored\<close>): a step of a
     write that is not the last raises it, and the abstract node catches up with it silently, as with a restart that
-    reads it (\<open>simulate_stored_rise\<close> in \<open>Disk\<close>, used in \<open>Refinement\<close>). A node that is starting up has an in-memory state that is built from it.
+    reads it (\<open>simulate_stored_rise\<close> in \<open>Disk\<close>, used in \<open>Refinement\<close>). A node that is starting up has an in-memory state that is built once from the state that its start reads and does not move (\<open>starting_memory\<close>), so the link bounds the stored state by it (\<open>bounds_starting\<close>).
 \<close>
 
 definition linked :: "config \<Rightarrow> java_state \<Rightarrow> abstract_state \<Rightarrow> bool" where
@@ -1295,20 +1295,157 @@ lemma linked_same_except_ephemeral:
   unfolding linked_def using assms by simp
 
 text \<open>
-  A node that starts up again, which has no in-memory state, is linked in the same way as the node that has just started as a
-  coordinating-only node from the persisted state: the paths and the on-disk state are those of the node, and its role is
-  not master-eligible.
+  The in-memory state of a node that is starting up (\<open>starting_memory\<close>) is that of a coordinating-only node that has read the state that the start reads, except that it does not remember
+  its startup state (\<open>startup_persisted\<close> is \<open>None\<close>), so the clause of \<open>persisted_state_link\<close> that bounds the persisted state by the startup state does not apply to it. What is left of the link of the persisted state
+  to such a memory (the catch-up of the abstract node, the bounds by the term and the position that the memory holds, and the position of the memory being no later than its term) is
+  that of a coordinating-only node that has just read the same state.
+\<close>
+
+lemma persisted_state_link_starting_memory:
+  assumes "persisted_state_link
+               initial_configuration
+               abstract_state
+               node
+               ((memory_of_persisted_state Coordinating_Only loaded)\<lparr>ephemeral_id := eph\<rparr>)
+               node_persisted_state"
+  shows "persisted_state_link
+             initial_configuration
+             abstract_state
+             node
+             (starting_memory loaded ephemeral)
+             node_persisted_state"
+  using assms unfolding persisted_state_link_def by (simp add: memory_of_persisted_state_def)
+
+text \<open>
+  A change to the in-memory state of one node, which is and stays not master-eligible and has not won an election and has no votes, with no change to the messages, to the persisted states, to which nodes
+  are decommissioned or to any other node, keeps the link, if the link of the persisted state to the new in-memory state of the node holds. The nodes whose links mention the node itself are master-eligible
+  ones only, so the ephemeral ID of the node does not matter.
+\<close>
+
+lemma linked_memory_of_node:
+  assumes old: "linked initial_configuration first abstract_state"
+  assumes messages: "java_messages second = java_messages first"
+  assumes decommissioned: "\<And>n. java_decommissioned second n = java_decommissioned first n"
+  assumes persisted: "\<And>n. java_persisted_state second n = java_persisted_state first n"
+  assumes other: "\<And>n. n \<noteq> node \<Longrightarrow> java_memory second n = java_memory first n"
+  assumes role_new: "node_role (java_memory second node) = Coordinating_Only"
+  assumes quiet: "\<not> election_won (java_memory second node)" "join_votes (java_memory second node) = {}"
+    "publish_votes (java_memory second node) = {}"
+  assumes link: "\<not> java_decommissioned first node \<Longrightarrow>
+    persisted_state_link
+        initial_configuration
+        abstract_state
+        node
+        (java_memory second node)
+        (java_persisted_state first node)"
+  shows "linked initial_configuration second abstract_state"
+proof -
+  have master_other: "\<And>n. node_role (java_memory second n) = Master_Eligible \<Longrightarrow> n \<noteq> node"
+    using role_new by auto
+  have c1: "\<forall>n. \<not> java_decommissioned second n \<longrightarrow> node_role (java_memory second n) = Master_Eligible \<longrightarrow>
+        node_link initial_configuration abstract_state n (java_memory second n)"
+  proof (intro allI impI)
+    fix n
+    assume alive: "\<not> java_decommissioned second n" and role: "node_role (java_memory second n) = Master_Eligible"
+    from master_other[OF role] have ne: "n \<noteq> node" .
+    show "node_link initial_configuration abstract_state n (java_memory second n)"
+      using linkedD(1)[OF old, of n] alive role other[OF ne] decommissioned by simp
+  qed
+  have c2: "\<forall>leader voter. \<not> java_decommissioned second leader \<longrightarrow> node_role (java_memory second leader) = Master_Eligible \<longrightarrow>
+        voter \<in> publish_votes (java_memory second leader) \<longrightarrow>
+        Response_Msg
+            voter
+            Master_Eligible
+            (address_of second leader)
+            (last_published_position (java_memory second leader))
+          \<in> java_messages second"
+  proof (intro allI impI)
+    fix leader voter
+    assume "\<not> java_decommissioned second leader" "node_role (java_memory second leader) = Master_Eligible"
+      "voter \<in> publish_votes (java_memory second leader)"
+    then show "Response_Msg
+                   voter
+                   Master_Eligible
+                   (address_of second leader)
+                   (last_published_position (java_memory second leader))
+                 \<in> java_messages second"
+      using linkedD(2)[OF old, of leader voter] master_other[of leader] other decommissioned messages by simp
+  qed
+  have c3: "\<forall>n. \<not> java_decommissioned second n \<longrightarrow> node_role (java_memory second n) = Master_Eligible \<longrightarrow>
+        java_persisted_state second n = persisted_state_of (java_memory second n)"
+  proof (intro allI impI)
+    fix n
+    assume alive: "\<not> java_decommissioned second n" and role: "node_role (java_memory second n) = Master_Eligible"
+    from master_other[OF role] have ne: "n \<noteq> node" .
+    show "java_persisted_state second n = persisted_state_of (java_memory second n)"
+      using linkedD(5)[OF old, of n] alive role other[OF ne] decommissioned persisted by simp
+  qed
+  have c4: "\<forall>n. \<not> java_decommissioned second n \<longrightarrow> node_role (java_memory second n) = Data_Only \<longrightarrow>
+        memory_link abstract_state n (java_memory second n)"
+  proof (intro allI impI)
+    fix n
+    assume "\<not> java_decommissioned second n" "node_role (java_memory second n) = Data_Only"
+    then show "memory_link abstract_state n (java_memory second n)"
+      using linkedD(6)[OF old, of n] other decommissioned role_new by (cases "n = node") simp_all
+  qed
+  have c5: "\<forall>n. \<not> java_decommissioned second n \<longrightarrow> node_role (java_memory second n) \<noteq> Master_Eligible \<longrightarrow>
+        \<not> election_won (java_memory second n)
+        \<and> join_votes (java_memory second n) = {}
+        \<and> publish_votes (java_memory second n) = {}"
+  proof (intro allI impI)
+    fix n
+    assume "\<not> java_decommissioned second n" "node_role (java_memory second n) \<noteq> Master_Eligible"
+    then show "\<not> election_won (java_memory second n)
+               \<and> join_votes (java_memory second n) = {}
+               \<and> publish_votes (java_memory second n) = {}"
+      using linkedD(7,9,10)[OF old, of n] other decommissioned quiet by (cases "n = node") simp_all
+  qed
+  have c6: "\<forall>message\<in>java_messages second. wire_link abstract_state message"
+    using linkedD(3)[OF old] messages by simp
+  have c7: "wire_unique (java_messages second)" using linkedD(4)[OF old] messages by simp
+  have c8: "\<forall>n. \<not> java_decommissioned second n \<longrightarrow> node_role (java_memory second n) \<noteq> Master_Eligible \<longrightarrow>
+        persisted_state_link
+            initial_configuration
+            abstract_state
+            n
+            (java_memory second n)
+            (java_persisted_state second n)"
+  proof (intro allI impI)
+    fix n
+    assume alive: "\<not> java_decommissioned second n" "node_role (java_memory second n) \<noteq> Master_Eligible"
+    show "persisted_state_link
+              initial_configuration
+              abstract_state
+              n
+              (java_memory second n)
+              (java_persisted_state second n)"
+    proof (cases "n = node")
+      case True
+      then show ?thesis using link alive decommissioned persisted by simp
+    next
+      case False
+      then show ?thesis using linkedD(8)[OF old, of n] other decommissioned persisted alive by simp
+    qed
+  qed
+  show ?thesis
+    unfolding linked_def using c1 c2 c3 c4 c5 c6 c7 c8 by (intro conjI) (assumption+)
+qed
+
+text \<open>
+  A node that starts up again is linked in the same way as the node that has just started as a coordinating-only node from the on-disk state that the start reads: the paths and the persisted state are those of
+  the node, its role is not master-eligible, and its in-memory state differs from that of the restarted node only in its ephemeral ID and in not remembering its startup state.
 \<close>
 
 lemma linked_to_starting_keep:
   assumes started: "java_started state node"
+  assumes read: "start_on_disk_state action = read_state"
   assumes "linked
                initial_configuration
                (java_start
                     state
                     node
                     (java_persisted_state state node)
-                    ((memory_of_persisted_state Coordinating_Only (java_persisted_state state node))\<lparr>ephemeral_id := ephemeral\<rparr>)
+                    ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>)
                     paths
                     recorded)
                abstract_state"
@@ -1321,23 +1458,21 @@ proof -
                       state
                       node
                       (java_persisted_state state node)
-                      ((memory_of_persisted_state Coordinating_Only (java_persisted_state state node))\<lparr>ephemeral_id := ephemeral\<rparr>)
+                      ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>)
                       paths
                       recorded"
   have same: "java_memory (java_to_starting_keep state node action remaining) node
-              = (memory_of_persisted_state Coordinating_Only (java_persisted_state state node))\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
+              = starting_memory read_state (Suc (ephemeral_id (java_memory state node)))"
     "java_persisted_state (java_to_starting_keep state node action remaining) node = java_persisted_state state node"
     "\<not> java_decommissioned (java_to_starting_keep state node action remaining) node"
-    using java_to_starting_keep_same[OF started, of action remaining] by simp_all
-  have "linked
-            initial_configuration
-            (java_to_starting_keep state node action remaining)
-            abstract_state
-        =
-         linked initial_configuration ?started abstract_state"
-  proof (rule linked_same_except_ephemeral
-             [where eph = "\<lambda>other. if other = node then Suc (ephemeral_id (java_memory state node))
-                                      else ephemeral_id (java_memory state other)"])
+    using java_to_starting_keep_same[OF started, of action remaining] read by simp_all
+  have alive: "\<not> java_decommissioned ?started node" using started by (simp add: java_start_def java_decommissioned_def)
+  have mem_started: "java_memory ?started node = (memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>"
+    by (simp add: java_start_def java_memory_def)
+  have pers_started: "java_persisted_state ?started node = java_persisted_state state node"
+    by (simp add: java_start_def java_persisted_state_def java_with_persisted_state_def running_persisted_state_def)
+  show ?thesis
+  proof (rule linked_memory_of_node[OF assms(3)])
     show "java_messages (java_to_starting_keep state node action remaining) = java_messages ?started" by simp
   next
     fix n
@@ -1346,21 +1481,34 @@ proof -
   next
     fix n
     show "java_persisted_state (java_to_starting_keep state node action remaining) n = java_persisted_state ?started n"
-      using same by (cases "n = node") simp_all
+      using same pers_started by (cases "n = node") simp_all
   next
     fix n
-    show "java_memory (java_to_starting_keep state node action remaining) n
-          = (java_memory ?started n)\<lparr>ephemeral_id := if n = node then Suc (ephemeral_id (java_memory state node))
-                                                         else ephemeral_id (java_memory state n)\<rparr>"
-      using same by (cases "n = node") simp_all
+    assume "n \<noteq> node"
+    then show "java_memory (java_to_starting_keep state node action remaining) n = java_memory ?started n" by simp
   next
-    fix n
-    assume "node_role (java_memory ?started n) = Master_Eligible"
-    then show "(if n = node then Suc (ephemeral_id (java_memory state node)) else ephemeral_id (java_memory state n))
-               = java_ephemeral_id ?started n"
-      by (cases "n = node") (simp_all add: memory_of_persisted_state_def)
+    show "node_role (java_memory (java_to_starting_keep state node action remaining) node) = Coordinating_Only" by (simp add: same)
+    show "\<not> election_won (java_memory (java_to_starting_keep state node action remaining) node)"
+      "join_votes (java_memory (java_to_starting_keep state node action remaining) node) = {}"
+      "publish_votes (java_memory (java_to_starting_keep state node action remaining) node) = {}" by (simp_all add: same)
+  next
+    assume "\<not> java_decommissioned ?started node"
+    have "persisted_state_link
+              initial_configuration
+              abstract_state
+              node
+              (java_memory ?started node)
+              (java_persisted_state ?started node)"
+      using linkedD(8)[OF assms(3) alive] mem_started by simp
+    then show "persisted_state_link
+                   initial_configuration
+                   abstract_state
+                   node
+                   (java_memory (java_to_starting_keep state node action remaining) node)
+                   (java_persisted_state ?started node)"
+      unfolding same pers_started mem_started
+      by (rule persisted_state_link_starting_memory)
   qed
-  with assms(2) show ?thesis by simp
 qed
 
 lemma linked_with_copies[simp]:

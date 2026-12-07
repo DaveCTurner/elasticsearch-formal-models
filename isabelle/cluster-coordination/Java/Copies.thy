@@ -300,8 +300,8 @@ qed
 text \<open>
   \<^bold>\<open>Replacing the stored persisted state.\<close> The step \<open>java_with_stored\<close> (see \<open>Node_State\<close>) replaces the stored persisted state of a node that reads it (\<open>stored_node\<close>: it is
   starting up, or running as a coordinating-only node) and changes nothing that is not the persisted state of that node or the in-memory state of a node that is starting up. If the new
-  state is a legitimate step ahead of the old one (\<open>ahead_ok\<close>), every copy stays legitimate (\<open>ahead_trans\<close>), and what a start remembers (a node that is starting up remembers
-  the term and the position of its stored state) is published.
+  state is a legitimate step ahead of the old one (\<open>ahead_ok\<close>), every copy stays legitimate (\<open>ahead_trans\<close>). The in-memory state of a node does not change (a node that is starting up
+  has the fixed in-memory state \<open>starting_memory\<close>, which remembers no startup state), so what a start remembers stays published.
 \<close>
 
 lemma copies_ok_with_stored:
@@ -358,27 +358,7 @@ proof -
       then show ?thesis using old_nodes other_started some by simp
     next
       case True
-      show ?thesis
-      proof (cases "java_running state node")
-        case running: True
-        then show ?thesis using old_nodes[OF started] some True by simp
-      next
-        case not_running: False
-        with stored have starting: "java_starting state node" unfolding stored_node_def by blast
-        then obtain paths ephemeral where node_eq: "java_node state node = Starting paths ephemeral"
-          unfolding java_starting_def by blast
-        have old_memory: "startup_persisted (java_memory state node)
-                          = Some (on_disk_term (java_persisted_state state node), on_disk_position (java_persisted_state state node))"
-          using node_eq by (simp add: java_memory_def java_persisted_state_def memory_of_persisted_state_def)
-        have old_published: "published_position (java_messages state) (on_disk_position (java_persisted_state state node))"
-          using old_nodes[OF started] old_memory by blast
-        have new_published: "published_position (java_messages state) (on_disk_position new_persisted_state)"
-          by (rule ahead_ok_published_position[OF ahead old_published])
-        have "startup_position = on_disk_position new_persisted_state"
-          using some True java_with_stored_memory_starting[OF starting, of new_persisted_state]
-          by (simp add: memory_of_persisted_state_def)
-        then show ?thesis using new_published by simp
-      qed
+      then show ?thesis using old_nodes[OF started] some by simp
     qed
   next
     fix other path copy
@@ -1916,6 +1896,8 @@ text \<open>
   while the write is pending (\<open>java_with_guarantee\<close>) does not change what the write is making (\<open>writer_target_ok\<close>). It is proved of every reachable state
   (\<open>pending_shape_ok_call\<close>), from the guard of the first step of a write: a coordinating-only node does not write unless the call has a target (its first commit, \<open>coord_write_commit\<close>). Since \<open>writer_target_ok\<close> is stated with the explicit target, the second clause
   is now a consequence of it (\<open>coord_call_cases\<close>) and nothing but the first clause (a write is pending at a node that is not running exactly when it is a start) is still used, in \<open>writer_target_ok_call\<close>.
+  (3) a node that is starting up has a write pending, and the term and the position of its in-memory state (\<open>starting_memory\<close>, built once from the state that the start reads, and fixed while the start writes the paths) are those of the target of
+  that write, which is the state that the start reads. This is what keeps the stored persisted state of the node, which rises with the writes to the guarantee of the copies, below the in-memory state (\<open>more_rise_bounds_holds\<close>).
 \<close>
 
 definition pending_shape_at :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
@@ -1926,13 +1908,17 @@ definition pending_shape_at :: "java_state \<Rightarrow> node \<Rightarrow> bool
          (\<exists>leader position. action = Java_CoordinationState_handleCommit node leader position
                             \<and> startup_persisted (java_memory state node) \<noteq> None
                             \<and> position_term position = current_term (java_memory state node)
-                            \<and> position = last_accepted_position (java_memory state node)))"
+                            \<and> position = last_accepted_position (java_memory state node)))
+    \<and> (java_starting state node \<longrightarrow>
+         (\<exists>target. java_target state node = Some target
+                   \<and> current_term (java_memory state node) = on_disk_term target
+                   \<and> last_accepted_position (java_memory state node) = on_disk_position target))"
 
 definition pending_shape_ok :: "java_state \<Rightarrow> bool" where
   "pending_shape_ok state \<longleftrightarrow> (\<forall>node. pending_shape_at state node)"
 
 lemma pending_shape_ok_initial: "pending_shape_ok java_initial"
-  by (simp add: pending_shape_ok_def pending_shape_at_def java_pending_def java_initial_def)
+  by (simp add: pending_shape_ok_def pending_shape_at_def java_pending_def java_initial_def java_starting_def)
 
 lemma coord_commit_persisted:
   assumes running: "java_running other_state node" and role: "node_role (java_memory other_state node) = Coordinating_Only"
@@ -4041,8 +4027,7 @@ qed (use assms(1) in simp_all)
 
 text \<open>
   The first step of the start of a node makes it start up again: the process restarts, and the node has no in-memory state. Its
-  placeholder memory is that of a coordinating-only node that has read the persisted state, which the paths
-  do not contradict.
+  placeholder memory (\<open>starting_memory\<close>) is that of a coordinating-only node that has read the state that the start reads, and remembers no startup state.
 \<close>
 
 lemma copies_ok_to_starting_keep:
@@ -4050,11 +4035,8 @@ lemma copies_ok_to_starting_keep:
   shows "copies_ok initial_configuration (java_to_starting_keep state node action remaining)"
 proof -
   have memory: "java_memory (java_to_starting_keep state node action remaining) node
-                = (memory_of_persisted_state Coordinating_Only (java_persisted_state state node))\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
+                = starting_memory (start_on_disk_state action) (Suc (ephemeral_id (java_memory state node)))"
     using java_to_starting_keep_same[OF started, of action remaining] by simp
-  have published_persisted_state: "published_position (java_messages state) (on_disk_position (java_persisted_state state node))"
-    using published started unfolding values_published_def held_pair_def
-    by (auto dest: published_pair_position)
   show ?thesis unfolding copies_ok_def
   proof (rule conjI)
     show "\<forall>other. java_started (java_to_starting_keep state node action remaining) other \<longrightarrow>
@@ -4090,7 +4072,7 @@ proof -
       proof (cases "other = node")
         case True
         then show ?thesis
-          using memory published_persisted_state on_disk_state_wf_state by (simp add: memory_of_persisted_state_def)
+          using memory on_disk_state_wf_state by simp
       next
         case False
         with other_started have "java_started state other" by simp
@@ -7773,7 +7755,7 @@ lemma coord_write_commit:
 lemma pending_shape_at_cong:
   assumes "java_node next_state node = java_node state node"
   shows "pending_shape_at next_state node = pending_shape_at state node"
-  by (simp add: pending_shape_at_def java_pending_def java_running_def java_memory_def java_failed_def assms)
+  by (simp add: pending_shape_at_def java_pending_def java_running_def java_memory_def java_failed_def java_starting_def java_target_def assms)
 
 lemma pending_shape_ok_update:
   assumes others: "\<And>other. other \<noteq> node \<Longrightarrow> java_node next_state other = java_node state other"
@@ -7798,13 +7780,37 @@ lemma pending_shape_at_same:
     "java_pending next_state node = java_pending state node"
     "java_failed next_state node = java_failed state node \<or> java_failed next_state node"
     "java_running state node \<Longrightarrow> java_memory next_state node = java_memory state node"
+    "java_starting next_state node = java_starting state node"
+    "java_starting state node \<Longrightarrow> java_target next_state node = java_target state node"
+    "java_starting state node \<Longrightarrow> java_memory next_state node = java_memory state node"
   shows "pending_shape_at next_state node"
   using old assms unfolding pending_shape_at_def by auto
 
 lemma pending_shape_at_none:
-  assumes "java_pending next_state node = None"
+  assumes "java_pending next_state node = None" "\<not> java_starting next_state node"
   shows "pending_shape_at next_state node"
   using assms unfolding pending_shape_at_def by simp
+
+lemma java_complete_running:
+  assumes wa: "write_action a" and ok: "is_start a \<or> java_running state (action_node a)"
+  shows "java_running (java_complete state a) (action_node a)"
+proof (cases "is_start a")
+  case True
+  then obtain node new_role paths read_state where a_def: "a = Java_GatewayMetaState_start
+                                                                   node
+                                                                   new_role
+                                                                   paths
+                                                                   read_state"
+    by (cases a) simp_all
+  then show ?thesis by (simp add: java_complete_start java_running_def java_start_def)
+next
+  case nonstart: False
+  then have run: "java_running state (action_node a)" using ok by blast
+  have nonstep: "\<not> write_step a" using wa by (cases a) simp_all
+  have notdecom: "\<And>node. a \<noteq> Java_Decommission node" using wa by auto
+  have shape: "plain_shape state (java_call state a) (action_node a)" by (rule plain_shape_call[OF nonstep nonstart notdecom])
+  then show ?thesis using run java_complete_nonstart[OF nonstart] unfolding plain_shape_def by (auto simp: java_running_def java_set_def)
+qed
 
 lemma others_of_call:
   assumes "action_node action = target_node"
@@ -7874,6 +7880,12 @@ next
                                                          \<and> position_term position = current_term (java_memory (java_call state action) (action_node action))
                                                          \<and> position = last_accepted_position (java_memory (java_call state action) (action_node action))"
         by simp
+    next
+      assume "java_starting (java_call state action) (action_node action)"
+      then show "\<exists>target. java_target (java_call state action) (action_node action) = Some target
+                          \<and> current_term (java_memory (java_call state action) (action_node action)) = on_disk_term target
+                          \<and> last_accepted_position (java_memory (java_call state action) (action_node action)) = on_disk_position target"
+        using run_next java_running_not_starting by blast
     qed
     show ?thesis
       by (rule pending_shape_ok_update[OF others_of_call[OF refl] node_ok])
@@ -7883,17 +7895,22 @@ next
   have eq: "java_call state action = state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>" using decommission by simp
   have dec: "java_decommissioned (java_call state action) node" using eq by (simp add: java_decommissioned_def)
   have node_ok: "pending_shape_at (java_call state action) node"
-  proof (rule pending_shape_at_none, rule ccontr)
-    assume "java_pending (java_call state action) node \<noteq> None"
-    then have "java_started (java_call state action) node" by (rule java_pending_started)
-    then show False using started_alive dec by blast
+  proof (rule pending_shape_at_none)
+    show "java_pending (java_call state action) node = None"
+    proof (rule ccontr)
+      assume "java_pending (java_call state action) node \<noteq> None"
+      then have "java_started (java_call state action) node" by (rule java_pending_started)
+      then show False using started_alive dec by blast
+    qed
+    show "\<not> java_starting (java_call state action) node"
+      using eq by (simp add: java_starting_def)
   qed
   show ?thesis
     by (rule pending_shape_ok_update[OF others_of_call[of action node] node_ok]) (use decommission in simp)
 next
   case (start node new_role paths read_state)
   have node_ok: "pending_shape_at (java_call state action) node"
-    by (rule pending_shape_at_none) (subst start(5), simp)
+    by (rule pending_shape_at_none) (use start(5) in simp_all)
   show ?thesis
     by (rule pending_shape_ok_update[OF others_of_call[of action node] node_ok]) (use start(1) in simp)
 next
@@ -7922,6 +7939,12 @@ next
                             \<and> position_term position = current_term (java_memory (java_call state action) ?node)
                             \<and> position = last_accepted_position (java_memory (java_call state action) ?node)"
       using prepare(9) by simp
+  next
+    assume "java_starting (java_call state action) ?node"
+    then show "\<exists>target. java_target (java_call state action) (?node) = Some target
+                        \<and> current_term (java_memory (java_call state action) (?node)) = on_disk_term target
+                        \<and> last_accepted_position (java_memory (java_call state action) (?node)) = on_disk_position target"
+      using prepare(9) java_running_not_starting[OF running] by simp
   qed
   show ?thesis
     by (rule pending_shape_ok_update[OF others_of_call[of action "action_node inner"] node_ok]) (use prepare(1) in simp)
@@ -7937,13 +7960,18 @@ next
   case (more inner path)
   have old_node: "pending_shape_at state (action_node inner)" using pending_shape unfolding pending_shape_ok_def by blast
   have node_ok: "pending_shape_at (java_call state action) (action_node inner)"
-    by (rule pending_shape_at_same[OF old_node]) (use more(4,5,6,10) in simp_all)
+    by (rule pending_shape_at_same[OF old_node]) (use more(4,5,6,9,10) in simp_all)
   show ?thesis
     by (rule pending_shape_ok_update[OF others_of_call[of action "action_node inner"] node_ok]) (use more(1) in simp)
 next
   case (last inner path)
+  have old_node: "pending_shape_at state (action_node inner)" using pending_shape unfolding pending_shape_ok_def by blast
+  have shape: "is_start inner \<or> java_running state (action_node inner)"
+    using old_node last(5) unfolding pending_shape_at_def by blast
+  have run: "java_running (java_complete state inner) (action_node inner)" by (rule java_complete_running[OF last(2) shape])
+  then have not_starting: "\<not> java_starting (java_complete state inner) (action_node inner)" by (rule java_running_not_starting)
   have node_ok: "pending_shape_at (java_call state action) (action_node inner)"
-    by (rule pending_shape_at_none) (use last(10) in simp)
+    by (rule pending_shape_at_none) (use last(10) not_starting in simp_all)
   show ?thesis
     by (rule pending_shape_ok_update[OF others_of_call[of action "action_node inner"] node_ok]) (use last(1) in simp)
 next
@@ -7953,7 +7981,7 @@ next
   proof (cases "java_started state (action_node inner)")
     case started: True
     show ?thesis
-      by (rule pending_shape_at_same[OF old_node]) (use fails(2) started in \<open>simp_all add: java_pending_writing\<close>)
+      by (rule pending_shape_at_same[OF old_node]) (use fails(2) started in \<open>simp_all add: java_pending_writing java_target_writing\<close>)
   next
     case unstarted: False
     have not_started: "\<not> java_started (java_call state action) (action_node inner)" using fails(2) unstarted by simp
@@ -7963,7 +7991,9 @@ next
       then have "java_started (java_call state action) (action_node inner)" by (rule java_pending_started)
       then show False using not_started by blast
     qed
-    then show ?thesis by (rule pending_shape_at_none)
+    moreover have "\<not> java_starting (java_call state action) (action_node inner)"
+      using not_started by (auto simp: java_started_def java_starting_def)
+    ultimately show ?thesis by (rule pending_shape_at_none)
   qed
   show ?thesis
     by (rule pending_shape_ok_update[OF others_of_call[of action "action_node inner"] node_ok]) (use fails(1) in simp)
@@ -8589,6 +8619,42 @@ proof -
                     (java_persisted_state (java_complete state inner) ?node)"
     using write_target_complete[OF wa started] by blast
   note g = mid_guarantee[OF started target, of path]
+  have starting_part: "java_starting state ?node \<longrightarrow> (on_disk_term (guarantee_state ((java_copies state ?node)(path \<mapsto> java_persisted_state (java_complete state inner) ?node))
+                            (java_recorded state ?node)) \<le> current_term (java_memory state ?node)
+                                                    \<and> on_disk_position (guarantee_state ((java_copies state ?node)(path \<mapsto> java_persisted_state (java_complete state inner) ?node))
+                                                                      (java_recorded state ?node)) \<le> last_accepted_position (java_memory state ?node))"
+  proof
+    assume starting: "java_starting state ?node"
+    obtain target where tgt: "java_target state ?node = Some target"
+      and mem_term: "current_term (java_memory state ?node) = on_disk_term target"
+      and mem_position: "last_accepted_position (java_memory state ?node) = on_disk_position target"
+      using pending_shape starting unfolding pending_shape_ok_def pending_shape_at_def by blast
+    have target_eq: "target = java_persisted_state (java_complete state inner) ?node"
+      by (rule writer_target_persisted[OF writer pending tgt nf])
+    have old_bounded: "store_bounded
+                           (java_copies state ?node)
+                           (writer_paths state inner)
+                           (on_disk_term target)
+                           (on_disk_position target)"
+      using bounded pending tgt unfolding copies_bounded_ok_def copies_bounded_at_def by blast
+    have new_bounded: "store_bounded
+                           ((java_copies state ?node)(path \<mapsto> java_persisted_state (java_complete state inner) ?node))
+                           (writer_paths state inner)
+                           (on_disk_term target)
+                           (on_disk_position target)"
+      by (rule store_bounded_update[OF old_bounded]) (simp_all add: target_eq)
+    have meet: "java_recorded state ?node = {}
+                \<or> java_recorded state ?node \<inter> writer_paths state inner \<noteq> {}"
+      using meets started pending unfolding recorded_meets_ok_def recorded_meets_at_def by blast
+    have below: "pair_below (guarantee_of_paths ((java_copies state ?node)(path \<mapsto> java_persisted_state (java_complete state inner) ?node))
+                                (java_recorded state ?node)) (on_disk_term target, on_disk_position target)"
+      by (rule guarantee_below_bound[OF new_bounded meet])
+    show "on_disk_term (guarantee_state ((java_copies state ?node)(path \<mapsto> java_persisted_state (java_complete state inner) ?node))
+                            (java_recorded state ?node)) \<le> current_term (java_memory state ?node)
+          \<and> on_disk_position (guarantee_state ((java_copies state ?node)(path \<mapsto> java_persisted_state (java_complete state inner) ?node))
+                            (java_recorded state ?node)) \<le> last_accepted_position (java_memory state ?node)"
+      using below g(3,4) mem_term mem_position unfolding pair_below_def guarantee_of_paths_def by auto
+  qed
   show ?thesis
     unfolding more_rise_bounds_def
   proof (intro conjI impI)
@@ -8633,6 +8699,14 @@ proof -
                                           \<and> on_disk_position (guarantee_state ((java_copies state ?node)(path \<mapsto> java_persisted_state (java_complete state inner) ?node))
                                                               (java_recorded state ?node)) \<le> startup_position"
       using startup below g(3,4) unfolding pair_below_def guarantee_of_paths_def by auto
+  next
+    assume "java_starting state ?node"
+    then show "on_disk_term (guarantee_state ((java_copies state ?node)(path \<mapsto> java_persisted_state (java_complete state inner) ?node))
+                            (java_recorded state ?node)) \<le> current_term (java_memory state ?node)" using starting_part by blast
+  next
+    assume "java_starting state ?node"
+    then show "on_disk_position (guarantee_state ((java_copies state ?node)(path \<mapsto> java_persisted_state (java_complete state inner) ?node))
+                            (java_recorded state ?node)) \<le> last_accepted_position (java_memory state ?node)" using starting_part by blast
   qed
 qed
 

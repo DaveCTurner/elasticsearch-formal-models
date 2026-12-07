@@ -579,7 +579,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    data is in memory, and no step of a write changes it. The persisted state of a node that is starting up, or running as a coordinating-only
    node, is the stored persisted state (java_persisted_state), which is bookkeeping of the model for what the paths guarantee a restart that is given
    the recorded paths: the model does not follow what Java has in memory for these nodes (a coordinating-only node keeps in memory the state
-   that it read; a node that is starting has nothing). A step of a write that is not the last writes one path, which can raise what every recorded
+   that it read; a node that is starting holds the state that its start read, fixed while the start writes, starting_memory in Node_State). A step of a write that is not the last writes one path, which can raise what every recorded
    path holds, so it also sets the stored persisted state of such a node to what the recorded paths now guarantee (java_with_guarantee, in
    Data_Paths: guarantee_state of the copies of the recorded paths after the write). For any other node it changes nothing. The last step needs no
    such update: the target is then what every path of the write holds and the paths of the write become the recorded paths, so for a

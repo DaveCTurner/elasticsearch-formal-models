@@ -1733,8 +1733,9 @@ text \<open>
   The stored persisted state of a node that reads it (\<open>stored_node\<close>: it is starting up, or running as a coordinating-only node) is raised to a state that is ahead of it (\<open>ahead_ok\<close>), as a step of
   a write does when the recorded paths guarantee more (\<open>java_with_guarantee\<close>). The abstract node catches up with it by silent transitions, exactly as with a restart that reads that
   state (\<open>restart_catch_up_started\<close>), and nothing else is observable: a node that is not master-eligible sends nothing that the link reads (\<open>wire_link\<close> only ties the
-  messages of master-eligible nodes). For a node that is starting up the in-memory state is built from the stored state, so it follows; for one that is running its in-memory state does not change, and
-  the new stored state must still not exceed what it remembers of its start (\<open>bounds\<close>: the guarantee is at most the state that the node started with).
+  messages of master-eligible nodes). For a node that is starting up or running the in-memory state does not change, and
+  the new stored state must still not exceed what the node holds in memory (\<open>bounds\<close>: the guarantee is at most the state that the node started with); the in-memory state of one that is starting up does not change either (\<open>starting_memory\<close>), and the new
+  stored state must not exceed the state that it holds in memory (\<open>bounds_starting\<close>: the guarantee is at most the state that the start reads, which is the state that the memory was built from).
 \<close>
 
 lemma simulate_stored_rise:
@@ -1749,6 +1750,9 @@ lemma simulate_stored_rise:
       startup_persisted (java_memory state node) = Some (startup_term, startup_position)
       \<and> on_disk_term new_persisted_state \<le> startup_term
       \<and> on_disk_position new_persisted_state \<le> startup_position"
+  assumes bounds_starting: "java_starting state node \<Longrightarrow>
+      on_disk_term new_persisted_state \<le> current_term (java_memory state node)
+      \<and> on_disk_position new_persisted_state \<le> last_accepted_position (java_memory state node)"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
@@ -1807,7 +1811,8 @@ proof -
     next
       case False
       with stored have "java_starting state node" unfolding stored_node_def by blast
-      then obtain paths ephemeral where "java_node state node = Starting paths ephemeral" unfolding java_starting_def by blast
+      then obtain paths loaded ephemeral where "java_node state node
+                                                = Starting paths loaded ephemeral" unfolding java_starting_def by blast
       then show ?thesis by (simp add: java_memory_def)
     qed
     then show ?thesis using linkedD(8)[OF link alive] by blast
@@ -1819,7 +1824,9 @@ proof -
   next
     case False
     with stored have starting: "java_starting state node" unfolding stored_node_def by blast
-    show ?thesis using java_with_stored_memory_starting[OF starting, of new_persisted_state] by simp
+    then obtain paths loaded ephemeral where "java_node state node = Starting paths loaded ephemeral" unfolding java_starting_def by blast
+    then have "java_memory state node = starting_memory loaded ephemeral" by (simp add: java_memory_def)
+    then show ?thesis by simp
   qed
   have link_new: "persisted_state_link
                       initial_configuration
@@ -1830,10 +1837,17 @@ proof -
   proof (cases "java_running state node")
     case False
     with stored have starting: "java_starting state node" unfolding stored_node_def by blast
+    then obtain paths loaded ephemeral where node_eq: "java_node state node
+                                                       = Starting paths loaded ephemeral"
+      unfolding java_starting_def by blast
+    have mem_old: "java_memory state node = starting_memory loaded ephemeral" using node_eq by (simp add: java_memory_def)
+    have below: "on_disk_term new_persisted_state \<le> on_disk_term loaded" "on_disk_position new_persisted_state \<le> on_disk_position loaded"
+      using bounds_starting[OF starting] by (simp_all add: mem_old)
+    have wf_loaded: "position_term (on_disk_position loaded) \<le> on_disk_term loaded"
+      using old_link unfolding persisted_state_link_def mem_old by simp
     show ?thesis
-      using java_with_stored_memory_starting[OF starting, of new_persisted_state] refl tip term_eq pos_term
-      unfolding persisted_state_link_def claimed_term_link_def claimed_state_link_def
-      by (simp add: memory_of_persisted_state_def)
+      unfolding java_with_stored_memory mem_old persisted_state_link_def
+      using refl below wf_loaded by simp
   next
     case running: True
     have role_old: "node_role (java_memory state node) = Coordinating_Only" by (rule stored_node_running[OF running stored])
@@ -1861,7 +1875,9 @@ proof -
   proof (cases "java_running state node")
     case False
     with stored have starting: "java_starting state node" unfolding stored_node_def by blast
-    show ?thesis using java_with_stored_memory_starting[OF starting, of new_persisted_state] by (simp add: memory_of_persisted_state_def)
+    then obtain paths loaded ephemeral where "java_node state node = Starting paths loaded ephemeral" unfolding java_starting_def by blast
+    then have "java_memory state node = starting_memory loaded ephemeral" by (simp add: java_memory_def)
+    then show ?thesis by simp
   next
     case running: True
     have role_old: "node_role (java_memory state node) = Coordinating_Only" by (rule stored_node_running[OF running stored])
@@ -2049,6 +2065,10 @@ next
         \<and> on_disk_position (node_guarantee_state state node) \<le> startup_position"
       using ahead_ok_rank_term(2)[OF read_ahead] on_disk_state_order_position_le[OF ahead_ok_rank_term(1)[OF read_ahead]]
       by (simp add: start_state_eq memory_of_persisted_state_def java_memory_def java_start_def)
+    have bounds_starting: "java_starting start_state node \<Longrightarrow>
+        on_disk_term (node_guarantee_state state node) \<le> current_term (java_memory start_state node)
+        \<and> on_disk_position (node_guarantee_state state node) \<le> last_accepted_position (java_memory start_state node)"
+      by (simp add: start_state_eq java_starting_def java_start_def)
     have guarantee_eq: "node_guarantee_state start_state node = node_guarantee_state state node"
       by (simp add: start_state_eq node_guarantee_state_def)
     obtain next_abstract_state2 where steps2: "(silent_transition initial_configuration)\<^sup>*\<^sup>* next_abstract_state next_abstract_state2"
@@ -2057,7 +2077,7 @@ next
                       (java_with_stored start_state node (node_guarantee_state state node))
                       next_abstract_state2"
       and sent2: "publications_sent next_abstract_state2 = publications_sent next_abstract_state"
-      using start_sim.simulate_stored_rise[OF started_start stored_start ahead bounds] by blast
+      using start_sim.simulate_stored_rise[OF started_start stored_start ahead bounds bounds_starting] by blast
     have call_rise: "java_call state (Java_GatewayMetaState_start node new_role paths read_state)
                      = java_with_stored start_state node (node_guarantee_state state node)"
       using call rise(2) start_state_eq guarantee_eq by (simp add: java_with_guarantee_def)
