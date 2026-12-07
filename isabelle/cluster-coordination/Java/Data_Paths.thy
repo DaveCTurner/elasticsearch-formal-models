@@ -87,6 +87,9 @@ definition published_pair :: "message set \<Rightarrow> position \<Rightarrow> c
 
 text \<open>
   A position that a node can hold: the zero position (at term zero the position is always the zero position), or the position of a publish request that was sent.
+  A copy that a restart can read, including a partial stale write, must have such a position, because the link to the abstract state
+  sees a sent publication only as a message (the link goes from messages to the sent history), so a restart that reads the copy can
+  accept it only if a message carries its position.
 \<close>
 
 definition published_position :: "message set \<Rightarrow> position \<Rightarrow> bool" where
