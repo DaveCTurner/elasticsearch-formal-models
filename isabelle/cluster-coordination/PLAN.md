@@ -21,15 +21,16 @@ model should carry no ghost data apart from `paths_recorded`. The last planned s
   `Java_Writer_completeCommit` per path, and a last step that finishes the start. A failed write poisons the writer and leaves
   the node `Starting`.
 * `java_persisted_state` (the accessor) reads: `persisted_state_of memory` for a running master-eligible node,
-  `completed_persisted_state` for a running data node (the `AsyncPersistedState` delegate's in-memory state), and the stored
-  field `paths_guaranteed` for `Starting` nodes and started coordinating-only nodes.
+  `completed_persisted_state` for a running data node (the `AsyncPersistedState` delegate's in-memory state), and
+  `node_guarantee_state` (the guarantee state of the copies on the recorded paths) for `Starting` nodes and started
+  coordinating-only nodes. There is no stored field (E5d).
 * `paths_recorded` (the recorded set): set when a write completes (`recorded := writer_paths`) and by a start that is not
   coordinating-only. The restart contract is `restart_paths_ok` (recorded set empty, or it meets the restart's paths) and
   `restart_contract`/`start_target` (the state a restart reads is `ahead_ok` of the persisted state).
-* The stored field follows the guarantee: `lifecycle_to_starting` stores `guarantee_state` of its own copies and recorded
-  paths, a non-last `completeCommit` step stores `guarantee_state` of the new copies (`java_with_guarantee`), and
-  `java_stored_guarantee_state` proves `java_persisted_state = node_guarantee_state` for every `Starting` node and started
-  coordinating-only node. So the field is redundant but still present and still read.
+* The persisted state of a node that reads the paths is derived, so every step that changes its copies or recorded paths changes it
+  in the same step: one fused lemma per kind of step (T1 a non-last `completeCommit`, T2 the first step of a start, T3 the last step
+  of a write, T4 a start that writes nothing and the finish of a start) in `Copies`, `Values` and `Disk` (`simulate_new_state`,
+  `simulate_persisted_rise`); `complete_target` (`Model`) is the persisted state that a call's write makes.
 * `guarantee_state store paths` is a copy of least rank on the recorded paths with their least term (not a bare
   (term, position) pair: rank sees non-empty accepted configuration, committed, stale). `node_guarantee` is the componentwise
   least term and position.
@@ -70,53 +71,20 @@ Done: `java_write_target` and `java_call_target` (`Model`); `prepareCommit`, `ca
 (`Copies`). Left for E5d: `writer_target_persisted` and `java_call_target_persisted` still derive the persisted state of the call from the target (many proofs use `java_persisted_state (java_complete ..)` as the target; for a coordinating-only node this is
 the stored field and must go), and `pending_shape_ok` is kept (only its first clause is still used; it can be folded into `writer_target_at` and removed). See `PLAN_recorded_paths.md`.
 
-### E5d: remove the field (NOT DONE: blocked, see below; the Cheap variant was taken)
+### E5d: remove the field (DONE)
 
-Goal as planned: `java_persisted_state` of `Starting` and started coordinating-only nodes becomes `node_guarantee_state`; remove
-`paths_persisted_state` from `node_paths`, `java_with_stored`, `java_with_guarantee`, `java_with_persisted_state` and the
-persisted-state arguments of `java_set` (about 90 call sites) and `java_start` (about 90); `running_persisted_state` loses its `stored`
-argument; `java_put` loses its if-expression and `java_persist` its on-disk argument.
-
-**Why it is blocked (found by an attempt; the diff is not committed, see the agent report for its place).** The argument removal
-itself is mechanical (a script removes the argument from every call site) and so are the definitions. What is not mechanical is that
-the E4b2 lemma set cannot "survive by dropping the wrapper". Every call proof of a step that changes what the recorded paths
-guarantee is split into two states: `mid`, the state after the step with the persisted state *unchanged* (copies written,
-`java_persisted_state mid = java_persisted_state state`, by frame lemmas), and then the rise (`java_with_guarantee mid`; `copies_ok_more_guarantee`,
-`recorded_ok_more_guarantee`, `lifecycle_mono_more_guarantee`, `values_published_with_stored`, `simulate_stored_rise`). With the field
-gone the persisted state of a stored node is `guarantee_state (java_copies ..) (java_recorded ..)`, so `mid` is not a state of the model:
-every frame lemma `java_persisted_state (java_with_copies ..) = java_persisted_state ..` (and the same for `java_with_recorded`,
-`java_to_starting_keep`, `java_set`, `java_start`) becomes false for a stored node, and `java_to_starting_keep` (the first step of a start
-with the persisted state kept) has no meaning. Also false in the brief: `java_with_stored_persisted_state`, `java_with_persisted_state_same`
-and `java_set_nonmaster_same` change statement, not just shape.
-
-**What it takes (estimate, not done).** Restate each invariant's rise lemma as one fused lemma per transition type, over the state
-after the step, with the old persisted state and the new copies as hypotheses (for example `copies_ok_with_copies_and_rise`: `copies_ok state`,
-`java_started state node`, `stored_node state node`, every new copy is an old copy, below the persisted state or `ahead_any` it, and
-`ahead_ok` of the persisted state and `guarantee_state` of the new copies, gives `copies_ok (java_with_copies state node new_copies)`; the proof is the
-sum of `copies_ok_set_copies` and `copies_ok_with_stored`, the fusion being that new copies pass through `ahead_trans` like old ones).
-The transitions are: (T1) a non-last `Java_Writer_completeCommit` step (copies change, the guarantee rises); (T2) the first step of a start
-of a node that is running as a master-eligible or data node (the memory changes to `starting_memory` and the persisted state goes from
-`persisted_state_of memory` or `completed_persisted_state` to the guarantee); (T3) the last step of a write of a stored node (copies and recorded set
-change, the persisted state goes to the target); (T4) `java_finish_start` of a non-coordinating node (the persisted state goes from the guarantee to `persisted_state_of`
-the read state, which is the target). The invariants that read the persisted state of a node are `copies_ok`, `recorded_ok`,
-`values_published`, `messages_bounded_ok` (monotone, so easy), `lifecycle_mono` (monotone) and `linked` (`simulate_stored_rise`, about 190 lines,
-restated for any state that agrees with the old one except for copies and the persisted state of the node); `derived_ok`, `completed_ok`,
-`stale_copies_ok`, `nonstale_agree_ok`, `recorded_meets_ok`, `copies_bounded_ok` and `pending_shape_ok` do not read it and only need their frame
-proofs. That is about twenty fused lemmas and the rewriting of the roughly twenty call sites of `java_with_guarantee` in `Copies`, `Values` and
-`Refinement`, then `writer_target_persisted` and `java_call_target_persisted` as the E5c report says; each recheck of `Copies` (500 KB) is long.
-An alternative that keeps the old proofs: parametrise the five invariants that read the persisted state by a function `pf :: node => on_disk_state`
-(`copies_ok_with pf`, defined so that `copies_ok state = copies_ok_with (java_persisted_state state) state`), prove the `mid` lemmas for `pf`, and
-discharge the call sites with a rise lemma from `pf` to `pf'`. Either way it needs a session of its own, with the E5d definitions
-changed last.
-
-### Cheap variant (taken)
-
-The field is renamed for what it is: `paths_persisted_state` is now `paths_guaranteed` (what the recorded paths guarantee a restart) and
-`java_stored_persisted_state` is `java_stored_guaranteed`, documented in `Base`, `Node_State`, `Model` and the README as bookkeeping that is
-a function of the copies and the recorded set, and `Persisted_State.java_guaranteed_field` states it: for every reachable state and every
-node that reads it (`stored_node`), `java_stored_guaranteed state node = guarantee_state (java_copies state node) (java_recorded state node)`
-(together with `java_stored_guarantee_state`, `java_persisted_state = node_guarantee_state`). What is lost: the model state that is not Java state
-stays, and `java_with_guarantee` in `Model` still computes it.
+`paths_persisted_state` is gone from `node_paths`; `java_persisted_state` of a `Starting` node or a started coordinating-only node is `node_guarantee_state` (`lifecycle_persisted_state`), and
+`java_with_stored`, `java_with_guarantee`, `java_with_persisted_state`, `java_to_starting_keep` and the persisted-state arguments of `java_set`, `java_start` and `java_persist` are removed. The E4b2
+proof scheme (the state `mid` after the step with the persisted state unchanged, then the rise) is not available, because for a stored node `mid` is not a state of the model, so the invariants that
+read the persisted state are proved by fused lemmas over the state after the step: `copies_ok_node_update` and `recorded_ok_node_update` (any step that changes the lifecycle of one node: every new
+copy is an old copy or legitimate relative to the old persisted state, and the new persisted state is the old one or `ahead_ok` of it), with `copies_ok_more`, `recorded_ok_more`,
+`lifecycle_mono_more`, `more_persisted_rise` (T1), `copies_ok_to_starting`, `recorded_ok_to_starting`, `values_published_to_starting` (T2), `last_facts` (the state after the last step has the target as its
+persisted state: every path of the write holds it and is recorded; `guarantee_state_const`) with `last_rise_holds` (T3), and `java_finish_start_to_starting`, `copies_ok_start`, `values_published_start_reads` (T4).
+`complete_target state action` (`Model`) replaces `java_persisted_state (java_complete ..)` as the target of a call, and `writer_target_at` says a start's target is `start_on_disk_state`. The link: `simulate_new_state`
+(any new state of a node that reads the derived persisted state, given a legitimate rise and the memory bounds) and `simulate_persisted_rise` (the case in which the memory does not change) in `Disk` replace
+`simulate_stored_rise`; the first step of a start goes through `Link.linked_to_starting`; the first commit of a coordinating-only node changes the memory only (`coord_commit_fields`) and the last step of its write
+persists the replaced state. `Persisted_State` loses `java_stored_guarantee_step` and `java_guaranteed_field`. New assumption `rise_last` (`last_rise`) of `simulate_call` and `values_published_call`;
+new `java_rise_last`. See `PLAN_recorded_paths.md`.
 
 ## Open decisions
 

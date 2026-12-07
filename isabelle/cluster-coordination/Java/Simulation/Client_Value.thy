@@ -102,10 +102,7 @@ next
   \<rparr>"
   let ?new_messages = "{Publish_Msg (address_of state leader) (address_of state destination) ?request new_value
                         | destination. True}"
-  let ?next_state = "(java_set
-                          state
-                          leader
-                          (?next_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
+  let ?next_state = "(java_set state leader (?next_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
   from checks have won: "election_won ?leader_state"
     and published_version: "last_published_version ?leader_state = position_version (last_accepted_position ?leader_state)"
     and term_matches: "new_term = current_term ?leader_state"

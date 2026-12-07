@@ -1204,9 +1204,9 @@ text \<open>
     by position (\<open>wire_unique\<close>).
   \<^item> The persisted state of a node that is not master-eligible is related to the abstract node and to its
     in-memory state (\<open>persisted_state_link\<close>). The stored persisted state of a node that is starting up, or running as a
-    coordinating-only node, follows what the recorded paths guarantee (\<open>java_with_guarantee\<close>, \<open>java_with_stored\<close>): a step of a
-    write that is not the last raises it, and the abstract node catches up with it silently, as with a restart that
-    reads it (\<open>simulate_stored_rise\<close> in \<open>Disk\<close>, used in \<open>Refinement\<close>). A node that is starting up has an in-memory state that is built once from the state that its start reads and does not move (\<open>starting_memory\<close>), so the link bounds the stored state by it (\<open>bounds_starting\<close>).
+    coordinating-only node, is not a field of the model: it is what the recorded paths guarantee (\<open>node_guarantee_state\<close>, read by \<open>java_persisted_state\<close>). A step of a
+    write that is not the last, the start of a node that writes nothing and the last step of the write of a first commit raise it, and the abstract node catches up with it silently, as with a restart that
+    reads it (\<open>simulate_new_state\<close> and \<open>simulate_persisted_rise\<close> in \<open>Disk\<close>, used in \<open>Refinement\<close>). A node that is starting up has an in-memory state that is built once from the state that its start reads and does not move (\<open>starting_memory\<close>), so the link bounds the stored state by it (\<open>bounds_starting\<close>).
 \<close>
 
 definition linked :: "config \<Rightarrow> java_state \<Rightarrow> abstract_state \<Rightarrow> bool" where

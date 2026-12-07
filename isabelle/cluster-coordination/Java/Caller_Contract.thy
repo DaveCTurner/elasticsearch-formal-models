@@ -416,22 +416,53 @@ lemma coord_commit_fields:
   assumes role: "node_role (java_memory state node) = Coordinating_Only"
     and startup: "startup_persisted (java_memory state node) = Some (startup_term, startup_position)"
     and changed: "java_call state (Java_CoordinationState_handleCommit node leader position) \<noteq> state"
-  shows "current_term (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
-         = current_term (java_memory state node)"
-    "last_accepted_position (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
-     = last_accepted_position (java_memory state node)"
-    "election_won (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
-     = election_won (java_memory state node)"
-    "join_votes (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
-     = join_votes (java_memory state node)"
-    "publish_votes (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
-     = publish_votes (java_memory state node)"
-    "node_role (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node) = Coordinating_Only"
-    "startup_persisted (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node) = None"
+  shows "current_term (java_memory (java_call state (Java_CoordinationState_handleCommit
+                                                         node
+                                                         leader
+                                                         position)) node)
+         =
+          current_term (java_memory state node)"
+    "last_accepted_position (java_memory (java_call state (Java_CoordinationState_handleCommit
+                                                               node
+                                                               leader
+                                                               position)) node)
+     =
+      last_accepted_position (java_memory state node)"
+    "election_won (java_memory (java_call state (Java_CoordinationState_handleCommit
+                                                     node
+                                                     leader
+                                                     position)) node)
+     =
+      election_won (java_memory state node)"
+    "join_votes (java_memory (java_call state (Java_CoordinationState_handleCommit
+                                                   node
+                                                   leader
+                                                   position)) node)
+     =
+      join_votes (java_memory state node)"
+    "publish_votes (java_memory (java_call state (Java_CoordinationState_handleCommit
+                                                      node
+                                                      leader
+                                                      position)) node)
+     =
+      publish_votes (java_memory state node)"
+    "node_role (java_memory (java_call state (Java_CoordinationState_handleCommit
+                                                  node
+                                                  leader
+                                                  position)) node)
+     =
+      Coordinating_Only"
+    "startup_persisted (java_memory (java_call state (Java_CoordinationState_handleCommit
+                                                          node
+                                                          leader
+                                                          position)) node)
+     =
+      None"
     "java_messages (java_call state (Java_CoordinationState_handleCommit node leader position)) = java_messages state"
 proof -
   let ?memory = "java_memory state node"
-  let ?accepted = "position_term position = current_term ?memory \<and> position = last_accepted_position ?memory"
+  let ?accepted = "position_term position = current_term ?memory
+                   \<and> position = last_accepted_position ?memory"
   have call: "java_call state (Java_CoordinationState_handleCommit node leader position)
               = java_persist state node ?accepted
                   ((queue_state (?memory\<lparr>last_committed_configuration := last_accepted_configuration ?memory\<rparr>))
@@ -447,22 +478,54 @@ proof -
     with call changed show False by simp
   qed
   have call2: "java_call state (Java_CoordinationState_handleCommit node leader position)
-               = java_set state node
-                   ((queue_state (?memory\<lparr>last_committed_configuration := last_accepted_configuration ?memory\<rparr>))
-                    \<lparr>startup_persisted := None\<rparr>)"
+               = java_set
+                     state
+                     node
+                     ((queue_state (?memory\<lparr>last_committed_configuration := last_accepted_configuration ?memory\<rparr>))
+                      \<lparr>startup_persisted := None\<rparr>)"
     unfolding call java_persist_def by (rule if_P[OF ran])
-  show "current_term (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
-         = current_term (java_memory state node)"
-    "last_accepted_position (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
-     = last_accepted_position (java_memory state node)"
-    "election_won (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
-     = election_won (java_memory state node)"
-    "join_votes (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
-     = join_votes (java_memory state node)"
-    "publish_votes (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
-     = publish_votes (java_memory state node)"
-    "node_role (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node) = Coordinating_Only"
-    "startup_persisted (java_memory (java_call state (Java_CoordinationState_handleCommit node leader position)) node) = None"
+  show "current_term (java_memory (java_call state (Java_CoordinationState_handleCommit
+                                                        node
+                                                        leader
+                                                        position)) node)
+        =
+         current_term (java_memory state node)"
+    "last_accepted_position (java_memory (java_call state (Java_CoordinationState_handleCommit
+                                                               node
+                                                               leader
+                                                               position)) node)
+     =
+      last_accepted_position (java_memory state node)"
+    "election_won (java_memory (java_call state (Java_CoordinationState_handleCommit
+                                                     node
+                                                     leader
+                                                     position)) node)
+     =
+      election_won (java_memory state node)"
+    "join_votes (java_memory (java_call state (Java_CoordinationState_handleCommit
+                                                   node
+                                                   leader
+                                                   position)) node)
+     =
+      join_votes (java_memory state node)"
+    "publish_votes (java_memory (java_call state (Java_CoordinationState_handleCommit
+                                                      node
+                                                      leader
+                                                      position)) node)
+     =
+      publish_votes (java_memory state node)"
+    "node_role (java_memory (java_call state (Java_CoordinationState_handleCommit
+                                                  node
+                                                  leader
+                                                  position)) node)
+     =
+      Coordinating_Only"
+    "startup_persisted (java_memory (java_call state (Java_CoordinationState_handleCommit
+                                                          node
+                                                          leader
+                                                          position)) node)
+     =
+      None"
     "java_messages (java_call state (Java_CoordinationState_handleCommit node leader position)) = java_messages state"
     unfolding call2 using role by (simp_all add: queue_state_def java_set_def java_memory_def)
 qed

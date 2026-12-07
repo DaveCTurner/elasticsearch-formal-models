@@ -5,9 +5,8 @@ begin
 section \<open>The persisted state is the greatest lower bound of the copies on the recorded paths\<close>
 
 text \<open>
-  \<^bold>\<open>Purpose.\<close> The model stores, for every node that reads it, what its recorded paths guarantee (\<open>paths_guaranteed\<close>, a function of the copies and the recorded set, \<open>java_guaranteed_field\<close>). The aim of the later sessions is to
-  remove that field and to derive the on-disk state from what the paths hold, with no ghost field. This theory proves, as invariants of
-  every reachable state and without changing the model, that the derivation is justified: for a node that is running with a
+  \<^bold>\<open>Purpose.\<close> The persisted state of a node that is starting up or running as a coordinating-only node is not a field of the model since E5d: it is derived from what the recorded paths guarantee
+  (\<open>node_guarantee_state\<close>). This theory proves, as invariants of every reachable state, that the derivation of the on-disk state from what the paths hold is justified: for a node that is running with a
   role that is not coordinating-only, the persisted state is the greatest lower bound of the copies that its recorded paths hold.
   It is the on-disk state that every legal restart is guaranteed to read at least, because a legal restart is given one recorded
   path (\<open>restart_paths_ok\<close>).
@@ -669,16 +668,7 @@ proof -
     by (rule restart_paths_ok_read[OF paths_ok guarantee(3) above legit read])
 qed
 
-section \<open>The stored persisted state of a starting or coordinating-only node is what the recorded paths guarantee\<close>
-
-text \<open>
-  \<^bold>\<open>The invariant (E4b3, E5b).\<close> The persisted state of a node that reads the stored one (\<open>stored_node\<close>: it is starting up, or it is running as a coordinating-only node) is the guarantee state of its
-  recorded paths (\<open>node_guarantee_state\<close>): \<^emph>\<open>equal as a state\<close>, not only in term and position. Every step that makes a node read the stored state, or that changes what its recorded paths guarantee, stores
-  it: the first step of a start (\<open>lifecycle_to_starting\<close> stores the guarantee state of its own paths), the start of a node that writes nothing (\<open>java_with_guarantee\<close> follows it), and every step of a
-  write that is not the last (\<open>java_with_guarantee\<close>); the last step of a write stores the target, and every path of the write holds the target and is recorded by then, so the guarantee state is the target
-  itself (\<open>guarantee_state_const\<close>). A call that does not write keeps the copies and the recorded paths of its node. The statement is about every reachable state and not a conjunct of \<open>java_invariants\<close>.
-  For a node that is running with another role the persisted state is in memory, and its term and position are the guarantee (\<open>java_guarantee_running\<close>).
-\<close>
+section \<open>The persisted state of a starting or coordinating-only node is what the recorded paths guarantee\<close>
 
 lemma node_guarantee_state_same:
   assumes "java_copies next_state node = java_copies state node" "java_recorded next_state node = java_recorded state node"
@@ -686,9 +676,11 @@ lemma node_guarantee_state_same:
   using assms by (simp add: node_guarantee_state_def)
 
 text \<open>
-  Since E5d the persisted state of a node that reads the stored one is not a field of the model, so it needs no invariant: it is defined as the guarantee state of the recorded paths (\<open>java_persisted_state\<close>
-  reads \<open>node_guarantee_state\<close> for a node that is starting up or running as a coordinating-only node), and \<open>java_persisted_state_stored\<close> says so. Every step that makes a node read it, or that changes
-  what its recorded paths guarantee, changes the persisted state with them (the fused rise lemmas of \<open>Copies\<close> and \<open>simulate_persisted_rise\<close> in \<open>Disk\<close> say that this is a legitimate step).
+  \<^bold>\<open>The invariant (E4b3, E5b, E5d).\<close> The persisted state of a node that reads the stored one (\<open>stored_node\<close>: it is starting up, or it is running as a coordinating-only node) is the guarantee state of its
+  recorded paths (\<open>node_guarantee_state\<close>), \<^emph>\<open>equal as a state\<close>. Since E5d this is a definition, not an invariant: \<open>java_persisted_state\<close> reads \<open>node_guarantee_state\<close> for such a node
+  (\<open>java_persisted_state_stored\<close>), and a step that changes the copies or the recorded paths of the node changes its persisted state with them. That the change is a legitimate step (\<open>ahead_ok\<close>) is what the
+  fused lemmas of \<open>Copies\<close> (\<open>copies_ok_node_update\<close>, \<open>copies_ok_more\<close>, \<open>last_facts\<close>) and \<open>simulate_new_state\<close> in \<open>Disk\<close> say. For a node that is running with another role
+  the persisted state is in memory, and its term and position are the guarantee (\<open>java_guarantee_running\<close>).
 \<close>
 
 lemma java_stored_guarantee_state:

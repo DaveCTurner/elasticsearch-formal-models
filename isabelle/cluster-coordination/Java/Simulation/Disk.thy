@@ -1543,10 +1543,10 @@ proof -
                                            \<and> java_persisted_state new_state other_node = java_persisted_state state other_node"
       using others by (simp add: java_memory_def java_persisted_state_def)
     show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow> node_link
-                                                                          initial_configuration
-                                                                          next_abstract_state
-                                                                          node
-                                                                          (java_memory new_state node)"
+                                                                         initial_configuration
+                                                                         next_abstract_state
+                                                                         node
+                                                                         (java_memory new_state node)"
       using role by simp
     show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame abstract_state next_abstract_state other_node" by (rule frame)
     show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow>
@@ -1560,9 +1560,9 @@ proof -
               (last_published_position (java_memory new_state node))
             \<in> java_messages new_state" using role by simp
     show "node_role (java_memory new_state node) = Data_Only \<Longrightarrow> memory_link
-                                                                    next_abstract_state
-                                                                    node
-                                                                    (java_memory new_state node)"
+                                                                   next_abstract_state
+                                                                   node
+                                                                   (java_memory new_state node)"
       using role by simp
     show "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow>
         \<not> election_won (java_memory new_state node)
@@ -1633,7 +1633,8 @@ proof -
     then show ?thesis using linkedD(8)[OF link alive] by blast
   qed
   have facts: "node_role (java_memory state node) = Coordinating_Only
-               \<and> \<not> election_won (java_memory state node) \<and> join_votes (java_memory state node) = {}
+               \<and> \<not> election_won (java_memory state node)
+               \<and> join_votes (java_memory state node) = {}
                \<and> publish_votes (java_memory state node) = {}
                \<and> position_term (last_accepted_position (java_memory state node)) \<le> current_term (java_memory state node)
                \<and> on_disk_term new_persisted_state \<le> current_term (java_memory state node)
@@ -1691,9 +1692,17 @@ lemma simulate_restart_reads_coordinating:
   assumes alive: "\<not> java_decommissioned state node"
   assumes recorded: "recorded = java_recorded state node"
   assumes rise: "java_started state node \<Longrightarrow>
-      ahead_ok initial_configuration (java_messages state) (java_persisted_state state node) (node_guarantee_state state node)"
+      ahead_ok
+          initial_configuration
+          (java_messages state)
+          (java_persisted_state state node)
+          (node_guarantee_state state node)"
   assumes read_rise: "java_started state node \<Longrightarrow>
-      ahead_ok initial_configuration (java_messages state) (node_guarantee_state state node) read_state"
+      ahead_ok
+          initial_configuration
+          (java_messages state)
+          (node_guarantee_state state node)
+          read_state"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
@@ -1767,7 +1776,12 @@ proof (cases "java_started state node")
 next
   case unstarted: False
   obtain new_state where new_state_eq:
-    "new_state = java_start state node ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>) paths recorded" by simp
+    "new_state = java_start
+                     state
+                     node
+                     ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>)
+                     paths
+                     recorded" by simp
   let ?new_memory = "(memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>"
   have never: "java_node state node = Never_Started" using alive unstarted
     by (cases "java_node state node") (simp_all add: java_started_def java_decommissioned_def)
@@ -2012,9 +2026,17 @@ lemma simulate_restart_reads:
   assumes target: "start_target initial_configuration state node read_state"
   assumes alive: "\<not> java_decommissioned state node"
   assumes rise: "new_role = Coordinating_Only \<Longrightarrow> java_started state node \<Longrightarrow>
-      ahead_ok initial_configuration (java_messages state) (java_persisted_state state node) (node_guarantee_state state node)"
+      ahead_ok
+          initial_configuration
+          (java_messages state)
+          (java_persisted_state state node)
+          (node_guarantee_state state node)"
   assumes read_rise: "new_role = Coordinating_Only \<Longrightarrow> java_started state node \<Longrightarrow>
-      ahead_ok initial_configuration (java_messages state) (node_guarantee_state state node) read_state"
+      ahead_ok
+          initial_configuration
+          (java_messages state)
+          (node_guarantee_state state node)
+          read_state"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
@@ -2042,9 +2064,8 @@ qed
 text \<open>
   A restart that respects the caller contract reads the persisted state, or one that a write
   of the node could have left behind (\<open>start_target\<close>, \<open>restart_paths_ok_read\<close>), so it is simulated by a chain of silent
-  transitions: the abstract node catches up with the on-disk state that is read. A start that writes nothing
-  is followed by the update of the stored persisted state of a coordinating-only node to what its recorded paths guarantee (\<open>java_with_guarantee\<close>), which is a
-  rise of the stored persisted state (\<open>simulate_stored_rise\<close>): the guarantee state is ahead of the persisted state and is not ahead of the state that the restart reads
+  transitions: the abstract node catches up with the on-disk state that is read. A start of a coordinating-only node that writes nothing
+  raises the persisted state, which is derived from the paths, to what its recorded paths guarantee (\<open>simulate_new_state\<close>): the guarantee state is ahead of the persisted state and is not ahead of the state that the restart reads
   (\<open>guarantee_ahead_ok\<close>), which is what the node remembers of its start.
 \<close>
 
@@ -2073,10 +2094,18 @@ next
   case alive: False
   have target: "start_target initial_configuration state node read_state" using contract by simp
   have rise: "new_role = Coordinating_Only \<Longrightarrow> java_started state node \<Longrightarrow>
-      ahead_ok initial_configuration (java_messages state) (java_persisted_state state node) (node_guarantee_state state node)"
+      ahead_ok
+          initial_configuration
+          (java_messages state)
+          (java_persisted_state state node)
+          (node_guarantee_state state node)"
     using start_rise unfolding guarantee_ahead_ok_def by blast
   have read_rise: "new_role = Coordinating_Only \<Longrightarrow> java_started state node \<Longrightarrow>
-      ahead_ok initial_configuration (java_messages state) (node_guarantee_state state node) read_state"
+      ahead_ok
+          initial_configuration
+          (java_messages state)
+          (node_guarantee_state state node)
+          read_state"
     using start_rise restart unfolding guarantee_ahead_ok_def by blast
   have call: "java_call state (Java_GatewayMetaState_start node new_role paths read_state)
               = java_start

@@ -351,6 +351,26 @@ on-disk states, no tie-breaking, no canonical value.
   (`stored_node state node ==> java_stored_guaranteed state node = guarantee_state (java_copies state node) (java_recorded state node)` for every
   reachable state).
 
+  **E5d (done).** The stored field is removed. Definitions: `node_paths` has no persisted-state field; `lifecycle_persisted_state` is `guarantee_state` of the copies and the recorded paths for a
+  `Starting` node and a started coordinating-only node, and `running_persisted_state memory` otherwise; `java_persisted_state state node = lifecycle_persisted_state (java_node state node)`;
+  `java_persisted_state_stored`: for a `stored_node` it is `node_guarantee_state`; `java_set`, `java_start`, `java_persist` lose the persisted-state argument; `java_to_starting` is the only first step of a start;
+  `java_with_stored`, `java_with_persisted_state`, `java_with_guarantee`, `java_to_starting_keep` are gone; the frame lemmas of `java_with_copies` and `java_with_recorded` for the persisted state are conditional on
+  `stored_node`. Proof scheme: the `mid` state of E4b2 is not a state of the model any more, so each invariant that reads the persisted state has one fused lemma per kind of step over the state after the step:
+  `copies_ok_node_update` and `recorded_ok_node_update` (`Copies`, any step that changes the lifecycle of one node; the new persisted state is the old one or `ahead_ok` of it, every new copy is an old one or
+  legitimate relative to the old persisted state, `ahead_trans`), `values_published_node_update` (`Values`); T1 (non-last `completeCommit`): `more_persisted_rise`, `copies_ok_more`, `recorded_ok_more`,
+  `lifecycle_mono_more`, `Values.values_published_complete` with `more_rise`; T2 (first step of a start): `copies_ok_to_starting`, `recorded_ok_to_starting`, `values_published_to_starting`, `Link.linked_to_starting`;
+  T3 (last step): `last_facts` (the persisted state of the state after the last step is `complete_target`; uses `guarantee_state_const`, `writer_progress_ok` and `completed_persisted_unstored`),
+  `last_rise_holds` (`Caller_Contract.last_rise`), `values_published_call` takes `rise_last`; T4 (finish of a start): `java_finish_start_to_starting`, `copies_ok_start`, `copies_ok_restart`, `values_published_start_reads`.
+  `complete_target state action` (`Model`) replaces `java_persisted_state (java_complete ..)` as the target of a call (53 places), and `writer_target_at` says that the target of a start is `start_on_disk_state`.
+  Link: `Disk.simulate_new_state` (any new state of a node that reads the derived persisted state, given a legitimate rise `ahead_ok` and the memory bounds of `persisted_state_link`) and
+  `Disk.simulate_persisted_rise` (the memory unchanged, with the old `bounds` and `bounds_starting`) replace `simulate_stored_rise`; a start of a coordinating-only node that writes nothing is `simulate_restart_reads_coordinating`
+  (through `simulate_new_state`, with the rise of `guarantee_ahead_ok`); `simulate_restart_reads_moving` and `simulate_restart_complete` take `new_role \<noteq> Coordinating_Only`. The first commit of a coordinating-only node
+  (`handleCommit` with the state that it started with) now changes only the memory of the node (`Caller_Contract.coord_commit_fields`; `simulate_handle_commit` leaves the abstract node); the last step of the write makes the
+  replaced state the persisted state and `Refinement.simulate_call` applies `simulate_new_state` there. `Refinement.simulate_call` has a new assumption `rise_last` (`last_rise`); `java_rise_last` exports it.
+  `Caller_Contract.java_call_persisted_state_local_noncoord` and `java_call_target_local_noncoord` are the locality lemmas for a node that does not read the paths. `emitted_bound_call` also says that the issuer of a master message
+  is the node of the action and master-eligible, and `step_emission` separates the issuer from the other nodes. `Persisted_State` loses `java_stored_guarantee_step` and `java_guaranteed_field` (the persisted state of a stored node
+  is the guarantee by definition). Divergences from Java: none (the stored field was model-only bookkeeping, as the doc comments of `Base`, `Node_State` and `Model` say).
+
 * **E5: remove the stored field.** `java_persisted_state` of a coordinating-only node is `persisted_state_of memory`; what the
   paths guarantee is derived from the copies and used only by the link (name still to choose). A `Starting` node's
   memory is built from the pending target. Drop the persisted-state argument of `java_set` and `java_start`.

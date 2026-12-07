@@ -425,10 +425,7 @@ proof -
       qed
       have "linked
                 initial_configuration
-                ((java_set
-                      state
-                      candidate
-                      (?new_candidate_state))\<lparr>java_messages := java_messages state\<rparr>)
+                ((java_set state candidate (?new_candidate_state))\<lparr>java_messages := java_messages state\<rparr>)
                 abstract_state"
         by (rule master_node_update[OF grows_refl _ role new_candidate_link _ _ _ _ linkedD(4)[OF link]])
            (use role sent_response in \<open>auto\<close>)
@@ -574,10 +571,7 @@ proof -
         show False by auto
       qed
       have "linked initial_configuration
-          ((java_set
-                state
-                candidate
-                (?new_candidate_state))\<lparr>java_messages := java_messages state\<rparr>) ?next_abstract_state"
+          ((java_set state candidate (?new_candidate_state))\<lparr>java_messages := java_messages state\<rparr>) ?next_abstract_state"
         by (rule master_node_update[OF transition_grows[OF step] _ role new_candidate_link frame _ _ _
               linkedD(4)[OF link]])
            (use role replies in \<open>auto\<close>)

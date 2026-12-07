@@ -87,10 +87,7 @@ proof -
                                                                                                           payload
                                                                                                          \<in> java_messages state
                                                                                                       \<and> publication_position request = position} else {}"
-    let ?new_state = "(java_set
-                           state
-                           leader
-                           (?new_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
+    let ?new_state = "(java_set state leader (?new_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
     have jc: "java_call state (Java_CoordinationState_handlePublishResponse
                                    voter
                                    voter_role
@@ -197,9 +194,9 @@ qed
 
 text \<open>
   A coordinating-only node that has not replaced its persisted state replaces it at its first commit by the state that it started
-  with, which is ahead of the persisted state (\<open>replaced_on_disk_state\<close>, \<open>persisted_state_link\<close>). Its abstract node described
-  the persisted state, so it now catches up with the replaced on-disk state in the way that a restart does. This needs that the
-  position that the node started with was published, which is what \<open>copies_ok\<close> says (\<open>startup_published\<close>).
+  with, which is ahead of the persisted state (\<open>replaced_on_disk_state\<close>, \<open>persisted_state_link\<close>). The persisted state of such a node is derived from its paths, so the call itself changes only the in-memory state (it no longer
+  remembers the state that it started with) and the abstract node does not move; the write that the commit makes puts the replaced state on the paths, and the last step of that write is where the abstract node
+  catches up with it (\<open>simulate_new_state\<close> in \<open>Disk\<close>, used in \<open>Refinement\<close>, which needs that the position that the node started with was published: \<open>copies_ok\<close>, \<open>startup_published\<close>).
 \<close>
 
 lemma java_started_of_running: "java_running state node \<Longrightarrow> java_started state node"
@@ -405,10 +402,7 @@ next
               node
               new_memory
               (java_persisted_state (java_set state node new_memory) node) \<Longrightarrow>
-          linked
-              initial_configuration
-              (java_set state node new_memory)
-              abstract_state"
+          linked initial_configuration (java_set state node new_memory) abstract_state"
       proof -
         fix new_memory new_persisted_state
         assume nm: "node_role new_memory \<noteq> Master_Eligible" and nw: "\<not> election_won new_memory"
@@ -420,10 +414,7 @@ next
                        node
                        new_memory
                        (java_persisted_state (java_set state node new_memory) node)"
-        show "linked
-                  initial_configuration
-                  (java_set state node new_memory)
-                  abstract_state"
+        show "linked initial_configuration (java_set state node new_memory) abstract_state"
           by (rule link_update[where node=node, OF link grows_refl])
              (use nm nw jv pv ml dl linkedD(4)[OF link] alive in \<open>auto simp: node_frame_def\<close>)
       qed
@@ -457,10 +448,7 @@ next
                        ?new_memory
                        (java_persisted_state (java_set state node ?new_memory) node)"
           using dl ps_same by simp
-        have "linked
-                  initial_configuration
-                  (java_set state node ?new_memory)
-                  abstract_state"
+        have "linked initial_configuration (java_set state node ?new_memory) abstract_state"
           by (rule gen) (use dl' fields no_votes coord in \<open>simp_all add: fields\<close>)
         with jc show ?thesis by (intro exI[of _ abstract_state]) simp
       next
@@ -494,10 +482,7 @@ next
                        ?new_node_state
                        (java_persisted_state (java_set state node ?new_node_state) node)"
           using dl ps_same by simp
-        have "linked
-                  initial_configuration
-                  (java_set state node ?new_node_state)
-                  abstract_state"
+        have "linked initial_configuration (java_set state node ?new_node_state) abstract_state"
           by (rule gen) (use dl' fields no_votes new_ml nonmaster in \<open>simp_all add: fields\<close>)
         with jc show ?thesis by (intro exI[of _ abstract_state]) simp
       qed

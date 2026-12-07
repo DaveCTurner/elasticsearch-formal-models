@@ -497,10 +497,18 @@ next
           using prepare_contract inner_def by (simp del: java_call.simps)
         have read_start: "start_on_disk_state inner = read_state" using inner_def by simp
         have rise_g: "java_started state node \<Longrightarrow>
-            ahead_ok initial_configuration (java_messages state) (java_persisted_state state node) (node_guarantee_state state node)"
+            ahead_ok
+                initial_configuration
+                (java_messages state)
+                (java_persisted_state state node)
+                (node_guarantee_state state node)"
           using start_rise unfolding guarantee_ahead_ok_def by blast
         have read_rise: "java_started state node \<Longrightarrow>
-            ahead_ok initial_configuration (java_messages state) (node_guarantee_state state node) read_state"
+            ahead_ok
+                initial_configuration
+                (java_messages state)
+                (node_guarantee_state state node)
+                read_state"
           using start_rise restart unfolding guarantee_ahead_ok_def by blast
         from simulate_restart_reads_coordinating[OF target alive refl rise_g read_rise,
                                                   where ephemeral = "Suc (ephemeral_id (java_memory state node))" and paths = paths]
@@ -516,10 +524,13 @@ next
                                     (java_recorded state node))
                                next_abstract"
           and sent: "publications_sent next_abstract = publications_sent abstract_state" by blast
-        have starting_link: "linked initial_configuration
-                                    (java_to_starting state node inner (writer_paths state inner)) next_abstract"
+        have starting_link: "linked
+                                 initial_configuration
+                                 (java_to_starting state node inner (writer_paths state inner))
+                                 next_abstract"
           by (rule linked_to_starting[OF started read_start refl start_link])
-        have call_eq: "java_call state action = java_to_starting state node inner (writer_paths state inner)"
+        have call_eq: "java_call state action
+                       = java_to_starting state node inner (writer_paths state inner)"
           using starting inner_def by simp
         have "linked initial_configuration (java_call state action) next_abstract" using starting_link call_eq by simp
         then show ?thesis
@@ -651,7 +662,8 @@ next
           next
             case False
             with stored have "java_starting ?completed (action_node inner)" unfolding stored_node_def by blast
-            then obtain paths loaded ephemeral where "java_node ?completed (action_node inner) = Starting paths loaded ephemeral"
+            then obtain paths loaded ephemeral where "java_node ?completed (action_node inner)
+                                                      = Starting paths loaded ephemeral"
               unfolding java_starting_def by blast
             then show ?thesis by (simp add: java_memory_def)
           qed
@@ -663,15 +675,24 @@ next
             by (rule writer_target_call[OF writer pending target_stored nf nonstart])
           from coord_call_cases[OF role_state inner_write nonstart] target_some
           obtain leader position startup_term startup_position where
-            inner_eq: "inner = Java_CoordinationState_handleCommit (action_node inner) leader position"
+            inner_eq: "inner
+                       = Java_CoordinationState_handleCommit (action_node inner) leader position"
             and startup: "startup_persisted (java_memory state (action_node inner)) = Some (startup_term, startup_position)"
             and replaced: "java_call_target state inner = Some (replaced_on_disk_state startup_term startup_position)"
             by auto
           have complete_eq: "complete_target state inner = replaced_on_disk_state startup_term startup_position"
             using replaced nonstart by (simp add: complete_target_def)
-          have call_ne: "java_call state (Java_CoordinationState_handleCommit (action_node inner) leader position) \<noteq> state"
+          have call_ne: "java_call state (Java_CoordinationState_handleCommit
+                                              (action_node inner)
+                                              leader
+                                              position) \<noteq> state"
           proof
-            assume eq_state: "java_call state (Java_CoordinationState_handleCommit (action_node inner) leader position) = state"
+            assume eq_state: "java_call state (Java_CoordinationState_handleCommit
+                                                   (action_node inner)
+                                                   leader
+                                                   position)
+                              =
+                               state"
             then have "java_call state inner = state" using inner_eq by simp
             then have "java_call_target state inner = None" by (simp add: java_write_target_def role_state startup)
             then show False using target_some by simp
@@ -685,8 +706,12 @@ next
             "startup_persisted (java_memory ?completed (action_node inner)) = None"
             "java_messages (java_call state inner) = java_messages state"
             using fc comp_eq inner_eq by (simp_all del: java_call.simps)
-          have old_link: "persisted_state_link initial_configuration abstract_state (action_node inner)
-                            (java_memory state (action_node inner)) (java_persisted_state state (action_node inner))"
+          have old_link: "persisted_state_link
+                              initial_configuration
+                              abstract_state
+                              (action_node inner)
+                              (java_memory state (action_node inner))
+                              (java_persisted_state state (action_node inner))"
             using linkedD(8)[OF link alive] role_state by simp
           have old_facts:
             "position_term (last_accepted_position (java_memory state (action_node inner))) \<le> current_term (java_memory state (action_node inner))"
@@ -701,8 +726,11 @@ next
             by (rule rise_last[OF Java_Writer_completeCommit inner_write inner_contract guard last])
           have last_eq: "last_state state inner path = java_call state action"
             using eq_last by (simp add: last_state_def)
-          have ahead: "ahead_ok initial_configuration (java_messages state) (java_persisted_state state (action_node inner))
-                         (complete_target state inner)"
+          have ahead: "ahead_ok
+                           initial_configuration
+                           (java_messages state)
+                           (java_persisted_state state (action_node inner))
+                           (complete_target state inner)"
             and pers: "java_persisted_state (java_call state action) (action_node inner) = complete_target state inner"
             and started_final: "java_started (java_call state action) (action_node inner)"
             using lr unfolding last_rise_def last_eq by blast+
@@ -1066,7 +1094,7 @@ qed
 
 text \<open>
   The guarantee state of every node that has started is ahead of its persisted state, and a restart that meets the contract reads a state ahead of it (\<open>guarantee_ahead_ok\<close>), for every reachable state: what
-  the first step of a start, and a start that writes nothing, ask of the update of the stored persisted state (\<open>java_with_guarantee\<close>).
+  the first step of a start, and a start that writes nothing, ask of the rise of the persisted state of a node that reads the one that its paths guarantee.
 \<close>
 
 theorem java_guarantee_ahead:
