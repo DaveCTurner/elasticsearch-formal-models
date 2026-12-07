@@ -257,13 +257,7 @@ definition java_put ::
   "java_state \<Rightarrow> node \<Rightarrow> bool \<Rightarrow> node_memory_state \<Rightarrow> message set \<Rightarrow> java_state" where
   "java_put state node condition new_node_memory_state new_messages =
     (if java_running state node \<and> condition
-     then (java_set
-               state
-               node
-               (if node_role new_node_memory_state = Master_Eligible
-                then persisted_state_of new_node_memory_state
-                else java_persisted_state state node)
-               new_node_memory_state)
+     then (java_set state node new_node_memory_state)
             \<lparr>java_messages := java_messages state \<union> new_messages\<rparr>
      else state)"
 
@@ -273,14 +267,14 @@ lemma java_put_changed:
   by (cases "java_running state node \<and> condition") (simp_all add: java_put_def)
 
 definition java_persist ::
-  "java_state \<Rightarrow> node \<Rightarrow> bool \<Rightarrow> node_memory_state \<Rightarrow> on_disk_state \<Rightarrow> java_state" where
-  "java_persist state node condition new_node_memory_state new_on_disk_state =
+  "java_state \<Rightarrow> node \<Rightarrow> bool \<Rightarrow> node_memory_state \<Rightarrow> java_state" where
+  "java_persist state node condition new_node_memory_state =
     (if java_running state node \<and> condition
-     then java_set state node new_on_disk_state new_node_memory_state
+     then java_set state node new_node_memory_state
      else state)"
 
 lemma java_persist_changed:
-  "java_persist state node condition new_node_memory_state new_on_disk_state \<noteq> state \<Longrightarrow>
+  "java_persist state node condition new_node_memory_state \<noteq> state \<Longrightarrow>
     java_running state node \<and> condition"
   by (cases "java_running state node \<and> condition") (simp_all add: java_persist_def)
 
@@ -290,8 +284,7 @@ text \<open>
   not write the paths of the node. A master-eligible node writes whenever the call is a call that writes, and writes the persisted state that the call returns. A data node writes if the
   call changes the persisted state that it persists (a write of its worker), and writes that state. A coordinating-only node writes
   once: at its first commit, which replaces the persisted state that it started with (\<open>replaced_on_disk_state\<close>, see above) and forgets
-  the term and the position that it started with (\<open>startup_persisted\<close> goes from \<open>Some (startup_term, startup_position)\<close> to \<open>None\<close>). The target of that write does not
-  depend on the persisted state that the model stores for a coordinating-only node (\<open>paths_guaranteed\<close>), only on the memory of the node.
+  the term and the position that it started with (\<open>startup_persisted\<close> goes from \<open>Some (startup_term, startup_position)\<close> to \<open>None\<close>). The target of that write depends only on the memory of the node.
 \<close>
 
 definition java_write_target :: "java_state \<Rightarrow> java_state \<Rightarrow> node \<Rightarrow> on_disk_state option" where
@@ -501,7 +494,6 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                      node
                      accepted
                      (committed_memory_state\<lparr>startup_persisted := None\<rparr>)
-                     (replaced_on_disk_state startup_term startup_position)
             else java_put state node accepted committed_memory_state {}
         | None \<Rightarrow> java_put state node accepted committed_memory_state {})"
 (* A node is started with the on-disk state that loadBestOnDiskState read from the paths that it is given: the action carries it,
@@ -572,19 +564,17 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    that changes the persisted state that it persists, and a coordinating-only node writes replaced_on_disk_state startup_term startup_position exactly when the call takes its
    startup_persisted from Some (startup_term, startup_position) to None (its first commit), and otherwise does not write. In Java the first commit of a
    CoordinatingOnlyPersistedState always writes its stateForPersistence, so a first commit whose replaced state equals the persisted state is a write here too (an earlier
-   version of the model saw no write, because it compared persisted states). The target of a coordinating-only node no longer reads the stored persisted state
-   (paths_guaranteed).
+   version of the model saw no write, because it compared persisted states). The target of a coordinating-only node reads only its memory.
 
-   THE STORED PERSISTED STATE OF A NODE THAT IS STARTING OR COORDINATING-ONLY. The persisted state of a node that is running and master-eligible or
+   THE PERSISTED STATE OF A NODE THAT IS STARTING OR COORDINATING-ONLY. The persisted state of a node that is running and master-eligible or
    data is in memory, and no step of a write changes it. The persisted state of a node that is starting up, or running as a coordinating-only
-   node, is the stored persisted state (java_persisted_state), which is bookkeeping of the model for what the paths guarantee a restart that is given
-   the recorded paths: the model does not follow what Java has in memory for these nodes (a coordinating-only node keeps in memory the state
-   that it read; a node that is starting holds the state that its start read, fixed while the start writes, starting_memory in Node_State). A step of a write that is not the last writes one path, which can raise what every recorded
-   path holds, so it also sets the stored persisted state of such a node to what the recorded paths now guarantee (java_with_guarantee, in
-   Data_Paths: guarantee_state of the copies of the recorded paths after the write). For any other node it changes nothing. The last step needs no
-   such update: the target is then what every path of the write holds and the paths of the write become the recorded paths, so for a
-   coordinating-only node the persisted state that it stores is the guarantee, and a node that finishes starting stores nothing. The abstract
-   node catches up with the stored persisted state silently (Refinement). The first step of a start (java_to_starting) sets it too, to the guarantee state of the recorded paths of the node that it makes starting up, and so does a start that writes nothing (the persisted state of such a node rises from the persisted state of the incarnation that it replaces, in memory, to what its recorded paths guarantee, which is ahead of it). No behaviour of Java changes.
+   node, is derived (java_persisted_state, node_guarantee_state): it is what the recorded paths guarantee a restart that is given the recorded paths, the guarantee state of the
+   copies on the recorded paths. This is bookkeeping of the model, which does not follow what Java has in memory for these nodes (a coordinating-only node keeps in memory the state
+   that it read; a node that is starting holds the state that its start read, fixed while the start writes, starting_memory in Node_State). A step of a write that is not the last writes one path,
+   which can raise what the recorded paths guarantee, so the persisted state of such a node rises with it, because it is a function of the copies. The last step
+   sets the copies and the recorded paths: the target is then what every path of the write holds and the paths of the write become the recorded paths, so for a
+   coordinating-only node the persisted state is the target, and a node that finishes starting is running with the state that it read. The abstract
+   node catches up with the persisted state silently (Refinement). The first step of a start (java_to_starting) keeps the copies and the recorded paths of the node that it makes starting up, so its persisted state is the guarantee of its recorded paths, which is ahead of the persisted state of the incarnation that it replaces (in memory, for a master-eligible or data node), and so does a start that writes nothing. No behaviour of Java changes.
 
    If completing a commit fails then the writer throws an IOError, having written some paths and not others
    (Java_Writer_completeCommit_fails). The call does not return, so it persists nothing and sends no message, and its in-memory
@@ -640,27 +630,17 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
         then (if java_remaining state node = {path}
               then java_with_recorded
                        (java_with_copies
-                            (java_with_write
-                                 (java_with_persisted_state completed node target)
-                                 node
-                                 None
-                                 {}
-                                 False)
+                            (java_with_write completed node None {} False)
                             node
                             ((java_copies completed node)(path := Some target)))
                        node
                        (writer_paths state action)
-              else java_with_guarantee
-                       (java_with_write
-                            (java_with_copies
-                                 state
-                                 node
-                                 ((java_copies state node)(path := Some target)))
-                            node
-                            (Some (action, target))
-                            (java_remaining state node - {path})
-                            False)
-                       node)
+              else java_with_write
+                       (java_with_copies state node ((java_copies state node)(path := Some target)))
+                       node
+                       (Some (action, target))
+                       (java_remaining state node - {path})
+                       False)
         else state)"
 | "java_call state (Java_Writer_completeCommit_fails action) =
     (let node = action_node action
@@ -731,8 +711,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
             (node_memory_state\<lparr>
               claimed_term              := None,
               completed_persisted_state := Some ((java_persisted_state state node)\<lparr>on_disk_term := the (claimed_term node_memory_state)\<rparr>)
-            \<rparr>)
-            ((java_persisted_state state node)\<lparr>on_disk_term := the (claimed_term node_memory_state)\<rparr>))"
+            \<rparr>))"
 | "java_call state (Java_AsyncPersistedState_doRun_setLastAcceptedState node) =
     (let node_memory_state = java_memory state node
      in java_persist
@@ -749,12 +728,6 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                 on_disk_accepted_configuration  := stale_config,
                 on_disk_committed_configuration := stale_config
               \<rparr>)
-            \<rparr>)
-            ((java_persisted_state state node)\<lparr>
-              on_disk_position                := fst (the (claimed_state node_memory_state)),
-              on_disk_value                   := snd (the (claimed_state node_memory_state)),
-              on_disk_accepted_configuration  := stale_config,
-              on_disk_committed_configuration := stale_config
             \<rparr>))"
 
 text \<open>
@@ -776,7 +749,6 @@ lemma java_complete_start:
    = java_start
          state
          node
-         (if new_role = Coordinating_Only then java_persisted_state state node else read_state)
          ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := java_ephemeral_id state node\<rparr>)
          paths
          (if new_role = Coordinating_Only then java_recorded state node else paths)"
@@ -786,7 +758,7 @@ lemma java_complete_messages[simp]: "java_messages (java_complete state action) 
 proof (cases "is_start action")
   case True
   then show ?thesis
-    by (cases action) (simp_all add: java_complete_start)
+    by (cases action) (simp_all add: java_complete_start java_finish_start_def)
 next
   case False
   then show ?thesis by (simp add: java_complete_nonstart)
