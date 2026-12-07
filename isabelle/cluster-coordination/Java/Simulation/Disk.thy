@@ -1454,6 +1454,233 @@ proof -
 qed
 
 text \<open>
+  The persisted state of a node that reads the one that its paths guarantee (\<open>stored_node\<close>: it is starting up, or running as a coordinating-only node) rises when the paths change: a step of a write
+  that is not the last, a start that writes nothing, or the first step of a start. The abstract node catches up with the new persisted state by silent transitions, exactly as with a restart
+  that reads that state (\<open>restart_catch_up_started\<close>), and nothing else is observable: a node that is not master-eligible sends nothing that the link reads (\<open>wire_link\<close> only ties the
+  messages of master-eligible nodes). \<open>simulate_new_state\<close> says this for any state \<open>new_state\<close> that differs from \<open>state\<close> in the lifecycle of \<open>node\<close> alone, in which the node is coordinating-only and persists a state that is
+  ahead of the one that it had (\<open>ahead_ok\<close>) and that its memory does not fall below: this is the link to the persisted state of a node that is not master-eligible (\<open>persisted_state_link\<close>), which
+  the memory of the node must meet. \<open>simulate_persisted_rise\<close> is the case in which the in-memory state of the node does not change: the new persisted state must still not exceed what the node holds in memory (\<open>bounds\<close>: the
+  guarantee is at most the state that the node started with); the in-memory state of one that is starting up does not change either (\<open>starting_memory\<close>), and the new persisted state must not exceed the state that
+  it holds in memory (\<open>bounds_starting\<close>: the guarantee is at most the state that the start reads, which is the state that the memory was built from).
+\<close>
+
+lemma simulate_new_state:
+  assumes started: "java_started state node"
+  assumes ahead: "ahead_ok
+                      initial_configuration
+                      (java_messages state)
+                      (java_persisted_state state node)
+                      new_persisted_state"
+  assumes msgs: "java_messages new_state = java_messages state"
+  assumes others: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_node new_state other_node = java_node state other_node"
+  assumes alive_new: "\<not> java_decommissioned new_state node"
+  assumes pers: "java_persisted_state new_state node = new_persisted_state"
+  assumes role: "node_role (java_memory new_state node) = Coordinating_Only"
+  assumes won: "\<not> election_won (java_memory new_state node)" "join_votes (java_memory new_state node) = {}"
+    "publish_votes (java_memory new_state node) = {}"
+  assumes mem1: "position_term (last_accepted_position (java_memory new_state node)) \<le> current_term (java_memory new_state node)"
+  assumes mem2: "on_disk_term new_persisted_state \<le> current_term (java_memory new_state node)"
+    "on_disk_position new_persisted_state \<le> last_accepted_position (java_memory new_state node)"
+  assumes mem3: "\<And>startup_term startup_position.
+      startup_persisted (java_memory new_state node) = Some (startup_term, startup_position) \<Longrightarrow>
+      on_disk_term new_persisted_state \<le> startup_term
+      \<and> on_disk_position new_persisted_state \<le> startup_position
+      \<and> position_term startup_position \<le> on_disk_term new_persisted_state
+      \<and> startup_term \<le> current_term (java_memory new_state node)
+      \<and> startup_position \<le> last_accepted_position (java_memory new_state node)"
+  shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
+                               \<and> linked initial_configuration new_state next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
+proof -
+  have alive: "\<not> java_decommissioned state node"
+    using started by (cases "java_node state node") (simp_all add: java_started_def java_decommissioned_def)
+  obtain next_abstract_state where rc_next: "restart_catch_up
+                                                 initial_configuration
+                                                 abstract_state
+                                                 node
+                                                 new_persisted_state
+                                                 next_abstract_state"
+    using restart_catch_up_started[OF alive started ahead] by blast
+  then have steps: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state"
+    and grown: "grows abstract_state next_abstract_state"
+    and frame: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame
+                                                     abstract_state
+                                                     next_abstract_state
+                                                     other_node"
+    and sent: "publications_sent next_abstract_state = publications_sent abstract_state"
+    and persisted_state_next: "\<And>other_role. memory_persisted_state_link
+                                                initial_configuration
+                                                next_abstract_state
+                                                node
+                                                (memory_of_persisted_state other_role new_persisted_state)"
+    unfolding restart_catch_up_def by blast+
+  have reach_next: "abstract_model.abstract_reachable initial_configuration next_abstract_state"
+    by (rule silent_transitions_reachable[OF reach steps])
+  have refl: "persisted_state_catch_up
+                  initial_configuration
+                  next_abstract_state
+                  node
+                  new_persisted_state"
+    by (rule persisted_state_catch_up_refl[OF reach_next persisted_state_next[of Coordinating_Only]])
+  have link_new: "persisted_state_link
+                      initial_configuration
+                      next_abstract_state
+                      node
+                      (java_memory new_state node)
+                      new_persisted_state"
+  proof (cases "startup_persisted (java_memory new_state node)")
+    case None
+    then show ?thesis using refl role mem1 mem2 by (simp add: persisted_state_link_def)
+  next
+    case (Some pair)
+    then obtain startup_term startup_position where eq: "startup_persisted (java_memory new_state node) = Some (startup_term, startup_position)"
+      by (cases pair) simp
+    show ?thesis using refl role mem1 mem2 mem3[OF eq] eq by (simp add: persisted_state_link_def)
+  qed
+  have "linked initial_configuration new_state next_abstract_state"
+  proof (rule link_update[OF link grown, where node = node])
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory new_state other_node = java_memory state other_node
+                                           \<and> java_persisted_state new_state other_node = java_persisted_state state other_node"
+      using others by (simp add: java_memory_def java_persisted_state_def)
+    show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow> node_link
+                                                                          initial_configuration
+                                                                          next_abstract_state
+                                                                          node
+                                                                          (java_memory new_state node)"
+      using role by simp
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame abstract_state next_abstract_state other_node" by (rule frame)
+    show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow>
+        java_persisted_state new_state node = persisted_state_of (java_memory new_state node)" using role by simp
+    show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow>
+        \<forall>voter\<in>publish_votes (java_memory new_state node).
+          Response_Msg
+              voter
+              Master_Eligible
+              (address_of new_state node)
+              (last_published_position (java_memory new_state node))
+            \<in> java_messages new_state" using role by simp
+    show "node_role (java_memory new_state node) = Data_Only \<Longrightarrow> memory_link
+                                                                    next_abstract_state
+                                                                    node
+                                                                    (java_memory new_state node)"
+      using role by simp
+    show "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow>
+        \<not> election_won (java_memory new_state node)
+        \<and> join_votes (java_memory new_state node) = {}
+        \<and> publish_votes (java_memory new_state node) = {}" using won by blast
+    show "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow>
+        persisted_state_link
+            initial_configuration
+            next_abstract_state
+            node
+            (java_memory new_state node)
+            (java_persisted_state new_state node)"
+      using link_new pers by simp
+    show "java_messages state \<subseteq> java_messages new_state" using msgs by simp
+    show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link next_abstract_state message"
+      using msgs by simp
+    show "wire_unique (java_messages new_state)" using linkedD(4)[OF link] msgs by simp
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_node new_state other_node = java_node state other_node" by (rule others)
+    show "\<not> java_decommissioned new_state node" by (rule alive_new)
+  qed
+  then show ?thesis using steps sent by (intro exI[of _ next_abstract_state]) simp
+qed
+
+lemma simulate_persisted_rise:
+  assumes started: "java_started state node"
+  assumes stored: "stored_node state node"
+  assumes ahead: "ahead_ok
+                      initial_configuration
+                      (java_messages state)
+                      (java_persisted_state state node)
+                      new_persisted_state"
+  assumes bounds: "java_running state node \<Longrightarrow> \<exists>startup_term startup_position.
+      startup_persisted (java_memory state node) = Some (startup_term, startup_position)
+      \<and> on_disk_term new_persisted_state \<le> startup_term
+      \<and> on_disk_position new_persisted_state \<le> startup_position"
+  assumes bounds_starting: "java_starting state node \<Longrightarrow>
+      on_disk_term new_persisted_state \<le> current_term (java_memory state node)
+      \<and> on_disk_position new_persisted_state \<le> last_accepted_position (java_memory state node)"
+  assumes msgs: "java_messages new_state = java_messages state"
+  assumes others: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_node new_state other_node = java_node state other_node"
+  assumes alive_new: "\<not> java_decommissioned new_state node"
+  assumes memory: "java_memory new_state node = java_memory state node"
+  assumes pers: "java_persisted_state new_state node = new_persisted_state"
+  shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
+                               \<and> linked initial_configuration new_state next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
+proof -
+  have alive: "\<not> java_decommissioned state node"
+    using started by (cases "java_node state node") (simp_all add: java_started_def java_decommissioned_def)
+  have old_link: "persisted_state_link
+                      initial_configuration
+                      abstract_state
+                      node
+                      (java_memory state node)
+                      (java_persisted_state state node)"
+  proof -
+    have "node_role (java_memory state node) \<noteq> Master_Eligible"
+    proof (cases "java_running state node")
+      case True
+      then show ?thesis using stored_node_running[OF True stored] by simp
+    next
+      case False
+      with stored have "java_starting state node" unfolding stored_node_def by blast
+      then obtain paths loaded ephemeral where "java_node state node
+                                                = Starting paths loaded ephemeral" unfolding java_starting_def by blast
+      then show ?thesis by (simp add: java_memory_def)
+    qed
+    then show ?thesis using linkedD(8)[OF link alive] by blast
+  qed
+  have facts: "node_role (java_memory state node) = Coordinating_Only
+               \<and> \<not> election_won (java_memory state node) \<and> join_votes (java_memory state node) = {}
+               \<and> publish_votes (java_memory state node) = {}
+               \<and> position_term (last_accepted_position (java_memory state node)) \<le> current_term (java_memory state node)
+               \<and> on_disk_term new_persisted_state \<le> current_term (java_memory state node)
+               \<and> on_disk_position new_persisted_state \<le> last_accepted_position (java_memory state node)
+               \<and> (\<forall>startup_term startup_position.
+                    startup_persisted (java_memory state node) = Some (startup_term, startup_position) \<longrightarrow>
+                    on_disk_term new_persisted_state \<le> startup_term
+                    \<and> on_disk_position new_persisted_state \<le> startup_position
+                    \<and> position_term startup_position \<le> on_disk_term new_persisted_state
+                    \<and> startup_term \<le> current_term (java_memory state node)
+                    \<and> startup_position \<le> last_accepted_position (java_memory state node))"
+  proof (cases "java_running state node")
+    case False
+    with stored have starting: "java_starting state node" unfolding stored_node_def by blast
+    then obtain paths loaded ephemeral where node_eq: "java_node state node
+                                                       = Starting paths loaded ephemeral"
+      unfolding java_starting_def by blast
+    have mem_old: "java_memory state node = starting_memory loaded ephemeral" using node_eq by (simp add: java_memory_def)
+    have below: "on_disk_term new_persisted_state \<le> on_disk_term loaded" "on_disk_position new_persisted_state \<le> on_disk_position loaded"
+      using bounds_starting[OF starting] by (simp_all add: mem_old)
+    have wf_loaded: "position_term (on_disk_position loaded) \<le> on_disk_term loaded"
+      using old_link unfolding persisted_state_link_def mem_old by simp
+    show ?thesis using below wf_loaded by (simp add: mem_old)
+  next
+    case running: True
+    have role_old: "node_role (java_memory state node) = Coordinating_Only" by (rule stored_node_running[OF running stored])
+    obtain startup_term startup_position where startup: "startup_persisted (java_memory state node) = Some (startup_term, startup_position)"
+      and below: "on_disk_term new_persisted_state \<le> startup_term" "on_disk_position new_persisted_state \<le> startup_position"
+      using bounds[OF running] by blast
+    from old_link role_old startup have old_facts:
+      "position_term (last_accepted_position (java_memory state node)) \<le> current_term (java_memory state node)"
+      "position_term startup_position \<le> on_disk_term (java_persisted_state state node)"
+      "startup_term \<le> current_term (java_memory state node)"
+      "startup_position \<le> last_accepted_position (java_memory state node)"
+      unfolding persisted_state_link_def by simp_all
+    have term_up: "on_disk_term (java_persisted_state state node) \<le> on_disk_term new_persisted_state"
+      by (rule ahead_ok_rank_term(2)[OF ahead])
+    have "\<not> election_won (java_memory state node)" "join_votes (java_memory state node) = {}" "publish_votes (java_memory state node) = {}"
+      using linkedD(7)[OF link alive] linkedD(9)[OF link alive] linkedD(10)[OF link alive] role_old by simp_all
+    then show ?thesis using role_old startup below old_facts term_up by (auto intro: order_trans)
+  qed
+  show ?thesis
+    by (rule simulate_new_state[OF started ahead msgs others alive_new pers])
+       (use facts memory in \<open>simp_all\<close>)
+qed
+
+text \<open>
   A coordinating-only node that starts writes nothing: its persisted state is the one that it had, and its abstract node stays
   where it was. It remembers the state that it read, which is not behind its persisted state (\<open>persisted_state_link\<close>). A node that has
   never started reads the empty on-disk state, and it persists the empty on-disk state too.
@@ -1462,55 +1689,102 @@ text \<open>
 lemma simulate_restart_reads_coordinating:
   assumes target: "start_target initial_configuration state node read_state"
   assumes alive: "\<not> java_decommissioned state node"
-  shows "linked
-             initial_configuration
-             (java_start
-                  state
-                  node
-                  ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>)
-                  paths
-                  recorded)
-             abstract_state"
-proof -
+  assumes recorded: "recorded = java_recorded state node"
+  assumes rise: "java_started state node \<Longrightarrow>
+      ahead_ok initial_configuration (java_messages state) (java_persisted_state state node) (node_guarantee_state state node)"
+  assumes read_rise: "java_started state node \<Longrightarrow>
+      ahead_ok initial_configuration (java_messages state) (node_guarantee_state state node) read_state"
+  shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
+                               \<and> linked
+                                     initial_configuration
+                                     (java_start
+                                          state
+                                          node
+                                          ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>)
+                                          paths
+                                          recorded)
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
+proof (cases "java_started state node")
+  case started: True
   let ?new_memory = "(memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>"
-  obtain new_state where new_state_eq:
-    "new_state = java_start state node ?new_memory paths recorded" by simp
-  have persisted_state_link_holds: "persisted_state_link initial_configuration abstract_state node ?new_memory (java_persisted_state state node)"
-  proof (cases "java_started state node")
-    case started: True
-    have cu: "persisted_state_catch_up
-                  initial_configuration
-                  abstract_state
-                  node
-                  (java_persisted_state state node)"
-      by (rule started_persisted_state_catch_up[OF alive started])
-    then have persisted_state_wf: "position_term (on_disk_position (java_persisted_state state node)) \<le> on_disk_term (java_persisted_state state node)"
-      unfolding persisted_state_catch_up_def by blast
-    have kinds: "ahead_ok
-                     initial_configuration
-                     (java_messages state)
-                     (java_persisted_state state node)
-                     read_state"
-      using target started unfolding start_target_def by blast
-    note bounds = ahead_ok_bounds[OF kinds persisted_state_wf]
-    show ?thesis using cu bounds unfolding persisted_state_link_def by (simp add: memory_of_persisted_state_def)
+  let ?new_state = "java_start state node ?new_memory paths recorded"
+  have mem_eq: "java_memory ?new_state node = ?new_memory" by (simp add: java_start_def java_memory_def)
+  have pers: "java_persisted_state ?new_state node = node_guarantee_state state node"
+    by (simp add: recorded node_guarantee_state_def)
+  have cu: "persisted_state_catch_up
+                initial_configuration
+                abstract_state
+                node
+                (java_persisted_state state node)"
+    by (rule started_persisted_state_catch_up[OF alive started])
+  then have persisted_state_wf: "position_term (on_disk_position (java_persisted_state state node)) \<le> on_disk_term (java_persisted_state state node)"
+    unfolding persisted_state_catch_up_def by blast
+  have kinds: "ahead_ok
+                   initial_configuration
+                   (java_messages state)
+                   (java_persisted_state state node)
+                   read_state"
+    using target started unfolding start_target_def by blast
+  note bounds = ahead_ok_bounds[OF kinds persisted_state_wf]
+  note ahead = rise[OF started]
+  note read = read_rise[OF started]
+  have term_up: "on_disk_term (java_persisted_state state node) \<le> on_disk_term (node_guarantee_state state node)"
+    by (rule ahead_ok_rank_term(2)[OF ahead])
+  have below_term: "on_disk_term (node_guarantee_state state node) \<le> on_disk_term read_state"
+    by (rule ahead_ok_rank_term(2)[OF read])
+  have below_position: "on_disk_position (node_guarantee_state state node) \<le> on_disk_position read_state"
+    by (rule on_disk_state_order_position_le[OF ahead_ok_rank_term(1)[OF read]])
+  show ?thesis
+  proof (rule simulate_new_state[OF started ahead, where new_state = ?new_state])
+    show "java_messages ?new_state = java_messages state" by (simp add: java_start_def)
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_node ?new_state other_node = java_node state other_node"
+      by (simp add: java_start_def)
+    show "\<not> java_decommissioned ?new_state node" by (simp add: java_start_def java_decommissioned_def)
+    show "java_persisted_state ?new_state node = node_guarantee_state state node" by (rule pers)
+    show "node_role (java_memory ?new_state node) = Coordinating_Only" by (simp add: mem_eq)
+    show "\<not> election_won (java_memory ?new_state node)" by (simp add: mem_eq memory_of_persisted_state_def)
+    show "join_votes (java_memory ?new_state node) = {}" by (simp add: mem_eq memory_of_persisted_state_def)
+    show "publish_votes (java_memory ?new_state node) = {}" by (simp add: mem_eq memory_of_persisted_state_def)
+    show "position_term (last_accepted_position (java_memory ?new_state node)) \<le> current_term (java_memory ?new_state node)"
+      using bounds(1,3) by (auto simp: mem_eq memory_of_persisted_state_def intro: order_trans)
+    show "on_disk_term (node_guarantee_state state node) \<le> current_term (java_memory ?new_state node)"
+      using below_term by (simp add: mem_eq memory_of_persisted_state_def)
+    show "on_disk_position (node_guarantee_state state node) \<le> last_accepted_position (java_memory ?new_state node)"
+      using below_position by (simp add: mem_eq memory_of_persisted_state_def)
   next
-    case unstarted: False
-    then have never: "java_node state node = Never_Started" using alive
-      by (cases "java_node state node") (simp_all add: java_started_def java_decommissioned_def)
-    have read: "read_state = no_on_disk_state" using target unstarted unfolding start_target_def by blast
-    have cu: "persisted_state_catch_up
-                  initial_configuration
-                  abstract_state
-                  node
-                  unstarted_persisted_state"
-      using linkedD(8)[OF link alive] never unfolding persisted_state_link_def
-      by (simp add: java_memory_def java_persisted_state_def unstarted_memory_def)
-    show ?thesis
-      using cu never read
-      unfolding persisted_state_link_def
-      by (simp add: java_persisted_state_def memory_of_persisted_state_def unstarted_persisted_state_def no_on_disk_state_def)
+    fix startup_term startup_position
+    assume "startup_persisted (java_memory ?new_state node) = Some (startup_term, startup_position)"
+    then have eq: "startup_term = on_disk_term read_state" "startup_position = on_disk_position read_state"
+      by (simp_all add: mem_eq memory_of_persisted_state_def)
+    show "on_disk_term (node_guarantee_state state node) \<le> startup_term
+          \<and> on_disk_position (node_guarantee_state state node) \<le> startup_position
+          \<and> position_term startup_position \<le> on_disk_term (node_guarantee_state state node)
+          \<and> startup_term \<le> current_term (java_memory ?new_state node)
+          \<and> startup_position \<le> last_accepted_position (java_memory ?new_state node)"
+      using eq below_term below_position bounds(3) term_up by (auto simp: mem_eq memory_of_persisted_state_def intro: order_trans)
   qed
+next
+  case unstarted: False
+  obtain new_state where new_state_eq:
+    "new_state = java_start state node ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>) paths recorded" by simp
+  let ?new_memory = "(memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := ephemeral\<rparr>"
+  have never: "java_node state node = Never_Started" using alive unstarted
+    by (cases "java_node state node") (simp_all add: java_started_def java_decommissioned_def)
+  have read: "read_state = no_on_disk_state" using target unstarted unfolding start_target_def by blast
+  have cu: "persisted_state_catch_up
+                initial_configuration
+                abstract_state
+                node
+                unstarted_persisted_state"
+    using linkedD(8)[OF link alive] never unfolding persisted_state_link_def
+    by (simp add: java_memory_def java_persisted_state_def unstarted_memory_def)
+  have persisted_state_link_holds: "persisted_state_link initial_configuration abstract_state node ?new_memory unstarted_persisted_state"
+    using cu read unfolding persisted_state_link_def
+    by (simp add: memory_of_persisted_state_def unstarted_persisted_state_def no_on_disk_state_def)
+  have rec_none: "java_recorded state node = {}" using never by (simp add: java_recorded_def)
+  have pers_new: "java_persisted_state new_state node = unstarted_persisted_state"
+    using recorded rec_none by (simp add: new_state_eq unstarted_persisted_state_def no_on_disk_state_def)
   have "linked initial_configuration new_state abstract_state"
   proof (rule link_update[OF link grows_refl, where node = node])
     show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory new_state other_node = java_memory state other_node
@@ -1547,7 +1821,7 @@ proof -
             node
             (java_memory new_state node)
             (java_persisted_state new_state node)"
-      using persisted_state_link_holds by (simp add: new_state_eq)
+      using persisted_state_link_holds pers_new by (simp add: new_state_eq)
     show "java_messages state \<subseteq> java_messages new_state" by (simp add: new_state_eq)
     show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
           wire_link abstract_state message"
@@ -1558,12 +1832,13 @@ proof -
       by (simp add: new_state_eq)
     show "\<not> java_decommissioned new_state node" by (simp add: new_state_eq)
   qed
-  then show ?thesis using new_state_eq by simp
+  then show ?thesis using new_state_eq by (intro exI[of _ abstract_state]) simp
 qed
 
 lemma simulate_restart_reads_moving:
   assumes target: "start_target initial_configuration state node read_state"
   assumes alive: "\<not> java_decommissioned state node"
+  assumes noncoordinating: "new_role \<noteq> Coordinating_Only"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
@@ -1712,7 +1987,7 @@ proof -
             node
             (java_memory new_state node)
             (java_persisted_state new_state node)"
-      using persisted_state_link_holds by (cases new_role) (simp_all add: new_state_eq)
+      using persisted_state_link_holds noncoordinating by (cases new_role) (simp_all add: new_state_eq)
     show "java_messages state \<subseteq> java_messages new_state" by (simp add: new_state_eq)
     show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link next_abstract_state message"
       by (simp add: new_state_eq)
@@ -1728,209 +2003,6 @@ qed
 
 
 text \<open>
-  The stored persisted state of a node that reads it (\<open>stored_node\<close>: it is starting up, or running as a coordinating-only node) is raised to a state that is ahead of it (\<open>ahead_ok\<close>), as a step of
-  a write does when the recorded paths guarantee more (\<open>java_with_guarantee\<close>). The abstract node catches up with it by silent transitions, exactly as with a restart that reads that
-  state (\<open>restart_catch_up_started\<close>), and nothing else is observable: a node that is not master-eligible sends nothing that the link reads (\<open>wire_link\<close> only ties the
-  messages of master-eligible nodes). For a node that is starting up or running the in-memory state does not change, and
-  the new stored state must still not exceed what the node holds in memory (\<open>bounds\<close>: the guarantee is at most the state that the node started with); the in-memory state of one that is starting up does not change either (\<open>starting_memory\<close>), and the new
-  stored state must not exceed the state that it holds in memory (\<open>bounds_starting\<close>: the guarantee is at most the state that the start reads, which is the state that the memory was built from).
-\<close>
-
-lemma simulate_stored_rise:
-  assumes started: "java_started state node"
-  assumes stored: "stored_node state node"
-  assumes ahead: "ahead_ok
-                      initial_configuration
-                      (java_messages state)
-                      (java_persisted_state state node)
-                      new_persisted_state"
-  assumes bounds: "java_running state node \<Longrightarrow> \<exists>startup_term startup_position.
-      startup_persisted (java_memory state node) = Some (startup_term, startup_position)
-      \<and> on_disk_term new_persisted_state \<le> startup_term
-      \<and> on_disk_position new_persisted_state \<le> startup_position"
-  assumes bounds_starting: "java_starting state node \<Longrightarrow>
-      on_disk_term new_persisted_state \<le> current_term (java_memory state node)
-      \<and> on_disk_position new_persisted_state \<le> last_accepted_position (java_memory state node)"
-  shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
-                               \<and> linked
-                                     initial_configuration
-                                     (java_with_stored state node new_persisted_state)
-                                     next_abstract_state
-                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
-proof -
-  have alive: "\<not> java_decommissioned state node"
-    using started by (cases "java_node state node") (simp_all add: java_started_def java_decommissioned_def)
-  obtain next_abstract_state where rc_next: "restart_catch_up
-                                                 initial_configuration
-                                                 abstract_state
-                                                 node
-                                                 new_persisted_state
-                                                 next_abstract_state"
-    using restart_catch_up_started[OF alive started ahead] by blast
-  then have steps: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state"
-    and grown: "grows abstract_state next_abstract_state"
-    and frame: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame
-                                                     abstract_state
-                                                     next_abstract_state
-                                                     other_node"
-    and sent: "publications_sent next_abstract_state = publications_sent abstract_state"
-    and persisted_state_next: "\<And>other_role. memory_persisted_state_link
-                                                initial_configuration
-                                                next_abstract_state
-                                                node
-                                                (memory_of_persisted_state other_role new_persisted_state)"
-    unfolding restart_catch_up_def by blast+
-  have reach_next: "abstract_model.abstract_reachable initial_configuration next_abstract_state"
-    by (rule silent_transitions_reachable[OF reach steps])
-  have refl: "persisted_state_catch_up
-                  initial_configuration
-                  next_abstract_state
-                  node
-                  new_persisted_state"
-    by (rule persisted_state_catch_up_refl[OF reach_next persisted_state_next[of Coordinating_Only]])
-  have tip: "on_disk_position new_persisted_state = position_of_tip_of (publications_accepted next_abstract_state node)"
-    and term_eq: "on_disk_term new_persisted_state = current_term_of next_abstract_state node"
-    using persisted_state_next[of Coordinating_Only] unfolding memory_persisted_state_link_configs_ok by simp_all
-  have pos_term: "position_term (on_disk_position new_persisted_state) \<le> on_disk_term new_persisted_state"
-    using refl unfolding persisted_state_catch_up_def by simp
-  let ?new_state = "java_with_stored state node new_persisted_state"
-  have new_persisted: "java_persisted_state ?new_state node = new_persisted_state" by (rule java_with_stored_persisted_state[OF stored])
-  have old_link: "persisted_state_link
-                      initial_configuration
-                      abstract_state
-                      node
-                      (java_memory state node)
-                      (java_persisted_state state node)"
-  proof -
-    have "node_role (java_memory state node) \<noteq> Master_Eligible"
-    proof (cases "java_running state node")
-      case True
-      then show ?thesis using stored_node_running[OF True stored] by simp
-    next
-      case False
-      with stored have "java_starting state node" unfolding stored_node_def by blast
-      then obtain paths loaded ephemeral where "java_node state node
-                                                = Starting paths loaded ephemeral" unfolding java_starting_def by blast
-      then show ?thesis by (simp add: java_memory_def)
-    qed
-    then show ?thesis using linkedD(8)[OF link alive] by blast
-  qed
-  have role_new: "node_role (java_memory ?new_state node) = Coordinating_Only"
-  proof (cases "java_running state node")
-    case True
-    then show ?thesis using stored_node_running[OF True stored] by simp
-  next
-    case False
-    with stored have starting: "java_starting state node" unfolding stored_node_def by blast
-    then obtain paths loaded ephemeral where "java_node state node = Starting paths loaded ephemeral" unfolding java_starting_def by blast
-    then have "java_memory state node = starting_memory loaded ephemeral" by (simp add: java_memory_def)
-    then show ?thesis by simp
-  qed
-  have link_new: "persisted_state_link
-                      initial_configuration
-                      next_abstract_state
-                      node
-                      (java_memory ?new_state node)
-                      new_persisted_state"
-  proof (cases "java_running state node")
-    case False
-    with stored have starting: "java_starting state node" unfolding stored_node_def by blast
-    then obtain paths loaded ephemeral where node_eq: "java_node state node
-                                                       = Starting paths loaded ephemeral"
-      unfolding java_starting_def by blast
-    have mem_old: "java_memory state node = starting_memory loaded ephemeral" using node_eq by (simp add: java_memory_def)
-    have below: "on_disk_term new_persisted_state \<le> on_disk_term loaded" "on_disk_position new_persisted_state \<le> on_disk_position loaded"
-      using bounds_starting[OF starting] by (simp_all add: mem_old)
-    have wf_loaded: "position_term (on_disk_position loaded) \<le> on_disk_term loaded"
-      using old_link unfolding persisted_state_link_def mem_old by simp
-    show ?thesis
-      unfolding java_with_stored_memory mem_old persisted_state_link_def
-      using refl below wf_loaded by simp
-  next
-    case running: True
-    have role_old: "node_role (java_memory state node) = Coordinating_Only" by (rule stored_node_running[OF running stored])
-    obtain startup_term startup_position where startup: "startup_persisted (java_memory state node) = Some (startup_term, startup_position)"
-      and below: "on_disk_term new_persisted_state \<le> startup_term" "on_disk_position new_persisted_state \<le> startup_position"
-      using bounds[OF running] by blast
-    from old_link role_old startup have old_facts:
-      "position_term (last_accepted_position (java_memory state node)) \<le> current_term (java_memory state node)"
-      "position_term startup_position \<le> on_disk_term (java_persisted_state state node)"
-      "startup_term \<le> current_term (java_memory state node)"
-      "startup_position \<le> last_accepted_position (java_memory state node)"
-      unfolding persisted_state_link_def by simp_all
-    have term_up: "on_disk_term (java_persisted_state state node) \<le> on_disk_term new_persisted_state"
-      by (rule ahead_ok_rank_term(2)[OF ahead])
-    have mem: "java_memory ?new_state node = java_memory state node" using running by simp
-    show ?thesis
-      unfolding mem persisted_state_link_def
-      using refl role_old startup below old_facts term_up
-      by (auto intro: order_trans)
-  qed
-  have no_won: "node_role (java_memory ?new_state node) \<noteq> Master_Eligible \<longrightarrow>
-      \<not> election_won (java_memory ?new_state node)
-      \<and> join_votes (java_memory ?new_state node) = {}
-      \<and> publish_votes (java_memory ?new_state node) = {}"
-  proof (cases "java_running state node")
-    case False
-    with stored have starting: "java_starting state node" unfolding stored_node_def by blast
-    then obtain paths loaded ephemeral where "java_node state node = Starting paths loaded ephemeral" unfolding java_starting_def by blast
-    then have "java_memory state node = starting_memory loaded ephemeral" by (simp add: java_memory_def)
-    then show ?thesis by simp
-  next
-    case running: True
-    have role_old: "node_role (java_memory state node) = Coordinating_Only" by (rule stored_node_running[OF running stored])
-    have "\<not> election_won (java_memory state node)" "join_votes (java_memory state node) = {}" "publish_votes (java_memory state node) = {}"
-      using linkedD(7)[OF link alive] linkedD(9)[OF link alive] linkedD(10)[OF link alive] role_old by simp_all
-    then show ?thesis using running by simp
-  qed
-  have "linked initial_configuration ?new_state next_abstract_state"
-  proof (rule link_update[OF link grown, where node = node])
-    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory ?new_state other_node = java_memory state other_node
-                                           \<and> java_persisted_state ?new_state other_node = java_persisted_state state other_node" by simp
-    show "node_role (java_memory ?new_state node) = Master_Eligible \<Longrightarrow> node_link
-                                                                          initial_configuration
-                                                                          next_abstract_state
-                                                                          node
-                                                                          (java_memory ?new_state node)"
-      using role_new by simp
-    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame abstract_state next_abstract_state other_node" by (rule frame)
-    show "node_role (java_memory ?new_state node) = Master_Eligible \<Longrightarrow>
-        java_persisted_state ?new_state node = persisted_state_of (java_memory ?new_state node)" using role_new by simp
-    show "node_role (java_memory ?new_state node) = Master_Eligible \<Longrightarrow>
-        \<forall>voter\<in>publish_votes (java_memory ?new_state node).
-          Response_Msg
-              voter
-              Master_Eligible
-              (address_of ?new_state node)
-              (last_published_position (java_memory ?new_state node))
-            \<in> java_messages ?new_state" using role_new by simp
-    show "node_role (java_memory ?new_state node) = Data_Only \<Longrightarrow> memory_link
-                                                                    next_abstract_state
-                                                                    node
-                                                                    (java_memory ?new_state node)"
-      using role_new by simp
-    show "node_role (java_memory ?new_state node) \<noteq> Master_Eligible \<Longrightarrow>
-        \<not> election_won (java_memory ?new_state node)
-        \<and> join_votes (java_memory ?new_state node) = {}
-        \<and> publish_votes (java_memory ?new_state node) = {}" using no_won by blast
-    show "node_role (java_memory ?new_state node) \<noteq> Master_Eligible \<Longrightarrow>
-        persisted_state_link
-            initial_configuration
-            next_abstract_state
-            node
-            (java_memory ?new_state node)
-            (java_persisted_state ?new_state node)"
-      using link_new new_persisted by simp
-    show "java_messages state \<subseteq> java_messages ?new_state" by simp
-    show "\<And>message. message \<in> java_messages ?new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link next_abstract_state message" by simp
-    show "wire_unique (java_messages ?new_state)" using linkedD(4)[OF link] by simp
-    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_node ?new_state other_node = java_node state other_node" by simp
-    show "\<not> java_decommissioned ?new_state node" using alive by simp
-  qed
-  then show ?thesis using steps sent by (intro exI[of _ next_abstract_state]) simp
-qed
-
-text \<open>
   A restart. A node that is not coordinating-only persists the on-disk state that it read, and its abstract node catches up with it
   (\<open>simulate_restart_reads_moving\<close>). A coordinating-only node persists nothing, so its abstract node does not move
   (\<open>simulate_restart_reads_coordinating\<close>).
@@ -1939,6 +2011,10 @@ text \<open>
 lemma simulate_restart_reads:
   assumes target: "start_target initial_configuration state node read_state"
   assumes alive: "\<not> java_decommissioned state node"
+  assumes rise: "new_role = Coordinating_Only \<Longrightarrow> java_started state node \<Longrightarrow>
+      ahead_ok initial_configuration (java_messages state) (java_persisted_state state node) (node_guarantee_state state node)"
+  assumes read_rise: "new_role = Coordinating_Only \<Longrightarrow> java_started state node \<Longrightarrow>
+      ahead_ok initial_configuration (java_messages state) (node_guarantee_state state node) read_state"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
@@ -1953,12 +2029,12 @@ lemma simulate_restart_reads:
 proof (cases "new_role = Coordinating_Only")
   case True
   then show ?thesis
-    using simulate_restart_reads_coordinating[OF target alive, where ephemeral = ephemeral and paths = paths
-                                                                     and recorded = "java_recorded state node"]
-    by (intro exI[of _ abstract_state]) simp
+    using simulate_restart_reads_coordinating[OF target alive refl, where ephemeral = ephemeral and paths = paths]
+          rise read_rise
+    by simp
 next
   case False
-  then show ?thesis using simulate_restart_reads_moving[OF target alive, where new_role = new_role and ephemeral = ephemeral and paths = paths
+  then show ?thesis using simulate_restart_reads_moving[OF target alive False, where ephemeral = ephemeral and paths = paths
                                                                                and recorded = paths]
     by simp
 qed
@@ -1996,88 +2072,23 @@ proof (cases "java_decommissioned state node")
 next
   case alive: False
   have target: "start_target initial_configuration state node read_state" using contract by simp
-  from simulate_restart_reads[OF target alive, where new_role = new_role and ephemeral = "Suc (java_ephemeral_id state node)" and paths = paths]
-  obtain next_abstract_state
-    where steps: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state"
-      and next_link: "linked
-                          initial_configuration
-                          (java_start
-                               state
-                               node
-                               ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
-                               paths
-                               (if new_role = Coordinating_Only then java_recorded state node else paths))
-                          next_abstract_state"
-      and sent: "publications_sent next_abstract_state = publications_sent abstract_state" by blast
+  have rise: "new_role = Coordinating_Only \<Longrightarrow> java_started state node \<Longrightarrow>
+      ahead_ok initial_configuration (java_messages state) (java_persisted_state state node) (node_guarantee_state state node)"
+    using start_rise unfolding guarantee_ahead_ok_def by blast
+  have read_rise: "new_role = Coordinating_Only \<Longrightarrow> java_started state node \<Longrightarrow>
+      ahead_ok initial_configuration (java_messages state) (node_guarantee_state state node) read_state"
+    using start_rise restart unfolding guarantee_ahead_ok_def by blast
   have call: "java_call state (Java_GatewayMetaState_start node new_role paths read_state)
-              = java_with_guarantee
-                  (java_start
-                       state
-                       node
-                       ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
-                       paths
-                       (if new_role = Coordinating_Only then java_recorded state node else paths))
-                  node"
+              = java_start
+                    state
+                    node
+                    ((memory_of_persisted_state new_role read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
+                    paths
+                    (if new_role = Coordinating_Only then java_recorded state node else paths)"
     using alive by simp
   show ?thesis
-  proof (cases rule: java_with_guarantee_start_cases[of state node new_role read_state "Suc (java_ephemeral_id state node)" paths])
-    case same
-    then show ?thesis unfolding call using steps next_link sent by (intro exI[of _ next_abstract_state]) simp
-  next
-    case rise
-    obtain start_state where start_state_eq:
-      "start_state = java_start
-                         state
-                         node
-                         ((memory_of_persisted_state Coordinating_Only read_state)\<lparr>ephemeral_id := Suc (java_ephemeral_id state node)\<rparr>)
-                         paths
-                         (java_recorded state node)" by simp
-    have link_start: "linked initial_configuration start_state next_abstract_state"
-      using next_link rise(2) start_state_eq by simp
-    have reach_next: "abstract_model.abstract_reachable initial_configuration next_abstract_state"
-      by (rule silent_transitions_reachable[OF reach steps])
-    interpret start_sim: simulation initial_configuration start_state next_abstract_state
-      by (unfold_locales) (use boot reach_next link_start in simp_all)
-    have started_start: "java_started start_state node" by (simp add: start_state_eq)
-    have stored_start: "stored_node start_state node" by (simp add: start_state_eq)
-    note guarantee = start_rise[unfolded guarantee_ahead_ok_def, THEN spec, THEN mp, OF rise(1)]
-    have ahead: "ahead_ok
-                     initial_configuration
-                     (java_messages start_state)
-                     (java_persisted_state start_state node)
-                     (node_guarantee_state state node)"
-      using guarantee[THEN conjunct1] by (simp add: start_state_eq)
-    have read_ahead: "ahead_ok
-                          initial_configuration
-                          (java_messages state)
-                          (node_guarantee_state state node)
-                          read_state"
-      using guarantee[THEN conjunct2, rule_format, OF restart] .
-    have bounds: "java_running start_state node \<Longrightarrow> \<exists>startup_term startup_position.
-        startup_persisted (java_memory start_state node) = Some (startup_term, startup_position)
-        \<and> on_disk_term (node_guarantee_state state node) \<le> startup_term
-        \<and> on_disk_position (node_guarantee_state state node) \<le> startup_position"
-      using ahead_ok_rank_term(2)[OF read_ahead] on_disk_state_order_position_le[OF ahead_ok_rank_term(1)[OF read_ahead]]
-      by (simp add: start_state_eq memory_of_persisted_state_def java_memory_def java_start_def)
-    have bounds_starting: "java_starting start_state node \<Longrightarrow>
-        on_disk_term (node_guarantee_state state node) \<le> current_term (java_memory start_state node)
-        \<and> on_disk_position (node_guarantee_state state node) \<le> last_accepted_position (java_memory start_state node)"
-      by (simp add: start_state_eq java_starting_def java_start_def)
-    have guarantee_eq: "node_guarantee_state start_state node = node_guarantee_state state node"
-      by (simp add: start_state_eq node_guarantee_state_def)
-    obtain next_abstract_state2 where steps2: "(silent_transition initial_configuration)\<^sup>*\<^sup>* next_abstract_state next_abstract_state2"
-      and link2: "linked
-                      initial_configuration
-                      (java_with_stored start_state node (node_guarantee_state state node))
-                      next_abstract_state2"
-      and sent2: "publications_sent next_abstract_state2 = publications_sent next_abstract_state"
-      using start_sim.simulate_stored_rise[OF started_start stored_start ahead bounds bounds_starting] by blast
-    have call_rise: "java_call state (Java_GatewayMetaState_start node new_role paths read_state)
-                     = java_with_stored start_state node (node_guarantee_state state node)"
-      using call rise(2) start_state_eq guarantee_eq by (simp add: java_with_guarantee_def)
-    show ?thesis
-      by (rule exI[of _ next_abstract_state2]) (use steps steps2 link2 sent sent2 call_rise in \<open>auto intro: rtranclp_trans\<close>)
-  qed
+    unfolding call
+    by (rule simulate_restart_reads[OF target alive rise read_rise])
 qed
 
 text \<open>
@@ -2091,6 +2102,7 @@ lemma simulate_restart_complete:
                          state
                          (Java_GatewayMetaState_start node new_role paths read_state)"
   assumes alive: "\<not> java_decommissioned state node"
+  assumes noncoordinating: "new_role \<noteq> Coordinating_Only"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
@@ -2104,6 +2116,7 @@ lemma simulate_restart_complete:
 proof -
   have "start_target initial_configuration state node read_state" using contract by simp
   from simulate_restart_reads[OF this alive, where new_role = new_role and ephemeral = "java_ephemeral_id state node" and paths = paths]
+       noncoordinating
   show ?thesis by (simp add: java_complete_start)
 qed
 
