@@ -165,17 +165,28 @@ end''')
         assert tool("check", revision=fact_revision)["status"] == "checked"
         before_proof = utf16(fact_source[:fact_source.index("lemma mcp_fact_probe_rule")])
         after_proof = utf16(fact_source[:fact_source.rindex("\nend")])
+        fact_location = {"name": "Mcp_Smoke.mcp_fact_probe_rule", "path": opened_path,
+                         "line": fact_source.count("\n", 0, before_proof) + 1, "column": 7}
         for criteria in ("name: mcp_fact_probe_rule", '"mcp_fact_probe _ + _"'):
             for offset, marker in ((before_proof, "found nothing"), (after_proof, "mcp_fact_probe_rule:")):
                 found = poll(lambda: tool("find_theorems", revision=fact_revision, offset=offset, query=criteria),
                              lambda reply: reply["status"] != "pending")
                 assert found["status"] == "ready" and marker in found["output"], found
+                assert found["locations"] == ([fact_location] if offset == after_proof else []), found
+        imported = tool("find_theorems", revision=fact_revision, offset=after_proof,
+                        query="name: List.rev_rev_ident", limit=1)
+        assert imported["status"] == "ready" and len(imported["locations"]) == 1, imported
+        location = imported["locations"][0]
+        source = pathlib.Path(location["path"])
+        assert location["name"] == "List.rev_rev_ident" and source.name == "List.thy", imported
+        assert source.read_text(encoding="utf-8").splitlines()[location["line"] - 1].startswith(
+            "lemma rev_rev_ident "), imported
         bad_query = tool("find_theorems", revision=fact_revision, offset=after_proof, query="name:")
         assert bad_query["status"] == "error" and bad_query["message"], bad_query
         stale = tool("find_theorems", revision=fixed_revision, offset=before_proof, query="name: mcp_fact_probe_rule")
         assert stale["status"] == "conflict", stale
         fixed_revision = replace(fixed, tool("read_theory"))["revision"]
-        print("Found an unsaved fact by name and subexpression only after its proof.", flush=True)
+        print("Found an unsaved fact only after its proof and located both live and imported facts.", flush=True)
 
         absent = theory.with_name("Mcp_Smoke_Missing.thy")
         assert not absent.exists()

@@ -95,8 +95,13 @@ and active buffer stay in place. To look up a newly proved lemma, use the
 whitespace after its proof and before the next command. The context includes
 unsaved edits in the specified revision.
 
-`ready` includes Isabelle's rendered `output`, including its message when
-there are no matches. `pending` means the command or query is still pending;
+`ready` includes Isabelle's rendered `output` and a `locations` array for
+displayed facts with a source location. Each entry has a qualified `name`
+and source `path`, plus one-based `line` and `column` when available. Several
+theorems under a single fact name can share one location. The array is empty
+when there are no locatable matches.
+
+`pending` means the command or query is still pending;
 retry, or use a whole-theory `check` if the command is outside jEdit's checking
 perspective. `unavailable` means there is no usable command state. Invalid
 Isabelle queries return `error` with the prover's `message`.

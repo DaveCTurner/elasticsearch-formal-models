@@ -133,7 +133,7 @@ final class Plugin extends EBPlugin {
       List("path", "revision", "offset", "at"), "path" -> path, "revision" -> string,
       "offset" -> offset, "at" -> obj("type" -> "string", "enum" -> List("before", "after"))),
     tool("find_theorems", "Search facts in the live Isabelle context at offset, like jEdit's Find Theorems. " +
-      "Returns Isabelle's rendered results. The offset acts as the caret, using the state after the " +
+      "Returns Isabelle's rendered results and available source locations. The offset acts as the caret, using the state after the " +
       "command jEdit selects there.",
       List("path", "revision", "offset", "query"), "path" -> path, "revision" -> string, "offset" -> offset,
       "query" -> obj("type" -> "string",
@@ -981,8 +981,8 @@ final class Plugin extends EBPlugin {
       val boundary = argument(JSON.string(arguments, "at"), "at")
       require(Set("before", "after")(boundary), "at must be before or after")
       boundary == "before"
-    }) { (base, messages) =>
-      val states = messages.filter(Protocol.is_state).map(queryText)
+    }) { (base, output) =>
+      val states = output.messages.filter(Protocol.is_state).map(queryText)
       if (states.isEmpty) result(base + ("status" -> "unavailable"))
       else result(base ++ obj("status" -> "ready", "state" -> states.mkString("\n")))
     }
@@ -998,19 +998,47 @@ final class Plugin extends EBPlugin {
       argument(JSON.bool(arguments, "allow_duplicates"), "allow_duplicates") else false
     commandQuery(arguments, "find_theorems",
       List(limit.getOrElse(PIDE.options.int("find_theorems_limit")).toString, duplicates.toString, criteria)) {
-      (base, messages) =>
-      val errors = messages.filter(Protocol.is_error).map(queryText)
-      val output = messages.filter(Protocol.is_writeln).map(queryText)
+      (base, output) =>
+      val errors = output.messages.filter(Protocol.is_error).map(queryText)
+      val results = output.messages.filter(Protocol.is_writeln)
       if (errors.nonEmpty) result(base ++ obj("status" -> "error", "message" -> errors.mkString("\n")), failed = true)
-      else if (output.isEmpty) result(base + ("status" -> "unavailable"))
-      else result(base ++ obj("status" -> "ready", "output" -> output.mkString("\n")))
+      else if (results.isEmpty) result(base + ("status" -> "unavailable"))
+      else result(base ++ obj("status" -> "ready", "output" -> results.map(queryText).mkString("\n"),
+        "locations" -> theoremLocations(results, output.snapshot)))
     }
+  }
+
+  /** Isabelle prints one ITEM per result, with the fact entity in its heading. */
+  private def theoremLocations(results: XML.Body, snapshot: Document.Snapshot): List[Obj] = {
+    def facts(body: XML.Body, inItem: Boolean): Iterator[(String, Position.T)] =
+      body.iterator.flatMap {
+        case XML.Elem(Markup(Markup.ITEM, _), children) if !inItem => facts(children, inItem = true).take(1)
+        case XML.Elem(markup @ Markup.Entity("fact", name), _) if inItem =>
+          Iterator.single((name, markup.properties))
+        case XML.Wrapped_Elem(_, _, children) => facts(children, inItem)
+        case XML.Elem(_, children) => facts(children, inItem)
+        case _ => Iterator.empty
+      }
+
+    facts(results, inItem = false).distinct.flatMap { (name, properties) =>
+      val commandPosition = properties match {
+        case Position.Item_Def_Id(id, range) => snapshot.find_command_position(id, range.start)
+        case _ => None
+      }
+      commandPosition.map(pos => obj("name" -> name, "path" -> pos.name,
+        "line" -> pos.line1, "column" -> pos.column1)).orElse {
+        for {
+          source <- Position.Def_File.unapply(properties)
+          path <- PIDE.session.store.source_file(source)
+        } yield obj("name" -> name, "path" -> path) ++ Position.Def_Line.unapply(properties).map("line" -> _)
+      }
+    }.toList
   }
 
   private def queryText(message: XML.Elem): String = Protocol.message_text(message, recode = Symbol.decode)
 
   private def commandQuery(arguments: Obj, operation: String, queryArgs: => List[String], before: => Boolean = false)
-    (reply: (Obj, List[XML.Elem]) => Obj): Obj = {
+    (reply: (Obj, Editor.Output) => Obj): Obj = {
     val completed = new CompletableFuture[Unit]()
     val prepared = GUI_Thread.now {
       revisionBuffer(arguments).flatMap { (buffer, _) =>
@@ -1057,7 +1085,7 @@ final class Plugin extends EBPlugin {
   }
 
   private final class QueryMessages {
-    var output: List[XML.Elem] = Nil
+    var output: Editor.Output = Editor.Output.init
   }
 
   private case class CommandQuery(session: Session, query: Query_Operation, messages: QueryMessages)
@@ -1072,7 +1100,7 @@ final class Plugin extends EBPlugin {
     }
     val query = new Query_Operation(editor, jEdit.getActiveView, operation,
       status => if (status == Query_Operation.Status.finished) completed.complete(()),
-      output => messages.output = output.messages)
+      output => messages.output = output)
     query.activate()
     try { query.apply_query(queryArgs); CommandQuery(active, query, messages) }
     catch {
