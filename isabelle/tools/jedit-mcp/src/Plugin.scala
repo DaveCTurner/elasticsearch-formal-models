@@ -8,7 +8,8 @@ import org.gjt.sp.jedit.msg.BufferUpdate
 import org.gjt.sp.jedit.visitors.SaveCaretInfoVisitor
 import org.gjt.sp.util.Log
 
-import java.nio.file.Path
+import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.{Files, Path}
 import java.util.concurrent.{CompletableFuture, TimeUnit, TimeoutException}
 import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
@@ -88,7 +89,8 @@ final class Plugin extends EBPlugin {
       "paths_only" -> obj("type" -> "boolean",
         "description" -> "Return just the paths, as paths, without revision, length, dirty and status. Default false")),
     tool("open_theory", "Open or select a local theory in jEdit and wait until its buffer has loaded, " +
-      "so that the revision in the reply is the one to edit. The reply has path, revision, length, dirty and " +
+      "so that the revision in the reply is the one to edit. The path must be an existing file inside a " +
+      "directory listed in the plugin's save_roots file. The reply has path, revision, length, dirty and " +
       "status, and no text unless include_text is true.",
       List("path"), "path" -> path,
       "include_text" -> obj("type" -> "boolean",
@@ -132,9 +134,10 @@ final class Plugin extends EBPlugin {
       "offset" -> offset, "at" -> obj("type" -> "string", "enum" -> List("before", "after"))),
     tool("cancel", "Request cancellation of a running execution returned by check for this revision.",
       List("path", "revision", "execution"), "path" -> path, "revision" -> string, "execution" -> string),
-    tool("save_theory", "Save the specified live revision to its original path through jEdit. If the file " +
-      "changed on disk since the buffer was loaded, the default on_conflict is fail. Use overwrite to write " +
-      "the buffer over the file, or reload to discard the buffer and read the file.",
+    tool("save_theory", "Save the specified live revision through jEdit to its file. The buffer must have " +
+      "been opened from an existing file. If the file changed on disk since the buffer was loaded, the " +
+      "default on_conflict is fail. Use overwrite to write the buffer over the file, or reload to discard " +
+      "the buffer and read the file.",
       List("path", "revision"), "path" -> path, "revision" -> string,
       "on_conflict" -> obj("type" -> "string", "enum" -> List("fail", "overwrite", "reload"))))
 
@@ -203,6 +206,7 @@ final class Plugin extends EBPlugin {
       timer.start()
       watcher = Some(timer)
     }
+    ensureSaveRootsFile()
     val endpoint = getPluginHome.toPath.resolve("endpoint")
     val local = new LocalServer(endpoint, () => new Mcp.Connection(tools, call))
     try {
@@ -351,12 +355,7 @@ final class Plugin extends EBPlugin {
   }
 
   private def openTheory(arguments: Obj): Obj = {
-    val requested = getPath(arguments)
-    val buffer = GUI_Thread.now {
-      val view = Option(jEdit.getActiveView).getOrElse(error("jEdit has no active view"))
-      Option(jEdit.openFile(view, requested)).getOrElse(error(s"Could not open $requested"))
-    }
-    awaitLoaded(buffer, 15000)
+    val buffer = openAllowed(getPath(arguments))
     val includeText = JSON.bool(arguments, "include_text").getOrElse(false)
     GUI_Thread.now(result(
       if (loading(buffer) || !includeText) bufferInfo(buffer) else read(buffer, obj.empty)))
@@ -379,16 +378,15 @@ final class Plugin extends EBPlugin {
 
   /** Reload the buffer of a theory from disk, or open the theory if it has no buffer, and wait for the load. */
   private def reloadedBuffer(requested: String): Buffer = {
-    val buffer = GUI_Thread.now {
-      jEdit.getBufferManager.getBuffer(requested).toScala.filter(!_.isClosed) match {
-        case Some(open) =>
+    val existing = GUI_Thread.now(jEdit.getBufferManager.getBuffer(requested).toScala.filter(!_.isClosed))
+    val buffer = existing match {
+      case Some(open) =>
+        GUI_Thread.now {
           require(new java.io.File(requested).isFile, s"File does not exist: $requested")
           reloadBuffer(open)
           open
-        case None =>
-          val view = Option(jEdit.getActiveView).getOrElse(error("jEdit has no active view"))
-          Option(jEdit.openFile(view, requested)).getOrElse(error(s"Could not open $requested"))
-      }
+        }
+      case None => openAllowed(requested)
     }
     awaitLoaded(buffer, 15000)
     buffer
@@ -495,14 +493,62 @@ final class Plugin extends EBPlugin {
     offset == 0 || offset == text.length ||
       !Character.isSurrogatePair(text.charAt(offset - 1), text.charAt(offset))
 
+  /** One absolute directory per line. The agent cannot change this file by editing the workspace. */
+  private def saveRootsFile: Path = getPluginHome.toPath.resolve("save_roots")
+
+  private def ensureSaveRootsFile(): Unit =
+    if (!Files.exists(saveRootsFile)) {
+      Files.createDirectories(saveRootsFile.getParent)
+      Files.writeString(saveRootsFile,
+        "# Directories the plugin may open. One absolute directory per line.\n",
+        UTF_8)
+    }
+
+  /** Reread on each save so an edit takes effect without restarting jEdit. */
+  private def configuredSaveRoots: List[Path] =
+    if (!Files.isRegularFile(saveRootsFile)) Nil
+    else Files.readAllLines(saveRootsFile, UTF_8).asScala.toList.flatMap { line =>
+      val text = line.trim
+      if (text.isEmpty || text.startsWith("#")) None
+      else {
+        val path = Path.of(text)
+        if (path.isAbsolute) Some(path.toAbsolutePath.normalize) else None
+      }
+    }
+
+  /** Where the file is, following a symlink. */
+  private def realSavePath(target: Path): Path = {
+    val normalized = target.toAbsolutePath.normalize
+    require(Files.isRegularFile(normalized), s"File does not exist: $normalized")
+    normalized.toRealPath()
+  }
+
+  private def requireInsideSaveRoots(target: Path): Unit = {
+    val real = realSavePath(target)
+    val allowed = configuredSaveRoots.exists(root => Files.isDirectory(root) && real.startsWith(root.toRealPath()))
+    require(allowed, s"path must be inside a directory listed in $saveRootsFile. One absolute directory per line")
+  }
+
+  /** Open an existing theory. The path must be inside save_roots, including when the buffer is already open. */
+  private def openAllowed(requested: String): Buffer = {
+    requireInsideSaveRoots(Path.of(requested))
+    val buffer = GUI_Thread.now {
+      val view = Option(jEdit.getActiveView).getOrElse(error("jEdit has no active view"))
+      Option(jEdit.openFile(view, requested)).getOrElse(error(s"Could not open $requested"))
+    }
+    awaitLoaded(buffer, 15000)
+    buffer
+  }
+
   private def save(buffer: Buffer, arguments: Obj): Obj = {
     val view = Option(jEdit.getActiveView).getOrElse(error("jEdit has no active view"))
     val policy = JSON.string(arguments, "on_conflict").getOrElse("fail")
     require(Set("fail", "overwrite", "reload")(policy), "on_conflict must be fail, overwrite or reload")
+    // A buffer jEdit has never saved, such as the default Scratch buffer, has no file. Passing no path
+    // to save would open a dialog.
+    require(!buffer.isNewFile, "Buffer has never been saved")
     val file = new java.io.File(buffer.getPath)
-    val diskChanged =
-      if (buffer.isNewFile) file.exists()
-      else !file.isFile || file.lastModified() != buffer.getLastModified
+    val diskChanged = !file.isFile || file.lastModified() != buffer.getLastModified
     if (diskChanged && policy == "fail") {
       result(bufferInfo(buffer) + ("status" -> "disk_conflict"), failed = true)
     }
@@ -512,7 +558,7 @@ final class Plugin extends EBPlugin {
         result(bufferInfo(buffer) + ("status" -> "reloading"))
       } else result(bufferInfo(buffer) + ("status" -> "disk_conflict"), failed = true)
     }
-    else if (!diskChanged && !buffer.isDirty && !buffer.isNewFile)
+    else if (!diskChanged && !buffer.isDirty)
       result(bufferInfo(buffer) + ("status" -> "saved"))
     else if ({
       // jEdit asks before it overwrites a file that changed since the buffer was loaded, which would block
@@ -648,6 +694,7 @@ final class Plugin extends EBPlugin {
         val file = Path.of(root)
         require(file.isAbsolute && file.getFileName.toString == "ROOT" && file.toFile.isFile,
           "root must be the absolute path of an existing ROOT file")
+        requireInsideSaveRoots(file)
         val dir = file.getParent
         val entries = Sessions.parse_root_entries(isabelle.Path.explode(file.toString)).map { entry =>
           (dir.resolve(entry.path).normalize().toString, entry.directories,
@@ -668,14 +715,7 @@ final class Plugin extends EBPlugin {
         strict = false).imports.map(_.node)
     }
 
-  private def openedBuffer(requested: String): Buffer = {
-    val buffer = GUI_Thread.now {
-      val view = Option(jEdit.getActiveView).getOrElse(error("jEdit has no active view"))
-      Option(jEdit.openFile(view, requested)).getOrElse(error(s"Could not open $requested"))
-    }
-    awaitLoaded(buffer, 15000)
-    buffer
-  }
+  private def openedBuffer(requested: String): Buffer = openAllowed(requested)
 
   /** Check one theory of a bulk call to the end. Returns its row, and what stops the call, if anything. */
   private def bulkTheory(path: String, options: BulkOptions, deadline: Long,

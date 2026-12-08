@@ -56,7 +56,7 @@ private[jedit_mcp] object Mcp {
                       version = if (versions(requested)) requested else "2025-11-25"
                       success(id, obj("protocolVersion" -> version,
                         "capabilities" -> obj("tools" -> obj.empty),
-                        "serverInfo" -> obj("name" -> "isabelle-jedit", "version" -> "0.4.1")))
+                        "serverInfo" -> obj("name" -> "isabelle-jedit", "version" -> "0.4.2")))
                     case _ => error(id, -32602, "Expected one initialize request with protocolVersion")
                   }
                 case "ping" => success(id, obj.empty)

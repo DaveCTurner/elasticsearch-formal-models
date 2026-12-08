@@ -57,6 +57,9 @@ def test(endpoint, theory, test_clear_required):
     def utf16(text):
         return len(text.encode("utf-16-le")) // 2
 
+    roots_file = pathlib.Path(endpoint).resolve().parent / "save_roots"
+    previous_roots = roots_file.read_text(encoding="utf-8") if roots_file.is_file() else None
+    roots_file.write_text(str(theory.parent) + "\n", encoding="utf-8")
     try:
         welcome = rpc("initialize", {
             "protocolVersion": "2025-11-25", "capabilities": {},
@@ -149,6 +152,19 @@ def test(endpoint, theory, test_clear_required):
         poll(lambda: tool("read_theory"),
              lambda reply: reply["status"] == "ready" and not reply["dirty"])
         assert theory.read_text(encoding="utf-8") == fixed
+        absent = theory.with_name("Mcp_Smoke_Missing.thy")
+        assert not absent.exists()
+        refused_missing = tool("open_theory", path=str(absent))
+        assert "does not exist" in refused_missing["message"], refused_missing
+        assert not absent.exists()
+        outside = pathlib.Path("/tmp/jedit-mcp-outside.thy")
+        outside.write_text("theory Outside\n  imports Main\nbegin\nend\n", encoding="utf-8")
+        try:
+            refused_open = tool("open_theory", path=str(outside))
+            assert "save_roots" in refused_open["message"], refused_open
+        finally:
+            outside.unlink(missing_ok=True)
+        print("Opened only an existing theory inside save_roots.", flush=True)
         if test_clear_required:
             second = theory.with_name("Mcp_Smoke_Second.thy")
             second.write_text("theory Mcp_Smoke_Second imports Main begin end\n", encoding="utf-8")
@@ -433,6 +449,10 @@ def test(endpoint, theory, test_clear_required):
         print("Checked a small session in one call: skipped a dependent of a failed theory, stopped on "
               "failure and on a slow step, and left single-path check unchanged.", flush=True)
     finally:
+        if previous_roots is None:
+            roots_file.unlink(missing_ok=True)
+        else:
+            roots_file.write_text(previous_roots, encoding="utf-8")
         client.stdin.close()
         try:
             client.wait(timeout=5)

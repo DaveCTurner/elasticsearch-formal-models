@@ -43,12 +43,22 @@ The adapter forwards MCP messages unchanged over a Unix socket in a private
 directory. The client must run as your local user. Give access only to agents you
 trust with editing and evaluating Isabelle theory text in your editor session.
 
+`open_theory`, and any other call that opens a theory from disk, accepts only an
+existing file inside a directory listed in `save_roots`, next to the endpoint
+file. One absolute directory per line. Blank lines and lines starting with `#`
+are ignored. The plugin creates the file, with no directories, the first time
+it starts. Edit it while jEdit is running; the next call reads it again. A
+path whose directory is a symlink is judged by the directory it points to. A
+buffer that is already open is still saved and reloaded at its own path.
+`save_theory` writes that file. A buffer jEdit has never saved, such as the
+default Scratch buffer, is refused instead of opening a save dialog.
+
 ## Tools
 
 | Tool | Use |
 | --- | --- |
 | `list_theories(prefix?, paths_only?)` | List open local theory buffers. `prefix` keeps only the buffers whose path starts with it. With `paths_only: true` the reply is `{paths: [...]}` instead of `{theories: [...]}`, without revision, length, dirty and status. Without them the reply is unchanged. |
-| `open_theory(path, include_text?)` | Open or select a theory in jEdit, and wait for its buffer to load. The reply has `path`, `revision`, `length`, `dirty` and `status`, and the revision is the one to edit. **The reply no longer includes the text by default**; pass `include_text: true` for the old behaviour, or call `read_theory`. |
+| `open_theory(path, include_text?)` | Open or select a theory in jEdit, and wait for its buffer to load. The path must be an existing file inside a directory listed in `save_roots`. The reply has `path`, `revision`, `length`, `dirty` and `status`, and the revision is the one to edit. **The reply no longer includes the text by default**; pass `include_text: true` for the old behaviour, or call `read_theory`. |
 | `read_theory(path, offset?, limit?, find?, max_matches?)` | Read the current unsaved text, revision, dirty flag and `length`. `offset` and `limit` read part of the text. **Without `limit` the reply holds at most 4000 UTF-16 units from `offset`** (set the JVM property `jedit_mcp.read_limit` to change this); when there is more, it has `truncated: true` and a `hint`, and `length` is the total. Pass `limit` for more (an explicit `limit` is not capped). `find` returns the offsets and lines where a string occurs, without the text, and the cap does not apply to it. |
 | `reload_theory(path)` | Discard the buffer, including unsaved edits, without asking, and reload the file from disk. Use it after the file changed outside jEdit, for example after the formatter. |
 | `apply_edit(path, revision, edits? , whole_text?, check?, offset?, slow_ms?, wait_ms?, warnings?, diagnostics?, max_diagnostics?, since_revision?, summary?)` | Change the shared buffer. Each edit is `{start, end, text}`, or `{old_text, new_text}` for the one place where `old_text` occurs. `whole_text` replaces the whole buffer. **With `check: true`** it then checks the new revision in the same call (see "Edit and check in one call" below). Without `check` the reply and behaviour are unchanged, and the check options are ignored. |
@@ -57,7 +67,7 @@ trust with editing and evaluating Isabelle theory text in your editor session.
 | `clear_required_theories()` | Clear every loaded theory’s **Required** flag in the shared session. Returns the paths in `cleared`. |
 | `proof_state(path, revision, offset, at)` | Read the rendered proof state before or after the selected command. `at` is `before` or `after`. |
 | `cancel(path, revision, execution)` | Request cancellation of a running execution reported by `check`. |
-| `save_theory(path, revision, on_conflict?)` | Save the selected revision through jEdit to its original path. `on_conflict` is `fail` (default), `overwrite` or `reload`. |
+| `save_theory(path, revision, on_conflict?)` | Save the selected revision through jEdit to its file. The buffer must already have a file. A buffer that has never been saved is refused. `on_conflict` is `fail` (default), `overwrite` or `reload`. |
 
 Paths are absolute paths to local `.thy` files. Offsets are zero-based UTF-16
 code units in the buffer returned by `read_theory`. Replacement ends are
@@ -313,7 +323,8 @@ at that boundary. Before a failing tactic, ask for `at: "before"` to see
 the goal it received.
 
 The `saving` status means jEdit started the write. Poll `read_theory` until
-the same revision is ready and clean to confirm it. The plugin checks jEdit's
+the same revision is ready and clean to confirm it. A buffer jEdit has never
+saved is refused, so `save_theory` does not open a save dialog. The plugin checks jEdit's
 view of external file changes before starting a save and reports
 `disk_conflict` when it detects one, unless `on_conflict` says what to do. With
 `overwrite` the buffer is written over the file. With `reload` the buffer,

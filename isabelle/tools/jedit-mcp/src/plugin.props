@@ -1,6 +1,6 @@
 plugin.jedit_mcp.Plugin.name=Isabelle MCP
 plugin.jedit_mcp.Plugin.author=Elastic
-plugin.jedit_mcp.Plugin.version=0.4.1
+plugin.jedit_mcp.Plugin.version=0.4.2
 plugin.jedit_mcp.Plugin.description=Shares the live Isabelle/jEdit session with local MCP clients
 plugin.jedit_mcp.Plugin.activate=startup
 plugin.jedit_mcp.Plugin.depend.0=jdk 21

@@ -31,7 +31,8 @@ and check that the running jEdit instance is configured for the model.
 ## Edit and check a theory
 
 1. Use `list_theories` to see what's open. Use `open_theory` with the absolute
-   `.thy` path to open a theory or select its existing buffer.
+   `.thy` path to open a theory or select its existing buffer. The path must be
+   an existing file inside a directory listed in the plugin's `save_roots` file.
 2. Call `read_theory` to get the current text and revision, including unsaved
    edits. A read without `limit` returns at most 4000 characters (`truncated`
    and `length` say whether there is more), so for a long theory use `find`, or
@@ -66,6 +67,8 @@ and check that the running jEdit instance is configured for the model.
    `datatype` definitions, which can take longer while proving their generated
    theorems.
 5. Once the whole theory is checked, use `save_theory` for that revision.
+   It writes the theory's existing file. A buffer that has never been saved,
+   such as the default Scratch buffer, is refused.
    If it returns `saving`, poll `read_theory` until the same revision is ready
    and clean. Resolve any disk conflict before saving.
 
