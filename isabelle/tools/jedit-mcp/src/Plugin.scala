@@ -132,6 +132,16 @@ final class Plugin extends EBPlugin {
     tool("proof_state", "Show proof state before or after the command at offset for this revision.",
       List("path", "revision", "offset", "at"), "path" -> path, "revision" -> string,
       "offset" -> offset, "at" -> obj("type" -> "string", "enum" -> List("before", "after"))),
+    tool("find_theorems", "Search facts in the live Isabelle context at offset, like jEdit's Find Theorems. " +
+      "Returns Isabelle's rendered results. The offset acts as the caret, using the state after the " +
+      "command jEdit selects there.",
+      List("path", "revision", "offset", "query"), "path" -> path, "revision" -> string, "offset" -> offset,
+      "query" -> obj("type" -> "string",
+        "description" -> "Isabelle find_theorems criteria, e.g. name: add_commute or \"_ + _\". Combine criteria with spaces."),
+      "limit" -> obj("type" -> "integer", "minimum" -> 0,
+        "description" -> "Maximum displayed results. Defaults to Isabelle's find_theorems_limit option."),
+      "allow_duplicates" -> obj("type" -> "boolean",
+        "description" -> "Include facts with duplicate propositions. Default false.")),
     tool("cancel", "Request cancellation of a running execution returned by check for this revision.",
       List("path", "revision", "execution"), "path" -> path, "revision" -> string, "execution" -> string),
     tool("save_theory", "Save the specified live revision through jEdit to its file. The buffer must have " +
@@ -243,6 +253,7 @@ final class Plugin extends EBPlugin {
 
   private def call(name: String, arguments: Obj): Obj = {
     if (name == "proof_state") proofState(arguments)
+    else if (name == "find_theorems") findTheorems(arguments)
     else if (name == "check")
       (if (arguments.contains("paths") || arguments.contains("root")) bulkCheck(arguments) else checkWaiting(arguments))
     else if (name == "apply_edit" && JSON.bool(arguments, "check").getOrElse(false)) applyAndCheck(arguments)
@@ -965,44 +976,76 @@ final class Plugin extends EBPlugin {
       "execution" -> requested))
   }
 
-  private def proofState(arguments: Obj): Obj = {
+  private def proofState(arguments: Obj): Obj =
+    commandQuery(arguments, "print_state", Nil, before = {
+      val boundary = argument(JSON.string(arguments, "at"), "at")
+      require(Set("before", "after")(boundary), "at must be before or after")
+      boundary == "before"
+    }) { (base, messages) =>
+      val states = messages.filter(Protocol.is_state).map(queryText)
+      if (states.isEmpty) result(base + ("status" -> "unavailable"))
+      else result(base ++ obj("status" -> "ready", "state" -> states.mkString("\n")))
+    }
+
+  private def findTheorems(arguments: Obj): Obj = {
+    val criteria = argument(JSON.string(arguments, "query"), "query")
+    val limit = if (arguments.contains("limit")) {
+      val value = argument(JSON.int(arguments, "limit"), "limit")
+      require(value >= 0, "limit must be nonnegative")
+      Some(value)
+    } else None
+    val duplicates = if (arguments.contains("allow_duplicates"))
+      argument(JSON.bool(arguments, "allow_duplicates"), "allow_duplicates") else false
+    commandQuery(arguments, "find_theorems",
+      List(limit.getOrElse(PIDE.options.int("find_theorems_limit")).toString, duplicates.toString, criteria)) {
+      (base, messages) =>
+      val errors = messages.filter(Protocol.is_error).map(queryText)
+      val output = messages.filter(Protocol.is_writeln).map(queryText)
+      if (errors.nonEmpty) result(base ++ obj("status" -> "error", "message" -> errors.mkString("\n")), failed = true)
+      else if (output.isEmpty) result(base + ("status" -> "unavailable"))
+      else result(base ++ obj("status" -> "ready", "output" -> output.mkString("\n")))
+    }
+  }
+
+  private def queryText(message: XML.Elem): String = Protocol.message_text(message, recode = Symbol.decode)
+
+  private def commandQuery(arguments: Obj, operation: String, queryArgs: => List[String], before: => Boolean = false)
+    (reply: (Obj, List[XML.Elem]) => Obj): Obj = {
     val completed = new CompletableFuture[Unit]()
     val prepared = GUI_Thread.now {
       revisionBuffer(arguments).flatMap { (buffer, _) =>
         val offset = argument(checkedOffset(buffer, arguments), "offset")
-        val boundary = argument(JSON.string(arguments, "at"), "at")
-        require(Set("before", "after")(boundary), "at must be before or after")
+        val previous = before
+        val current = session()
+        val snapshot = stableSnapshot(buffer)
         val choice = for {
-          _ <- session()
-          snapshot <- stableSnapshot(buffer)
-          at <- snapshot.current_command(snapshot.node_name, offset)
-          command <- if (boundary == "after") Some(at)
-            else snapshot.node.commands.iterator.takeWhile(_ != at).filter(_.is_proper).toList.lastOption
-        } yield (snapshot, command)
+          active <- current
+          snap <- snapshot
+          at <- snap.current_command(snap.node_name, offset)
+          command <- if (previous) snap.node.commands.reverse.iterator(at).drop(1).find(_.is_proper) else Some(at)
+        } yield (active, snap, command)
         choice match {
-          case Some((snapshot, command)) if snapshot.state.command_status(snapshot.version, command).is_finished =>
-            Right(startStateQuery(buffer, command, completed))
-          case Some((snapshot, command)) =>
-            val status = snapshot.state.command_status(snapshot.version, command)
-            Left(result(bufferInfo(buffer) + ("status" ->
+          case Some((active, snap, command)) =>
+            val status = snap.state.command_status(snap.version, command)
+            if (status.is_finished) Right(startCommandQuery(active, buffer, command, operation, queryArgs, completed))
+            else Left(result(bufferInfo(buffer) + ("status" ->
               (if (status.is_failed || status.is_canceled) "unavailable" else "pending"))))
           case None => Left(result(bufferInfo(buffer) + ("status" ->
-            (if (stableSnapshot(buffer).isDefined) "unavailable" else "pending"))))
+            (if (snapshot.isDefined) "unavailable" else "pending"))))
         }
       }
     }
 
     prepared match {
-      case Right(StateQuery(query, messages)) =>
+      case Right(CommandQuery(active, query, messages)) =>
         try {
           val done = try { completed.get(3, TimeUnit.SECONDS); true }
             catch { case _: TimeoutException => false }
           GUI_Thread.now {
             withRevision(arguments) { (buffer, _) =>
-              result(bufferInfo(buffer) ++
-                (if (!done) obj("status" -> "pending")
-                 else if (messages.text.isEmpty) obj("status" -> "unavailable")
-                 else obj("status" -> "ready", "state" -> messages.text.mkString("\n"))))
+              val base = bufferInfo(buffer)
+              if (!done || !session().contains(active)) result(base + ("status" -> "pending"))
+              else reply(base, messages.output)
             }
           }
         } finally GUI_Thread.now {
@@ -1013,25 +1056,25 @@ final class Plugin extends EBPlugin {
     }
   }
 
-  private final class StateMessages {
-    var text: List[String] = Nil
+  private final class QueryMessages {
+    var output: List[XML.Elem] = Nil
   }
 
-  private case class StateQuery(query: Query_Operation, messages: StateMessages)
+  private case class CommandQuery(session: Session, query: Query_Operation, messages: QueryMessages)
 
-  private def startStateQuery(buffer: Buffer, command: Command,
-    completed: CompletableFuture[Unit]): StateQuery = {
-    val messages = new StateMessages
+  private def startCommandQuery(active: Session, buffer: Buffer, command: Command, operation: String,
+    queryArgs: List[String], completed: CompletableFuture[Unit]): CommandQuery = {
+    val messages = new QueryMessages
     val editor = new JEdit_Editor {
+      override def session: Session = active
       override def current_node_snapshot(view: View): Option[Document.Snapshot] = stableSnapshot(buffer)
       override def current_command(view: View, snapshot: Document.Snapshot): Option[Command] = Some(command)
     }
-    val query = new Query_Operation(editor, jEdit.getActiveView, "print_state",
+    val query = new Query_Operation(editor, jEdit.getActiveView, operation,
       status => if (status == Query_Operation.Status.finished) completed.complete(()),
-      output => messages.text = output.messages.filter(Protocol.is_state)
-        .map(elem => Protocol.message_text(elem, recode = Symbol.decode)))
+      output => messages.output = output.messages)
     query.activate()
-    try { query.apply_query(Nil); StateQuery(query, messages) }
+    try { query.apply_query(queryArgs); CommandQuery(active, query, messages) }
     catch {
       case NonFatal(e) => query.deactivate(); throw e
     }

@@ -66,6 +66,7 @@ default Scratch buffer, is refused instead of opening a save dialog.
 | `check(path, revision, offset?, slow_ms?, wait_ms?, warnings?, diagnostics?, max_diagnostics?, since_revision?, summary?)` | Read diagnostics and running steps, and wait for the outcome (see below). An offset selects the command to check. Omitting it marks the theory **Required** in jEdit so the whole theory is processed. **The default for warnings changed: `diagnostics` no longer lists warnings unless `warnings: true`**; the reply always has the `warnings` count. **With `since_revision`** the reply lists only the diagnostics that are new since that earlier checked revision (see "Incremental diagnostics"); without it nothing changes. See "Diagnostics in `check`" below. |
 | `clear_required_theories()` | Clear every loaded theory’s **Required** flag in the shared session. Returns the paths in `cleared`. |
 | `proof_state(path, revision, offset, at)` | Read the rendered proof state before or after the selected command. `at` is `before` or `after`. |
+| `find_theorems(path, revision, offset, query, limit?, allow_duplicates?)` | Search facts in the live Isabelle context at the given offset, using the same criteria as jEdit's **Find Theorems**. |
 | `cancel(path, revision, execution)` | Request cancellation of a running execution reported by `check`. |
 | `save_theory(path, revision, on_conflict?)` | Save the selected revision through jEdit to its file. The buffer must already have a file. A buffer that has never been saved is refused. `on_conflict` is `fail` (default), `overwrite` or `reload`. |
 
@@ -79,6 +80,28 @@ Edit text may use ASCII symbols such as `\<open>`, which are decoded as the
 buffer shows them. An edit by `old_text` is refused if the text is missing or
 occurs more than once, so give enough context to make it unique. Edits use LF
 line endings.
+
+### Finding facts
+
+Pass `query: "name: add_commute"` to search by fact name, or
+`query: "\"_ + _\""` to find facts that contain a matching subexpression.
+Criteria can be combined, for example `name: Nat "_ + _"` as the query text.
+`limit` controls how many matches Isabelle displays and defaults to its
+`find_theorems_limit` option. `allow_duplicates` defaults to `false`.
+
+The query treats `offset` as a virtual caret in the specified open buffer and
+uses the state **after** the command jEdit would select there. The real caret
+and active buffer stay in place. To look up a newly proved lemma, use the
+whitespace after its proof and before the next command. The context includes
+unsaved edits in the specified revision.
+
+`ready` includes Isabelle's rendered `output`, including its message when
+there are no matches. `pending` means the command or query is still pending;
+retry, or use a whole-theory `check` if the command is outside jEdit's checking
+perspective. `unavailable` means there is no usable command state. Invalid
+Isabelle queries return `error` with the prover's `message`.
+
+### Checking theories
 
 `check` waits for the outcome. It returns as soon as the check is complete
 (`checked`, `canceled`, `unavailable`), a step has failed or reported an error,
@@ -339,8 +362,8 @@ calls through protocol revision 2025-11-25, with negotiation for older clients.
 
 With the plugin running in an Isabelle/jEdit HOL session, run the following
 command against its endpoint. It uses a temporary theory and tests discovery,
-diagnostics, the preceding proof state, unsaved edits, stale revision handling,
-slow-step reporting, cancellation, saving and bulk check (a small session of
+diagnostics, the preceding proof state, position-dependent fact search, unsaved
+edits, stale revision handling, slow-step reporting, cancellation, saving and bulk check (a small session of
 three theories in a temporary directory, one failing, one importing it, one
 independent, and a slow one).
 

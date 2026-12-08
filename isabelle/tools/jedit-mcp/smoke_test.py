@@ -70,7 +70,7 @@ def test(endpoint, theory, test_clear_required):
         names = {entry["name"] for entry in rpc("tools/list", {})["tools"]}
         assert names == {
             "list_theories", "open_theory", "read_theory", "reload_theory", "apply_edit", "check",
-            "clear_required_theories", "proof_state", "cancel", "save_theory",
+            "clear_required_theories", "proof_state", "find_theorems", "cancel", "save_theory",
         }, names
 
         original = theory.read_text(encoding="utf-8")
@@ -152,6 +152,31 @@ def test(endpoint, theory, test_clear_required):
         poll(lambda: tool("read_theory"),
              lambda reply: reply["status"] == "ready" and not reply["dirty"])
         assert theory.read_text(encoding="utf-8") == fixed
+
+        # Search a fact that exists only in the unsaved revision, by name and by subexpression.
+        fact_source = fixed.replace("\nend", '''
+definition mcp_fact_probe :: "nat ⇒ nat" where "mcp_fact_probe n = n"
+
+lemma mcp_fact_probe_rule: "mcp_fact_probe n + 0 = n"
+  by (simp add: mcp_fact_probe_def)
+
+end''')
+        fact_revision = replace(fact_source, tool("read_theory"))["revision"]
+        assert tool("check", revision=fact_revision)["status"] == "checked"
+        before_proof = utf16(fact_source[:fact_source.index("lemma mcp_fact_probe_rule")])
+        after_proof = utf16(fact_source[:fact_source.rindex("\nend")])
+        for criteria in ("name: mcp_fact_probe_rule", '"mcp_fact_probe _ + _"'):
+            for offset, marker in ((before_proof, "found nothing"), (after_proof, "mcp_fact_probe_rule:")):
+                found = poll(lambda: tool("find_theorems", revision=fact_revision, offset=offset, query=criteria),
+                             lambda reply: reply["status"] != "pending")
+                assert found["status"] == "ready" and marker in found["output"], found
+        bad_query = tool("find_theorems", revision=fact_revision, offset=after_proof, query="name:")
+        assert bad_query["status"] == "error" and bad_query["message"], bad_query
+        stale = tool("find_theorems", revision=fixed_revision, offset=before_proof, query="name: mcp_fact_probe_rule")
+        assert stale["status"] == "conflict", stale
+        fixed_revision = replace(fixed, tool("read_theory"))["revision"]
+        print("Found an unsaved fact by name and subexpression only after its proof.", flush=True)
+
         absent = theory.with_name("Mcp_Smoke_Missing.thy")
         assert not absent.exists()
         refused_missing = tool("open_theory", path=str(absent))
