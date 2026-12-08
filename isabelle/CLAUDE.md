@@ -33,10 +33,20 @@ and check that the running jEdit instance is configured for the model.
 1. Use `list_theories` to see what's open. Use `open_theory` with the absolute
    `.thy` path to open a theory or select its existing buffer.
 2. Call `read_theory` to get the current text and revision, including unsaved
-   edits. Send changes with `apply_edit` against that revision. Edit the shared
+   edits. A read without `limit` returns at most 4000 characters (`truncated`
+   and `length` say whether there is more), so for a long theory use `find`, or
+   `offset` and `limit`. The revision is in every reply. Send changes with `apply_edit` against that revision. Edit the shared
    buffer through MCP to preserve any edits already in jEdit. If the revision
-   conflicts, reread the buffer and recompute the edits.
-3. Poll `check` for the edited theory's new revision. Pass an `offset` to
+   conflicts, reread the buffer and recompute the edits. `apply_edit` with
+   `check: true` also checks the new revision (step 3) and returns the `check`
+   reply with `applied: true`, which saves a round trip.
+3. Call `check` for the edited theory's new revision. It waits, and returns
+   at the first failing proof or slow step. After a failure it waits for that
+   proof to finish and lists every error in it: fix the `primary` error first,
+   since the `secondary` ones may be cascades. Errors in later proofs are only
+   counted (`later_errors`). Warnings are counted in `warnings` but listed only
+   with `warnings: true`; `summary: true`, `diagnostics` and `max_diagnostics`
+   shorten the reply. Call it again to continue. Pass an `offset` to
    inspect one proof step within jEdit's checking perspective. Omit it to mark
    the entire theory **Required**, including commands past the visible part of
    the buffer. This leaves the cursor where it is. Keep dependents unmarked
@@ -65,17 +75,31 @@ Keep proof attempts in the buffer while iterating. Use the
 ## Verify the whole session
 
 Once the edited theory reports `checked`, verify the complete session in
-jEdit. Open every theory listed in the target session's `ROOT`, including
-theories under subdirectories. For each path, read its current revision and
-call `check` without an `offset`. This marks all the session theories
-required, including independent theories that the one you were editing does
-not import. You can also mark them required in jEdit's **Theories** panel.
+jEdit. The quickest way is one bulk call: `check` with `root` set to the
+absolute path of the session's `ROOT` (or `paths`, in dependency order). It
+reloads each theory from disk, checks them one at a time, and returns one row
+per theory with `status`, error and warning counts, the first error and any
+slow steps, skipping theories that import a failed one
+(`dependency_failed`). Save your edits first, because `reload` discards unsaved
+buffer edits (pass `reload: false` to check the buffers instead). The call
+blocks other requests, so give `timeout_ms` enough time. By default it returns
+at a slow step (`on_slow: stop`) so you can `cancel` it. Fix the first failed
+theory, then call it again. Check a failed theory in detail with a single-path
+`check` at the row's `revision`.
+
+Without the bulk call: open every theory listed in the target session's
+`ROOT`, including theories under subdirectories. For each path, read its
+current revision and call `check` without an `offset`. This marks all the
+session theories required, including independent theories that the one you
+were editing does not import. You can also mark them required in jEdit's
+**Theories** panel.
 
 Address errors as they are reported. If you edit an imported theory, check
 its affected dependents again once that theory reports `checked`. Before
 handing off or committing, confirm every theory reports `checked`, save the
 checked revisions, and confirm they are clean.
-After full-session checks, call `clear_required_theories` to return to
+After full-session checks, call `clear_required_theories` (or pass
+`clear_required_after: true` to the bulk call) to return to
 perspective-based checking. This clears every Required flag in the shared
 jEdit session, including flags set manually.
 Use command-line verification with `isabelle build` or
@@ -102,7 +126,10 @@ python3 -I isabelle/scripts/format_isabelle.py --check "$theory_file"
 ```
 
 Run the formatter on saved files. Review the whitespace diff, reload any files
-it changed in jEdit, and check the resulting revisions through MCP.
+it changed in jEdit with `reload_theory`, and check the resulting revisions
+through MCP. If `save_theory` reports `disk_conflict`, decide whether the buffer
+or the file is right, then use `reload_theory` or `save_theory` with
+`on_conflict`.
 
 ## Naming and proof style
 
