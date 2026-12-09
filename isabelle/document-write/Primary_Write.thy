@@ -1,5 +1,5 @@
 theory Primary_Write
-  imports Live_Version_Map Local_Checkpoint_Tracker Auto_Id
+  imports Live_Version_Map Local_Checkpoint_Tracker Auto_Id Operation_Origin
 begin
 
 section \<open>Primary write path\<close>
@@ -10,6 +10,8 @@ text \<open>
   \<^emph>\<open>before\<close> seqno assignment. Accept ⇒ generate seqno and update the map;
   reject ⇒ no seqno and live content unchanged. M46 adds auto-ID timestamp /
   isRetry fields and advances \<^verbatim>\<open>Auto_Id\<close> clocks on accept for index ops.
+  M53: requests carry \<^verbatim>\<open>Operation.Origin\<close>; primary planning expects
+  \<open>Origin_primary\<close> (document failure on primary is not tragic).
 \<close>
 
 datatype primary_write_kind = Primary_index | Primary_delete
@@ -21,6 +23,7 @@ record primary_write_request =
   pwr_if_primary_term :: "primary_term option"
   pwr_auto_id_timestamp :: auto_id_timestamp
   pwr_is_retry :: bool
+  pwr_origin :: operation_origin
 
 datatype primary_plan_outcome =
     Primary_accept
@@ -61,9 +64,11 @@ record primary_engine_state =
 
 definition primary_engine_initial :: primary_engine_state where
   "primary_engine_initial =
-     \<lparr>pes_version_map = lvm_initial,
-      pes_lcp = lcp_initial,
-      pes_auto_id = auto_id_initial\<rparr>"
+     \<lparr>
+       pes_version_map = lvm_initial,
+       pes_lcp         = lcp_initial,
+       pes_auto_id     = auto_id_initial
+     \<rparr>"
 
 definition primary_auto_id_step ::
   "primary_write_request \<Rightarrow> auto_id_state \<Rightarrow>
@@ -71,8 +76,7 @@ definition primary_auto_id_step ::
   where
   "primary_auto_id_step req st =
      (if pwr_kind req = Primary_index then
-        plan_auto_id_index_mode
-          (pwr_auto_id_timestamp req) (pwr_is_retry req) st
+        plan_auto_id_index_mode (pwr_auto_id_timestamp req) (pwr_is_retry req) st
       else (None, st))"
 
 definition apply_primary_accept ::
@@ -89,7 +93,11 @@ definition apply_primary_accept ::
                 | Primary_delete \<Rightarrow> lvm_put_delete (pwr_id req) version (pes_version_map st));
           lcp'' = lcp_mark_processed seq_no lcp';
           (_, aid') = primary_auto_id_step req (pes_auto_id st)
-      in (seq_no, \<lparr>pes_version_map = m', pes_lcp = lcp'', pes_auto_id = aid'\<rparr>))"
+      in (seq_no, \<lparr>
+        pes_version_map = m',
+        pes_lcp         = lcp'',
+        pes_auto_id     = aid'
+      \<rparr>))"
 
 definition primary_write_step ::
   "primary_write_request \<Rightarrow> primary_term \<Rightarrow> primary_engine_state \<Rightarrow>
@@ -166,5 +174,11 @@ lemma primary_occ_match_shape:
            live_seq_no_of m (pwr_id req) = Some if_seq_no
            \<and> live_primary_term_of m (pwr_id req) = Some if_primary_term"
   using assms by (simp add: primary_occ_ok_def)
+
+
+lemma primary_origin_document_failure_not_tragic:
+  assumes "pwr_origin req = Origin_primary"
+  shows "\<not> treat_document_failure_as_tragic (pwr_origin req)"
+  using assms by (simp add: treat_document_failure_as_tragic_def)
 
 end

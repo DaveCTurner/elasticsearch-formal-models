@@ -49,7 +49,8 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `find_safe_commit_point` / `safe_commit_info` | `CombinedDeletionPolicy.findSafeCommitPoint` / `SafeCommitInfo` | max_seq_no ≤ GCP | trimUnsafe M49; recovery start M55 | `Safe_Commit` |
 | `advance_max_seq_no_of_updates` / `msu_allows_append_only` | `InternalEngine.maxSeqNoOfUpdatesOrDeletes` / `Engine#getMaxSeqNoOfUpdatesOrDeletes` | MSU ≤ processed ⇒ append-only candidate | Wired in M51 plan | `Max_Seq_No_Of_Updates` |
 | `lcp_processed_pending` / `advance_processed_checkpoint` | `LocalCheckpointTracker.processedSeqNo` / `updateCheckpoint` | Mark any seqno; advance while next set | Finite set + card fuel vs CountedBitSet maps (M52) | `Local_Checkpoint_Tracker` |
-| *(Phase H)* Origins / NoOp | `Operation.Origin` / `innerNoOp` | Pending M53–M54 | No origin; gap fill LCP-only | TBD |
+| `operation_origin` / `treat_document_failure_as_tragic` | `Engine.Operation.Origin` / `treatDocumentFailureAsTragicError` | Origin on ops; tragic by origin (M53) | Throttle / isRecovery helpers | `Operation_Origin` |
+| *(Phase H)* NoOp | `innerNoOp` | Pending M54 | Gap fill LCP-only | TBD |
 | *(Phase H)* TransportShardRefresh / refresh(source) | Public refresh API | Pending M56–M57 | Only PostWriteRefresh | `Refresh_API` |
 | *(Phase H)* tracker modes / pendingInSync wait / dual terms / permits | `ReplicationTracker` / `IndexShard.bumpPrimaryTerm` / permits | Pending M63–M69 | Coarse tracker / single term | TBD |
 

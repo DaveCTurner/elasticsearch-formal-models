@@ -140,7 +140,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M51-R/C | done |
 | M52 | done (LCP processed bitset + out-of-order mark) |
 | M52-R/C | done |
-| M53–M71 | pending (Phase H — audit fidelity + interleavings; see §8) |
+| M53 | done (Operation.Origin + tragic by origin) |
+| M53-R/C | done |
+| M54–M71 | pending (Phase H — audit fidelity + interleavings; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

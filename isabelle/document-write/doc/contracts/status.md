@@ -205,6 +205,16 @@ Not a substitute for theory text.
 | Guarantee | Fresh auto-id (maxUnsafe < ts) ⇒ Lucene_add_document / optimize. |
 | Guarantee | Primary accept advances `pes_auto_id` via `primary_auto_id_step`. |
 
+## Operation_Origin (M53)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | `origin_is_recovery` ⇔ PEER_RECOVERY ∨ LOCAL_TRANSLOG_RECOVERY. |
+| Guarantee | Tragic document failure ⇔ REPLICA ∨ PEER_RECOVERY ∨ LOCAL_RESET. |
+| Guarantee | LOCAL_TRANSLOG_RECOVERY is recovery but not tragic. |
+| Guarantee | Recovery origins do not throttle (`origin_may_throttle`). |
+| Rely | Primary requests use `Origin_primary`; non-primary ops carry replica/recovery/reset origin. |
+
 ## Auto_Id commit userData (M47)
 
 | Role | Claim |

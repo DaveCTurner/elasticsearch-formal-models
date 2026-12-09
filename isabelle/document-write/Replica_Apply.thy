@@ -1,5 +1,6 @@
 theory Replica_Apply
   imports Live_Version_Map Local_Checkpoint_Tracker Max_Seq_No_Of_Updates
+    Operation_Origin
 begin
 
 section \<open>Replica / non-primary apply\<close>
@@ -11,6 +12,9 @@ text \<open>
   compare op to version map / Lucene on seqno ⇒ stale soft-delete vs
   process normally. No \<open>ifSeqNo\<close> OCC (A6). Lucene seqno load is abstracted
   via the live version map (same compare as \<^verbatim>\<open>compareOpToVersionMapOnSeqNo\<close>).
+  M53: ops carry \<^verbatim>\<open>Operation.Origin\<close> (REPLICA / PEER_RECOVERY /
+  LOCAL_TRANSLOG_RECOVERY / LOCAL_RESET); strategy ignores origin, tragic
+  failure and throttle do not.
 \<close>
 
 datatype replica_op_kind = Replica_index | Replica_delete
@@ -20,6 +24,7 @@ record replica_operation =
   ro_kind :: replica_op_kind
   ro_seq_no :: seq_no
   ro_primary_term :: primary_term
+  ro_origin :: operation_origin
 
 datatype op_vs_lucene_doc_status =
     Op_newer
@@ -136,9 +141,20 @@ definition replica_apply_step ::
       | Replica_apply \<Rightarrow> (Replica_apply, apply_replica_op op st))"
 
 text \<open>
-  Replica operations carry an assigned \<open>ro_seq_no\<close> / \<open>ro_primary_term\<close> only —
-  there are no \<open>ifSeqNo\<close> / \<open>ifPrimaryTerm\<close> fields on this record (assumption A6).
+  Replica operations carry an assigned \<open>ro_seq_no\<close> / \<open>ro_primary_term\<close> /
+  \<open>ro_origin\<close> — there are no \<open>ifSeqNo\<close> / \<open>ifPrimaryTerm\<close> fields on this
+  record (assumption A6).
 \<close>
+
+definition replica_document_failure_is_tragic :: "replica_operation \<Rightarrow> bool" where
+  "replica_document_failure_is_tragic op \<longleftrightarrow>
+     treat_document_failure_as_tragic (ro_origin op)"
+
+
+lemma replica_tragic_follows_origin:
+  "replica_document_failure_is_tragic op =
+     treat_document_failure_as_tragic (ro_origin op)"
+  by (simp add: replica_document_failure_is_tragic_def)
 
 lemma replica_skip_if_processed:
   assumes "has_been_processed_before (res_lcp st) (ro_seq_no op)"
