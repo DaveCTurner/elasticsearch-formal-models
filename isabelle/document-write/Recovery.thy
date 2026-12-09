@@ -164,9 +164,10 @@ definition recovery_index_translog_op :: "recovery_state \<Rightarrow> recovery_
              [] \<Rightarrow> st
            | op # rest \<Rightarrow>
                (let eng0 = \<lparr>
-                 res_version_map = rec_version_map st,
-                 res_lcp         = rec_lcp st,
-                 res_msu         = msu_initial
+                 res_version_map       = rec_version_map st,
+                 res_lcp               = rec_lcp st,
+                 res_msu               = msu_initial,
+                 res_global_checkpoint = -1
                \<rparr>;
                     eng1 = snd (replica_apply_step op eng0)
                 in st\<lparr>
@@ -260,9 +261,10 @@ lemma recovery_index_applies_replica_step:
            res_version_map
              (snd (replica_apply_step op
                      \<lparr>
-                       res_version_map = rec_version_map st,
-                       res_lcp         = rec_lcp st,
-                       res_msu         = msu_initial
+                       res_version_map       = rec_version_map st,
+                       res_lcp               = rec_lcp st,
+                       res_msu               = msu_initial,
+                       res_global_checkpoint = -1
                      \<rparr>))"
   using assms by (simp_all add: recovery_index_translog_op_def Let_def)
 

@@ -62,16 +62,19 @@ actually mutates) unblocks most of the rest.
 - Still open (elsewhere): recovery still created only once via reassign;
   promotion/relocation not yet coupled to routing/primary handoff outcomes.
 
-### A5. No translog, Lucene write or replica apply in the System write path — **PARTIAL M75/M87**
+### A5. No translog, Lucene write or replica apply in the System write path — **PARTIAL M75/M87/M88**
 - **Fixed (M75) primary path:** `pes_lucene` / `pes_translog` / last loc; accept
   does Lucene → translog append → map → mark processed; capture/crash use
   primary Lucene/translog.
 - **Fixed (M87) replica apply:** `sys_replica_apply` runs `replica_apply_step`;
   `Replica_success` only via `sys_replica_apply_success` (apply then record);
   failures via `sys_replication_record_failure` without inventing apply.
-- **Still open:** permit effects / `post_write_refresh` / `lcp_mark_persisted`
-  unwired; after-write `loc` still free (A7); replica Lucene/translog still
-  absent (map+LCP only).
+- **Fixed (M88) permit effects:** `res_global_checkpoint`; 
+  `sys_replica_permit_acquire` runs `acquire_replica_permit_with_effects`
+  (term → GCP → MSU) before apply; apply/success require `op_active > 0`.
+- **Still open:** `post_write_refresh` / `lcp_mark_persisted` unwired;
+  after-write `loc` still free (A7); replica Lucene/translog still absent
+  (map+LCP only).
 
 ### A6. Crash model is detached; durability claims untested
 - Model: `System.thy:831-841`, `Crash_Durability.thy:28-66`. `sys_crash` resets
@@ -123,11 +126,13 @@ actually mutates) unblocks most of the rest.
   not stated, let alone proved.
 - Fill: per-allocation-id engine map; one tracker; roles/data move between them.
 
-### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **PARTIAL M76**
+### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **PARTIAL M76/M88**
 - **Fixed (M76):** write requires `op_active > 0` and `primary_op_term_bounded`.
+- **Fixed (M88):** replica permit effects wired (see A5); apply gated on active
+  permit.
 - **Still open:** `rt_primary_mode` / routing primary / relocation-complete
-  refuse; `lvv_primary_term` can still go backwards; replica permit effects
-  unused; relocation drain vs `sys_permits`.
+  refuse; `lvv_primary_term` can still go backwards; relocation drain vs
+  `sys_permits`.
 
 ### A11. Message_Bag / A3 is inert
 - `Message_Bag.thy:11` opaque payloads; `drop_message = deliver_message`; no step

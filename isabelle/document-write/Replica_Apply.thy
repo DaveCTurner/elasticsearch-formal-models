@@ -118,13 +118,15 @@ record replica_engine_state =
   res_version_map :: live_version_map
   res_lcp :: local_checkpoint_tracker
   res_msu :: max_seq_no_of_updates
+  res_global_checkpoint :: seq_no
 
 definition replica_engine_initial :: replica_engine_state where
   "replica_engine_initial =
      \<lparr>
-       res_version_map = lvm_initial,
-       res_lcp         = lcp_initial,
-       res_msu         = msu_initial
+       res_version_map       = lvm_initial,
+       res_lcp               = lcp_initial,
+       res_msu               = msu_initial,
+       res_global_checkpoint = -1
      \<rparr>"
 
 definition mark_replica_seq_processed ::

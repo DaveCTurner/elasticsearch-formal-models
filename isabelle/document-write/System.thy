@@ -724,6 +724,62 @@ lemma system_index_write_then_refresh_external_visible:
                 scope_generation_def lucene_index_def lucene_refresh_def
                 lucene_visible_at_reader_def Let_def split: prod.splits)
 
+text \<open>
+  M88 (FIDELITY_GAPS A5): replica permit acquire runs term check then GCP/MSU
+  side effects before engine apply (\<^verbatim>\<open>innerAcquireReplicaOperationPermit\<close>).
+\<close>
+
+definition system_replica_permit_view :: "system_state \<Rightarrow> replica_permit_state" where
+  "system_replica_permit_view st =
+     \<lparr>
+       rps_terms             = sys_terms st,
+       rps_permits           = sys_permits st,
+       rps_global_checkpoint = res_global_checkpoint (sys_replica st),
+       rps_msu               = res_msu (sys_replica st)
+     \<rparr>"
+
+definition system_apply_replica_permit ::
+  "primary_term \<Rightarrow> seq_no \<Rightarrow> seq_no \<Rightarrow> system_state \<Rightarrow>
+     replica_permit_outcome \<times> system_state"
+  where
+  "system_apply_replica_permit op_term gcp msu_marker st =
+     (let (outcome, rps') =
+            acquire_replica_permit_with_effects op_term gcp msu_marker
+              (system_replica_permit_view st)
+      in (outcome,
+          st\<lparr>
+            sys_permits := rps_permits rps',
+            sys_replica := (sys_replica st)\<lparr>
+              res_msu               := rps_msu rps',
+              res_global_checkpoint := rps_global_checkpoint rps'
+            \<rparr>
+          \<rparr>))"
+
+lemma system_apply_replica_permit_preserves_tracker:
+  "sys_tracker (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+     sys_tracker st"
+  by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
+
+lemma system_apply_replica_permit_preserves_recovery:
+  "sys_recovery (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+     sys_recovery st"
+  by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
+
+lemma system_apply_replica_permit_preserves_listeners:
+  "sys_listeners (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+     sys_listeners st"
+  by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
+
+lemma system_apply_replica_permit_preserves_replication:
+  "sys_replication (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+     sys_replication st"
+  by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
+
+lemma system_apply_replica_permit_preserves_terms:
+  "sys_terms (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+     sys_terms st"
+  by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
+
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
   sys_mark_primary_applied:
     "pes_last_translog_loc (sys_primary st) \<noteq> None \<Longrightarrow>
@@ -1084,11 +1140,16 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_replication_start_fail_shard:
     "start_fail_shard aid (sys_replication st) = Some rop' \<Longrightarrow>
      system_step st (st\<lparr>sys_replication := rop'\<rparr>)"
+| sys_replica_permit_acquire:
+    "system_apply_replica_permit op_term gcp msu_marker st = (outcome, st') \<Longrightarrow>
+     system_step st st'"
 | sys_replica_apply:
-    "system_step st
+    "op_active (sys_permits st) > 0 \<Longrightarrow>
+     system_step st
        (st\<lparr>sys_replica := snd (replica_apply_step op (sys_replica st))\<rparr>)"
 | sys_replica_apply_success:
-    "record_replica_response aid Replica_success (sys_replication st) = Some rop' \<Longrightarrow>
+    "op_active (sys_permits st) > 0 \<Longrightarrow>
+     record_replica_response aid Replica_success (sys_replication st) = Some rop' \<Longrightarrow>
      system_step st
        (st\<lparr>
           sys_replica := snd (replica_apply_step op (sys_replica st)),
@@ -1536,6 +1597,13 @@ proof -
   next
     case (sys_replication_start_fail_shard aid rop')
     then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
+    case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
+    then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+      by (metis snd_conv)
+    then have "sys_tracker st' = sys_tracker st"
+      by (simp add: system_apply_replica_permit_preserves_tracker)
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
     case (sys_replica_apply op)
@@ -2120,6 +2188,18 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
+  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st"
+    by (simp_all add: system_apply_replica_permit_preserves_recovery
+                      system_apply_replica_permit_preserves_listeners)
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
   case (sys_replica_apply op)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -2517,6 +2597,13 @@ next
     by (simp add: system_ack_ok_def start_fail_shard_def acquire_pending_action_def
                   replication_may_ack_def split: if_splits)
 next
+  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  then have "sys_replication st' = sys_replication st"
+    by (simp add: system_apply_replica_permit_preserves_replication)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
+next
   case (sys_replica_apply op)
   then have "sys_replication st' = sys_replication st" by simp
   then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
@@ -2836,6 +2923,11 @@ proof -
     case (sys_bump_terms_under_block new_term terms' permits')
     then show ?thesis
       using terms0 bump_terms_under_block_well_formed by auto
+  next
+    case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
+    then show ?thesis
+      using terms0 system_apply_replica_permit_preserves_terms
+      by (metis snd_conv)
   qed (simp_all add: system_set_cs_observer_def
                      system_apply_primary_write_preserves_terms)
   from listeners ack gcp terms show ?thesis
