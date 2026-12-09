@@ -162,7 +162,10 @@ definition apply_primary_accept ::
                      | Primary_delete \<Rightarrow>
                          Delete_version seq_no primary_term doc_ver);
           m' = (case pwr_kind req of
-                  Primary_index \<Rightarrow> lvm_put_index (pwr_id req) version (pes_version_map st)
+                  Primary_index \<Rightarrow>
+                    (if mode = Some Lucene_add_document
+                     then lvm_maybe_put_index (pwr_id req) version (pes_version_map st)
+                     else lvm_put_index (pwr_id req) version (pes_version_map st))
                 | Primary_delete \<Rightarrow> lvm_put_delete (pwr_id req) version (pes_version_map st));
           lcp'' = lcp_mark_processed seq_no lcp';
           msu' = (if primary_advances_msu req mode
@@ -228,17 +231,50 @@ lemma primary_accept_assigns_seq_no:
 lemma primary_accept_updates_live_version:
   assumes "primary_occ_ok (pes_version_map st) req"
     and "pwr_kind req = Primary_index"
+    and "fst (primary_auto_id_step req (pes_auto_id st)) \<noteq> Some Lucene_add_document"
   shows "lvm_get (pes_version_map (snd (snd (primary_write_step req primary_term st))))
            (pwr_id req)
          = Some (Index_version (lcp_max_seq_no (pes_lcp st) + 1) primary_term
              (update_version (pwr_version_type req)
                 (live_doc_version_of (pes_version_map st) (pwr_id req))
                 (pwr_version req)))"
-  using assms
-  by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
-                lcp_generate_seq_no_def lvm_put_index_def lvm_get_def
-                lvm_get_for_write_def primary_auto_id_step_def Let_def
-           split: prod.splits)
+proof -
+  obtain mode aid' where
+    step: "primary_auto_id_step req (pes_auto_id st) = (mode, aid')"
+    by (cases "primary_auto_id_step req (pes_auto_id st)") auto
+  from assms(3) step have "mode \<noteq> Some Lucene_add_document" by simp
+  with assms(1,2) step show ?thesis
+    by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
+                  lcp_generate_seq_no_def lvm_put_index_def lvm_get_def
+                  lvm_get_for_write_def Let_def split: prod.splits)
+qed
+
+lemma primary_append_only_maybe_puts:
+  assumes "primary_occ_ok (pes_version_map st) req"
+    and "pwr_kind req = Primary_index"
+    and mode: "fst (primary_auto_id_step req (pes_auto_id st)) = Some Lucene_add_document"
+    and "\<not> lvm_is_safe_access_mode (pes_version_map st)"
+  shows "lvm_tombstones
+           (pes_version_map (snd (snd (primary_write_step req primary_term st))))
+           (pwr_id req) = None"
+    and "lvm_unsafe
+           (pes_version_map (snd (snd (primary_write_step req primary_term st))))"
+proof -
+  obtain aid' where aid: "primary_auto_id_step req (pes_auto_id st) =
+                            (Some Lucene_add_document, aid')"
+    using mode by (cases "primary_auto_id_step req (pes_auto_id st)") auto
+  from assms(1,2,4) aid show
+    "lvm_tombstones
+       (pes_version_map (snd (snd (primary_write_step req primary_term st))))
+       (pwr_id req) = None"
+    by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
+                  lvm_maybe_put_index_def lvm_unsafe_def Let_def split: prod.splits)
+  from assms(1,2,4) aid show
+    "lvm_unsafe
+       (pes_version_map (snd (snd (primary_write_step req primary_term st))))"
+    by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
+                  lvm_maybe_put_index_def lvm_unsafe_def Let_def split: prod.splits)
+qed
 
 lemma primary_retry_auto_id_forces_update_mode:
   assumes "pwr_kind req = Primary_index"

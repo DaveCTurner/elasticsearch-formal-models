@@ -179,14 +179,12 @@ actually mutates) unblocks most of the rest.
 - **Fixed (M74):** `primary_if_seq_ok` requires `¬ live_not_found_or_deleted`
   when `if_seq_no = Some`; Safety lemmas updated.
 
-### B2. Append-only (auto-id) decision discarded on the primary (High)
-- `apply_primary_accept` drops the `lucene_index_mode` from `primary_auto_id_step`
-  (`Primary_Write.thy:107-135`). Java (`IE:2067-2108`) skips `enforceSafeAccess`,
-  `resolveDocVersion` and OCC, uses version 1, stores nothing via
-  `maybePutIndexUnderLock` when the map isn't in safe-access mode, and does **not**
-  advance MSU (`IE:1388-1391`). `lvm_maybe_put_index`/`lvm_enforce_safe_access`
-  never called from primary/System paths. Consequence: the unsafe-map get path is
-  never exercised for primary-written docs.
+### B2. Append-only (auto-id) decision discarded on the primary (High) — **PARTIAL M77**
+- **Fixed (M77):** `Lucene_add_document` ⇒ `lvm_maybe_put_index`; else
+  `lvm_put_index`; MSU already skipped for append-only (M75).
+- **Still open:** append-only still runs full OCC (Java skips resolve/OCC for
+  optimize path); `lvm_enforce_safe_access` not called from primary plan;
+  System LVM refresh (B4) still needed to exercise unsafe get.
 
 ### B3. Primary MSU not coupled to writes (High) — **DONE M75 (primary clock)**
 - **Fixed:** `pes_msu` on primary; advanced on delete / non-`Lucene_add_document`.
