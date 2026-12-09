@@ -8,6 +8,13 @@ references are from the reviewers; the headline structural findings (A1, A2, A4
 below) were re-checked by grep. Items marked *(single reviewer)* were not
 independently re-verified. Nothing was run in Isabelle.
 
+**Status: every gap below is OPEN.** *Attempted* notes record model changes
+made after the review (M74 onward); an attempt does not close a gap. A gap may
+be marked closed only after its key theorem statements are quoted and checked:
+no premise assumes the conclusion, `system_reachable` carries real inductive
+content where claimed, and the ack/OCC criterion matches this file's wording
+under reachability alone.
+
 ## Summary
 
 Per-component theories are mostly faithful to Java (see "Checked and faithful"
@@ -30,50 +37,147 @@ actually mutates) unblocks most of the rest.
 ## A. Structural / composition gaps (High)
 
 ### A1. T1 and T2 are vacuous: no System step produces their premises — **OPEN**
-- **Partial (M75+M80+M81):** primary engine mutates Lucene/translog/map; write
-  syncs realtime map+translog; accepted index/delete update searchers.
-  Establishment lemmas exist but are not the criterion.
-- **Still open (criterion):** `acked_realtime_get_visible_on_reachable` must not
-  *assume* `system_acked_id_live` (live/synced). Ack must *imply* the live entry;
-  T1/T2 = every-ack⟹visible on reachable states, deriving live/synced from
-  reachability. Do not mark DONE until that holds.
+- Model: `Safety.thy:~83-148` — `system_acked_id_live` requires
+  `lvm_get (rgs_version_map (sys_realtime st)) id = Some v` as a hypothesis;
+  `system_acked_refreshed_indexed` has `engine_visible_in_scope … = Some content`
+  as a conjunct of the hypothesis, so T1 is `P ⟹ P`. `Predicates_System.thy:34-39`
+  likewise. `sys_realtime` is assigned only by `sys_crash` (reset to initial;
+  re-verified). `engine_index_tracked` (`Engine_Searcher.thy:74`) has no use in
+  `System.thy`. `sys_primary_write_locked` (`System.thy:~861`) updates only
+  `sys_primary`.
+- Java: `InternalEngine.index` writes Lucene + translog, then the live version
+  map, under the uid lock; get/refresh read the same engine.
+- Why it matters: the premises are unsatisfiable on reachable states, so the
+  theorems hold vacuously. TRACEABILITY still says "wiring assume until M42/M43".
+- Fill: one engine record per copy (Lucene, version map, translog, LCP) that the
+  write step mutates; restate T1/T2 as "for every ack event, in every later state
+  the op is visible (unless superseded)", without the conclusion in the premise.
+- Attempted since review (M75, M80, M81): the primary engine mutates
+  Lucene/translog/map; the write step syncs the realtime map+translog and
+  updates listener/realtime searchers on accepted index/delete;
+  `system_acked_id_live` and `system_acked_refreshed_indexed` restated over
+  engine ingredients; establishment lemmas
+  `primary_write_establishes_acked_id_live` and
+  `primary_index_then_refresh_establishes_t1` added.
+- Not met: `acked_realtime_get_visible_on_reachable` (`Safety.thy` ~520) still
+  *assumes* `system_acked_id_live st document_id v` (ack ∧ live ∧ synced) and
+  does not use `system_reachable`; `acked_refreshed_search_visible_on_reachable`
+  likewise assumes `system_acked_refreshed_indexed`. Required: an ack implies
+  the live entry, derived from reachability; T1/T2 = every ack ⟹ visible.
+- M90 (plan only, `steps/M90.md`): last-accepted-id + ack⟹live invariant;
+  theory edits were reverted uncommitted.
 
 ### A2. T3 only restates the definition of the primary step — **OPEN**
-- **Partial (M82):** live-match characterization; fresh seqno / LCP max; term
-  fence on the write step; B1 OCC reject on deleted/missing.
-- **Still open (criterion):** `seqno_occ_correct_on_reachable` still unused-
-  reachability; need a reachable-state invariant for accepted writes across
-  steps, and a term-monotonicity invariant. Do not mark DONE until that holds.
+- Model: `Safety.thy:15-57` proves `accept ⟷ primary_occ_ok`, where
+  `plan_as_primary` is literally `if primary_occ_ok …`. `seqno_occ_correct_on_reachable`
+  assumes `system_reachable` and never uses it. The live map is the oracle.
+- Gap: README T3 promises "no stale-term accepts after disruption" and "iff live
+  match"; neither is proved (and see B1).
+- Fill: reachable-state invariant relating each accepted write to the last
+  accepted write for that id; seqno uniqueness; term monotonicity.
+- Attempted since review (M82): live-match characterization
+  (`seqno_occ_iff_live_match`); fresh seqno / LCP max increase; accept updates
+  live seqno+term. The write step's `primary_op_term_bounded pt` (M76) is
+  `pt ≤ pts_operation`, so a lower (stale) `pt` is still accepted: not a
+  stale-term fence (Java writes with `getOperationPrimaryTerm()`,
+  `IndexShard.java:1039,1350`, after requiring request term = pending term,
+  `TransportReplicationAction.java:526-527`).
+- Not met: `seqno_occ_correct_on_reachable` (`Safety.thy` ~405) still concludes
+  accept ⟷ `system_primary_occ_ok` about one step on `sys_primary` and does not
+  use `system_reachable`. Required: a reachable-state invariant for accepted
+  writes across steps, and a term-monotonicity invariant.
 
 ### A3. Ack is a global flag, not an event tied to a write and a replication group — **OPEN**
-- **Partial (M83–M89):** mark-primary gated on a write; targets from in-sync;
-  fan-out gated; replica apply/success wired; no N-successes rule.
-- **Still open (criterion):** `system_ack_ok` is still a global flag, not an
-  event tied to a write. `replication_may_ack` is satisfiable right after
-  `sys_mark_primary_applied` with no replica contacted — fix that. Do not
-  mark DONE until ack is a write-tied event.
+- Model: `System.thy:97-101` (`system_ack_ok`), `sys_mark_primary_applied` (~606)
+  is unguarded and independent of any write; `sys_replication` is one object never
+  reset; `sys_after_write` is only enabled when `None` and is never reset, so
+  effectively one write per run. `rop_required_replicas` is a free constant.
+  `complete_pending_action` decrements a nat (0-1=0 sets finished).
+  `record_replica_response` needs no matching fan-out and `replica_id` need not
+  be in any group. "Ack ⇒ primary applied" (`System.thy:113`) holds by definition.
+- Java: `ReplicationOperation.java` — samples the replication group after the
+  primary op; every replica either responds or `failShardIfNeeded` /
+  `markShardCopyAsStale` succeeds at the master (removing it from in-sync);
+  there is **no "N successes" rule** (`wait_for_active_shards` is checked up front).
+  Only `onNoLongerPrimary` fails the op.
+- Gap: the central no-lost-acked-writes path (replica failed → removed from
+  in-sync → ack still sent) is **blocked** in the model (`fail_pending_action`
+  sets `rop_failed` permanently), while forged success counts are **allowed**.
+  The invariant that matters — ack ⇒ every in-sync copy applied or was removed
+  from in-sync — cannot be stated.
+- Fill: derive the group from the tracker at primary completion; per-op
+  replication state; success tied to replica apply; failure + mark-stale/fail-shard
+  allowed and removes from in-sync; guard `mark_primary_applied` on a real write.
+- Attempted since review (M83–M87): `sys_mark_primary_applied` requires
+  `pes_last_translog_loc ≠ None`; N-successes rule removed from
+  `replication_may_ack`; mark-stale/fail-shard complete without `rop_failed`
+  and remove the allocation from tracker in-sync; `sys_after_write_clear`;
+  `sys_replication_reset` after ack; `rop_targets` sampled from `rt_in_sync` at
+  mark-primary, fan-out/response/stale/fail gated on it, `allocation_id`
+  replaces `replica_id` (M86); `Replica_success` recorded only together with a
+  replica apply (M87).
+- Not met: `system_ack_ok` is still a global flag, not an event tied to a
+  write. `mark_primary_applied` completes the primary's pending action without
+  acquiring one per target, so `replication_may_ack` holds right after
+  `sys_mark_primary_applied` with no replica contacted. Java
+  (`ReplicationOperation.java:144-293`) acquires a pending listener per
+  replication target and per unavailable in-sync copy in `handlePrimaryResult`
+  before the coordination listener can be released.
 
-### A4. Promotion and relocation are unreachable in System — **DONE M79**
-- **Fixed (M79):** `sys_start_promotion` / `sys_start_relocation` create from
-  `None` via component initials; `sys_promotion_bump_term_step` succeeds a CS
-  term bump from `Promotion_idle` (failed bump retained).
-- Still open (elsewhere): recovery still created only once via reassign;
-  promotion/relocation not yet coupled to routing/primary handoff outcomes.
+### A4. Promotion and relocation are unreachable in System — **OPEN**
+- Model: `sys_promotion`/`sys_relocation` start `None` (`System.thy:55-57`); every
+  promotion/resync/relocation step (`:675-769`) is guarded by `= Some _`; no step
+  sets either from `None` (re-verified by grep). There is not even a *successful*
+  term-bump step, only `sys_promotion_bump_failed_step`. Only
+  `sys_reassign_shard_start_recovery` creates `sys_recovery`, once per run
+  (`sys_recovery` never returns to `None`).
+- Why it matters: "T1–T3 across failover/relocation" covers none of failover,
+  resync or relocation. `system_step_preserves_guarantee` is over a smaller
+  alphabet than advertised.
+- Fill: steps that create `sys_promotion` (from routing/CS term bump) and
+  `sys_relocation` (from `sys_primary`/`sys_tracker`).
+- Attempted since review (M79): `sys_start_promotion` / `sys_start_relocation`
+  create the component state from `None` (only guard: currently `None`);
+  `sys_promotion_bump_term_step` performs a successful CS term bump from
+  `Promotion_idle`.
+- Not met: creation is not driven by routing/CS term bump or by
+  `sys_primary`/`sys_tracker` (Fill); recovery is still created once via
+  reassign; promotion/relocation outcomes are not coupled to routing or primary
+  handoff.
 
-### A5. No translog, Lucene write or replica apply in the System write path — **PARTIAL M75/M87–M89**
-- **Fixed (M75) primary path:** `pes_lucene` / `pes_translog` / last loc; accept
-  does Lucene → translog append → map → mark processed; capture/crash use
-  primary Lucene/translog.
-- **Fixed (M87) replica apply:** `sys_replica_apply` runs `replica_apply_step`;
-  `Replica_success` only via `sys_replica_apply_success` (apply then record);
-  failures via `sys_replication_record_failure` without inventing apply.
-- **Fixed (M88) permit effects:** `res_global_checkpoint`;
-  `sys_replica_permit_acquire` runs `acquire_replica_permit_with_effects`
-  (term → GCP → MSU) before apply; apply/success require `op_active > 0`.
-- **Fixed (M89):** after-write sync marks primary LCP persisted; refresh finish
-  with a location runs `post_write_refresh` on listeners.
-- **Still open:** after-write `loc` still free (A7); replica Lucene/translog
-  still absent (map+LCP only).
+### A5. No translog, Lucene write or replica apply in the System write path — **OPEN**
+- Model: `apply_primary_accept` (`Primary_Write.thy:111-135`) = LCP generate+mark,
+  version-map put, auto-id clocks. No translog append; `sys_capture_baseline`
+  copies the *old baseline's* translog; `sys_after_write_start` takes a free `loc`.
+  `sys_replica`, `replica_apply_step`, `acquire_replica_permit_with_effects`,
+  `post_write_refresh`, `lcp_mark_persisted` have no System uses (grep). Replica
+  success is an arbitrary `record_replica_response`.
+- Java: `InternalEngine.java:1415-1447` — `translog.add`, then map put, then
+  `markSeqNoAsProcessed`; replica path `planIndexingAsNonPrimary`, translog add,
+  replica `AsyncAfterWriteAction` (REQUEST fsync + refresh) before responding
+  (`TransportWriteAction.java:348-366`).
+- Why it matters: "acked ⇒ durable on replicas under REQUEST" has no model; the
+  ordering translog→map→processed is not represented.
+- Fill: translog in the engine record; replica apply/after-write steps; gate
+  `Replica_success` on replica after-write.
+- Attempted since review (M75): primary engine has `pes_lucene` /
+  `pes_translog` / `pes_last_translog_loc`; accept does Lucene → translog
+  append → map → mark processed; capture/crash use the primary's
+  Lucene/translog.
+- Attempted (M87): `sys_replica_apply` runs `replica_apply_step`;
+  `Replica_success` only via `sys_replica_apply_success` (apply + record);
+  failures via `sys_replication_record_failure`. The applied `op` is a free
+  step argument, not the primary's accepted op; one `sys_replica` stands for
+  every target.
+- Attempted (M88): `res_global_checkpoint`; `sys_replica_permit_acquire` runs
+  `acquire_replica_permit_with_effects` with free `op_term`/`gcp`/`msu_marker`
+  on the shared `sys_permits`/`sys_terms`; replica apply/success require
+  `op_active > 0`.
+- Attempted (M89): after-write sync marks primary LCP persisted at the
+  processed checkpoint (not the seqnos the sync covered); refresh finish with a
+  location runs `post_write_refresh` with a free policy.
+- Not met: no replica translog/Lucene or replica after-write; `Replica_success`
+  not gated on replica after-write; after-write `loc` still free (A7).
 
 ### A6. Crash model is detached; durability claims untested
 - Model: `System.thy:831-841`, `Crash_Durability.thy:28-66`. `sys_crash` resets
@@ -125,13 +229,24 @@ actually mutates) unblocks most of the rest.
   not stated, let alone proved.
 - Fill: per-allocation-id engine map; one tracker; roles/data move between them.
 
-### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **PARTIAL M76/M88**
-- **Fixed (M76):** write requires `op_active > 0` and `primary_op_term_bounded`.
-- **Fixed (M88):** replica permit effects wired (see A5); apply gated on active
-  permit.
-- **Still open:** `rt_primary_mode` / routing primary / relocation-complete
-  refuse; `lvv_primary_term` can still go backwards; relocation drain vs
-  `sys_permits`.
+### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **OPEN**
+- `sys_primary_write_locked` takes a free `pt`; no `pts_operation`, permit,
+  `rt_primary_mode`, `srv_primary` or relocation check (writes remain possible
+  after `relocation_complete_handoff`). Stored `lvv_primary_term` can go
+  backwards. Permits/terms (M66/M67/M69/M70) are proved on islands:
+  `sys_permits_*` don't constrain writes; `acquire_replica_permit_with_effects`
+  unused; relocation drain uses its own `rel_inflight`, not `sys_permits`.
+- Java: `TransportReplicationAction.java:526-545` (term equality + permit +
+  `isPrimaryMode`), `IndexShard.java:4337`.
+- Attempted since review (M76): write step requires `op_active > 0` and
+  `primary_op_term_bounded pt` (`pt ≤ pts_operation`; stale `pt` still
+  accepted, see A2).
+- Attempted (M88): replica permit effects reachable via
+  `sys_replica_permit_acquire`; replica apply gated on `op_active > 0` of the
+  shared `sys_permits`.
+- Not met: no `rt_primary_mode` / routing-primary / relocation-complete
+  refusal; `lvv_primary_term` can still go backwards; relocation drain still
+  uses `rel_inflight`, not `sys_permits`.
 
 ### A11. Message_Bag / A3 is inert
 - `Message_Bag.thy:11` opaque payloads; `drop_message = deliver_message`; no step
@@ -151,24 +266,42 @@ actually mutates) unblocks most of the rest.
 
 ## B. Java behaviours missing or different (Medium/High, component-level)
 
-### B1. OCC accepts `ifSeqNo`/`ifPrimaryTerm` against a delete tombstone (High) — **DONE M74**
-- Was: `primary_if_seq_ok` compared `lvm_get` values including `Delete_version`.
-  Java `InternalEngine.java:2121-2133` (index) and `:2623-2633` (delete):
-  `ifSeqNo != UNASSIGNED && currentNotFoundOrDeleted` ⇒ version conflict.
-- **Fixed (M74):** `primary_if_seq_ok` requires `¬ live_not_found_or_deleted`
-  when `if_seq_no = Some`; Safety lemmas updated.
+### B1. OCC accepts `ifSeqNo`/`ifPrimaryTerm` against a delete tombstone (High) — **OPEN**
+- `Primary_Write.thy:61-68` `primary_if_seq_ok` compares `lvm_get` values, which
+  include `Delete_version`. Java `InternalEngine.java:2121-2133` (index) and
+  `:2623-2633` (delete): `ifSeqNo != UNASSIGNED && currentNotFoundOrDeleted` ⇒
+  version conflict regardless of match. The model can resurrect a deleted doc;
+  `seqno_occ_correct` (`Safety.thy:20-60`) encodes this. Fill: require
+  `¬ live_not_found_or_deleted` when `if_seq_no = Some`. *Spot-checked: model code
+  matches the description.*
+- Attempted since review (M74): `primary_if_seq_ok` requires
+  `¬ live_not_found_or_deleted` when `if_seq_no = Some`; Safety lemmas updated.
+  Lookup is still version-map-only (B5).
 
-### B2. Append-only (auto-id) decision discarded on the primary (High) — **PARTIAL M77**
-- **Fixed (M77):** `Lucene_add_document` ⇒ `lvm_maybe_put_index`; else
-  `lvm_put_index`; MSU already skipped for append-only (M75).
-- **Still open:** append-only still runs full OCC (Java skips resolve/OCC for
-  optimize path); `lvm_enforce_safe_access` not called from primary plan;
-  System LVM refresh (B4) still needed to exercise unsafe get.
+### B2. Append-only (auto-id) decision discarded on the primary (High) — **OPEN**
+- `apply_primary_accept` drops the `lucene_index_mode` from `primary_auto_id_step`
+  (`Primary_Write.thy:107-135`). Java (`IE:2067-2108`) skips `enforceSafeAccess`,
+  `resolveDocVersion` and OCC, uses version 1, stores nothing via
+  `maybePutIndexUnderLock` when the map isn't in safe-access mode, and does **not**
+  advance MSU (`IE:1388-1391`). `lvm_maybe_put_index`/`lvm_enforce_safe_access`
+  never called from primary/System paths. Consequence: the unsafe-map get path is
+  never exercised for primary-written docs.
+- Attempted since review (M77): `Lucene_add_document` ⇒ `lvm_maybe_put_index`,
+  else `lvm_put_index`; MSU not advanced for append-only (M75).
+- Not met: append-only still runs full OCC (Java skips resolve/OCC on the
+  optimized path); `lvm_enforce_safe_access` not called from the primary plan;
+  System LVM refresh (B4) still needed to exercise the unsafe get.
 
-### B3. Primary MSU not coupled to writes (High) — **DONE M75 (primary clock)**
-- **Fixed:** `pes_msu` on primary; advanced on delete / non-`Lucene_add_document`.
-- **Still open:** free `sys_advance_msu` remains; replication requests don't
-  carry primary MSU to replicas.
+### B3. Primary MSU not coupled to writes (High) — **OPEN**
+- `sys_advance_msu` is a free step; `primary_engine_state` has no MSU. Java
+  advances it for every non-append index/delete (`IE:1388-1391, 1808-1811, 2482`).
+  The replica append-only optimisation is sound only if primary MSU ≥ seqno of
+  every update/delete issued; the model neither assumes nor proves it. Replication
+  requests don't carry the primary's MSU.
+- Attempted since review (M75): `pes_msu` on the primary, advanced on delete /
+  non-`Lucene_add_document`.
+- Not met: free `sys_advance_msu` remains; replication requests don't carry
+  the primary's MSU (the M88 replica permit step takes a free `msu_marker`).
 
 ### B4. Realtime-get unsafe-map path and refresh/version-map handoff missing (High)
 - `lvm_before_refresh/after_refresh` used by no System step or refresh def;
@@ -276,11 +409,15 @@ actually mutates) unblocks most of the rest.
   in-sync entry); Java asserts become model refusals that silently shrink
   reachability, with no stated rely.
 
-### B15. Permits: `bump_terms_under_block` atomic and zeroes `op_active` (Medium) — **PARTIAL M76**
-- **Fixed:** no longer zeroes `op_active`; `acquire_block_when_drained` needs
-  real drain.
-- **Still open:** bump remains one System step (collapses pending>operation
-  window); no timeout/`failShard` on term transition; out-of-order bump re-check.
+### B15. Permits: `bump_terms_under_block` atomic and zeroes `op_active` (Medium) — **OPEN**
+- Hides the `pending > operation` window with in-flight ops; discards held
+  permits; no timeout/`failShard("exception during primary term transition")`
+  path or out-of-order bump re-check (`IndexShard.java:4425-4482`).
+- Attempted since review (M76): `bump_terms_under_block` no longer zeroes
+  `op_active`; `acquire_block_when_drained` needs a real drain.
+- Not met: the bump is still one System step (collapses the
+  pending > operation window); no timeout/`failShard` on term transition; no
+  out-of-order bump re-check.
 
 ### B16. Relocation handoff (Medium)
 - `relocation_abort_handoff` stays blocked and `relocation_fail` is terminal, so
@@ -331,8 +468,10 @@ actually mutates) unblocks most of the rest.
 - Replica skip/stale/normal paths: no translog append (Java appends even for
   skipped/stale ops, `IE:1425-1450`), no replica auto-id clock update (matters
   after promotion), no stale soft-deleted doc in Lucene.
-- Replica delete append-only — **DONE M78:** `plan_deletion_as_non_primary`
-  has no MSU append-only branch (match `IE:2587-2605`).
+- Replica delete can take the append-only branch (`Replica_Apply.thy:75-86`);
+  Java `planDeletionAsNonPrimary` (`IE:2587-2605`) has none (unreachable there
+  only because deletes raise MSU — assumption not stated). Attempted since
+  review (M78): `plan_deletion_as_non_primary` has no MSU append-only branch.
 - Translog: constant generation 1, no roll/trim/checkpoint file/tragic close;
   `syncUpTo` syncs all written ops (model syncs up to `loc` only, conservative);
   no retention rule `min_gen ≤ safe_commit.lcp+1`. Persisted vs in-memory GCP
