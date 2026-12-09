@@ -117,7 +117,9 @@ its brief. Write the next brief after reading the previous report.
 | M37 | [M37.md](M37.md) | A3 message bag | done ([M37-report.md](M37-report.md)) |
 | M37-R | [M37-R.md](M37-R.md) | Review A3 message bag | done ([M37-R-report.md](M37-R-report.md)) |
 | M37-C | [M37-C.md](M37-C.md) | A3 message bag contracts | done ([M37-C-report.md](M37-C-report.md)) |
-| M38 | — | A4 crash/durability | pending |
+| M38 | [M38.md](M38.md) | A4 crash/durability | done ([M38-report.md](M38-report.md)) |
+| M38-R | [M38-R.md](M38-R.md) | Review A4 crash/durability | done ([M38-R-report.md](M38-R-report.md)) |
+| M38-C | [M38-C.md](M38-C.md) | A4 crash/durability contracts | done ([M38-C-report.md](M38-C-report.md)) |
 | M39 | — | A13 stale Cluster_State | pending |
 | M40 | — | Refine Predicates | pending |
 | M41 | — | T3 across disruption | pending |

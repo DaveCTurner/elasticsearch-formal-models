@@ -3,7 +3,7 @@ theory System
     Transition_System Doc_Id_Lock
     Primary_Write Replica_Apply Replication_Tracker Replication_Operation
     Realtime_Get Refresh_Listeners Primary_Promotion Recovery Relocation
-    Shard_Failure Message_Bag
+    Shard_Failure Message_Bag Crash_Durability
 begin
 
 section \<open>System composition\<close>
@@ -28,6 +28,7 @@ record system_state =
   sys_held_doc_ids :: "document_id set"
   sys_routing :: shard_routing_view
   sys_messages :: message_bag
+  sys_baseline :: durable_baseline
 
 definition system_initial ::
   "nat \<Rightarrow> seq_no \<Rightarrow> primary_term \<Rightarrow> cluster_state \<Rightarrow> system_state"
@@ -45,7 +46,11 @@ definition system_initial ::
        sys_relocation    = None,
        sys_held_doc_ids  = {},
        sys_routing       = shard_routing_initial initial_gcp initial_cs,
-       sys_messages      = message_bag_empty
+       sys_messages      = message_bag_empty,
+       sys_baseline      =
+         \<lparr>db_lucene = lucene_initial,
+          db_translog = translog_initial,
+          db_lcp_persisted = no_ops_performed\<rparr>
      \<rparr>"
 
 definition system_listeners_allowed_after_recovery :: "system_state \<Rightarrow> bool" where
@@ -287,6 +292,42 @@ lemma sys_replication_of_messages_update [simp]:
   "sys_replication (st\<lparr>sys_messages := b\<rparr>) = sys_replication st"
   by simp
 
+lemma sys_tracker_of_baseline_update [simp]:
+  "sys_tracker (st\<lparr>sys_baseline := b\<rparr>) = sys_tracker st"
+  by simp
+
+lemma sys_recovery_of_baseline_update [simp]:
+  "sys_recovery (st\<lparr>sys_baseline := b\<rparr>) = sys_recovery st"
+  by simp
+
+lemma sys_listeners_of_baseline_update [simp]:
+  "sys_listeners (st\<lparr>sys_baseline := b\<rparr>) = sys_listeners st"
+  by simp
+
+lemma sys_replication_of_baseline_update [simp]:
+  "sys_replication (st\<lparr>sys_baseline := b\<rparr>) = sys_replication st"
+  by simp
+
+lemma sys_tracker_of_crash_update [simp]:
+  "sys_tracker (st\<lparr>sys_primary := p, sys_realtime := r, sys_held_doc_ids := h\<rparr>) =
+     sys_tracker st"
+  by simp
+
+lemma sys_recovery_of_crash_update [simp]:
+  "sys_recovery (st\<lparr>sys_primary := p, sys_realtime := r, sys_held_doc_ids := h\<rparr>) =
+     sys_recovery st"
+  by simp
+
+lemma sys_listeners_of_crash_update [simp]:
+  "sys_listeners (st\<lparr>sys_primary := p, sys_realtime := r, sys_held_doc_ids := h\<rparr>) =
+     sys_listeners st"
+  by simp
+
+lemma sys_replication_of_crash_update [simp]:
+  "sys_replication (st\<lparr>sys_primary := p, sys_realtime := r, sys_held_doc_ids := h\<rparr>) =
+     sys_replication st"
+  by simp
+
 lemma sys_replication_of_held_update [simp]:
   "sys_replication (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_replication st"
   by simp
@@ -315,7 +356,7 @@ text \<open>
   Skeleton alphabet (M26) plus Doc_Id_Lock (M27), fillSeqNoGaps (M28),
   PrimaryReplicaSyncer (M29), peer-recovery files/translog (M30–M31),
   deepened Relocation (M32), shard/node failure (M33–M34), unassign (M35),
-  reassign starting peer-recovery (M36), and A3 message bag (M37).
+  reassign (M36), A3 message bag (M37), and A4 crash/durability (M38).
 \<close>
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -525,6 +566,22 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "bag_has (sys_messages st) m \<Longrightarrow>
      system_step st
        (st\<lparr>sys_messages := duplicate_message m (sys_messages st)\<rparr>)"
+| sys_capture_baseline:
+    "system_step st
+       (st\<lparr>sys_baseline :=
+             capture_baseline
+               \<lparr>ve_lucene = es_store (esh_searcher (rls_searcher (sys_listeners st))),
+                ve_translog = db_translog (sys_baseline st),
+                ve_version_map = pes_version_map (sys_primary st),
+                ve_lcp = pes_lcp (sys_primary st)\<rparr>\<rparr>)"
+| sys_crash:
+    "system_step st
+       (st\<lparr>sys_primary :=
+             \<lparr>pes_version_map =
+                ve_version_map (restore_after_crash (sys_baseline st)),
+              pes_lcp = ve_lcp (restore_after_crash (sys_baseline st))\<rparr>,
+           sys_held_doc_ids := {},
+           sys_realtime := realtime_get_initial\<rparr>)"
 | sys_acquire_doc_lock:
     "\<not> holds_doc_id_lock (sys_held_doc_ids st) doc \<Longrightarrow>
      system_step st
@@ -832,6 +889,22 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
+  case sys_capture_baseline
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case sys_crash
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
   case (sys_acquire_doc_lock doc)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -1008,6 +1081,14 @@ next
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next
+  case sys_capture_baseline
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case sys_crash
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
   case (sys_acquire_doc_lock doc)
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
@@ -1020,6 +1101,31 @@ next
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 qed
+
+lemma crash_clears_primary_version_map:
+  "pes_version_map
+     (sys_primary
+        (st\<lparr>sys_primary :=
+              \<lparr>pes_version_map =
+                 ve_version_map (restore_after_crash (sys_baseline st)),
+               pes_lcp = ve_lcp (restore_after_crash (sys_baseline st))\<rparr>,
+            sys_held_doc_ids := {},
+            sys_realtime := realtime_get_initial\<rparr>)) =
+   lvm_initial"
+  by (simp add: restore_after_crash_def)
+
+lemma crash_lcp_at_baseline_persisted:
+  "lcp_persisted_checkpoint
+     (pes_lcp
+        (sys_primary
+           (st\<lparr>sys_primary :=
+                 \<lparr>pes_version_map =
+                    ve_version_map (restore_after_crash (sys_baseline st)),
+                  pes_lcp = ve_lcp (restore_after_crash (sys_baseline st))\<rparr>,
+               sys_held_doc_ids := {},
+               sys_realtime := realtime_get_initial\<rparr>))) =
+   db_lcp_persisted (sys_baseline st)"
+  by (simp add: restore_after_crash_def)
 
 lemma message_steps_preserve_ack_state:
   shows "system_ack_ok (st\<lparr>sys_messages := send_message m (sys_messages st)\<rparr>) =

@@ -176,6 +176,7 @@ Not a substitute for theory text.
 | Guarantee | Unassign shard-copy step (M35). |
 | Guarantee | Reassign + start peer-recovery step (M36). |
 | Guarantee | Message bag send/deliver/drop/duplicate (M37 / A3); bag steps do not grant ack. |
+| Guarantee | Capture baseline / crash restore (M38 / A4); crash clears version map; LCP at persisted; no silent ack. |
 | Out of scope | T1–T3 proved in Safety (M18–M20); full disruption alphabet in later G. |
 
 ## Safety / T3 (M18)

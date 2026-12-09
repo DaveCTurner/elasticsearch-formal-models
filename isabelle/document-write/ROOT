@@ -22,5 +22,6 @@ session Elasticsearch_Document_Write = HOL +
     "Relocation"
     "Shard_Failure"
     "Message_Bag"
+    "Crash_Durability"
     "System"
     "Safety"
