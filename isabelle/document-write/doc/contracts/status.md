@@ -81,6 +81,15 @@ Not a substitute for theory text.
 | Guarantee | Replica accepts iff op_term ≥ operation; primary ops bounded by operation. |
 | Rely | Operation permits drain during blocking (M67). |
 
+## Operation_Permits (M67)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Unblocked acquire increments active; queued block delays acquire. |
+| Guarantee | Block held only after drain (active=0); release of last block flushes delayed into active. |
+| Guarantee | Closed refuses acquire; `bump_terms_under_block` aligns terms when idle+drained. |
+| Rely | Callers compose with Primary_Terms / Relocation. |
+
 ## Rare_Paths (M62)
 
 | Role | Claim |

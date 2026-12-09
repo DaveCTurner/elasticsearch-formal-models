@@ -159,7 +159,8 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M64 | done (pendingInSync wait/notify alphabet) |
 | M65 | done (updateFromMaster ‖ handoff) |
 | M66 | done (dual primary terms pending vs operation) |
-| M67–M71 | pending (Phase H — interleavings + wire-up; see §8) |
+| M67 | done (IndexShardOperationPermits) |
+| M68–M71 | pending (Phase H — interleavings + wire-up; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 
