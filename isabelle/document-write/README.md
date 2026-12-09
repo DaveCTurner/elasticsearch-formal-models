@@ -78,7 +78,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M21-R/C | done |
 | M22 | done (Recovery faults) |
 | M22-R/C | done |
-| M23+ | pending (faults) |
+| M23 | done (Relocation faults) |
+| M23-R/C | done |
+| M24+ | pending (further faults) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

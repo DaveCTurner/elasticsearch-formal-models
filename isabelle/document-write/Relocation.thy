@@ -5,8 +5,9 @@ begin
 section \<open>Relocation shell\<close>
 
 text \<open>
-  Happy-path relocation handoff (pin \<^verbatim>\<open>IndexShard.relocated\<close>): drain →
-  force refreshes → context handoff. Fault expansions belong to M23.
+  Relocation handoff (pin \<^verbatim>\<open>IndexShard.relocated\<close>): drain → force refreshes →
+  context handoff. Abort before handoff leaves primary mode set; out-of-phase
+  steps are no-ops (M23).
 \<close>
 
 datatype relocation_phase =
@@ -14,6 +15,7 @@ datatype relocation_phase =
   | Relocation_drained
   | Relocation_refreshed
   | Relocation_handed_off
+  | Relocation_failed
 
 record relocation_state =
   rel_phase :: relocation_phase
@@ -89,4 +91,71 @@ lemma relocation_order_drain_refresh_handoff:
                 relocation_handoff_def fire_covered_listeners_def
                 engine_refresh_external_tracked_def Let_def)
 
+subsection \<open>Faults (abort / out-of-phase)\<close>
+
+definition relocation_fail :: "relocation_state \<Rightarrow> relocation_state" where
+  "relocation_fail st =
+     (if rel_phase st = Relocation_handed_off \<or> rel_phase st = Relocation_failed
+      then st
+      else st\<lparr>rel_phase := Relocation_failed\<rparr>)"
+
+lemma relocation_drain_out_of_phase:
+  assumes "rel_phase st \<noteq> Relocation_idle"
+  shows "relocation_drain st = st"
+  using assms by (simp add: relocation_drain_def)
+
+lemma relocation_force_refreshes_out_of_phase:
+  assumes "rel_phase st \<noteq> Relocation_drained"
+  shows "relocation_force_refreshes st = st"
+  using assms by (simp add: relocation_force_refreshes_def)
+
+lemma relocation_handoff_out_of_phase:
+  assumes "rel_phase st \<noteq> Relocation_refreshed"
+  shows "relocation_handoff st = st"
+  using assms by (simp add: relocation_handoff_def)
+
+lemma relocation_fail_before_handoff:
+  assumes "rel_phase st \<noteq> Relocation_handed_off"
+    and "rel_phase st \<noteq> Relocation_failed"
+  shows "rel_phase (relocation_fail st) = Relocation_failed"
+    and "rel_primary_mode (relocation_fail st) = rel_primary_mode st"
+    and "rel_searcher (relocation_fail st) = rel_searcher st"
+  using assms by (simp_all add: relocation_fail_def)
+
+lemma relocation_fail_preserves_handoff:
+  assumes "rel_phase st = Relocation_handed_off"
+  shows "relocation_fail st = st"
+  using assms by (simp add: relocation_fail_def)
+
+lemma relocation_fail_idempotent:
+  assumes "rel_phase st = Relocation_failed"
+  shows "relocation_fail st = st"
+  using assms by (simp add: relocation_fail_def)
+
+lemma fail_after_drain_keeps_primary:
+  assumes "rel_phase st = Relocation_idle"
+    and "rel_primary_mode st"
+  shows "rel_primary_mode (relocation_fail (relocation_drain st))"
+    and "rel_phase (relocation_fail (relocation_drain st)) = Relocation_failed"
+  using assms by (simp_all add: relocation_drain_def relocation_fail_def)
+
+lemma fail_after_refresh_keeps_external_advance:
+  assumes "rel_phase st = Relocation_idle"
+  shows "es_external_generation
+           (esh_searcher (rel_searcher
+              (relocation_fail
+                 (relocation_force_refreshes (relocation_drain st))))) =
+         Suc (lucene_reader_generation
+                (es_store (esh_searcher (rel_searcher st))))"
+    and "rel_primary_mode
+           (relocation_fail
+              (relocation_force_refreshes (relocation_drain st))) =
+         rel_primary_mode st"
+  using assms
+  by (simp_all add: relocation_drain_def relocation_force_refreshes_def
+                    relocation_fail_def engine_refresh_external_tracked_def
+                    engine_refresh_external_def lucene_refresh_def
+                    fire_covered_listeners_def Let_def)
+
 end
+

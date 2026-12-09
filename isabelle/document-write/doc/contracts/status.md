@@ -129,13 +129,15 @@ Not a substitute for theory text.
 | Guarantee | Out-of-phase copy/replay/post are no-ops. |
 | Rely | Lucene / Translog / Refresh_Listeners. |
 
-## Relocation (M16)
+## Relocation (M16 / M23)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | Order: drain → force EXTERNAL refresh → handoff. |
 | Guarantee | Handoff clears primary mode. |
-| Rely | Engine_Searcher / Refresh_Listeners. Faults → M23. |
+| Guarantee | Abort before handoff leaves primary mode; out-of-phase steps are no-ops. |
+| Guarantee | Abort after force-refresh retains EXTERNAL generation advance. |
+| Rely | Engine_Searcher / Refresh_Listeners. |
 
 ## System (M17)
 
