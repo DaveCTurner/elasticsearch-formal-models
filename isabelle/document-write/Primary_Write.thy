@@ -1,5 +1,5 @@
 theory Primary_Write
-  imports Live_Version_Map Local_Checkpoint_Tracker
+  imports Live_Version_Map Local_Checkpoint_Tracker Auto_Id
 begin
 
 section \<open>Primary write path\<close>
@@ -8,7 +8,8 @@ text \<open>
   Abstract primary index/delete planning (pin \<^verbatim>\<open>InternalEngine.planIndexingAsPrimary\<close>
   / \<^verbatim>\<open>planDeletionAsPrimary\<close>): OCC against the live version map runs
   \<^emph>\<open>before\<close> seqno assignment. Accept ⇒ generate seqno and update the map;
-  reject ⇒ no seqno and live content unchanged.
+  reject ⇒ no seqno and live content unchanged. M46 adds auto-ID timestamp /
+  isRetry fields and advances \<^verbatim>\<open>Auto_Id\<close> clocks on accept for index ops.
 \<close>
 
 datatype primary_write_kind = Primary_index | Primary_delete
@@ -18,6 +19,8 @@ record primary_write_request =
   pwr_kind :: primary_write_kind
   pwr_if_seq_no :: "seq_no option"
   pwr_if_primary_term :: "primary_term option"
+  pwr_auto_id_timestamp :: auto_id_timestamp
+  pwr_is_retry :: bool
 
 datatype primary_plan_outcome =
     Primary_accept
@@ -54,10 +57,23 @@ definition plan_as_primary ::
 record primary_engine_state =
   pes_version_map :: live_version_map
   pes_lcp :: local_checkpoint_tracker
+  pes_auto_id :: auto_id_state
 
 definition primary_engine_initial :: primary_engine_state where
   "primary_engine_initial =
-     \<lparr>pes_version_map = lvm_initial, pes_lcp = lcp_initial\<rparr>"
+     \<lparr>pes_version_map = lvm_initial,
+      pes_lcp = lcp_initial,
+      pes_auto_id = auto_id_initial\<rparr>"
+
+definition primary_auto_id_step ::
+  "primary_write_request \<Rightarrow> auto_id_state \<Rightarrow>
+     lucene_index_mode option \<times> auto_id_state"
+  where
+  "primary_auto_id_step req st =
+     (if pwr_kind req = Primary_index then
+        plan_auto_id_index_mode
+          (pwr_auto_id_timestamp req) (pwr_is_retry req) st
+      else (None, st))"
 
 definition apply_primary_accept ::
   "primary_write_request \<Rightarrow> primary_term \<Rightarrow> primary_engine_state \<Rightarrow>
@@ -71,8 +87,9 @@ definition apply_primary_accept ::
           m' = (case pwr_kind req of
                   Primary_index \<Rightarrow> lvm_put_index (pwr_id req) version (pes_version_map st)
                 | Primary_delete \<Rightarrow> lvm_put_delete (pwr_id req) version (pes_version_map st));
-          lcp'' = lcp_mark_processed seq_no lcp'
-      in (seq_no, \<lparr>pes_version_map = m', pes_lcp = lcp''\<rparr>))"
+          lcp'' = lcp_mark_processed seq_no lcp';
+          (_, aid') = primary_auto_id_step req (pes_auto_id st)
+      in (seq_no, \<lparr>pes_version_map = m', pes_lcp = lcp'', pes_auto_id = aid'\<rparr>))"
 
 definition primary_write_step ::
   "primary_write_request \<Rightarrow> primary_term \<Rightarrow> primary_engine_state \<Rightarrow>
@@ -129,8 +146,18 @@ lemma primary_accept_updates_live_version:
          = Some (Index_version (lcp_max_seq_no (pes_lcp st) + 1) primary_term)"
   using assms
   by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
-                lcp_generate_seq_no_def lvm_put_index_def lvm_get_def Let_def
+                lcp_generate_seq_no_def lvm_put_index_def lvm_get_def
+                primary_auto_id_step_def Let_def
            split: prod.splits)
+
+lemma primary_retry_auto_id_forces_update_mode:
+  assumes "pwr_kind req = Primary_index"
+    and "has_auto_generated_id (pwr_auto_id_timestamp req)"
+    and "pwr_is_retry req"
+  shows "fst (primary_auto_id_step req (pes_auto_id st)) =
+           Some Lucene_update_document"
+  using assms
+  by (simp add: primary_auto_id_step_def retry_forces_update_document)
 
 lemma primary_occ_match_shape:
   assumes "pwr_if_seq_no req = Some if_seq_no"

@@ -125,4 +125,72 @@ lemma unset_is_not_auto_generated:
   "\<not> has_auto_generated_id unset_auto_generated_timestamp"
   by (simp add: has_auto_generated_id_def)
 
+subsection \<open>Indexing strategy (M46)\<close>
+
+text \<open>
+  Java \<^verbatim>\<open>canOptimizeAddDocument\<close> + append-only plan: when the op carries an
+  auto-generated id timestamp, Lucene may use \<^verbatim>\<open>addDocuments\<close> iff
+  \<^verbatim>\<open>mayHaveBeenIndexedBefore\<close> is false; otherwise \<^verbatim>\<open>updateDocuments\<close>
+  (retry or timestamp ≤ maxUnsafe). Without an auto-id timestamp the
+  append-only optimization does not apply.
+\<close>
+
+datatype lucene_index_mode =
+    Lucene_add_document
+  | Lucene_update_document
+
+definition can_optimize_add_document :: "auto_id_timestamp \<Rightarrow> bool" where
+  "can_optimize_add_document ts \<longleftrightarrow> has_auto_generated_id ts"
+
+definition plan_auto_id_index_mode ::
+  "auto_id_timestamp \<Rightarrow> bool \<Rightarrow> auto_id_state \<Rightarrow>
+     lucene_index_mode option \<times> auto_id_state"
+  where
+  "plan_auto_id_index_mode ts is_retry st =
+     (if \<not> can_optimize_add_document ts then (None, st)
+      else
+        (case may_have_been_indexed_before ts is_retry st of
+           (True, st') \<Rightarrow> (Some Lucene_update_document, st')
+         | (False, st') \<Rightarrow> (Some Lucene_add_document, st')))"
+
+definition optimize_append_only ::
+  "auto_id_timestamp \<Rightarrow> bool \<Rightarrow> auto_id_state \<Rightarrow> bool \<times> auto_id_state"
+  where
+  "optimize_append_only ts is_retry st =
+     (case plan_auto_id_index_mode ts is_retry st of
+        (Some Lucene_add_document, st') \<Rightarrow> (True, st')
+      | (_, st') \<Rightarrow> (False, st'))"
+
+lemma no_auto_id_no_optimize:
+  assumes "\<not> has_auto_generated_id ts"
+  shows "fst (plan_auto_id_index_mode ts is_retry st) = None"
+    and "snd (plan_auto_id_index_mode ts is_retry st) = st"
+  using assms
+  by (simp_all add: plan_auto_id_index_mode_def can_optimize_add_document_def)
+
+lemma retry_forces_update_document:
+  assumes "has_auto_generated_id ts"
+  shows "fst (plan_auto_id_index_mode ts True st) = Some Lucene_update_document"
+  using assms
+  by (simp add: plan_auto_id_index_mode_def can_optimize_add_document_def
+                may_have_been_indexed_before_def)
+
+lemma fresh_auto_id_appends:
+  assumes "has_auto_generated_id ts"
+    and "aid_max_unsafe st < ts"
+  shows "fst (plan_auto_id_index_mode ts False st) = Some Lucene_add_document"
+    and "fst (optimize_append_only ts False st)"
+  using assms
+  by (simp_all add: plan_auto_id_index_mode_def can_optimize_add_document_def
+                    may_have_been_indexed_before_def optimize_append_only_def)
+
+lemma stale_or_unsafe_auto_id_updates:
+  assumes "has_auto_generated_id ts"
+    and "aid_max_unsafe st \<ge> ts"
+  shows "fst (plan_auto_id_index_mode ts False st) = Some Lucene_update_document"
+    and "\<not> fst (optimize_append_only ts False st)"
+  using assms
+  by (simp_all add: plan_auto_id_index_mode_def can_optimize_add_document_def
+                    may_have_been_indexed_before_def optimize_append_only_def)
+
 end

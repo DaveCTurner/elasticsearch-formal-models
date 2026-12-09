@@ -194,6 +194,15 @@ Not a substitute for theory text.
 | Guarantee | Non-retry ⇒ may-have iff maxUnsafe ≥ ts; advances seen only. |
 | Rely | Callers only pass ts ≥ -1; append-only strategy in M46. |
 
+## Auto_Id strategy (M46)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | No auto-id ⇒ `plan_auto_id_index_mode` is None (no append-only). |
+| Guarantee | Retry with auto-id ⇒ Lucene_update_document. |
+| Guarantee | Fresh auto-id (maxUnsafe < ts) ⇒ Lucene_add_document / optimize. |
+| Guarantee | Primary accept advances `pes_auto_id` via `primary_auto_id_step`. |
+
 ## Safety / T3 (M18)
 
 | Role | Claim |
