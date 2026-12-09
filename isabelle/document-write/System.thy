@@ -1084,8 +1084,18 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_replication_start_fail_shard:
     "start_fail_shard aid (sys_replication st) = Some rop' \<Longrightarrow>
      system_step st (st\<lparr>sys_replication := rop'\<rparr>)"
-| sys_replication_record_response:
-    "record_replica_response aid response (sys_replication st) = Some rop' \<Longrightarrow>
+| sys_replica_apply:
+    "system_step st
+       (st\<lparr>sys_replica := snd (replica_apply_step op (sys_replica st))\<rparr>)"
+| sys_replica_apply_success:
+    "record_replica_response aid Replica_success (sys_replication st) = Some rop' \<Longrightarrow>
+     system_step st
+       (st\<lparr>
+          sys_replica := snd (replica_apply_step op (sys_replica st)),
+          sys_replication := rop'
+        \<rparr>)"
+| sys_replication_record_failure:
+    "record_replica_response aid Replica_failure (sys_replication st) = Some rop' \<Longrightarrow>
      system_step st (st\<lparr>sys_replication := rop'\<rparr>)"
 | sys_replication_fail_pending:
     "rop_pending_actions (sys_replication st) > 0 \<Longrightarrow>
@@ -1528,7 +1538,15 @@ proof -
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case (sys_replication_record_response aid response rop')
+    case (sys_replica_apply op)
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
+    case (sys_replica_apply_success aid rop' op)
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
+    case (sys_replication_record_failure aid rop')
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
@@ -2102,7 +2120,23 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_replication_record_response aid response rop')
+  case (sys_replica_apply op)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_replica_apply_success aid rop' op)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_replication_record_failure aid rop')
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2483,7 +2517,17 @@ next
     by (simp add: system_ack_ok_def start_fail_shard_def acquire_pending_action_def
                   replication_may_ack_def split: if_splits)
 next
-  case (sys_replication_record_response aid response rop')
+  case (sys_replica_apply op)
+  then have "sys_replication st' = sys_replication st" by simp
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
+next
+  case (sys_replica_apply_success aid rop' op)
+  then show ?thesis
+    using assms(1)
+    by (simp add: system_ack_ok_def record_replica_response_def complete_pending_action_def
+                  replication_may_ack_def Let_def split: if_splits)
+next
+  case (sys_replication_record_failure aid rop')
   then show ?thesis
     using assms(1)
     by (simp add: system_ack_ok_def record_replica_response_def complete_pending_action_def

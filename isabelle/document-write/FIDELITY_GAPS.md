@@ -47,14 +47,13 @@ actually mutates) unblocks most of the rest.
   (reachability unused); cross-history seqno uniqueness left implicit in LCP
   generate.
 
-### A3. Ack is a global flag, not an event tied to a write and a replication group — **DONE M83–M86**
-- **Fixed (M83–M86):** mark-primary requires a primary write and samples
-  `rop_targets` from `rt_in_sync`; ack has no N-successes rule; mark-stale/
-  fail-shard complete without `rop_failed` and remove from tracker in-sync;
-  fan-out/response/stale/fail gated on `rop_targets`; after-write clear;
-  replication reset after ack with targets = current in-sync.
-- Replica apply still unwired in System (A5); tying `Replica_success` to apply
-  waits on that.
+### A3. Ack is a global flag, not an event tied to a write and a replication group — **PARTIAL M83–M85**
+- **Fixed (M83–M85):** mark-primary requires a primary write; ack has no N-successes
+  rule; mark-stale/fail-shard complete without `rop_failed` and remove from
+  tracker in-sync; `sys_after_write_clear` after may-respond; `sys_replication_reset`
+  after ack starts a fresh op sized from `card (rt_in_sync …)`.
+- **Still open:** fan-out group sampled as the in-sync set (not only a card);
+  `Replica_success` tied to replica apply (see A5).
 
 ### A4. Promotion and relocation are unreachable in System — **DONE M79**
 - **Fixed (M79):** `sys_start_promotion` / `sys_start_relocation` create from
@@ -63,13 +62,16 @@ actually mutates) unblocks most of the rest.
 - Still open (elsewhere): recovery still created only once via reassign;
   promotion/relocation not yet coupled to routing/primary handoff outcomes.
 
-### A5. No translog, Lucene write or replica apply in the System write path — **PARTIAL M75**
+### A5. No translog, Lucene write or replica apply in the System write path — **PARTIAL M75/M87**
 - **Fixed (M75) primary path:** `pes_lucene` / `pes_translog` / last loc; accept
   does Lucene → translog append → map → mark processed; capture/crash use
   primary Lucene/translog.
-- **Still open:** `sys_replica` / `replica_apply_step` / permit effects /
-  `post_write_refresh` / `lcp_mark_persisted` unwired; after-write `loc` still
-  free (A7); replica success still arbitrary (A3).
+- **Fixed (M87) replica apply:** `sys_replica_apply` runs `replica_apply_step`;
+  `Replica_success` only via `sys_replica_apply_success` (apply then record);
+  failures via `sys_replication_record_failure` without inventing apply.
+- **Still open:** permit effects / `post_write_refresh` / `lcp_mark_persisted`
+  unwired; after-write `loc` still free (A7); replica Lucene/translog still
+  absent (map+LCP only).
 
 ### A6. Crash model is detached; durability claims untested
 - Model: `System.thy:831-841`, `Crash_Durability.thy:28-66`. `sys_crash` resets
