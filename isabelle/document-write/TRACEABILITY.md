@@ -56,6 +56,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `is_version_conflict_for_writes` / `update_version` / `primary_version_ok` | `VersionType.isVersionConflictForWrites` / `updateVersion`; `planIndexingAsPrimaryWithVersion` | After ifSeqNo; before seqno assign | LVM stores uid `doc_version` (M58) | `Version_Type` / `Primary_Write` |
 | `lvm_before_refresh` / `lvm_after_refresh` / `lvm_get_for_write` | `LiveVersionMap.beforeRefresh` / `afterRefresh` / `getForWriteUnderLock` | Refresh handoff current→old→drop | Archive/stateless out of scope (M59) | `Live_Version_Map` |
 | `lvm_safe_generation_for_gets` / `lvm_note_unsafe_generation_for_gets` | `LiveVersionMap.safeGenerationForGets`; `InternalEngine.lastUnsafeSegmentGenerationForGets` | Get path when map unsafe | Committed gen abstracted as `int` (M59) | `Live_Version_Map` |
+| `needs_request_sync` / `sync_after_write` / `after_write_may_respond` | `Translog.Durability`; `AsyncAfterWriteAction`; `IndexShard.syncAfterWrite` | REQUEST sync pending before respond | ASYNC may ack unsynced (M60); System wire M70 | `Write_Durability` |
 | *(Phase H)* tracker modes / pendingInSync wait / dual terms / permits | `ReplicationTracker` / `IndexShard.bumpPrimaryTerm` / permits | Pending M63–M69 | Coarse tracker / single term | TBD |
 
 Phase H (M50–M71) extends rows from the independent fidelity audit

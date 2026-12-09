@@ -52,6 +52,15 @@ Not a substitute for theory text.
 | Guarantee | Successive appends produce ordered locations (generation, then offset). |
 | Rely | Callers use `translog_location_le` for WAIT_UNTIL / durability frontiers. |
 
+## Write_Durability (M60)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | REQUEST + location ⇒ sync pending until `sync_after_write`; then location covered. |
+| Guarantee | ASYNC never starts sync-pending; may respond without syncing the location. |
+| Guarantee | Sync/refresh failure blocks `after_write_may_respond`. |
+| Rely | Translog sync frontier; System ack composition M70. |
+
 ## Engine_Searcher (M7)
 
 | Role | Claim |
