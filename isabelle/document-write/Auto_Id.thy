@@ -193,4 +193,68 @@ lemma stale_or_unsafe_auto_id_updates:
   by (simp_all add: plan_auto_id_index_mode_def can_optimize_add_document_def
                     may_have_been_indexed_before_def optimize_append_only_def)
 
+subsection \<open>Durable commit userData (M47)\<close>
+
+text \<open>
+  Java commit userData key \<^verbatim>\<open>MAX_UNSAFE_AUTO_ID_TIMESTAMP_COMMIT_ID\<close>: flush
+  persists \<open>maxUnsafe\<close>; engine open / crash restore loads it via
+  \<^verbatim>\<open>updateAutoIdTimestamp(ts, true)\<close> (raises both seen and unsafe).
+  Peer-recovery / resync call \<^verbatim>\<open>updateMaxUnsafeAutoIdTimestamp\<close> with the
+  primary’s maxSeen.
+\<close>
+
+definition auto_id_commit_userdata :: "auto_id_state \<Rightarrow> auto_id_timestamp" where
+  "auto_id_commit_userdata st = aid_max_unsafe st"
+
+definition auto_id_restore_from_commit ::
+  "auto_id_timestamp \<Rightarrow> auto_id_state"
+  where
+  "auto_id_restore_from_commit ts =
+     update_auto_id_timestamp ts True auto_id_initial"
+
+definition auto_id_propagate_from_primary ::
+  "auto_id_timestamp \<Rightarrow> auto_id_state \<Rightarrow> auto_id_state"
+  where
+  "auto_id_propagate_from_primary primary_max_seen st =
+     update_max_unsafe_auto_id_timestamp primary_max_seen st"
+
+lemma commit_userdata_is_max_unsafe:
+  "auto_id_commit_userdata st = aid_max_unsafe st"
+  by (simp add: auto_id_commit_userdata_def)
+
+lemma restore_from_commit_sets_both_clocks:
+  assumes "ts \<ge> unset_auto_generated_timestamp"
+  shows "aid_max_unsafe (auto_id_restore_from_commit ts) = ts"
+    and "aid_max_seen (auto_id_restore_from_commit ts) = ts"
+  using assms
+  by (simp_all add: auto_id_restore_from_commit_def update_auto_id_timestamp_def
+                    auto_id_initial_def unset_auto_generated_timestamp_def Let_def)
+
+lemma restore_from_unset_is_initial_clocks:
+  "aid_max_unsafe (auto_id_restore_from_commit unset_auto_generated_timestamp) =
+     unset_auto_generated_timestamp"
+    and "aid_max_seen (auto_id_restore_from_commit unset_auto_generated_timestamp) =
+           unset_auto_generated_timestamp"
+  by (simp_all add: auto_id_restore_from_commit_def update_auto_id_timestamp_def
+                    auto_id_initial_def Let_def)
+
+lemma propagate_from_primary_raises_unsafe:
+  "aid_max_unsafe (auto_id_propagate_from_primary ts st) =
+     max (aid_max_unsafe st) ts"
+    and "aid_max_seen (auto_id_propagate_from_primary ts st) =
+           max (aid_max_seen st) ts"
+  by (simp_all add: auto_id_propagate_from_primary_def
+                    update_max_unsafe_auto_id_timestamp_def
+                    update_auto_id_timestamp_def Let_def)
+
+lemma commit_then_restore_recovers_unsafe:
+  assumes "auto_id_well_formed st"
+  shows "aid_max_unsafe
+           (auto_id_restore_from_commit (auto_id_commit_userdata st)) =
+         aid_max_unsafe st"
+  using assms
+  by (simp add: auto_id_restore_from_commit_def auto_id_commit_userdata_def
+                update_auto_id_timestamp_def auto_id_initial_def
+                auto_id_well_formed_def unset_auto_generated_timestamp_def Let_def)
+
 end

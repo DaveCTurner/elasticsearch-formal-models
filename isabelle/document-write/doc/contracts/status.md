@@ -203,6 +203,14 @@ Not a substitute for theory text.
 | Guarantee | Fresh auto-id (maxUnsafe < ts) ⇒ Lucene_add_document / optimize. |
 | Guarantee | Primary accept advances `pes_auto_id` via `primary_auto_id_step`. |
 
+## Auto_Id commit userData (M47)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Commit userdata = maxUnsafe; restore sets seen=unsafe=ts. |
+| Guarantee | Capture then crash restores maxUnsafe when well-formed. |
+| Guarantee | Propagate-from-primary raises maxUnsafe/maxSeen via max. |
+
 ## Safety / T3 (M18)
 
 | Role | Claim |

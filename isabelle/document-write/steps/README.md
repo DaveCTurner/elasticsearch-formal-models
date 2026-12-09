@@ -144,7 +144,9 @@ its brief. Write the next brief after reading the previous report.
 | M46 | [M46.md](M46.md) | Auto_Id append-only vs update | done ([M46-report.md](M46-report.md)) |
 | M46-R | [M46-R.md](M46-R.md) | Review Auto_Id strategy | done ([M46-R-report.md](M46-R-report.md)) |
 | M46-C | [M46-C.md](M46-C.md) | Auto_Id strategy contracts | done ([M46-C-report.md](M46-C-report.md)) |
-| M47 | — | Auto_Id commit userData | pending |
+| M47 | [M47.md](M47.md) | Auto_Id commit userData | done ([M47-report.md](M47-report.md)) |
+| M47-R | [M47-R.md](M47-R.md) | Review Auto_Id commit userData | done ([M47-R-report.md](M47-R-report.md)) |
+| M47-C | [M47-C.md](M47-C.md) | Auto_Id commit userData contracts | done ([M47-C-report.md](M47-C-report.md)) |
 | M48 | — | Safe_Commit | pending |
 | M49 | — | trimUnsafeCommits | pending |
 | M50 | — | Safe commit in recovery | pending |

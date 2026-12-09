@@ -265,7 +265,7 @@ lemma crash_clears_primary_occ_ok:
                   \<lparr>pes_version_map =
                      ve_version_map (restore_after_crash (sys_baseline st)),
                    pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-              pes_auto_id = auto_id_initial\<rparr>,
+              pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st))\<rparr>,
                 sys_held_doc_ids := {},
                 sys_realtime := realtime_get_initial\<rparr>)
             req"
@@ -280,7 +280,7 @@ lemma crash_rejects_prior_if_seq_no:
                 \<lparr>pes_version_map =
                    ve_version_map (restore_after_crash (sys_baseline st)),
                  pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-              pes_auto_id = auto_id_initial\<rparr>) =
+              pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st))\<rparr>) =
            Primary_reject_occ"
   using assms
   by (simp add: primary_write_step_def plan_as_primary_def primary_occ_ok_def
@@ -293,7 +293,7 @@ lemma crash_clears_held_doc_locks:
            \<lparr>pes_version_map =
               ve_version_map (restore_after_crash (sys_baseline st)),
             pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-              pes_auto_id = auto_id_initial\<rparr>,
+              pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st))\<rparr>,
          sys_held_doc_ids := {},
          sys_realtime := realtime_get_initial\<rparr>) = {}"
   by simp
@@ -367,7 +367,7 @@ lemma crash_breaks_acked_id_live:
               \<lparr>pes_version_map =
                  ve_version_map (restore_after_crash (sys_baseline st)),
                pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-              pes_auto_id = auto_id_initial\<rparr>,
+              pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st))\<rparr>,
             sys_held_doc_ids := {},
             sys_realtime := realtime_get_initial\<rparr>)
         document_id v"
