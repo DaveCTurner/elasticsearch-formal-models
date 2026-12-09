@@ -54,4 +54,7 @@ its brief. Write the next brief after reading the previous report.
 | M16 | [M16.md](M16.md) | Relocation | done ([M16-report.md](M16-report.md)) |
 | M16-R | [M16-R.md](M16-R.md) | Review Relocation | done ([M16-R-report.md](M16-R-report.md)) |
 | M16-C | [M16-C.md](M16-C.md) | Relocation contracts | done ([M16-C-report.md](M16-C-report.md)) |
-| M17 | — | System composition | pending |
+| M17 | [M17.md](M17.md) | System composition | done ([M17-report.md](M17-report.md)) |
+| M17-R | [M17-R.md](M17-R.md) | Review System | done ([M17-R-report.md](M17-R-report.md)) |
+| M17-C | [M17-C.md](M17-C.md) | System contracts | done ([M17-C-report.md](M17-C-report.md)) |
+| M18 | — | T3 seqno OCC | pending |

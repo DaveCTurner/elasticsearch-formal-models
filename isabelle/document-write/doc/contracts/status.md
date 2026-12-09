@@ -133,3 +133,11 @@ Not a substitute for theory text.
 | Guarantee | Order: drain → force EXTERNAL refresh → handoff. |
 | Guarantee | Handoff clears primary mode. |
 | Rely | Engine_Searcher / Refresh_Listeners. Faults → M23. |
+
+## System (M17)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | `system_guarantee_holds` — listeners after recovery post; ack ⇒ primary applied. |
+| Guarantee | Initial system satisfies the composition guarantee. |
+| Out of scope | T1–T3 (M18–M20). |
