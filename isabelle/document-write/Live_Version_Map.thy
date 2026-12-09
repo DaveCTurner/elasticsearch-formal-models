@@ -1,5 +1,5 @@
 theory Live_Version_Map
-  imports Identifiers
+  imports Version_Type
 begin
 
 section \<open>Live version map\<close>
@@ -9,6 +9,8 @@ text \<open>
   \<^verbatim>\<open>index/engine/LiveVersionMap.java\<close>): at most one live version per
   document id; index vs delete; safe-access mode vs unsafe skip of index
   versions. Per-id exclusion is assumed (Doc_Id_Lock / A5), not re-encoded here.
+  M58: each entry carries the Lucene uid \<open>doc_version\<close> used by
+  \<^verbatim>\<open>VersionType\<close> OCC.
 
   Refresh dual maps (\<open>current\<close> / \<open>old\<close>) are collapsed to a single index lookup
   plus a tombstone map: after each put, an id is either an index entry, a
@@ -17,10 +19,13 @@ text \<open>
 
 datatype live_version_value =
     Index_version (lvv_seq_no: seq_no) (lvv_primary_term: primary_term)
+      (lvv_doc_version: doc_version)
   | Delete_version (lvv_seq_no: seq_no) (lvv_primary_term: primary_term)
+      (lvv_doc_version: doc_version)
 
 definition is_delete_version :: "live_version_value \<Rightarrow> bool" where
-  "is_delete_version v \<longleftrightarrow> (case v of Delete_version _ _ \<Rightarrow> True | _ \<Rightarrow> False)"
+  "is_delete_version v \<longleftrightarrow>
+     (case v of Delete_version _ _ _ \<Rightarrow> True | _ \<Rightarrow> False)"
 
 record live_version_map =
   lvm_index :: "document_id \<rightharpoonup> live_version_value"

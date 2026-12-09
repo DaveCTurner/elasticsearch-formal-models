@@ -53,6 +53,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `inner_noop` / `apply_noop_to_lucene` / `fill_seq_no_gaps_noops` | `InternalEngine.innerNoOp` / `applyNoOpToLucene` / `fillSeqNoGaps` | Lucene tombstone + translog + LCP (M54) | Tombstone set ghost; opaque translog payload | `Engine_NoOp` |
 | `public_shard_refresh` / `sys_public_shard_refresh` | `TransportShardRefreshAction` / `IndexShard.refresh` | Explicit EXTERNAL refresh (M56) | — | `Refresh_API` / `System` |
 | `refresh_with_source` / `force_refresh_for_wait_until` | `IndexShard.refresh(source)` / `RefreshListeners` forceRefresh | Tagged sources; cap → force EXTERNAL (M57) | System write-path wire M70 | `Refresh_API` |
+| `is_version_conflict_for_writes` / `update_version` / `primary_version_ok` | `VersionType.isVersionConflictForWrites` / `updateVersion`; `planIndexingAsPrimaryWithVersion` | After ifSeqNo; before seqno assign | LVM stores uid `doc_version` (M58) | `Version_Type` / `Primary_Write` |
 | *(Phase H)* tracker modes / pendingInSync wait / dual terms / permits | `ReplicationTracker` / `IndexShard.bumpPrimaryTerm` / permits | Pending M63–M69 | Coarse tracker / single term | TBD |
 
 Phase H (M50–M71) extends rows from the independent fidelity audit

@@ -31,13 +31,14 @@ Not a substitute for theory text.
 | Guarantee | `lcp_mark_persisted` / generate preserve well-formedness and monotonicity of the relevant checkpoint. |
 | Rely | Callers treat pending ∪ ≤ checkpoint as “processed before” (replica skip). |
 
-## Live_Version_Map (M5)
+## Live_Version_Map (M5 / M58)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | At most one live entry per `document_id` after put-index / put-delete. |
 | Guarantee | Index clears tombstone; delete removes index entry and installs tombstone. |
 | Guarantee | Safe-access mode records index versions; unsafe skip marks the map unsafe. |
+| Guarantee | Each live entry carries Lucene uid `lvv_doc_version` (M58). |
 | Rely | Callers hold per-id exclusion (Doc_Id_Lock / A5) around map mutations. |
 
 ## Translog (M6)
@@ -58,12 +59,22 @@ Not a substitute for theory text.
 | Guarantee | EXTERNAL visibility requires change generation `<` EXTERNAL generation (ops in that refresh). |
 | Rely | Lucene refresh/index from M3; scopes are this façade, not Lucene itself. |
 
-## Primary_Write (M8)
+## Version_Type (M58)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | INTERNAL MATCH_ANY never conflicts; MATCH_DELETED conflicts iff not deleted. |
+| Guarantee | EXTERNAL / EXTERNAL_GTE never conflict when current is NOT_FOUND. |
+| Guarantee | `update_version` INTERNAL increments (or 1 from NOT_FOUND); EXTERNAL* uses expected. |
+| Rely | Primary_Write applies after ifSeqNo OCC. |
+
+## Primary_Write (M8 / M58)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | OCC fail ⇒ reject, no seqno, state unchanged. |
 | Guarantee | OCC ok ⇒ accept and assign `max_seq_no + 1`, then update live version map. |
+| Guarantee | OCC = ifSeqNo/ifPrimaryTerm then VersionType (M58); accept stores `update_version`. |
 | Rely | Live_Version_Map get for OCC; LCP generate/mark; per-id lock (A5). |
 
 ## Replica_Apply (M9)

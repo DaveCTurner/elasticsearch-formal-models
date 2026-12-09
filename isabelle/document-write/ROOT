@@ -2,6 +2,7 @@ session Elasticsearch_Document_Write = HOL +
   sessions "HOL-Library"
   theories
     "Identifiers"
+    "Version_Type"
     "Operation_Origin"
     "Transition_System"
     "Doc_Id_Lock"

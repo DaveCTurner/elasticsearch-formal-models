@@ -12,6 +12,8 @@ text \<open>
   isRetry fields and advances \<^verbatim>\<open>Auto_Id\<close> clocks on accept for index ops.
   M53: requests carry \<^verbatim>\<open>Operation.Origin\<close>; primary planning expects
   \<open>Origin_primary\<close> (document failure on primary is not tragic).
+  M58: \<^verbatim>\<open>VersionType\<close> / MATCH_* OCC after ifSeqNo/ifPrimaryTerm, matching
+  \<^verbatim>\<open>planIndexingAsPrimaryWithVersion\<close>; accept stores \<open>updateVersion\<close>.
 \<close>
 
 datatype primary_write_kind = Primary_index | Primary_delete
@@ -24,6 +26,8 @@ record primary_write_request =
   pwr_auto_id_timestamp :: auto_id_timestamp
   pwr_is_retry :: bool
   pwr_origin :: operation_origin
+  pwr_version_type :: version_type
+  pwr_version :: doc_version
 
 datatype primary_plan_outcome =
     Primary_accept
@@ -42,14 +46,38 @@ definition live_primary_term_of :: "live_version_map \<Rightarrow> document_id \
         None \<Rightarrow> None
       | Some v \<Rightarrow> Some (lvv_primary_term v))"
 
-definition primary_occ_ok :: "live_version_map \<Rightarrow> primary_write_request \<Rightarrow> bool" where
-  "primary_occ_ok m req \<longleftrightarrow>
+definition live_doc_version_of :: "live_version_map \<Rightarrow> document_id \<Rightarrow> doc_version" where
+  "live_doc_version_of m document_id =
+     (case lvm_get m document_id of
+        None \<Rightarrow> versions_not_found
+      | Some v \<Rightarrow> lvv_doc_version v)"
+
+definition live_not_found_or_deleted :: "live_version_map \<Rightarrow> document_id \<Rightarrow> bool" where
+  "live_not_found_or_deleted m document_id \<longleftrightarrow>
+     (case lvm_get m document_id of
+        None \<Rightarrow> True
+      | Some v \<Rightarrow> is_delete_version v)"
+
+definition primary_if_seq_ok :: "live_version_map \<Rightarrow> primary_write_request \<Rightarrow> bool" where
+  "primary_if_seq_ok m req \<longleftrightarrow>
      (case (pwr_if_seq_no req, pwr_if_primary_term req) of
         (None, None) \<Rightarrow> True
       | (Some if_seq_no, Some if_primary_term) \<Rightarrow>
           live_seq_no_of m (pwr_id req) = Some if_seq_no
         \<and> live_primary_term_of m (pwr_id req) = Some if_primary_term
       | _ \<Rightarrow> False)"
+
+definition primary_version_ok :: "live_version_map \<Rightarrow> primary_write_request \<Rightarrow> bool" where
+  "primary_version_ok m req \<longleftrightarrow>
+     \<not> is_version_conflict_for_writes
+          (pwr_version_type req)
+          (live_doc_version_of m (pwr_id req))
+          (pwr_version req)
+          (live_not_found_or_deleted m (pwr_id req))"
+
+definition primary_occ_ok :: "live_version_map \<Rightarrow> primary_write_request \<Rightarrow> bool" where
+  "primary_occ_ok m req \<longleftrightarrow>
+     primary_if_seq_ok m req \<and> primary_version_ok m req"
 
 definition plan_as_primary ::
   "live_version_map \<Rightarrow> primary_write_request \<Rightarrow> primary_plan_outcome"
@@ -85,9 +113,14 @@ definition apply_primary_accept ::
   where
   "apply_primary_accept req primary_term st =
      (let (seq_no, lcp') = lcp_generate_seq_no (pes_lcp st);
+          doc_ver = update_version (pwr_version_type req)
+                      (live_doc_version_of (pes_version_map st) (pwr_id req))
+                      (pwr_version req);
           version = (case pwr_kind req of
-                       Primary_index \<Rightarrow> Index_version seq_no primary_term
-                     | Primary_delete \<Rightarrow> Delete_version seq_no primary_term);
+                       Primary_index \<Rightarrow>
+                         Index_version seq_no primary_term doc_ver
+                     | Primary_delete \<Rightarrow>
+                         Delete_version seq_no primary_term doc_ver);
           m' = (case pwr_kind req of
                   Primary_index \<Rightarrow> lvm_put_index (pwr_id req) version (pes_version_map st)
                 | Primary_delete \<Rightarrow> lvm_put_delete (pwr_id req) version (pes_version_map st));
@@ -151,7 +184,10 @@ lemma primary_accept_updates_live_version:
     and "pwr_kind req = Primary_index"
   shows "lvm_get (pes_version_map (snd (snd (primary_write_step req primary_term st))))
            (pwr_id req)
-         = Some (Index_version (lcp_max_seq_no (pes_lcp st) + 1) primary_term)"
+         = Some (Index_version (lcp_max_seq_no (pes_lcp st) + 1) primary_term
+             (update_version (pwr_version_type req)
+                (live_doc_version_of (pes_version_map st) (pwr_id req))
+                (pwr_version req)))"
   using assms
   by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
                 lcp_generate_seq_no_def lvm_put_index_def lvm_get_def
@@ -167,14 +203,42 @@ lemma primary_retry_auto_id_forces_update_mode:
   using assms
   by (simp add: primary_auto_id_step_def retry_forces_update_document)
 
+lemma primary_if_seq_match_shape:
+  assumes "pwr_if_seq_no req = Some if_seq_no"
+    and "pwr_if_primary_term req = Some if_primary_term"
+  shows "primary_if_seq_ok m req \<longleftrightarrow>
+           live_seq_no_of m (pwr_id req) = Some if_seq_no
+           \<and> live_primary_term_of m (pwr_id req) = Some if_primary_term"
+  using assms by (simp add: primary_if_seq_ok_def)
+
 lemma primary_occ_match_shape:
   assumes "pwr_if_seq_no req = Some if_seq_no"
     and "pwr_if_primary_term req = Some if_primary_term"
   shows "primary_occ_ok m req \<longleftrightarrow>
            live_seq_no_of m (pwr_id req) = Some if_seq_no
-           \<and> live_primary_term_of m (pwr_id req) = Some if_primary_term"
-  using assms by (simp add: primary_occ_ok_def)
+           \<and> live_primary_term_of m (pwr_id req) = Some if_primary_term
+           \<and> primary_version_ok m req"
+  using assms by (simp add: primary_occ_ok_def primary_if_seq_ok_def)
 
+lemma primary_internal_match_any_reduces_to_if_seq:
+  assumes "pwr_version_type req = Version_internal"
+    and "pwr_version req = versions_match_any"
+  shows "primary_occ_ok m req \<longleftrightarrow> primary_if_seq_ok m req"
+  using assms
+  by (simp add: primary_occ_ok_def primary_version_ok_def
+                internal_match_any_never_conflicts)
+
+lemma primary_match_deleted_rejects_existing_index:
+  assumes "pwr_version_type req = Version_internal"
+    and "pwr_version req = versions_match_deleted"
+    and "primary_if_seq_ok m req"
+    and "lvm_get m (pwr_id req) = Some v"
+    and "\<not> is_delete_version v"
+  shows "\<not> primary_occ_ok m req"
+  using assms
+  by (simp add: primary_occ_ok_def primary_version_ok_def
+                live_doc_version_of_def live_not_found_or_deleted_def
+                internal_match_deleted_conflicts_iff_exists)
 
 lemma primary_origin_document_failure_not_tragic:
   assumes "pwr_origin req = Origin_primary"

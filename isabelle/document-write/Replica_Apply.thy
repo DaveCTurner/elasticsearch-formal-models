@@ -25,6 +25,7 @@ record replica_operation =
   ro_seq_no :: seq_no
   ro_primary_term :: primary_term
   ro_origin :: operation_origin
+  ro_doc_version :: doc_version
 
 datatype op_vs_lucene_doc_status =
     Op_newer
@@ -121,8 +122,12 @@ definition apply_replica_op ::
   where
   "apply_replica_op op st =
      (let version = (case ro_kind op of
-                       Replica_index \<Rightarrow> Index_version (ro_seq_no op) (ro_primary_term op)
-                     | Replica_delete \<Rightarrow> Delete_version (ro_seq_no op) (ro_primary_term op));
+                       Replica_index \<Rightarrow>
+                         Index_version (ro_seq_no op) (ro_primary_term op)
+                           (ro_doc_version op)
+                     | Replica_delete \<Rightarrow>
+                         Delete_version (ro_seq_no op) (ro_primary_term op)
+                           (ro_doc_version op));
           m' = (case ro_kind op of
                   Replica_index \<Rightarrow> lvm_put_index (ro_id op) version (res_version_map st)
                 | Replica_delete \<Rightarrow> lvm_put_delete (ro_id op) version (res_version_map st))
@@ -210,7 +215,8 @@ lemma replica_apply_updates_live:
              ≠ Op_stale_or_equal"
     and "ro_kind op = Replica_index"
   shows "lvm_get (res_version_map (snd (replica_apply_step op st))) (ro_id op) =
-           Some (Index_version (ro_seq_no op) (ro_primary_term op))"
+           Some (Index_version (ro_seq_no op) (ro_primary_term op)
+             (ro_doc_version op))"
   using assms
   by (auto simp: replica_apply_step_def plan_as_non_primary_def
                  plan_indexing_as_non_primary_def apply_replica_op_def

@@ -65,8 +65,10 @@ lemma seqno_occ_matches_live_version:
            live_seq_no_of (pes_version_map (sys_primary st)) (pwr_id req) =
              Some if_seq_no
            \<and> live_primary_term_of (pes_version_map (sys_primary st)) (pwr_id req) =
-               Some if_primary_term"
-  using assms by (simp add: system_primary_occ_ok_def primary_occ_ok_def)
+               Some if_primary_term
+           \<and> primary_version_ok (pes_version_map (sys_primary st)) req"
+  using assms
+  by (simp add: system_primary_occ_ok_def primary_occ_ok_def primary_if_seq_ok_def)
 
 lemma seqno_occ_rejects_stale_primary_term:
   assumes "pwr_if_seq_no req = Some if_seq_no"
@@ -80,7 +82,7 @@ lemma seqno_occ_rejects_stale_primary_term:
     and "fst (primary_write_step req primary_term (sys_primary st)) =
            Primary_reject_occ"
   using assms
-  by (auto simp: system_primary_occ_ok_def primary_occ_ok_def
+  by (auto simp: system_primary_occ_ok_def primary_occ_ok_def primary_if_seq_ok_def
                  primary_write_step_def plan_as_primary_def)
 
 subsection \<open>T2 — acked \<Rightarrow> realtime-get-visible\<close>
@@ -232,9 +234,11 @@ lemma system_primary_occ_ok_iff_occ_match:
   assumes "pwr_if_seq_no req = Some if_seq_no"
     and "pwr_if_primary_term req = Some if_primary_term"
   shows "system_primary_occ_ok st req \<longleftrightarrow>
-           system_occ_match st (pwr_id req) if_seq_no if_primary_term"
+           system_occ_match st (pwr_id req) if_seq_no if_primary_term
+           \<and> primary_version_ok (pes_version_map (sys_primary st)) req"
   using assms
-  by (simp add: system_primary_occ_ok_def primary_occ_ok_def system_occ_match_iff_live)
+  by (simp add: system_primary_occ_ok_def primary_occ_ok_def primary_if_seq_ok_def
+                system_occ_match_iff_live)
 
 lemma system_primary_occ_ok_stable_under_messages:
   "system_primary_occ_ok (st\<lparr>sys_messages := b\<rparr>) req = system_primary_occ_ok st req"
@@ -270,8 +274,8 @@ lemma crash_clears_primary_occ_ok:
                 sys_realtime := realtime_get_initial\<rparr>)
             req"
   using assms
-  by (simp add: system_primary_occ_ok_def primary_occ_ok_def restore_after_crash_def
-                live_seq_no_of_def lvm_get_def lvm_initial_def)
+  by (simp add: system_primary_occ_ok_def primary_occ_ok_def primary_if_seq_ok_def
+                restore_after_crash_def live_seq_no_of_def lvm_get_def lvm_initial_def)
 
 lemma crash_rejects_prior_if_seq_no:
   assumes "pwr_if_seq_no req = Some if_seq_no"
@@ -284,8 +288,8 @@ lemma crash_rejects_prior_if_seq_no:
            Primary_reject_occ"
   using assms
   by (simp add: primary_write_step_def plan_as_primary_def primary_occ_ok_def
-                restore_after_crash_def live_seq_no_of_def live_primary_term_of_def
-                lvm_get_def lvm_initial_def)
+                primary_if_seq_ok_def restore_after_crash_def live_seq_no_of_def
+                live_primary_term_of_def lvm_get_def lvm_initial_def)
 
 lemma crash_clears_held_doc_locks:
   "sys_held_doc_ids
