@@ -111,7 +111,9 @@ its brief. Write the next brief after reading the previous report.
 | M35 | [M35.md](M35.md) | Unassign shard | done ([M35-report.md](M35-report.md)) |
 | M35-R | [M35-R.md](M35-R.md) | Review unassign | done ([M35-R-report.md](M35-R-report.md)) |
 | M35-C | [M35-C.md](M35-C.md) | Unassign contracts | done ([M35-C-report.md](M35-C-report.md)) |
-| M36 | — | Reassign shard | pending |
+| M36 | [M36.md](M36.md) | Reassign shard | done ([M36-report.md](M36-report.md)) |
+| M36-R | [M36-R.md](M36-R.md) | Review reassign | done ([M36-R-report.md](M36-R-report.md)) |
+| M36-C | [M36-C.md](M36-C.md) | Reassign contracts | done ([M36-C-report.md](M36-C-report.md)) |
 | M37 | — | A3 message bag | pending |
 | M38 | — | A4 crash/durability | pending |
 | M39 | — | A13 stale Cluster_State | pending |

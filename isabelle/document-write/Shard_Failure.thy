@@ -233,4 +233,61 @@ lemma unassign_failed_or_thrown_noop:
   shows "unassign_shard_copy aid modify_step outcome st = st"
   using assms by (auto simp: unassign_shard_copy_def)
 
+subsection \<open>Reassign shard (M36)\<close>
+
+text \<open>
+  Allocate a new copy (assign + serve) after a successful cluster-state RMW.
+  Starting peer-recovery is wired at System (sets \<^verbatim>\<open>sys_recovery\<close> to an
+  initial recovery state).
+\<close>
+
+definition reassign_shard_copy ::
+  "allocation_id \<Rightarrow> seq_no \<Rightarrow> cluster_state_modify \<Rightarrow> cluster_state_outcome \<Rightarrow>
+     shard_routing_view \<Rightarrow> shard_routing_view"
+  where
+  "reassign_shard_copy aid cp modify_step outcome st =
+     (if aid \<in> srv_assigned st \<or> aid \<in> srv_failed st then st
+      else if \<not> cluster_state_rmw_allowed
+                  (cluster_state_value (srv_cluster st)) modify_step outcome
+           then st
+      else if outcome = Cluster_state_failed \<or> outcome = Cluster_state_thrown
+           then st
+      else
+        st\<lparr>
+          srv_assigned := insert aid (srv_assigned st),
+          srv_serving  := insert aid (srv_serving st),
+          srv_tracker  :=
+            add_in_sync aid
+              (update_local_checkpoint aid cp (srv_tracker st)),
+          srv_cluster :=
+            srv_cluster st\<lparr>cluster_state_value :=
+              apply_cluster_state_rmw
+                (cluster_state_value (srv_cluster st)) modify_step outcome\<rparr>
+        \<rparr>)"
+
+lemma reassign_adds_serving:
+  assumes "aid \<notin> srv_assigned st"
+    and "aid \<notin> srv_failed st"
+    and "cluster_state_rmw_allowed
+           (cluster_state_value (srv_cluster st))
+           modify_step
+           (Cluster_state_success new_state)"
+  shows "aid \<in> srv_assigned
+           (reassign_shard_copy aid cp modify_step
+              (Cluster_state_success new_state) st)"
+    and "aid \<in> srv_serving
+           (reassign_shard_copy aid cp modify_step
+              (Cluster_state_success new_state) st)"
+    and "shard_copy_may_serve
+           (reassign_shard_copy aid cp modify_step
+              (Cluster_state_success new_state) st)
+           aid"
+  using assms
+  by (simp_all add: reassign_shard_copy_def shard_copy_may_serve_def)
+
+lemma reassign_failed_or_thrown_noop:
+  assumes "outcome = Cluster_state_failed \<or> outcome = Cluster_state_thrown"
+  shows "reassign_shard_copy aid cp modify_step outcome st = st"
+  using assms by (auto simp: reassign_shard_copy_def)
+
 end

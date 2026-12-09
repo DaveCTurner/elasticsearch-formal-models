@@ -105,7 +105,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M34-R/C | done |
 | M35 | done (unassign shard) |
 | M35-R/C | done |
-| M36–M43 | pending (Phase G — see §8) |
+| M36 | done (reassign + start peer-recovery) |
+| M36-R/C | done |
+| M37–M43 | pending (Phase G — see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

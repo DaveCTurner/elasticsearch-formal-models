@@ -296,7 +296,8 @@ lemma sys_recovery_of_primary_update [simp]:
 text \<open>
   Skeleton alphabet (M26) plus Doc_Id_Lock (M27), fillSeqNoGaps (M28),
   PrimaryReplicaSyncer (M29), peer-recovery files/translog (M30–M31),
-  deepened Relocation (M32), shard/node failure (M33–M34), and unassign (M35).
+  deepened Relocation (M32), shard/node failure (M33–M34), unassign (M35),
+  and reassign starting peer-recovery (M36).
 \<close>
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -483,6 +484,14 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "system_step st
        (st\<lparr>sys_routing :=
              unassign_shard_copy aid modify_step outcome (sys_routing st)\<rparr>)"
+| sys_reassign_shard_start_recovery:
+    "sys_recovery st = None \<Longrightarrow>
+     aid \<notin> srv_assigned (sys_routing st) \<Longrightarrow>
+     aid \<notin> srv_failed (sys_routing st) \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_routing :=
+             reassign_shard_copy aid cp modify_step outcome (sys_routing st),
+           sys_recovery := Some (recovery_initial source_lucene tr)\<rparr>)"
 | sys_acquire_doc_lock:
     "\<not> holds_doc_id_lock (sys_held_doc_ids st) doc \<Longrightarrow>
      system_step st
@@ -751,6 +760,13 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
+  case (sys_reassign_shard_start_recovery aid cp modify_step outcome
+                                          source_lucene tr)
+  then show ?thesis
+    using assms(1)
+    by (simp add: system_listeners_allowed_after_recovery_def
+                  recovery_initial_def)
+next
   case (sys_acquire_doc_lock doc)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -903,6 +919,11 @@ next
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next
   case (sys_unassign_shard_copy aid modify_step outcome)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_reassign_shard_start_recovery aid cp modify_step outcome
+                                          source_lucene tr)
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next
