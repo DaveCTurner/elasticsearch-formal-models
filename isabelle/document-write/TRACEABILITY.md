@@ -42,6 +42,8 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `sys_cs_view` / refresh / adversary RMW / rmw-from-view | Master failover as stale CS + failed-late RMW (A13) | Local view vs register | Stale success refused (M39) | `Stale_Cluster_State` / `System` |
 | `system_acked` / `system_refreshed_for` / `system_serving_*` / visibility | Predicate shapes over System reachable (M40) | System fields | No new headlines yet | `Predicates_System` |
 | `seqno_occ_correct_on_reachable` / crash clears OCC | T3 across disruption (M41) | Primary live map + crash restore | Stale ifSeqNo rejected after crash | `Safety` |
+| `acked_realtime_get_visible_on_reachable` | T2 across disruption (M42) | Ack + realtime map | Crash clears realtime premise; failed copies not serving | `Safety` |
+| `acked_refreshed_search_visible_on_reachable` | T1 across disruption (M43) | Ack + EXTERNAL listeners | Failed copies not search-serving | `Safety` |
 
 Phase G (M25–M43) will extend rows as syncer, peer-recovery, failure, and
 unassign/reassign rules land. Lucene segment/merge remains deliberately absent.

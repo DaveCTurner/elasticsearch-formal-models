@@ -276,30 +276,14 @@ lemma crash_rejects_prior_if_seq_no:
   assumes "pwr_if_seq_no req = Some if_seq_no"
     and "pwr_if_primary_term req = Some if_primary_term"
   shows "fst (primary_write_step req primary_term
-                (sys_primary
-                   (st\<lparr>sys_primary :=
-                         \<lparr>pes_version_map =
-                            ve_version_map (restore_after_crash (sys_baseline st)),
-                          pes_lcp = ve_lcp (restore_after_crash (sys_baseline st))\<rparr>,
-                       sys_held_doc_ids := {},
-                       sys_realtime := realtime_get_initial\<rparr>))) =
+                \<lparr>pes_version_map =
+                   ve_version_map (restore_after_crash (sys_baseline st)),
+                 pes_lcp = ve_lcp (restore_after_crash (sys_baseline st))\<rparr>) =
            Primary_reject_occ"
-proof -
-  from crash_clears_primary_occ_ok[OF assms]
-  have "\<not> primary_occ_ok
-          (pes_version_map
-             (sys_primary
-                (st\<lparr>sys_primary :=
-                      \<lparr>pes_version_map =
-                         ve_version_map (restore_after_crash (sys_baseline st)),
-                       pes_lcp = ve_lcp (restore_after_crash (sys_baseline st))\<rparr>,
-                    sys_held_doc_ids := {},
-                    sys_realtime := realtime_get_initial\<rparr>)))
-          req"
-    by (simp add: system_primary_occ_ok_def)
-  then show ?thesis
-    by (simp add: primary_write_step_def plan_as_primary_def)
-qed
+  using assms
+  by (simp add: primary_write_step_def plan_as_primary_def primary_occ_ok_def
+                restore_after_crash_def live_seq_no_of_def live_primary_term_of_def
+                lvm_get_def lvm_initial_def)
 
 lemma crash_clears_held_doc_locks:
   "sys_held_doc_ids
@@ -310,6 +294,149 @@ lemma crash_clears_held_doc_locks:
          sys_held_doc_ids := {},
          sys_realtime := realtime_get_initial\<rparr>) = {}"
   by simp
+
+subsection \<open>T2 across disruption (M42)\<close>
+
+text \<open>
+  Acked live ids remain realtime-visible on reachable states. Disruption that
+  leaves the realtime map and ack wiring alone preserves T2; crash clears
+  realtime state so the acked-live premise fails; failed copies do not serve.
+\<close>
+
+theorem acked_realtime_get_visible_on_reachable:
+  assumes "system_reachable st"
+    and live: "system_acked_id_live st document_id v"
+  shows "realtime_get (sys_realtime st) document_id =
+           Realtime_from_version_map v"
+    and "realtime_visible_without_external (sys_realtime st) document_id"
+    and "system_realtime_visible st document_id"
+proof -
+  from live show
+    "realtime_get (sys_realtime st) document_id = Realtime_from_version_map v"
+    and "realtime_visible_without_external (sys_realtime st) document_id"
+    by (rule acked_realtime_get_visible)+
+  from live show "system_realtime_visible st document_id"
+    by (simp add: system_realtime_visible_def system_acked_id_live_def
+                  version_map_hit_is_realtime_visible)
+qed
+
+lemma system_acked_id_live_implies_refined:
+  assumes "system_acked_id_live st document_id v"
+  shows "system_acked st"
+    and "system_realtime_visible st document_id"
+proof -
+  from assms show "system_acked st"
+    by (simp add: system_acked_id_live_def system_acked_def)
+  from assms show "system_realtime_visible st document_id"
+    by (simp add: system_acked_id_live_def system_realtime_visible_def
+                  version_map_hit_is_realtime_visible)
+qed
+
+lemma system_acked_id_live_stable_under_messages:
+  "system_acked_id_live (st\<lparr>sys_messages := b\<rparr>) document_id v =
+     system_acked_id_live st document_id v"
+  by (simp add: system_acked_id_live_def system_ack_ok_def)
+
+lemma system_acked_id_live_stable_under_baseline:
+  "system_acked_id_live (st\<lparr>sys_baseline := b\<rparr>) document_id v =
+     system_acked_id_live st document_id v"
+  by (simp add: system_acked_id_live_def system_ack_ok_def)
+
+lemma system_acked_id_live_stable_under_cs_observer_set:
+  "system_acked_id_live (system_set_cs_observer st obs) document_id v =
+     system_acked_id_live st document_id v"
+  by (simp add: system_acked_id_live_def system_ack_ok_def system_set_cs_observer_def)
+
+lemma system_acked_id_live_stable_under_routing_fail:
+  "system_acked_id_live (st\<lparr>sys_routing := r\<rparr>) document_id v =
+     system_acked_id_live st document_id v"
+  by (simp add: system_acked_id_live_def system_ack_ok_def)
+
+lemma serving_realtime_required_for_correct_copy:
+  assumes "system_serving_realtime st aid"
+  shows "aid \<notin> srv_failed (sys_routing st)"
+    and "aid \<in> srv_serving (sys_routing st)"
+  using assms by (simp_all add: system_serving_realtime_def shard_copy_may_serve_def)
+
+lemma crash_breaks_acked_id_live:
+  "\<not> system_acked_id_live
+        (st\<lparr>sys_primary :=
+              \<lparr>pes_version_map =
+                 ve_version_map (restore_after_crash (sys_baseline st)),
+               pes_lcp = ve_lcp (restore_after_crash (sys_baseline st))\<rparr>,
+            sys_held_doc_ids := {},
+            sys_realtime := realtime_get_initial\<rparr>)
+        document_id v"
+  by (simp add: system_acked_id_live_def realtime_get_initial_def
+                lvm_get_def lvm_initial_def)
+
+subsection \<open>T1 across disruption (M43)\<close>
+
+text \<open>
+  Acked + EXTERNAL-refreshed content remains search-visible on reachable states.
+  Disruption that leaves listeners/ack alone preserves T1; failed copies do not
+  serve search; search-visible implies refreshed_for.
+\<close>
+
+theorem acked_refreshed_search_visible_on_reachable:
+  assumes "system_reachable st"
+    and idx: "system_acked_refreshed_indexed st document_id content"
+  shows "engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external document_id =
+           Some content"
+    and "system_search_visible st document_id content"
+    and "system_refreshed_for st document_id"
+proof -
+  from idx show
+    "engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external document_id =
+       Some content"
+    by (rule acked_refreshed_search_visible)
+  from idx show "system_search_visible st document_id content"
+    by (simp add: system_search_visible_def system_acked_refreshed_indexed_def)
+  from idx show "system_refreshed_for st document_id"
+    by (simp add: system_refreshed_for_def system_acked_refreshed_indexed_def)
+qed
+
+lemma system_acked_refreshed_implies_refined:
+  assumes "system_acked_refreshed_indexed st document_id content"
+  shows "system_acked st"
+    and "system_search_visible st document_id content"
+    and "system_refreshed_for st document_id"
+proof -
+  from assms show "system_acked st"
+    by (simp add: system_acked_refreshed_indexed_def system_acked_def)
+  from assms show "system_search_visible st document_id content"
+    by (simp add: system_search_visible_def system_acked_refreshed_indexed_def)
+  from assms show "system_refreshed_for st document_id"
+    by (simp add: system_refreshed_for_def system_acked_refreshed_indexed_def)
+qed
+
+lemma system_acked_refreshed_stable_under_messages:
+  "system_acked_refreshed_indexed (st\<lparr>sys_messages := b\<rparr>) document_id content =
+     system_acked_refreshed_indexed st document_id content"
+  by (simp add: system_acked_refreshed_indexed_def system_ack_ok_def)
+
+lemma system_acked_refreshed_stable_under_baseline:
+  "system_acked_refreshed_indexed (st\<lparr>sys_baseline := b\<rparr>) document_id content =
+     system_acked_refreshed_indexed st document_id content"
+  by (simp add: system_acked_refreshed_indexed_def system_ack_ok_def)
+
+lemma system_acked_refreshed_stable_under_cs_observer_set:
+  "system_acked_refreshed_indexed (system_set_cs_observer st obs) document_id content =
+     system_acked_refreshed_indexed st document_id content"
+  by (simp add: system_acked_refreshed_indexed_def system_ack_ok_def
+                system_set_cs_observer_def)
+
+lemma serving_search_requires_allowed_listeners:
+  assumes "system_serving_search st aid"
+  shows "rls_allowed (sys_listeners st)"
+    and "system_serving_realtime st aid"
+  using assms
+  by (simp_all add: system_serving_search_def system_serving_realtime_def)
+
+lemma failed_copy_not_search_serving:
+  assumes "aid \<in> srv_failed (sys_routing st)"
+  shows "\<not> system_serving_search st aid"
+  using assms by (rule failed_copy_not_serving_search)
 
 end
 

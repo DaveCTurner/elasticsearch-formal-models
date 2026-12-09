@@ -129,8 +129,12 @@ its brief. Write the next brief after reading the previous report.
 | M41 | [M41.md](M41.md) | T3 across disruption | done ([M41-report.md](M41-report.md)) |
 | M41-R | [M41-R.md](M41-R.md) | Review T3 across disruption | done ([M41-R-report.md](M41-R-report.md)) |
 | M41-C | [M41-C.md](M41-C.md) | T3 across disruption contracts | done ([M41-C-report.md](M41-C-report.md)) |
-| M42 | — | T2 across disruption | pending |
-| M43 | — | T1 across disruption | pending |
+| M42 | [M42.md](M42.md) | T2 across disruption | done ([M42-report.md](M42-report.md)) |
+| M42-R | [M42-R.md](M42-R.md) | Review T2 across disruption | done ([M42-R-report.md](M42-R-report.md)) |
+| M42-C | [M42-C.md](M42-C.md) | T2 across disruption contracts | done ([M42-C-report.md](M42-C-report.md)) |
+| M43 | [M43.md](M43.md) | T1 across disruption | done ([M43-report.md](M43-report.md)) |
+| M43-R | [M43-R.md](M43-R.md) | Review T1 across disruption | done ([M43-R-report.md](M43-R-report.md)) |
+| M43-C | [M43-C.md](M43-C.md) | T1 across disruption contracts | done ([M43-C-report.md](M43-C-report.md)) |
 
 Phase G details: store `plans/document-write-formal-model.plan.md` and session
 [README.md](../README.md) §8. Lucene segments remain out of scope.

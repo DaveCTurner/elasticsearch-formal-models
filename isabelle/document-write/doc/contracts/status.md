@@ -180,7 +180,9 @@ Not a substitute for theory text.
 | Guarantee | Stale CS view / adversary RMW / rmw-from-view (M39 / A13); stale success refused; no silent ack. |
 | Guarantee | Refined Predicates over System (M40): acked / refreshed_for / serving_* / visibility / OCC. |
 | Guarantee | T3 on reachable + crash clears OCC / held locks (M41). |
-| Out of scope | T2/T1 disruption strengthenings M42–M43. |
+| Guarantee | T2 on reachable + serving-realtime / crash breaks acked-live (M42). |
+| Guarantee | T1 on reachable + serving-search / refreshed_for bridge (M43). |
+| Out of scope | Lucene segment/merge fidelity (Phase G non-goal). |
 
 ## Safety / T3 (M18)
 
