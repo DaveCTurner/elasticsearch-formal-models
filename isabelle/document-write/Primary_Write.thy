@@ -1,5 +1,6 @@
 theory Primary_Write
   imports Live_Version_Map Local_Checkpoint_Tracker Auto_Id Operation_Origin
+    Lucene Translog Max_Seq_No_Of_Updates
 begin
 
 section \<open>Primary write path\<close>
@@ -28,6 +29,7 @@ record primary_write_request =
   pwr_origin :: operation_origin
   pwr_version_type :: version_type
   pwr_version :: doc_version
+  pwr_content :: document_content
 
 datatype primary_plan_outcome =
     Primary_accept
@@ -97,13 +99,21 @@ record primary_engine_state =
   pes_version_map :: live_version_map
   pes_lcp :: local_checkpoint_tracker
   pes_auto_id :: auto_id_state
+  pes_lucene :: lucene_store
+  pes_translog :: translog
+  pes_msu :: max_seq_no_of_updates
+  pes_last_translog_loc :: "translog_location option"
 
 definition primary_engine_initial :: primary_engine_state where
   "primary_engine_initial =
      \<lparr>
-       pes_version_map = lvm_initial,
-       pes_lcp         = lcp_initial,
-       pes_auto_id     = auto_id_initial
+       pes_version_map       = lvm_initial,
+       pes_lcp               = lcp_initial,
+       pes_auto_id           = auto_id_initial,
+       pes_lucene            = lucene_initial,
+       pes_translog          = translog_initial,
+       pes_msu               = msu_initial,
+       pes_last_translog_loc = None
      \<rparr>"
 
 definition primary_auto_id_step ::
@@ -115,12 +125,34 @@ definition primary_auto_id_step ::
         plan_auto_id_index_mode (pwr_auto_id_timestamp req) (pwr_is_retry req) st
       else (None, st))"
 
+text \<open>
+  Java advances MSU on primary when the op is not a pure append
+  (\<^verbatim>\<open>InternalEngine\<close> ~1388–1391): deletes and Lucene updates, not
+  \<^verbatim>\<open>addDocument\<close> append-only creates (FIDELITY_GAPS B3).
+\<close>
+
+definition primary_advances_msu ::
+  "primary_write_request \<Rightarrow> lucene_index_mode option \<Rightarrow> bool"
+  where
+  "primary_advances_msu req mode \<longleftrightarrow>
+     pwr_kind req = Primary_delete
+     \<or> mode \<noteq> Some Lucene_add_document"
+
 definition apply_primary_accept ::
   "primary_write_request \<Rightarrow> primary_term \<Rightarrow> primary_engine_state \<Rightarrow>
      seq_no \<times> primary_engine_state"
   where
   "apply_primary_accept req primary_term st =
      (let (seq_no, lcp') = lcp_generate_seq_no (pes_lcp st);
+          (mode, aid') = primary_auto_id_step req (pes_auto_id st);
+          lucene' =
+            (case pwr_kind req of
+               Primary_index \<Rightarrow>
+                 lucene_index (pwr_id req) (pwr_content req) (pes_lucene st)
+             | Primary_delete \<Rightarrow>
+                 lucene_delete (pwr_id req) (pes_lucene st));
+          (loc, tr') =
+             translog_append (undefined :: translog_operation) 1 (pes_translog st);
           doc_ver = update_version (pwr_version_type req)
                       (live_doc_version_of (pes_version_map st) (pwr_id req))
                       (pwr_version req);
@@ -133,11 +165,17 @@ definition apply_primary_accept ::
                   Primary_index \<Rightarrow> lvm_put_index (pwr_id req) version (pes_version_map st)
                 | Primary_delete \<Rightarrow> lvm_put_delete (pwr_id req) version (pes_version_map st));
           lcp'' = lcp_mark_processed seq_no lcp';
-          (_, aid') = primary_auto_id_step req (pes_auto_id st)
+          msu' = (if primary_advances_msu req mode
+                  then advance_msu_on_update_or_delete seq_no (pes_msu st)
+                  else pes_msu st)
       in (seq_no, \<lparr>
-        pes_version_map = m',
-        pes_lcp         = lcp'',
-        pes_auto_id     = aid'
+        pes_version_map       = m',
+        pes_lcp               = lcp'',
+        pes_auto_id           = aid',
+        pes_lucene            = lucene',
+        pes_translog          = tr',
+        pes_msu               = msu',
+        pes_last_translog_loc = Some loc
       \<rparr>))"
 
 definition primary_write_step ::
@@ -261,5 +299,38 @@ lemma primary_origin_document_failure_not_tragic:
   assumes "pwr_origin req = Origin_primary"
   shows "\<not> treat_document_failure_as_tragic (pwr_origin req)"
   using assms by (simp add: treat_document_failure_as_tragic_def)
+
+lemma primary_accept_records_translog_location:
+  assumes "primary_occ_ok (pes_version_map st) req"
+  shows "pes_last_translog_loc
+           (snd (snd (primary_write_step req primary_term st))) \<noteq> None"
+  using assms
+  by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
+                translog_append_def Let_def split: prod.splits)
+
+lemma primary_delete_advances_msu:
+  assumes "primary_occ_ok (pes_version_map st) req"
+    and "pwr_kind req = Primary_delete"
+  shows "pes_msu (snd (snd (primary_write_step req primary_term st))) =
+           advance_msu_on_update_or_delete
+             (lcp_max_seq_no (pes_lcp st) + 1) (pes_msu st)"
+  using assms
+  by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
+                primary_advances_msu_def primary_auto_id_step_def
+                lcp_generate_seq_no_def Let_def split: prod.splits)
+
+lemma primary_append_only_preserves_msu:
+  assumes "primary_occ_ok (pes_version_map st) req"
+    and "pwr_kind req = Primary_index"
+    and mode: "fst (primary_auto_id_step req (pes_auto_id st)) = Some Lucene_add_document"
+  shows "pes_msu (snd (snd (primary_write_step req primary_term st))) = pes_msu st"
+proof -
+  obtain aid' where aid: "primary_auto_id_step req (pes_auto_id st) =
+                            (Some Lucene_add_document, aid')"
+    using mode by (cases "primary_auto_id_step req (pes_auto_id st)") auto
+  from assms(1,2) aid show ?thesis
+    by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
+                  primary_advances_msu_def Let_def split: prod.splits)
+qed
 
 end

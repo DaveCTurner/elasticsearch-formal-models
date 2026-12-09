@@ -822,8 +822,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
        (st\<lparr>sys_baseline :=
              capture_baseline
                \<lparr>
-                 ve_lucene      = es_store (esh_searcher (rls_searcher (sys_listeners st))),
-                 ve_translog    = db_translog (sys_baseline st),
+                 ve_lucene      = pes_lucene (sys_primary st),
+                 ve_translog    = pes_translog (sys_primary st),
                  ve_version_map = pes_version_map (sys_primary st),
                  ve_lcp         = pes_lcp (sys_primary st),
                  ve_auto_id     = pes_auto_id (sys_primary st)
@@ -832,9 +832,13 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "system_step st
        (st\<lparr>
          sys_primary      := \<lparr>
-           pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
-           pes_lcp         = ve_lcp (restore_after_crash (sys_baseline st)),
-           pes_auto_id     = ve_auto_id (restore_after_crash (sys_baseline st))
+           pes_version_map       = ve_version_map (restore_after_crash (sys_baseline st)),
+           pes_lcp               = ve_lcp (restore_after_crash (sys_baseline st)),
+           pes_auto_id           = ve_auto_id (restore_after_crash (sys_baseline st)),
+           pes_lucene            = ve_lucene (restore_after_crash (sys_baseline st)),
+           pes_translog          = ve_translog (restore_after_crash (sys_baseline st)),
+           pes_msu               = msu_initial,
+           pes_last_translog_loc = None
          \<rparr>,
          sys_held_doc_ids := {},
          sys_realtime     := realtime_get_initial
@@ -2216,11 +2220,13 @@ lemma crash_clears_primary_version_map:
   "pes_version_map
      (sys_primary
         (st\<lparr>
-          sys_primary      := \<lparr>
-            pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
-            pes_lcp         = ve_lcp (restore_after_crash (sys_baseline st)),
-            pes_auto_id     = ve_auto_id (restore_after_crash (sys_baseline st))
-          \<rparr>,
+          sys_primary      := \<lparr>pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
+                   pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
+                   pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st)),
+                   pes_lucene = ve_lucene (restore_after_crash (sys_baseline st)),
+                   pes_translog = ve_translog (restore_after_crash (sys_baseline st)),
+                   pes_msu = msu_initial,
+                   pes_last_translog_loc = None\<rparr>,
           sys_held_doc_ids := {},
           sys_realtime     := realtime_get_initial
         \<rparr>)) =
@@ -2232,11 +2238,13 @@ lemma crash_lcp_at_baseline_persisted:
      (pes_lcp
         (sys_primary
            (st\<lparr>
-             sys_primary      := \<lparr>
-               pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
-               pes_lcp         = ve_lcp (restore_after_crash (sys_baseline st)),
-               pes_auto_id     = ve_auto_id (restore_after_crash (sys_baseline st))
-             \<rparr>,
+             sys_primary      := \<lparr>pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
+                   pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
+                   pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st)),
+                   pes_lucene = ve_lucene (restore_after_crash (sys_baseline st)),
+                   pes_translog = ve_translog (restore_after_crash (sys_baseline st)),
+                   pes_msu = msu_initial,
+                   pes_last_translog_loc = None\<rparr>,
              sys_held_doc_ids := {},
              sys_realtime     := realtime_get_initial
            \<rparr>))) =

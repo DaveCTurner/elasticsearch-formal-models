@@ -277,10 +277,13 @@ lemma crash_clears_primary_occ_ok:
     and "pwr_if_primary_term req = Some if_primary_term"
   shows "\<not> system_primary_occ_ok
             (st\<lparr>sys_primary :=
-                  \<lparr>pes_version_map =
-                     ve_version_map (restore_after_crash (sys_baseline st)),
+                  \<lparr>pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
                    pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-              pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st))\<rparr>,
+                   pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st)),
+                   pes_lucene = ve_lucene (restore_after_crash (sys_baseline st)),
+                   pes_translog = ve_translog (restore_after_crash (sys_baseline st)),
+                   pes_msu = msu_initial,
+                   pes_last_translog_loc = None\<rparr>,
                 sys_held_doc_ids := {},
                 sys_realtime := realtime_get_initial\<rparr>)
             req"
@@ -294,10 +297,13 @@ lemma crash_rejects_prior_if_seq_no:
   assumes "pwr_if_seq_no req = Some if_seq_no"
     and "pwr_if_primary_term req = Some if_primary_term"
   shows "fst (primary_write_step req primary_term
-                \<lparr>pes_version_map =
-                   ve_version_map (restore_after_crash (sys_baseline st)),
-                 pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-              pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st))\<rparr>) =
+                \<lparr>pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
+                   pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
+                   pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st)),
+                   pes_lucene = ve_lucene (restore_after_crash (sys_baseline st)),
+                   pes_translog = ve_translog (restore_after_crash (sys_baseline st)),
+                   pes_msu = msu_initial,
+                   pes_last_translog_loc = None\<rparr>) =
            Primary_reject_occ"
   using assms
   by (simp add: primary_write_step_def plan_as_primary_def primary_occ_ok_def
@@ -308,10 +314,13 @@ lemma crash_rejects_prior_if_seq_no:
 lemma crash_clears_held_doc_locks:
   "sys_held_doc_ids
      (st\<lparr>sys_primary :=
-           \<lparr>pes_version_map =
-              ve_version_map (restore_after_crash (sys_baseline st)),
-            pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-              pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st))\<rparr>,
+           \<lparr>pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
+                   pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
+                   pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st)),
+                   pes_lucene = ve_lucene (restore_after_crash (sys_baseline st)),
+                   pes_translog = ve_translog (restore_after_crash (sys_baseline st)),
+                   pes_msu = msu_initial,
+                   pes_last_translog_loc = None\<rparr>,
          sys_held_doc_ids := {},
          sys_realtime := realtime_get_initial\<rparr>) = {}"
   by simp
@@ -387,10 +396,13 @@ lemma serving_realtime_required_for_correct_copy:
 lemma crash_breaks_acked_id_live:
   "\<not> system_acked_id_live
         (st\<lparr>sys_primary :=
-              \<lparr>pes_version_map =
-                 ve_version_map (restore_after_crash (sys_baseline st)),
-               pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-              pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st))\<rparr>,
+              \<lparr>pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
+                   pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
+                   pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st)),
+                   pes_lucene = ve_lucene (restore_after_crash (sys_baseline st)),
+                   pes_translog = ve_translog (restore_after_crash (sys_baseline st)),
+                   pes_msu = msu_initial,
+                   pes_last_translog_loc = None\<rparr>,
             sys_held_doc_ids := {},
             sys_realtime := realtime_get_initial\<rparr>)
         document_id v"

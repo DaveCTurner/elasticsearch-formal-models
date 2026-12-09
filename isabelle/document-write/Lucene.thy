@@ -27,6 +27,10 @@ definition lucene_index :: "document_id \<Rightarrow> document_content \<Rightar
   "lucene_index document_id content store =
      store\<lparr>lucene_docs := (lucene_docs store)(document_id \<mapsto> content)\<rparr>"
 
+definition lucene_delete :: "document_id \<Rightarrow> lucene_store \<Rightarrow> lucene_store" where
+  "lucene_delete document_id store =
+     store\<lparr>lucene_docs := (lucene_docs store)(document_id := None)\<rparr>"
+
 definition lucene_refresh :: "lucene_store \<Rightarrow> lucene_store" where
   "lucene_refresh store =
      store\<lparr>lucene_reader_generation := Suc (lucene_reader_generation store)\<rparr>"

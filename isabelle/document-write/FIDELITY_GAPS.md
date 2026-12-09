@@ -90,21 +90,13 @@ actually mutates) unblocks most of the rest.
 - Fill: steps that create `sys_promotion` (from routing/CS term bump) and
   `sys_relocation` (from `sys_primary`/`sys_tracker`).
 
-### A5. No translog, Lucene write or replica apply in the System write path
-- Model: `apply_primary_accept` (`Primary_Write.thy:111-135`) = LCP generate+mark,
-  version-map put, auto-id clocks. No translog append; `sys_capture_baseline`
-  copies the *old baseline's* translog; `sys_after_write_start` takes a free `loc`.
-  `sys_replica`, `replica_apply_step`, `acquire_replica_permit_with_effects`,
-  `post_write_refresh`, `lcp_mark_persisted` have no System uses (grep). Replica
-  success is an arbitrary `record_replica_response`.
-- Java: `InternalEngine.java:1415-1447` — `translog.add`, then map put, then
-  `markSeqNoAsProcessed`; replica path `planIndexingAsNonPrimary`, translog add,
-  replica `AsyncAfterWriteAction` (REQUEST fsync + refresh) before responding
-  (`TransportWriteAction.java:348-366`).
-- Why it matters: "acked ⇒ durable on replicas under REQUEST" has no model; the
-  ordering translog→map→processed is not represented.
-- Fill: translog in the engine record; replica apply/after-write steps; gate
-  `Replica_success` on replica after-write.
+### A5. No translog, Lucene write or replica apply in the System write path — **PARTIAL M75**
+- **Fixed (M75) primary path:** `pes_lucene` / `pes_translog` / last loc; accept
+  does Lucene → translog append → map → mark processed; capture/crash use
+  primary Lucene/translog.
+- **Still open:** `sys_replica` / `replica_apply_step` / permit effects /
+  `post_write_refresh` / `lcp_mark_persisted` unwired; after-write `loc` still
+  free (A7); replica success still arbitrary (A3).
 
 ### A6. Crash model is detached; durability claims untested
 - Model: `System.thy:831-841`, `Crash_Durability.thy:28-66`. `sys_crash` resets
@@ -200,12 +192,10 @@ actually mutates) unblocks most of the rest.
   never called from primary/System paths. Consequence: the unsafe-map get path is
   never exercised for primary-written docs.
 
-### B3. Primary MSU not coupled to writes (High)
-- `sys_advance_msu` is a free step; `primary_engine_state` has no MSU. Java
-  advances it for every non-append index/delete (`IE:1388-1391, 1808-1811, 2482`).
-  The replica append-only optimisation is sound only if primary MSU ≥ seqno of
-  every update/delete issued; the model neither assumes nor proves it. Replication
-  requests don't carry the primary's MSU.
+### B3. Primary MSU not coupled to writes (High) — **DONE M75 (primary clock)**
+- **Fixed:** `pes_msu` on primary; advanced on delete / non-`Lucene_add_document`.
+- **Still open:** free `sys_advance_msu` remains; replication requests don't
+  carry primary MSU to replicas.
 
 ### B4. Realtime-get unsafe-map path and refresh/version-map handoff missing (High)
 - `lvm_before_refresh/after_refresh` used by no System step or refresh def;
