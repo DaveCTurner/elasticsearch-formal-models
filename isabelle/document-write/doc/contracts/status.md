@@ -71,6 +71,15 @@ Not a substitute for theory text.
 | Guarantee | Peer-recovery floor ≤ 1 + safe-commit LCP; without peer-recovery floor = 1 + GCP. |
 | Rely | Callers supply GCP / leases / safe-commit LCP. |
 
+## Rare_Paths (M62)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Soft-deletes recovery auto_id=-1 ⇒ no auto-id optimize plan. |
+| Guarantee | `optimize_auto_generated_id=false` ⇒ plan is None even with auto-id. |
+| Guarantee | Unpromotable refresh: closed engine fails; else wait until flush covers location then record refresh gen. |
+| Rely | Auto_Id / Refresh_API; transport of unpromotable refresh out of scope. |
+
 ## Engine_Searcher (M7)
 
 | Role | Claim |

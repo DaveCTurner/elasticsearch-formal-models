@@ -58,6 +58,8 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `lvm_safe_generation_for_gets` / `lvm_note_unsafe_generation_for_gets` | `LiveVersionMap.safeGenerationForGets`; `InternalEngine.lastUnsafeSegmentGenerationForGets` | Get path when map unsafe | Committed gen abstracted as `int` (M59) | `Live_Version_Map` |
 | `needs_request_sync` / `sync_after_write` / `after_write_may_respond` | `Translog.Durability`; `AsyncAfterWriteAction`; `IndexShard.syncAfterWrite` | REQUEST sync pending before respond | ASYNC may ack unsynced (M60); System wire M70 | `Write_Durability` |
 | `get_min_retained_seq_no` / `add_retention_lease` / renew | `SoftDeletesPolicy.getMinRetainedSeqNo`; `RetentionLease` add/renew | Lock blocks advance; monotone min | Peer-recovery vs GCP-only (M61) | `Retention_Leases` |
+| `soft_deletes_recovery_auto_id_timestamp` / optimize setting | `LuceneChangesSnapshot` auto_id=-1; `index.optimize_auto_generated_id` | No append-only when unset or setting off | Deprecated setting still characterized (M62) | `Rare_Paths` |
+| `start_unpromotable_refresh` / flush complete | `PostWriteRefresh.refreshUnpromotables` | Wait flush gen then refresh | Transport fan-out stub (M62) | `Rare_Paths` |
 | *(Phase H)* tracker modes / pendingInSync wait / dual terms / permits | `ReplicationTracker` / `IndexShard.bumpPrimaryTerm` / permits | Pending M63–M69 | Coarse tracker / single term | TBD |
 
 Phase H (M50–M71) extends rows from the independent fidelity audit
