@@ -5,9 +5,9 @@ begin
 section \<open>Recovery shell\<close>
 
 text \<open>
-  Happy-path recovery shell (pin \<^verbatim>\<open>RecoverySourceHandler\<close> /
-  \<^verbatim>\<open>RecoveryTarget\<close> / \<^verbatim>\<open>recoverFromTranslog\<close>). Uses Lucene disk-copy then
-  translog replay alphabet. Fault expansions belong to M22.
+  Recovery (pin \<^verbatim>\<open>RecoverySourceHandler\<close> / \<^verbatim>\<open>RecoveryTarget\<close> /
+  \<^verbatim>\<open>recoverFromTranslog\<close>). Uses Lucene disk-copy then translog replay.
+  Abort before post-recovery leaves listeners disabled (M22).
 \<close>
 
 datatype recovery_phase =
@@ -15,6 +15,7 @@ datatype recovery_phase =
   | Recovery_files_copied
   | Recovery_translog_replayed
   | Recovery_post_recovery
+  | Recovery_failed
 
 record recovery_state =
   rec_phase :: recovery_phase
@@ -95,4 +96,72 @@ lemma recovery_order_copy_replay_post:
   by (simp add: recovery_copy_files_def recovery_replay_translog_def
                 recovery_post_recovery_def Let_def)
 
+subsection \<open>Faults (abort / out-of-phase)\<close>
+
+definition recovery_fail :: "recovery_state \<Rightarrow> recovery_state" where
+  "recovery_fail st =
+     (if rec_phase st = Recovery_post_recovery \<or> rec_phase st = Recovery_failed
+      then st
+      else st\<lparr>rec_phase := Recovery_failed\<rparr>)"
+
+lemma recovery_copy_out_of_phase:
+  assumes "rec_phase st \<noteq> Recovery_idle"
+  shows "recovery_copy_files st = st"
+  using assms by (simp add: recovery_copy_files_def)
+
+lemma recovery_replay_out_of_phase:
+  assumes "rec_phase st \<noteq> Recovery_files_copied"
+  shows "recovery_replay_translog up_to st = st"
+  using assms by (simp add: recovery_replay_translog_def)
+
+lemma recovery_post_out_of_phase:
+  assumes "rec_phase st \<noteq> Recovery_translog_replayed"
+  shows "recovery_post_recovery st = st"
+  using assms by (simp add: recovery_post_recovery_def)
+
+lemma recovery_fail_before_post:
+  assumes "rec_phase st \<noteq> Recovery_post_recovery"
+    and "rec_phase st \<noteq> Recovery_failed"
+  shows "rec_phase (recovery_fail st) = Recovery_failed"
+    and "rec_listeners (recovery_fail st) = rec_listeners st"
+  using assms by (simp_all add: recovery_fail_def)
+
+lemma recovery_fail_preserves_post:
+  assumes "rec_phase st = Recovery_post_recovery"
+  shows "recovery_fail st = st"
+  using assms by (simp add: recovery_fail_def)
+
+lemma recovery_fail_idempotent:
+  assumes "rec_phase st = Recovery_failed"
+  shows "recovery_fail st = st"
+  using assms by (simp add: recovery_fail_def)
+
+lemma copy_replay_keep_listeners_disabled:
+  assumes "\<not> rls_allowed (rec_listeners st)"
+    and "rec_phase st = Recovery_idle"
+  shows "\<not> rls_allowed
+           (rec_listeners
+              (recovery_replay_translog up_to (recovery_copy_files st)))"
+  using assms
+  by (simp add: recovery_copy_files_def recovery_replay_translog_def Let_def)
+
+lemma fail_after_copy_keeps_listeners_disabled:
+  assumes "\<not> rls_allowed (rec_listeners st)"
+    and "rec_phase st = Recovery_idle"
+  shows "\<not> rls_allowed
+           (rec_listeners (recovery_fail (recovery_copy_files st)))"
+  using assms by (simp add: recovery_copy_files_def recovery_fail_def)
+
+lemma fail_after_replay_keeps_listeners_disabled:
+  assumes "\<not> rls_allowed (rec_listeners st)"
+    and "rec_phase st = Recovery_idle"
+  shows "\<not> rls_allowed
+           (rec_listeners
+              (recovery_fail
+                 (recovery_replay_translog up_to (recovery_copy_files st))))"
+  using assms
+  by (simp add: recovery_copy_files_def recovery_replay_translog_def
+                recovery_fail_def Let_def)
+
 end
+

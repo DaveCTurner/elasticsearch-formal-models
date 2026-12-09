@@ -118,14 +118,16 @@ Not a substitute for theory text.
 | Guarantee | Failed/thrown cluster-state RMW leaves promotion state unchanged. |
 | Rely | Cluster_State RMW alphabet; LCP for gap fill. |
 
-## Recovery (M15)
+## Recovery (M15 / M22)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | File copy uses Lucene disk-copy from source. |
 | Guarantee | Order: copy → translog replay → post-recovery. |
 | Guarantee | Post-recovery enables refresh listeners. |
-| Rely | Lucene / Translog / Refresh_Listeners. Faults → M22. |
+| Guarantee | Abort/`Recovery_failed` before post-recovery leaves listeners unchanged (disabled if initially so). |
+| Guarantee | Out-of-phase copy/replay/post are no-ops. |
+| Rely | Lucene / Translog / Refresh_Listeners. |
 
 ## Relocation (M16)
 
