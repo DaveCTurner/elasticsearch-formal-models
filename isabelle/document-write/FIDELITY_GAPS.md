@@ -116,10 +116,49 @@ actually mutates) unblocks most of the rest.
   stale-term fence (Java writes with `getOperationPrimaryTerm()`,
   `IndexShard.java:1039,1350`, after requiring request term = pending term,
   `TransportReplicationAction.java:526-527`).
-- Not met: `seqno_occ_correct_on_reachable` (`Safety.thy` ~405) still concludes
-  accept ⟷ `system_primary_occ_ok` about one step on `sys_primary` and does not
-  use `system_reachable`. Required: a reachable-state invariant for accepted
-  writes across steps, and a term-monotonicity invariant.
+- Before M92: `seqno_occ_correct_on_reachable` concluded accept ⟷
+  `system_primary_occ_ok` about one step on `sys_primary` and did not use
+  `system_reachable`.
+- Attempted in M92: the write step requires `pt = pts_operation` (Java's
+  `getOperationPrimaryTerm()`). OCC is decided on the resolved current version,
+  version map else Lucene doc values (`resolveDocVersion`, B5); receipts carry
+  the term and the assigned version. Reachable invariant `system_occ_history_ok`
+  (induction over every step): accepted seqnos are unique; a higher seqno never
+  carries a lower term; every accepted term is at most the operation term; the
+  current version of every id is that of its last accepted write, or, with none
+  since the last crash, the version that crash restored (ghost
+  `sys_restored_versions`). The operation term never decreases
+  (`system_step_operation_term_monotone`). Key statements (`Safety.thy`):
+  `seqno_occ_correct_on_reachable`: `system_reachable st`, a CAS request
+  (`ifSeqNo = s`, `ifPrimaryTerm = t`, internal versioning, MATCH_ANY, the only
+  shape Java accepts, `DocWriteRequest.java:315-347`), and
+  `last_accepted_write (sys_accepted_writes st) w` with `wr_id w = pwr_id req`
+  ⟹ the primary step accepts ⟷ `wr_kind w = Primary_index ∧ wr_seq_no w = s ∧
+  wr_term w = t`. `seqno_occ_unwritten_on_reachable`: with no accepted write to
+  the id, accept ⟷ the restored version is a live doc with seqno `s` and term
+  `t`. `accepted_write_uses_operation_term_on_reachable`: a write newly accepted
+  by a step carries the operation term of the state it was accepted in, and a
+  seqno above and a term at least those of every earlier accepted write.
+  `accepted_seq_no_unique_on_reachable`, `accepted_terms_monotone_on_reachable`,
+  `accepted_term_le_operation_term_on_reachable`. Non-vacuity:
+  `seqno_occ_correct_on_reachable_witness` (a reachable state with one accepted
+  write where CAS with its term is accepted and with another term rejected) and
+  `append_only_cas_on_reachable_witness` (CAS against an append-only write,
+  decided on Lucene doc values with no version-map entry).
+- Bar check after M92: (1) the premises are reachability, the request's CAS
+  shape and the last accepted write to the id, a fact about the write history
+  and not about the version map or the OCC predicate; (2) the conclusion follows
+  from `system_occ_history_ok`, proved over every step; (3) the Fill criteria
+  (relation to the last accepted write for the id, seqno uniqueness, term
+  monotonicity) hold on reachable states, and a write can no longer be accepted
+  with a term below the operation term.
+- Not met (crash): the history and these guarantees run since the last crash.
+  A crash keeps `sys_terms` and restarts seqnos from the captured baseline, so a
+  seqno accepted but not captured before a crash can be issued again after it
+  under the same term, and a CAS carrying the lost write's seqno and term then
+  matches the new write. Java rules this out: the restarted copy takes writes
+  again only as a newly assigned primary with a higher term. Needs A6's crash
+  semantics (and re-assignment, A4).
 
 ### A3. Ack is a global flag, not an event tied to a write and a replication group — **OPEN**
 - Model: `System.thy:97-101` (`system_ack_ok`), `sys_mark_primary_applied` (~606)
@@ -239,6 +278,12 @@ actually mutates) unblocks most of the rest.
   any time; clients do not forget acks they observed, so the ack record
   (`sys_acked_writes`) must survive a crash and T1/T2 must be re-proved across
   crashes for the acks Java keeps.
+- Since M92 the crash also sets the ghost `sys_restored_versions` and the primary
+  resolves versions from the restored Lucene doc values. Because the crash keeps
+  `sys_terms` (and `sys_permits`), writes after it reuse the old operation term,
+  and seqnos not captured before it are issued again: the same (seqno, term)
+  can name two different writes across a crash, so T3 holds only since the last
+  crash (A2).
 
 ### A7. After-write action is free-floating
 - Model: `System.thy:872-893`, `Write_Durability.thy:36-90`. `loc`, `needs_refresh`,
@@ -294,9 +339,14 @@ actually mutates) unblocks most of the rest.
 - Attempted (M88): replica permit effects reachable via
   `sys_replica_permit_acquire`; replica apply gated on `op_active > 0` of the
   shared `sys_permits`.
+- Attempted (M92): the write step requires `pt = pts_operation`, so the
+  stored term is the operation term at acceptance; accepted terms are monotone
+  in seqno on reachable states (`system_occ_history_ok`, A2), so the stored term
+  no longer goes backwards between crashes.
 - Not met: no `rt_primary_mode` / routing-primary / relocation-complete
-  refusal; `lvv_primary_term` can still go backwards; relocation drain still
-  uses `rel_inflight`, not `sys_permits`.
+  refusal; relocation drain still uses `rel_inflight`, not `sys_permits`; the
+  request term is not checked against the pending term separately (the write
+  and `bump_terms_under_block` are atomic, B15).
 
 ### A11. Message_Bag / A3 is inert
 - `Message_Bag.thy:11` opaque payloads; `drop_message = deliver_message`; no step
@@ -327,6 +377,8 @@ actually mutates) unblocks most of the rest.
 - Attempted since review (M74): `primary_if_seq_ok` requires
   `¬ live_not_found_or_deleted` when `if_seq_no = Some`; Safety lemmas updated.
   Lookup is still version-map-only (B5).
+- Attempted (M92): the check reads the resolved current version
+  (`current_not_found_or_deleted`), version map else Lucene doc values (B5).
 
 ### B2. Append-only (auto-id) decision discarded on the primary (High) — **OPEN**
 - `apply_primary_accept` drops the `lucene_index_mode` from `primary_auto_id_step`
@@ -368,6 +420,13 @@ actually mutates) unblocks most of the rest.
   tombstones older than `gcDeletes` count as not found (`:1181`); `pruneTombstones`
   (`:2660-2680`). Model: after crash/refresh the map is empty ⇒ all `ifSeqNo`
   rejected and versions restart at 1; Java would accept for existing docs.
+- Attempted (M92): Lucene keeps per-doc doc values (`lucene_meta`: seqno,
+  primary term, version); `resolve_doc_version` reads the version map, else the
+  doc values; a crash restores the doc values with the commit, so CAS and
+  versions continue from the restored docs.
+- Not met: no `gcDeletes` expiry or `pruneTombstones` (System never prunes the
+  map, B4). For a CAS an expired tombstone and a kept one both reject, so T3 is
+  unaffected; external versioning against an expired tombstone differs.
 
 ### B6. Failed primary op consuming a seqno is not modelled (Medium)
 - Java `IE:1398-1427`: Lucene doc failure after seqno ⇒ `innerNoOp`; replicated

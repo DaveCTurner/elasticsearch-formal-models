@@ -194,7 +194,7 @@ Define at M1: `acked`, `realtime_visible`, `search_visible`, `refreshed_for`,
 ## 4. Headline sketches (freeze at M1; prove M18–M20)
 
 ```text
-theorem seqno_occ_correct:              (* T3 — M18 *)
+theorem seqno_occ_correct_on_reachable: (* T3 — M18, restated M92 *)
 theorem acked_realtime_get_visible_on_reachable: (* T2 — M19, restated M90 *)
 theorem acked_refreshed_search_visible_on_reachable: (* T1 — M20, restated M91 *)
 ```

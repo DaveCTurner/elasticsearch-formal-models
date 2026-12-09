@@ -41,13 +41,13 @@ definition system_search_visible ::
 
 definition system_live_seq_no :: "system_state \<Rightarrow> document_id \<Rightarrow> seq_no option" where
   "system_live_seq_no st document_id =
-     live_seq_no_of (pes_version_map (sys_primary st)) document_id"
+     current_seq_no (primary_current_version (sys_primary st) document_id)"
 
 definition system_live_primary_term ::
   "system_state \<Rightarrow> document_id \<Rightarrow> primary_term option"
   where
   "system_live_primary_term st document_id =
-     live_primary_term_of (pes_version_map (sys_primary st)) document_id"
+     current_primary_term (primary_current_version (sys_primary st) document_id)"
 
 definition system_occ_match ::
   "system_state \<Rightarrow> document_id \<Rightarrow> seq_no \<Rightarrow> primary_term \<Rightarrow> bool"
@@ -77,8 +77,8 @@ lemma system_acked_implies_ack_ok:
 
 lemma system_occ_match_iff_live:
   "system_occ_match st document_id if_seq_no if_primary_term \<longleftrightarrow>
-     live_seq_no_of (pes_version_map (sys_primary st)) document_id = Some if_seq_no
-     \<and> live_primary_term_of (pes_version_map (sys_primary st)) document_id =
+     current_seq_no (primary_current_version (sys_primary st) document_id) = Some if_seq_no
+     \<and> current_primary_term (primary_current_version (sys_primary st) document_id) =
          Some if_primary_term"
   by (simp add: system_occ_match_def system_live_seq_no_def system_live_primary_term_def)
 

@@ -56,12 +56,6 @@ definition replica_op_term_acceptable ::
   "replica_op_term_acceptable op_term st \<longleftrightarrow>
      op_term \<ge> pts_operation st"
 
-definition primary_op_term_bounded ::
-  "primary_term \<Rightarrow> primary_terms_state \<Rightarrow> bool"
-  where
-  "primary_op_term_bounded op_term st \<longleftrightarrow>
-     op_term \<le> pts_operation st"
-
 lemma initial_well_formed:
   "primary_terms_well_formed (primary_terms_initial term)"
   by (simp add: primary_terms_well_formed_def primary_terms_initial_def)
@@ -115,10 +109,15 @@ lemma replica_accepts_current_or_newer:
   shows "replica_op_term_acceptable op_term st"
   using assms by (simp add: replica_op_term_acceptable_def)
 
-lemma primary_ops_use_operation_term_bound:
-  assumes "primary_op_term_bounded op_term st"
-  shows "op_term \<le> pts_operation st"
-  using assms by (simp add: primary_op_term_bounded_def)
+lemma apply_operation_term_monotone:
+  assumes "apply_operation_primary_term st = Some st'"
+  shows "pts_operation st \<le> pts_operation st'"
+  using assms by (auto simp: apply_operation_primary_term_def split: if_splits)
+
+lemma begin_bump_keeps_operation_term:
+  assumes "begin_primary_term_bump new_term st = Some st'"
+  shows "pts_operation st' = pts_operation st"
+  using assms by (auto simp: begin_primary_term_bump_def split: if_splits)
 
 lemma bump_then_apply_aligns_terms:
   assumes "pts_phase st = Term_idle"

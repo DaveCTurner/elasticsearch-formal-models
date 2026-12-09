@@ -7,7 +7,7 @@ section \<open>Primary write path\<close>
 
 text \<open>
   Abstract primary index/delete planning (pin \<^verbatim>\<open>InternalEngine.planIndexingAsPrimary\<close>
-  / \<^verbatim>\<open>planDeletionAsPrimary\<close>): OCC against the live version map runs
+  / \<^verbatim>\<open>planDeletionAsPrimary\<close>): OCC against the current version runs
   \<^emph>\<open>before\<close> seqno assignment. Accept ⇒ generate seqno and update the map;
   reject ⇒ no seqno and live content unchanged. M46 adds auto-ID timestamp /
   isRetry fields and advances \<^verbatim>\<open>Auto_Id\<close> clocks on accept for index ops.
@@ -35,65 +35,86 @@ datatype primary_plan_outcome =
     Primary_accept
   | Primary_reject_occ
 
-definition live_seq_no_of :: "live_version_map \<Rightarrow> document_id \<Rightarrow> seq_no option" where
-  "live_seq_no_of m document_id =
-     (case lvm_get m document_id of
-        None \<Rightarrow> None
-      | Some v \<Rightarrow> Some (lvv_seq_no v))"
+text \<open>
+  M92 (FIDELITY_GAPS A2): planning sees the resolved current version
+  (\<^verbatim>\<open>InternalEngine.resolveDocVersion\<close> ~1158–1187): the version map
+  (\<^verbatim>\<open>getVersionForWrite\<close>), else the doc's seqno, term and version in the
+  INTERNAL reader (\<^verbatim>\<open>loadDocIdAndVersion\<close>), else not found.
+  \<^verbatim>\<open>planIndexingAsPrimaryWithVersion\<close> then decides on that value alone.
+\<close>
 
-definition live_primary_term_of :: "live_version_map \<Rightarrow> document_id \<Rightarrow> primary_term option"
+definition lucene_version_of :: "lucene_store \<Rightarrow> document_id \<Rightarrow> live_version_value option"
   where
-  "live_primary_term_of m document_id =
-     (case lvm_get m document_id of
+  "lucene_version_of store document_id =
+     (case lucene_meta store document_id of
         None \<Rightarrow> None
-      | Some v \<Rightarrow> Some (lvv_primary_term v))"
+      | Some m \<Rightarrow> Some (Index_version (ldm_seq_no m) (ldm_primary_term m) (ldm_version m)))"
 
-definition live_doc_version_of :: "live_version_map \<Rightarrow> document_id \<Rightarrow> doc_version" where
-  "live_doc_version_of m document_id =
+definition resolve_doc_version ::
+  "live_version_map \<Rightarrow> lucene_store \<Rightarrow> document_id \<Rightarrow> live_version_value option"
+  where
+  "resolve_doc_version m store document_id =
      (case lvm_get m document_id of
+        Some v \<Rightarrow> Some v
+      | None \<Rightarrow> lucene_version_of store document_id)"
+
+definition current_seq_no :: "live_version_value option \<Rightarrow> seq_no option" where
+  "current_seq_no cur = map_option lvv_seq_no cur"
+
+definition current_primary_term :: "live_version_value option \<Rightarrow> primary_term option" where
+  "current_primary_term cur = map_option lvv_primary_term cur"
+
+definition current_doc_version :: "live_version_value option \<Rightarrow> doc_version" where
+  "current_doc_version cur =
+     (case cur of
         None \<Rightarrow> versions_not_found
       | Some v \<Rightarrow> lvv_doc_version v)"
 
-definition live_not_found_or_deleted :: "live_version_map \<Rightarrow> document_id \<Rightarrow> bool" where
-  "live_not_found_or_deleted m document_id \<longleftrightarrow>
-     (case lvm_get m document_id of
+definition current_not_found_or_deleted :: "live_version_value option \<Rightarrow> bool" where
+  "current_not_found_or_deleted cur \<longleftrightarrow>
+     (case cur of
         None \<Rightarrow> True
       | Some v \<Rightarrow> is_delete_version v)"
 
 text \<open>
-  Java \<^verbatim>\<open>planIndexingAsPrimary\<close> / \<^verbatim>\<open>planDeletionAsPrimary\<close>
-  (\<^verbatim>\<open>InternalEngine\<close> ~2125–2135, ~2630–2639): if \<open>ifSeqNo\<close> is assigned and
-  the live version is missing or a delete, the plan is a version conflict —
+  Java \<^verbatim>\<open>planIndexingAsPrimaryWithVersion\<close> / \<^verbatim>\<open>planDeletionAsPrimary\<close>
+  (\<^verbatim>\<open>InternalEngine\<close> ~2125–2147, ~2630–2639): if \<open>ifSeqNo\<close> is assigned and
+  the current version is missing or a delete, the plan is a version conflict —
   even when a tombstone happens to carry the same seqno/term (FIDELITY_GAPS B1).
 \<close>
 
-definition primary_if_seq_ok :: "live_version_map \<Rightarrow> primary_write_request \<Rightarrow> bool" where
-  "primary_if_seq_ok m req \<longleftrightarrow>
+definition primary_if_seq_ok ::
+  "live_version_value option \<Rightarrow> primary_write_request \<Rightarrow> bool"
+  where
+  "primary_if_seq_ok cur req \<longleftrightarrow>
      (case (pwr_if_seq_no req, pwr_if_primary_term req) of
         (None, None) \<Rightarrow> True
       | (Some if_seq_no, Some if_primary_term) \<Rightarrow>
-          \<not> live_not_found_or_deleted m (pwr_id req)
-        \<and> live_seq_no_of m (pwr_id req) = Some if_seq_no
-        \<and> live_primary_term_of m (pwr_id req) = Some if_primary_term
+          \<not> current_not_found_or_deleted cur
+        \<and> current_seq_no cur = Some if_seq_no
+        \<and> current_primary_term cur = Some if_primary_term
       | _ \<Rightarrow> False)"
 
-definition primary_version_ok :: "live_version_map \<Rightarrow> primary_write_request \<Rightarrow> bool" where
-  "primary_version_ok m req \<longleftrightarrow>
+definition primary_version_ok ::
+  "live_version_value option \<Rightarrow> primary_write_request \<Rightarrow> bool"
+  where
+  "primary_version_ok cur req \<longleftrightarrow>
      \<not> is_version_conflict_for_writes
           (pwr_version_type req)
-          (live_doc_version_of m (pwr_id req))
+          (current_doc_version cur)
           (pwr_version req)
-          (live_not_found_or_deleted m (pwr_id req))"
+          (current_not_found_or_deleted cur)"
 
-definition primary_occ_ok :: "live_version_map \<Rightarrow> primary_write_request \<Rightarrow> bool" where
-  "primary_occ_ok m req \<longleftrightarrow>
-     primary_if_seq_ok m req \<and> primary_version_ok m req"
+definition primary_occ_ok :: "live_version_value option \<Rightarrow> primary_write_request \<Rightarrow> bool"
+  where
+  "primary_occ_ok cur req \<longleftrightarrow>
+     primary_if_seq_ok cur req \<and> primary_version_ok cur req"
 
 definition plan_as_primary ::
-  "live_version_map \<Rightarrow> primary_write_request \<Rightarrow> primary_plan_outcome"
+  "live_version_value option \<Rightarrow> primary_write_request \<Rightarrow> primary_plan_outcome"
   where
-  "plan_as_primary m req =
-     (if primary_occ_ok m req then Primary_accept else Primary_reject_occ)"
+  "plan_as_primary cur req =
+     (if primary_occ_ok cur req then Primary_accept else Primary_reject_occ)"
 
 record primary_engine_state =
   pes_version_map :: live_version_map
@@ -115,6 +136,25 @@ definition primary_engine_initial :: primary_engine_state where
        pes_msu               = msu_initial,
        pes_last_translog_loc = None
      \<rparr>"
+
+definition primary_current_version ::
+  "primary_engine_state \<Rightarrow> document_id \<Rightarrow> live_version_value option"
+  where
+  "primary_current_version pes =
+     resolve_doc_version (pes_version_map pes) (pes_lucene pes)"
+
+definition primary_write_ok :: "primary_engine_state \<Rightarrow> primary_write_request \<Rightarrow> bool"
+  where
+  "primary_write_ok pes req \<longleftrightarrow>
+     primary_occ_ok (primary_current_version pes (pwr_id req)) req"
+
+definition primary_assigned_version ::
+  "primary_write_request \<Rightarrow> primary_engine_state \<Rightarrow> doc_version"
+  where
+  "primary_assigned_version req pes =
+     update_version (pwr_version_type req)
+       (current_doc_version (primary_current_version pes (pwr_id req)))
+       (pwr_version req)"
 
 definition primary_auto_id_step ::
   "primary_write_request \<Rightarrow> auto_id_state \<Rightarrow>
@@ -145,17 +185,18 @@ definition apply_primary_accept ::
   "apply_primary_accept req primary_term st =
      (let (seq_no, lcp') = lcp_generate_seq_no (pes_lcp st);
           (mode, aid') = primary_auto_id_step req (pes_auto_id st);
+          doc_ver = primary_assigned_version req st;
           lucene' =
             (case pwr_kind req of
                Primary_index \<Rightarrow>
-                 lucene_index (pwr_id req) (pwr_content req) (pes_lucene st)
+                 lucene_index_doc (pwr_id req) (pwr_content req)
+                   \<lparr>ldm_seq_no = seq_no, ldm_primary_term = primary_term,
+                    ldm_version = doc_ver\<rparr>
+                   (pes_lucene st)
              | Primary_delete \<Rightarrow>
                  lucene_delete (pwr_id req) (pes_lucene st));
           (loc, tr') =
              translog_append (undefined :: translog_operation) 1 (pes_translog st);
-          doc_ver = update_version (pwr_version_type req)
-                      (live_doc_version_of (pes_version_map st) (pwr_id req))
-                      (pwr_version req);
           version = (case pwr_kind req of
                        Primary_index \<Rightarrow>
                          Index_version seq_no primary_term doc_ver
@@ -186,71 +227,76 @@ definition primary_write_step ::
      primary_plan_outcome \<times> seq_no option \<times> primary_engine_state"
   where
   "primary_write_step req primary_term st =
-     (case plan_as_primary (pes_version_map st) req of
+     (case plan_as_primary (primary_current_version st (pwr_id req)) req of
         Primary_reject_occ \<Rightarrow> (Primary_reject_occ, None, st)
       | Primary_accept \<Rightarrow>
           (let (seq_no, st') = apply_primary_accept req primary_term st
            in (Primary_accept, Some seq_no, st')))"
 
 lemma plan_reject_when_occ_fails:
-  assumes "\<not> primary_occ_ok m req"
-  shows "plan_as_primary m req = Primary_reject_occ"
+  assumes "\<not> primary_occ_ok cur req"
+  shows "plan_as_primary cur req = Primary_reject_occ"
   using assms by (simp add: plan_as_primary_def)
 
 lemma plan_accept_when_occ_ok:
-  assumes "primary_occ_ok m req"
-  shows "plan_as_primary m req = Primary_accept"
+  assumes "primary_occ_ok cur req"
+  shows "plan_as_primary cur req = Primary_accept"
   using assms by (simp add: plan_as_primary_def)
 
-lemma primary_reject_leaves_state:
-  assumes "plan_as_primary (pes_version_map st) req = Primary_reject_occ"
-  shows "primary_write_step req primary_term st = (Primary_reject_occ, None, st)"
-  using assms by (simp add: primary_write_step_def)
+lemma primary_write_step_outcome:
+  "fst (primary_write_step req primary_term st) = Primary_accept
+     \<longleftrightarrow> primary_write_ok st req"
+  by (simp add: primary_write_step_def plan_as_primary_def primary_write_ok_def
+           split: prod.splits)
 
 lemma primary_reject_no_seq_no:
-  assumes "¬ primary_occ_ok (pes_version_map st) req"
+  assumes "\<not> primary_write_ok st req"
   shows "fst (snd (primary_write_step req primary_term st)) = None"
     and "snd (snd (primary_write_step req primary_term st)) = st"
   using assms
-  by (simp_all add: primary_write_step_def plan_as_primary_def)
+  by (simp_all add: primary_write_step_def plan_as_primary_def primary_write_ok_def)
 
-lemma primary_accept_outcome:
-  assumes "primary_occ_ok (pes_version_map st) req"
-  shows "fst (primary_write_step req primary_term st) = Primary_accept"
+lemma primary_accept_step:
+  assumes "primary_write_ok st req"
+  shows "primary_write_step req primary_term st =
+           (Primary_accept, Some (fst (apply_primary_accept req primary_term st)),
+            snd (apply_primary_accept req primary_term st))"
   using assms
-  by (simp add: primary_write_step_def plan_as_primary_def split: prod.splits)
+  by (simp add: primary_write_step_def plan_as_primary_def primary_write_ok_def
+           split: prod.splits)
+
+lemma apply_primary_accept_seq_no:
+  "fst (apply_primary_accept req primary_term st) = lcp_max_seq_no (pes_lcp st) + 1"
+  by (simp add: apply_primary_accept_def lcp_generate_seq_no_def Let_def
+           split: prod.splits)
 
 lemma primary_accept_assigns_seq_no:
-  assumes "primary_occ_ok (pes_version_map st) req"
+  assumes "primary_write_ok st req"
   shows "fst (snd (primary_write_step req primary_term st)) =
            Some (lcp_max_seq_no (pes_lcp st) + 1)"
-  using assms
-  by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
-                lcp_generate_seq_no_def Let_def split: prod.splits)
+  using primary_accept_step[OF assms] apply_primary_accept_seq_no by simp
 
 lemma primary_accept_updates_live_version:
-  assumes "primary_occ_ok (pes_version_map st) req"
+  assumes "primary_write_ok st req"
     and "pwr_kind req = Primary_index"
     and "fst (primary_auto_id_step req (pes_auto_id st)) \<noteq> Some Lucene_add_document"
   shows "lvm_get (pes_version_map (snd (snd (primary_write_step req primary_term st))))
            (pwr_id req)
          = Some (Index_version (lcp_max_seq_no (pes_lcp st) + 1) primary_term
-             (update_version (pwr_version_type req)
-                (live_doc_version_of (pes_version_map st) (pwr_id req))
-                (pwr_version req)))"
+             (primary_assigned_version req st))"
 proof -
   obtain mode aid' where
     step: "primary_auto_id_step req (pes_auto_id st) = (mode, aid')"
     by (cases "primary_auto_id_step req (pes_auto_id st)") auto
   from assms(3) step have "mode \<noteq> Some Lucene_add_document" by simp
-  with assms(1,2) step show ?thesis
-    by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
-                  lcp_generate_seq_no_def lvm_put_index_def lvm_get_def
-                  lvm_get_for_write_def Let_def split: prod.splits)
+  with assms(2) step show ?thesis
+    using primary_accept_step[OF assms(1)]
+    by (simp add: apply_primary_accept_def lcp_generate_seq_no_def lvm_put_index_def
+                  lvm_get_def lvm_get_for_write_def Let_def split: prod.splits)
 qed
 
 lemma primary_append_only_maybe_puts:
-  assumes "primary_occ_ok (pes_version_map st) req"
+  assumes "primary_write_ok st req"
     and "pwr_kind req = Primary_index"
     and mode: "fst (primary_auto_id_step req (pes_auto_id st)) = Some Lucene_add_document"
     and "\<not> lvm_is_safe_access_mode (pes_version_map st)"
@@ -263,18 +309,81 @@ proof -
   obtain aid' where aid: "primary_auto_id_step req (pes_auto_id st) =
                             (Some Lucene_add_document, aid')"
     using mode by (cases "primary_auto_id_step req (pes_auto_id st)") auto
-  from assms(1,2,4) aid show
+  from assms(2,4) aid show
     "lvm_tombstones
        (pes_version_map (snd (snd (primary_write_step req primary_term st))))
        (pwr_id req) = None"
-    by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
-                  lvm_maybe_put_index_def lvm_unsafe_def Let_def split: prod.splits)
-  from assms(1,2,4) aid show
+    using primary_accept_step[OF assms(1)]
+    by (simp add: apply_primary_accept_def lvm_maybe_put_index_def lvm_unsafe_def
+                  Let_def split: prod.splits)
+  from assms(2,4) aid show
     "lvm_unsafe
        (pes_version_map (snd (snd (primary_write_step req primary_term st))))"
-    by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
-                  lvm_maybe_put_index_def lvm_unsafe_def Let_def split: prod.splits)
+    using primary_accept_step[OF assms(1)]
+    by (simp add: apply_primary_accept_def lvm_maybe_put_index_def lvm_unsafe_def
+                  Let_def split: prod.splits)
 qed
+
+text \<open>
+  After an accept the id resolves to the new operation: through the version map
+  for deletes, updates and safe-access appends, and through the Lucene doc
+  values for an append the unsafe map skips. An append-only id has no map entry
+  (unique auto-generated ids).
+\<close>
+
+lemma primary_accept_current_version:
+  assumes fresh: "fst (primary_auto_id_step req (pes_auto_id st)) = Some Lucene_add_document
+                    \<longrightarrow> lvm_get (pes_version_map st) (pwr_id req) = None"
+  shows "primary_current_version (snd (apply_primary_accept req primary_term st)) (pwr_id req) =
+           Some (case pwr_kind req of
+                   Primary_index \<Rightarrow>
+                     Index_version (lcp_max_seq_no (pes_lcp st) + 1) primary_term
+                       (primary_assigned_version req st)
+                 | Primary_delete \<Rightarrow>
+                     Delete_version (lcp_max_seq_no (pes_lcp st) + 1) primary_term
+                       (primary_assigned_version req st))"
+proof (cases "pwr_kind req")
+  case Primary_delete
+  then show ?thesis
+    by (simp add: apply_primary_accept_def primary_current_version_def
+                  resolve_doc_version_def lcp_generate_seq_no_def lvm_put_delete_def
+                  lvm_get_def lvm_get_for_write_def Let_def split: prod.splits)
+next
+  case Primary_index
+  obtain mode aid' where step: "primary_auto_id_step req (pes_auto_id st) = (mode, aid')"
+    by (cases "primary_auto_id_step req (pes_auto_id st)") auto
+  show ?thesis
+  proof (cases "mode = Some Lucene_add_document")
+    case True
+    with fresh step have none: "lvm_get (pes_version_map st) (pwr_id req) = None"
+      by simp
+    then have cur: "vl_map (lvm_current (pes_version_map st)) (pwr_id req) = None"
+      and old: "vl_map (lvm_old (pes_version_map st)) (pwr_id req) = None"
+      by (simp_all add: lvm_get_def lvm_get_for_write_def split: option.splits)
+    from True Primary_index step cur old show ?thesis
+      by (simp add: apply_primary_accept_def primary_current_version_def
+                    resolve_doc_version_def lucene_version_of_def lucene_index_doc_def
+                    lcp_generate_seq_no_def lvm_maybe_put_index_def lvm_put_index_def
+                    lvm_get_def lvm_get_for_write_def Let_def split: prod.splits)
+  next
+    case False
+    with Primary_index step show ?thesis
+      by (simp add: apply_primary_accept_def primary_current_version_def
+                    resolve_doc_version_def lcp_generate_seq_no_def lvm_put_index_def
+                    lvm_get_def lvm_get_for_write_def Let_def split: prod.splits)
+  qed
+qed
+
+lemma primary_accept_current_version_other:
+  assumes "document_id \<noteq> pwr_id req"
+  shows "primary_current_version (snd (apply_primary_accept req primary_term st)) document_id =
+           primary_current_version st document_id"
+  using assms
+  by (simp add: apply_primary_accept_def primary_current_version_def
+                resolve_doc_version_def lucene_version_of_def lucene_index_doc_def
+                lucene_index_def lucene_delete_def lvm_put_index_def lvm_put_delete_def
+                lvm_maybe_put_index_def lvm_get_def lvm_get_for_write_def Let_def
+           split: prod.splits primary_write_kind.splits option.splits)
 
 lemma primary_retry_auto_id_forces_update_mode:
   assumes "pwr_kind req = Primary_index"
@@ -288,47 +397,68 @@ lemma primary_retry_auto_id_forces_update_mode:
 lemma primary_if_seq_match_shape:
   assumes "pwr_if_seq_no req = Some if_seq_no"
     and "pwr_if_primary_term req = Some if_primary_term"
-  shows "primary_if_seq_ok m req \<longleftrightarrow>
-           \<not> live_not_found_or_deleted m (pwr_id req)
-           \<and> live_seq_no_of m (pwr_id req) = Some if_seq_no
-           \<and> live_primary_term_of m (pwr_id req) = Some if_primary_term"
+  shows "primary_if_seq_ok cur req \<longleftrightarrow>
+           \<not> current_not_found_or_deleted cur
+           \<and> current_seq_no cur = Some if_seq_no
+           \<and> current_primary_term cur = Some if_primary_term"
   using assms by (simp add: primary_if_seq_ok_def)
 
 lemma primary_if_seq_rejects_not_found_or_deleted:
   assumes "pwr_if_seq_no req = Some if_seq_no"
     and "pwr_if_primary_term req = Some if_primary_term"
-    and "live_not_found_or_deleted m (pwr_id req)"
-  shows "\<not> primary_if_seq_ok m req"
+    and "current_not_found_or_deleted cur"
+  shows "\<not> primary_if_seq_ok cur req"
   using assms by (simp add: primary_if_seq_ok_def)
 
 lemma primary_occ_match_shape:
   assumes "pwr_if_seq_no req = Some if_seq_no"
     and "pwr_if_primary_term req = Some if_primary_term"
-  shows "primary_occ_ok m req \<longleftrightarrow>
-           \<not> live_not_found_or_deleted m (pwr_id req)
-           \<and> live_seq_no_of m (pwr_id req) = Some if_seq_no
-           \<and> live_primary_term_of m (pwr_id req) = Some if_primary_term
-           \<and> primary_version_ok m req"
+  shows "primary_occ_ok cur req \<longleftrightarrow>
+           \<not> current_not_found_or_deleted cur
+           \<and> current_seq_no cur = Some if_seq_no
+           \<and> current_primary_term cur = Some if_primary_term
+           \<and> primary_version_ok cur req"
   using assms by (simp add: primary_occ_ok_def primary_if_seq_ok_def)
 
 lemma primary_internal_match_any_reduces_to_if_seq:
   assumes "pwr_version_type req = Version_internal"
     and "pwr_version req = versions_match_any"
-  shows "primary_occ_ok m req \<longleftrightarrow> primary_if_seq_ok m req"
+  shows "primary_occ_ok cur req \<longleftrightarrow> primary_if_seq_ok cur req"
   using assms
   by (simp add: primary_occ_ok_def primary_version_ok_def
                 internal_match_any_never_conflicts)
 
+text \<open>
+  A compare-and-set request (\<open>ifSeqNo\<close>, \<open>ifPrimaryTerm\<close>, internal versioning,
+  \<open>MATCH_ANY\<close>: the only form \<^verbatim>\<open>DocWriteRequest.validateSeqNoBasedCASParams\<close>
+  ~315–347 allows) is accepted exactly when the current version is a live doc
+  with that seqno and term.
+\<close>
+
+lemma primary_cas_ok_iff:
+  assumes "pwr_if_seq_no req = Some if_seq_no"
+    and "pwr_if_primary_term req = Some if_primary_term"
+    and "pwr_version_type req = Version_internal"
+    and "pwr_version req = versions_match_any"
+  shows "primary_occ_ok cur req \<longleftrightarrow>
+           (\<exists>v. cur = Some v \<and> \<not> is_delete_version v
+                \<and> lvv_seq_no v = if_seq_no \<and> lvv_primary_term v = if_primary_term)"
+  using assms
+  by (auto simp: primary_internal_match_any_reduces_to_if_seq primary_if_seq_ok_def
+                 current_not_found_or_deleted_def current_seq_no_def
+                 current_primary_term_def
+           split: option.splits)
+
 lemma primary_match_deleted_rejects_existing_index:
   assumes "pwr_version_type req = Version_internal"
     and "pwr_version req = versions_match_deleted"
-    and "primary_if_seq_ok m req"
-    and "lvm_get m (pwr_id req) = Some v"
+    and "primary_if_seq_ok cur req"
+    and "cur = Some v"
     and "\<not> is_delete_version v"
-  shows "\<not> primary_occ_ok m req"
+  shows "\<not> primary_occ_ok cur req"
   using assms
   by (simp add: primary_occ_ok_def primary_version_ok_def
-                live_doc_version_of_def live_not_found_or_deleted_def
+                current_doc_version_def current_not_found_or_deleted_def
                 internal_match_deleted_conflicts_iff_exists)
 
 lemma primary_origin_document_failure_not_tragic:
@@ -337,26 +467,24 @@ lemma primary_origin_document_failure_not_tragic:
   using assms by (simp add: treat_document_failure_as_tragic_def)
 
 lemma primary_accept_records_translog_location:
-  assumes "primary_occ_ok (pes_version_map st) req"
+  assumes "primary_write_ok st req"
   shows "pes_last_translog_loc
            (snd (snd (primary_write_step req primary_term st))) \<noteq> None"
-  using assms
-  by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
-                translog_append_def Let_def split: prod.splits)
+  using primary_accept_step[OF assms]
+  by (simp add: apply_primary_accept_def translog_append_def Let_def split: prod.splits)
 
 lemma primary_delete_advances_msu:
-  assumes "primary_occ_ok (pes_version_map st) req"
+  assumes "primary_write_ok st req"
     and "pwr_kind req = Primary_delete"
   shows "pes_msu (snd (snd (primary_write_step req primary_term st))) =
            advance_msu_on_update_or_delete
              (lcp_max_seq_no (pes_lcp st) + 1) (pes_msu st)"
-  using assms
-  by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
-                primary_advances_msu_def primary_auto_id_step_def
+  using primary_accept_step[OF assms(1)] assms(2)
+  by (simp add: apply_primary_accept_def primary_advances_msu_def primary_auto_id_step_def
                 lcp_generate_seq_no_def Let_def split: prod.splits)
 
 lemma primary_append_only_preserves_msu:
-  assumes "primary_occ_ok (pes_version_map st) req"
+  assumes "primary_write_ok st req"
     and "pwr_kind req = Primary_index"
     and mode: "fst (primary_auto_id_step req (pes_auto_id st)) = Some Lucene_add_document"
   shows "pes_msu (snd (snd (primary_write_step req primary_term st))) = pes_msu st"
@@ -364,9 +492,10 @@ proof -
   obtain aid' where aid: "primary_auto_id_step req (pes_auto_id st) =
                             (Some Lucene_add_document, aid')"
     using mode by (cases "primary_auto_id_step req (pes_auto_id st)") auto
-  from assms(1,2) aid show ?thesis
-    by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
-                  primary_advances_msu_def Let_def split: prod.splits)
+  from assms(2) aid show ?thesis
+    using primary_accept_step[OF assms(1)]
+    by (simp add: apply_primary_accept_def primary_advances_msu_def Let_def
+             split: prod.splits)
 qed
 
 end

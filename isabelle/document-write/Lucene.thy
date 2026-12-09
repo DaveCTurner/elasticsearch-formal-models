@@ -1,5 +1,5 @@
 theory Lucene
-  imports Predicates
+  imports Predicates Version_Type
 begin
 
 section \<open>Abstract Lucene store\<close>
@@ -8,18 +8,29 @@ text \<open>
   Maximally abstract Lucene (DESIGN §2.2): only \<^emph>\<open>flush\<close>, \<^emph>\<open>refresh\<close>, and
   \<^emph>\<open>disk-to-disk copy\<close>. No segment layout or merges. Document contents use the
   shared \<open>document_content\<close> from \<open>Predicates\<close>.
+  M92: a live doc written by the engine carries the \<^verbatim>\<open>_seq_no\<close>,
+  \<^verbatim>\<open>_primary_term\<close> and \<^verbatim>\<open>_version\<close> doc values of its operation, which
+  \<^verbatim>\<open>VersionsAndSeqNoResolver.loadDocIdAndVersion\<close> reads. A delete leaves no
+  live doc (soft delete). Searcher copies index content only.
 \<close>
 
 type_synonym lucene_generation = nat
 
+record lucene_doc_meta =
+  ldm_seq_no :: seq_no
+  ldm_primary_term :: primary_term
+  ldm_version :: doc_version
+
 record lucene_store =
   lucene_docs :: "document_id \<Rightarrow> document_content option"
+  lucene_meta :: "document_id \<Rightarrow> lucene_doc_meta option"
   lucene_reader_generation :: lucene_generation
   lucene_flushed_generation :: lucene_generation
 
 definition lucene_initial :: lucene_store where
   "lucene_initial =
      \<lparr>lucene_docs = Map.empty,
+      lucene_meta = Map.empty,
       lucene_reader_generation = 0,
       lucene_flushed_generation = 0\<rparr>"
 
@@ -27,9 +38,17 @@ definition lucene_index :: "document_id \<Rightarrow> document_content \<Rightar
   "lucene_index document_id content store =
      store\<lparr>lucene_docs := (lucene_docs store)(document_id \<mapsto> content)\<rparr>"
 
+definition lucene_index_doc ::
+  "document_id \<Rightarrow> document_content \<Rightarrow> lucene_doc_meta \<Rightarrow> lucene_store \<Rightarrow> lucene_store"
+  where
+  "lucene_index_doc document_id content meta store =
+     (lucene_index document_id content store)\<lparr>
+       lucene_meta := (lucene_meta store)(document_id \<mapsto> meta)\<rparr>"
+
 definition lucene_delete :: "document_id \<Rightarrow> lucene_store \<Rightarrow> lucene_store" where
   "lucene_delete document_id store =
-     store\<lparr>lucene_docs := (lucene_docs store)(document_id := None)\<rparr>"
+     store\<lparr>lucene_docs := (lucene_docs store)(document_id := None),
+           lucene_meta := (lucene_meta store)(document_id := None)\<rparr>"
 
 definition lucene_refresh :: "lucene_store \<Rightarrow> lucene_store" where
   "lucene_refresh store =
@@ -49,6 +68,7 @@ text \<open>
 definition lucene_disk_copy :: "lucene_store \<Rightarrow> lucene_store" where
   "lucene_disk_copy source =
      \<lparr>lucene_docs = lucene_docs source,
+      lucene_meta = lucene_meta source,
       lucene_reader_generation = lucene_flushed_generation source,
       lucene_flushed_generation = lucene_flushed_generation source\<rparr>"
 

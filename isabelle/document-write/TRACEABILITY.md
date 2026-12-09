@@ -32,7 +32,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `relocation_block` / drain / refresh / start/complete handoff | `IndexShard.relocated`; `ReplicationTracker.start/completeRelocationHandoff` | Block+drain+context | In-flight count; context payload abstract (M32) | `Relocation` / `System` |
 | `system_guarantee_holds` / listeners after recovery | Composition of above | Record fields | LTS skeleton M26; Doc_Id_Lock steps M27 | `System` |
 | `sys_acquire_doc_lock` / `sys_primary_write_locked` | `InternalEngine` uid lock around index/delete | Held id set | One global held set; no timed wait | `System` |
-| `seqno_occ_correct` (T3) | Primary OCC path | Primary write step | Single-state until M41 | `Safety` |
+| `seqno_occ_correct` (T3 step) | `planIndexingAsPrimaryWithVersion` on `resolveDocVersion` | Primary write step over version map, else Lucene doc values (M92) | One step; the reachable form is below | `Safety` |
 | `acked_realtime_get_visible_on_reachable` (T2) | `InternalEngine.get` realtime path + ack | Write receipts, `sys_ack_write`, reachable invariant `system_write_receipts_ok` (M90) | Acks since last crash (A6); add-document rely `assertDocDoesNotExist` | `Safety` / `System` |
 | `acked_refreshed_search_visible_on_reachable` (T1) | EXTERNAL search after `IndexShard.refresh` / IMMEDIATE / forced / post-recovery refresh + ack | Refresh-event ghost `sys_refreshed_writes`, reachable invariant `system_search_receipts_ok` (M91) | Primary searcher only (B18); since last crash (A6) | `Safety` / `System` |
 | `recovery_fail` / `relocation_fail` / bump fail-throw | Fault alphabets M21–M23 | No-op / failed phase | Component-level | Phase F |
@@ -44,7 +44,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `capture_baseline` / `crash_step` / `sys_crash` | Engine crash / durable recovery baseline (A4) | Flushed Lucene + synced translog + persisted LCP | Version map not durable (M38) | `Crash_Durability` / `System` |
 | `sys_cs_view` / refresh / adversary RMW / rmw-from-view | Master failover as stale CS + failed-late RMW (A13) | Local view vs register | Stale success refused (M39) | `Stale_Cluster_State` / `System` |
 | `system_acked` / `system_refreshed_for` / `system_serving_*` / visibility | Predicate shapes over System reachable (M40) | System fields | No new headlines yet | `Predicates_System` |
-| `seqno_occ_correct_on_reachable` / crash clears OCC | T3 across disruption (M41) | Primary live map + crash restore | Stale ifSeqNo rejected after crash | `Safety` |
+| `seqno_occ_correct_on_reachable` / `seqno_occ_unwritten_on_reachable` (T3) | CAS (`ifSeqNo`/`ifPrimaryTerm`) on the primary; writes at `getOperationPrimaryTerm()` | Receipts with term and version, reachable invariant `system_occ_history_ok`, ghost `sys_restored_versions` (M92) | Since the last crash (A6): a crash keeps the term, so (seqno, term) can repeat across it | `Safety` / `System` |
 | `serving_realtime_required_for_correct_copy` | T2 across disruption (M42) | Routing | Failed copies not serving; crash clears receipts and acks | `Safety` |
 | `failed_copy_not_search_serving` | T1 across disruption (M43) | Routing + listeners | Failed copies not search-serving; crash clears receipts and refresh events | `Safety` |
 | `update_auto_id_timestamp` / `may_have_been_indexed_before` | `InternalEngine.updateAutoIdTimestamp` / `mayHaveBeenIndexedBefore` | maxSeen/maxUnsafe clocks | Append-only strategy M46 | `Auto_Id` |

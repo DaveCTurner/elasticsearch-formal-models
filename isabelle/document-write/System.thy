@@ -26,19 +26,26 @@ text \<open>
   per request and responds for that request's primary result.
   \<open>sys_accepted_writes\<close> and \<open>sys_acked_writes\<close> are history since the last
   crash; \<open>sys_op_write\<close> is the receipt the current replication operation
-  belongs to.
+  belongs to. M92: a receipt also carries the primary term and version the
+  primary assigned (the write response's \<^verbatim>\<open>_primary_term\<close>, \<^verbatim>\<open>_version\<close>).
+  \<open>sys_restored_versions\<close> is the version each id resolved to right after the
+  last crash (none initially).
 \<close>
 
 record write_receipt =
   wr_id :: document_id
   wr_kind :: primary_write_kind
   wr_seq_no :: seq_no
+  wr_term :: primary_term
+  wr_version :: doc_version
   wr_content :: document_content
 
-definition write_receipt_of :: "primary_write_request \<Rightarrow> seq_no \<Rightarrow> write_receipt" where
-  "write_receipt_of req seq_no =
+definition write_receipt_of ::
+  "primary_write_request \<Rightarrow> primary_term \<Rightarrow> seq_no \<Rightarrow> doc_version \<Rightarrow> write_receipt"
+  where
+  "write_receipt_of req pt seq_no ver =
      \<lparr>wr_id = pwr_id req, wr_kind = pwr_kind req, wr_seq_no = seq_no,
-      wr_content = pwr_content req\<rparr>"
+      wr_term = pt, wr_version = ver, wr_content = pwr_content req\<rparr>"
 
 record system_state =
   sys_primary :: primary_engine_state
@@ -64,6 +71,7 @@ record system_state =
   sys_op_write :: "write_receipt option"
   sys_acked_writes :: "write_receipt set"
   sys_refreshed_writes :: "write_receipt set"
+  sys_restored_versions :: "document_id \<Rightarrow> live_version_value option"
 
 definition system_initial ::
   "nat \<Rightarrow> seq_no \<Rightarrow> primary_term \<Rightarrow> cluster_state \<Rightarrow> system_state"
@@ -97,7 +105,8 @@ definition system_initial ::
        sys_accepted_writes = {},
        sys_op_write     = None,
        sys_acked_writes = {},
-       sys_refreshed_writes = {}
+       sys_refreshed_writes = {},
+       sys_restored_versions = Map.empty
      \<rparr>"
 
 definition system_cs_observer :: "system_state \<Rightarrow> cluster_state_observer" where
@@ -684,7 +693,10 @@ definition system_apply_primary_write ::
              (case seq_opt of
                 None \<Rightarrow> sys_accepted_writes st
               | Some seq_no \<Rightarrow>
-                  insert (write_receipt_of req seq_no) (sys_accepted_writes st))
+                  insert
+                    (write_receipt_of req pt seq_no
+                       (primary_assigned_version req (sys_primary st)))
+                    (sys_accepted_writes st))
          \<rparr>)"
 
 lemma system_apply_primary_write_preserves_tracker:
@@ -717,7 +729,7 @@ lemma system_apply_primary_write_syncs_version_map:
                 split: prod.splits primary_write_kind.splits if_splits)
 
 lemma system_apply_primary_accept_live_entry:
-  assumes "primary_occ_ok (pes_version_map (sys_primary st)) req"
+  assumes "primary_write_ok (sys_primary st) req"
     and "pwr_kind req = Primary_delete
          \<or> fst (primary_auto_id_step req (pes_auto_id (sys_primary st)))
               \<noteq> Some Lucene_add_document"
@@ -728,7 +740,7 @@ proof (cases "pwr_kind req")
   case Primary_delete
   with assms(1) show ?thesis
     by (simp add: system_apply_primary_write_def primary_write_step_def
-                  plan_as_primary_def apply_primary_accept_def
+                  plan_as_primary_def primary_write_ok_def apply_primary_accept_def
                   lcp_generate_seq_no_def lvm_put_delete_def lvm_get_def
                   lvm_get_for_write_def Let_def split: prod.splits)
 next
@@ -739,13 +751,13 @@ next
     by (cases "primary_auto_id_step req (pes_auto_id (sys_primary st))") auto
   from assms(1) Primary_index step mode show ?thesis
     by (simp add: system_apply_primary_write_def primary_write_step_def
-                  plan_as_primary_def apply_primary_accept_def
+                  plan_as_primary_def primary_write_ok_def apply_primary_accept_def
                   lcp_generate_seq_no_def lvm_put_index_def lvm_get_def
                   lvm_get_for_write_def Let_def split: prod.splits)
 qed
 
 lemma system_index_write_then_refresh_external_visible:
-  assumes "primary_occ_ok (pes_version_map (sys_primary st)) req"
+  assumes "primary_write_ok (sys_primary st) req"
     and "pwr_kind req = Primary_index"
     and "rls_allowed (sys_listeners st)"
   shows "engine_visible_in_scope
@@ -756,7 +768,7 @@ lemma system_index_write_then_refresh_external_visible:
          Some (pwr_content req)"
   using assms
   by (simp add: system_apply_primary_write_def primary_write_step_def
-                plan_as_primary_def public_shard_refresh_def
+                plan_as_primary_def primary_write_ok_def public_shard_refresh_def
                 fire_covered_listeners_def engine_index_tracked_def
                 engine_index_def engine_refresh_external_tracked_def
                 engine_refresh_external_def engine_visible_in_scope_def
@@ -829,11 +841,6 @@ lemma lcp_mark_persisted_max_seq_no [simp]:
   "lcp_max_seq_no (lcp_mark_persisted seq_no tracker) = lcp_max_seq_no tracker"
   by (simp add: lcp_mark_persisted_def)
 
-lemma apply_primary_accept_seq_no:
-  "fst (apply_primary_accept req pt pes) = lcp_max_seq_no (pes_lcp pes) + 1"
-  by (simp add: apply_primary_accept_def lcp_generate_seq_no_def Let_def
-           split: prod.splits)
-
 lemma apply_primary_accept_max_seq_no:
   "lcp_max_seq_no (pes_lcp (snd (apply_primary_accept req pt pes))) =
      lcp_max_seq_no (pes_lcp pes) + 1"
@@ -868,9 +875,11 @@ lemma lucene_docs_other_updates:
   assumes "document_id \<noteq> document_id'"
   shows "lucene_docs (lucene_index document_id' content l) document_id =
            lucene_docs l document_id"
+    and "lucene_docs (lucene_index_doc document_id' content meta l) document_id =
+           lucene_docs l document_id"
     and "lucene_docs (lucene_delete document_id' l) document_id =
            lucene_docs l document_id"
-  using assms by (simp_all add: lucene_index_def lucene_delete_def)
+  using assms by (simp_all add: lucene_index_def lucene_index_doc_def lucene_delete_def)
 
 lemma primary_realtime_get_cong:
   assumes "lvm_get (pes_version_map pes') document_id =
@@ -921,34 +930,35 @@ next
     from True Primary_index step show ?thesis
       by (simp add: apply_primary_accept_def primary_realtime_get_def
                     internal_searcher_get_def lvm_get_maybe_put_index_fresh[OF none]
-                    lucene_index_def is_delete_version_def Let_def
+                    lucene_index_doc_def lucene_index_def is_delete_version_def Let_def
                split: prod.splits)
   next
     case False
     with Primary_index step show ?thesis
       by (simp add: apply_primary_accept_def primary_realtime_get_def
-                    internal_searcher_get_def lvm_get_put_same lucene_index_def
-                    is_delete_version_def Let_def
+                    internal_searcher_get_def lvm_get_put_same lucene_index_doc_def
+                    lucene_index_def is_delete_version_def Let_def
                split: prod.splits)
   qed
 qed
 
 lemma system_apply_primary_write_reject:
-  assumes "\<not> primary_occ_ok (pes_version_map (sys_primary st)) req"
+  assumes "\<not> primary_write_ok (sys_primary st) req"
   shows "sys_primary (system_apply_primary_write req pt st) = sys_primary st"
     and "sys_accepted_writes (system_apply_primary_write req pt st) =
            sys_accepted_writes st"
     and "sys_listeners (system_apply_primary_write req pt st) = sys_listeners st"
   using assms
   by (simp_all add: system_apply_primary_write_def primary_write_step_def
-                    plan_as_primary_def Let_def)
+                    plan_as_primary_def primary_write_ok_def Let_def)
 
 lemma system_apply_primary_write_accept:
-  assumes "primary_occ_ok (pes_version_map (sys_primary st)) req"
+  assumes "primary_write_ok (sys_primary st) req"
   shows "sys_primary (system_apply_primary_write req pt st) =
            snd (apply_primary_accept req pt (sys_primary st))"
     and "sys_accepted_writes (system_apply_primary_write req pt st) =
-           insert (write_receipt_of req (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1))
+           insert (write_receipt_of req pt (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1)
+                     (primary_assigned_version req (sys_primary st)))
              (sys_accepted_writes st)"
     and "rls_searcher (sys_listeners (system_apply_primary_write req pt st)) =
            (case pwr_kind req of
@@ -963,14 +973,15 @@ proof -
   have s: "s = lcp_max_seq_no (pes_lcp (sys_primary st)) + 1"
     using apply_primary_accept_seq_no[of req pt "sys_primary st"] acc by simp
   have step: "primary_write_step req pt (sys_primary st) = (Primary_accept, Some s, pes')"
-    using assms acc by (simp add: primary_write_step_def plan_as_primary_def)
+    using primary_accept_step[OF assms, of pt] acc by simp
   show "sys_primary (system_apply_primary_write req pt st) =
           snd (apply_primary_accept req pt (sys_primary st))"
     using step acc
     by (simp add: system_apply_primary_write_def Let_def
              split: prod.splits primary_write_kind.splits)
   show "sys_accepted_writes (system_apply_primary_write req pt st) =
-          insert (write_receipt_of req (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1))
+          insert (write_receipt_of req pt (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1)
+                    (primary_assigned_version req (sys_primary st)))
             (sys_accepted_writes st)"
     using step s
     by (simp add: system_apply_primary_write_def Let_def
@@ -991,6 +1002,7 @@ lemma system_apply_primary_write_preserves_receipt_fields:
   "sys_acked_writes (system_apply_primary_write req pt st) = sys_acked_writes st"
   "sys_op_write (system_apply_primary_write req pt st) = sys_op_write st"
   "sys_refreshed_writes (system_apply_primary_write req pt st) = sys_refreshed_writes st"
+  "sys_restored_versions (system_apply_primary_write req pt st) = sys_restored_versions st"
   by (simp_all add: system_apply_primary_write_def Let_def split: prod.splits)
 
 lemma system_apply_primary_write_preserves_after_write:
@@ -1068,6 +1080,8 @@ lemma system_apply_replica_permit_preserves_receipts:
      sys_op_write st"
   "sys_refreshed_writes (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
      sys_refreshed_writes st"
+  "sys_restored_versions (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+     sys_restored_versions st"
   by (simp_all add: system_apply_replica_permit_def Let_def split: prod.splits)
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -1356,7 +1370,10 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
          sys_accepted_writes := {},
          sys_op_write     := None,
          sys_acked_writes := {},
-         sys_refreshed_writes := {}
+         sys_refreshed_writes := {},
+         sys_restored_versions :=
+           resolve_doc_version (ve_version_map (restore_after_crash (sys_baseline st)))
+             (ve_lucene (restore_after_crash (sys_baseline st)))
        \<rparr>)"
 | sys_refresh_cs_view:
     "system_step st
@@ -1380,7 +1397,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_primary_write_locked:
     "holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req) \<Longrightarrow>
      op_active (sys_permits st) > 0 \<Longrightarrow>
-     primary_op_term_bounded pt (sys_terms st) \<Longrightarrow>
+     pt = pts_operation (sys_terms st) \<Longrightarrow>
      primary_append_only_fresh req (sys_primary st) \<Longrightarrow>
      system_step st (system_apply_primary_write req pt st)"
 | sys_force_refresh_wait_until:
@@ -3259,7 +3276,7 @@ qed
 lemma primary_write_locked_intro:
   assumes "holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req)"
     and "op_active (sys_permits st) > 0"
-    and "primary_op_term_bounded pt (sys_terms st)"
+    and "pt = pts_operation (sys_terms st)"
     and "primary_append_only_fresh req (sys_primary st)"
   shows "system_step st (system_apply_primary_write req pt st)"
   using assms by (rule sys_primary_write_locked)
@@ -3363,7 +3380,7 @@ lemma system_apply_primary_write_preserves_write_receipts:
   assumes inv: "system_write_receipts_ok st"
     and fresh: "primary_append_only_fresh req (sys_primary st)"
   shows "system_write_receipts_ok (system_apply_primary_write req pt st)"
-proof (cases "primary_occ_ok (pes_version_map (sys_primary st)) req")
+proof (cases "primary_write_ok (sys_primary st) req")
   case False
   then show ?thesis
     using inv
@@ -3375,7 +3392,7 @@ next
   case True
   let ?st' = "system_apply_primary_write req pt st"
   let ?n = "lcp_max_seq_no (pes_lcp (sys_primary st)) + 1"
-  let ?wn = "write_receipt_of req ?n"
+  let ?wn = "write_receipt_of req pt ?n (primary_assigned_version req (sys_primary st))"
   have prim: "sys_primary ?st' = snd (apply_primary_accept req pt (sys_primary st))"
     and acc: "sys_accepted_writes ?st' = insert ?wn (sys_accepted_writes st)"
     using True by (rule system_apply_primary_write_accept)+
@@ -3820,7 +3837,7 @@ lemma system_apply_primary_write_preserves_search_receipts:
   assumes inv: "system_search_receipts_ok st"
     and wr: "system_write_receipts_ok st"
   shows "system_search_receipts_ok (system_apply_primary_write req pt st)"
-proof (cases "primary_occ_ok (pes_version_map (sys_primary st)) req")
+proof (cases "primary_write_ok (sys_primary st) req")
   case False
   then show ?thesis
     using inv
@@ -3830,7 +3847,7 @@ next
   case True
   let ?st' = "system_apply_primary_write req pt st"
   let ?n = "lcp_max_seq_no (pes_lcp (sys_primary st)) + 1"
-  let ?wn = "write_receipt_of req ?n"
+  let ?wn = "write_receipt_of req pt ?n (primary_assigned_version req (sys_primary st))"
   let ?esh = "rls_searcher (sys_listeners st)"
   have acc: "sys_accepted_writes ?st' = insert ?wn (sys_accepted_writes st)"
     and srch: "rls_searcher (sys_listeners ?st') =
@@ -4008,6 +4025,353 @@ next
   case (reachable_step state state')
   then show ?case using system_step_preserves_refreshed_allowed by blast
 qed
+
+subsection \<open>Accepted-write history and OCC (M92, FIDELITY_GAPS A2)\<close>
+
+text \<open>
+  The primary writes with its operation primary term, which never decreases.
+  Since the last crash, accepted seqnos are unique, a higher seqno never
+  carries a lower term, and each id resolves (version map, else Lucene doc
+  values) to its last accepted write, or, if no write to it was accepted, to
+  the version the crash restored.
+\<close>
+
+definition receipt_version :: "write_receipt \<Rightarrow> live_version_value" where
+  "receipt_version w =
+     (case wr_kind w of
+        Primary_index \<Rightarrow> Index_version (wr_seq_no w) (wr_term w) (wr_version w)
+      | Primary_delete \<Rightarrow> Delete_version (wr_seq_no w) (wr_term w) (wr_version w))"
+
+definition last_accepted_write :: "write_receipt set \<Rightarrow> write_receipt \<Rightarrow> bool" where
+  "last_accepted_write ws w \<longleftrightarrow>
+     w \<in> ws \<and> (\<forall>w' \<in> ws. wr_id w' = wr_id w \<longrightarrow> wr_seq_no w' \<le> wr_seq_no w)"
+
+definition system_current_version ::
+  "system_state \<Rightarrow> document_id \<Rightarrow> live_version_value option"
+  where
+  "system_current_version st = primary_current_version (sys_primary st)"
+
+definition system_occ_history_ok :: "system_state \<Rightarrow> bool" where
+  "system_occ_history_ok st \<longleftrightarrow>
+     (\<forall>w \<in> sys_accepted_writes st. \<forall>w' \<in> sys_accepted_writes st.
+        wr_seq_no w = wr_seq_no w' \<longrightarrow> w = w')
+     \<and> (\<forall>w \<in> sys_accepted_writes st. wr_term w \<le> pts_operation (sys_terms st))
+     \<and> (\<forall>w \<in> sys_accepted_writes st. \<forall>w' \<in> sys_accepted_writes st.
+          wr_seq_no w < wr_seq_no w' \<longrightarrow> wr_term w \<le> wr_term w')
+     \<and> (\<forall>w. last_accepted_write (sys_accepted_writes st) w \<longrightarrow>
+          system_current_version st (wr_id w) = Some (receipt_version w))
+     \<and> (\<forall>d. (\<forall>w \<in> sys_accepted_writes st. wr_id w \<noteq> d) \<longrightarrow>
+          system_current_version st d = sys_restored_versions st d)"
+
+lemma bump_terms_under_block_operation_monotone:
+  assumes "bump_terms_under_block new_term terms permits = Some (terms', permits')"
+  shows "pts_operation terms \<le> pts_operation terms'"
+  using assms
+  by (auto simp: bump_terms_under_block_def begin_primary_term_bump_def
+                 apply_operation_primary_term_def
+           split: option.splits if_splits)
+
+lemma system_step_operation_term_monotone:
+  assumes "system_step st st'"
+  shows "pts_operation (sys_terms st) \<le> pts_operation (sys_terms st')"
+  using assms
+proof (cases rule: system_step.cases)
+  case (sys_bump_terms_under_block new_term terms' permits')
+  then show ?thesis by (auto dest: bump_terms_under_block_operation_monotone)
+next
+  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  then show ?thesis by (simp add: system_apply_replica_permit_preserves_terms)
+qed (simp_all add: system_set_cs_observer_def system_apply_primary_write_preserves_terms)
+
+lemma system_occ_history_initial:
+  "system_occ_history_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_occ_history_ok_def system_initial_def system_current_version_def
+                primary_current_version_def primary_engine_initial_def
+                resolve_doc_version_def lucene_version_of_def lvm_get_def
+                lvm_get_for_write_def lvm_initial_def version_lookup_empty_def
+                lucene_initial_def last_accepted_write_def)
+
+lemma system_apply_primary_write_preserves_occ_history:
+  assumes inv: "system_occ_history_ok st"
+    and wr: "system_write_receipts_ok st"
+    and pt_op: "pt = pts_operation (sys_terms st)"
+    and fresh: "primary_append_only_fresh req (sys_primary st)"
+  shows "system_occ_history_ok (system_apply_primary_write req pt st)"
+proof (cases "primary_write_ok (sys_primary st) req")
+  case False
+  then show ?thesis
+    using inv
+    by (simp add: system_occ_history_ok_def system_current_version_def
+                  system_apply_primary_write_reject
+                  system_apply_primary_write_preserves_terms
+                  system_apply_primary_write_preserves_receipt_fields)
+next
+  case True
+  let ?st' = "system_apply_primary_write req pt st"
+  let ?pes = "sys_primary st"
+  let ?n = "lcp_max_seq_no (pes_lcp ?pes) + 1"
+  let ?wn = "write_receipt_of req pt ?n (primary_assigned_version req ?pes)"
+  let ?A = "sys_accepted_writes st"
+  have prim: "sys_primary ?st' = snd (apply_primary_accept req pt ?pes)"
+    and acc: "sys_accepted_writes ?st' = insert ?wn ?A"
+    using True by (rule system_apply_primary_write_accept)+
+  have terms': "sys_terms ?st' = sys_terms st"
+    by (rule system_apply_primary_write_preserves_terms)
+  have restored': "sys_restored_versions ?st' = sys_restored_versions st"
+    by (simp add: system_apply_primary_write_preserves_receipt_fields)
+  have id_wn: "wr_id ?wn = pwr_id req" and seq_wn: "wr_seq_no ?wn = ?n"
+    and term_wn: "wr_term ?wn = pt"
+    by (simp_all add: write_receipt_of_def)
+  have below: "\<forall>w \<in> ?A. wr_seq_no w < ?n"
+    using wr by (auto simp: system_write_receipts_ok_def)
+  have old1: "\<forall>w \<in> ?A. \<forall>w' \<in> ?A. wr_seq_no w = wr_seq_no w' \<longrightarrow> w = w'"
+    and old2: "\<forall>w \<in> ?A. wr_term w \<le> pts_operation (sys_terms st)"
+    and old3: "\<forall>w \<in> ?A. \<forall>w' \<in> ?A. wr_seq_no w < wr_seq_no w' \<longrightarrow> wr_term w \<le> wr_term w'"
+    and old4: "\<forall>w. last_accepted_write ?A w \<longrightarrow>
+                 system_current_version st (wr_id w) = Some (receipt_version w)"
+    and old5: "\<forall>d. (\<forall>w \<in> ?A. wr_id w \<noteq> d) \<longrightarrow>
+                 system_current_version st d = sys_restored_versions st d"
+    using inv by (simp_all add: system_occ_history_ok_def)
+  have fresh': "fst (primary_auto_id_step req (pes_auto_id ?pes)) = Some Lucene_add_document
+                  \<longrightarrow> lvm_get (pes_version_map ?pes) (pwr_id req) = None"
+    using fresh by (simp add: primary_append_only_fresh_def)
+  have cur_self: "system_current_version ?st' (pwr_id req) = Some (receipt_version ?wn)"
+    using primary_accept_current_version[OF fresh', of pt] prim
+    by (simp add: system_current_version_def receipt_version_def write_receipt_of_def
+             split: primary_write_kind.splits)
+  have cur_other: "system_current_version ?st' d = system_current_version st d"
+    if "d \<noteq> pwr_id req" for d
+    using primary_accept_current_version_other[OF that, of pt ?pes] prim
+    by (simp add: system_current_version_def)
+  have term_wn': "wr_term ?wn = pts_operation (sys_terms st)"
+    using term_wn pt_op by simp
+  have p1: "\<forall>w \<in> insert ?wn ?A. \<forall>w' \<in> insert ?wn ?A.
+              wr_seq_no w = wr_seq_no w' \<longrightarrow> w = w'"
+  proof (intro ballI impI)
+    fix w w'
+    assume w: "w \<in> insert ?wn ?A" and w': "w' \<in> insert ?wn ?A"
+      and eq: "wr_seq_no w = wr_seq_no w'"
+    show "w = w'"
+    proof (cases "w = ?wn")
+      case True
+      note wn = True
+      show ?thesis
+      proof (cases "w' = ?wn")
+        case True
+        with wn show ?thesis by simp
+      next
+        case False
+        with w' have "w' \<in> ?A" by simp
+        with below have "wr_seq_no w' < ?n" by blast
+        with wn eq seq_wn show ?thesis by simp
+      qed
+    next
+      case False
+      with w have wA: "w \<in> ?A" by simp
+      show ?thesis
+      proof (cases "w' = ?wn")
+        case True
+        from wA below have "wr_seq_no w < ?n" by blast
+        with True eq seq_wn show ?thesis by simp
+      next
+        case False
+        with w' have "w' \<in> ?A" by simp
+        with wA eq old1 show ?thesis by blast
+      qed
+    qed
+  qed
+  have p2: "\<forall>w \<in> insert ?wn ?A. wr_term w \<le> pts_operation (sys_terms ?st')"
+  proof
+    fix w
+    assume "w \<in> insert ?wn ?A"
+    then consider "w = ?wn" | "w \<in> ?A" by blast
+    then show "wr_term w \<le> pts_operation (sys_terms ?st')"
+    proof cases
+      case 1
+      then show ?thesis using term_wn' terms' by simp
+    next
+      case 2
+      then show ?thesis using old2 terms' by simp
+    qed
+  qed
+  have p3: "\<forall>w \<in> insert ?wn ?A. \<forall>w' \<in> insert ?wn ?A.
+              wr_seq_no w < wr_seq_no w' \<longrightarrow> wr_term w \<le> wr_term w'"
+  proof (intro ballI impI)
+    fix w w'
+    assume w: "w \<in> insert ?wn ?A" and w': "w' \<in> insert ?wn ?A"
+      and lt: "wr_seq_no w < wr_seq_no w'"
+    show "wr_term w \<le> wr_term w'"
+    proof (cases "w' = ?wn")
+      case True
+      note wn' = True
+      show ?thesis
+      proof (cases "w = ?wn")
+        case True
+        with wn' show ?thesis by simp
+      next
+        case False
+        with w have "w \<in> ?A" by simp
+        with old2 have "wr_term w \<le> pts_operation (sys_terms st)" by blast
+        with wn' term_wn' show ?thesis by simp
+      qed
+    next
+      case False
+      with w' have w'A: "w' \<in> ?A" by simp
+      show ?thesis
+      proof (cases "w = ?wn")
+        case True
+        from w'A below have "wr_seq_no w' < ?n" by blast
+        with True lt seq_wn show ?thesis by simp
+      next
+        case False
+        with w have "w \<in> ?A" by simp
+        with w'A lt old3 show ?thesis by blast
+      qed
+    qed
+  qed
+  have p4: "\<forall>w. last_accepted_write (insert ?wn ?A) w \<longrightarrow>
+              system_current_version ?st' (wr_id w) = Some (receipt_version w)"
+  proof (intro allI impI)
+    fix w
+    assume last: "last_accepted_write (insert ?wn ?A) w"
+    show "system_current_version ?st' (wr_id w) = Some (receipt_version w)"
+    proof (cases "w = ?wn")
+      case True
+      then show ?thesis using cur_self id_wn by simp
+    next
+      case False
+      with last have wA: "w \<in> ?A"
+        and le: "\<forall>w' \<in> insert ?wn ?A. wr_id w' = wr_id w \<longrightarrow> wr_seq_no w' \<le> wr_seq_no w"
+        by (auto simp: last_accepted_write_def)
+      have other: "wr_id w \<noteq> pwr_id req"
+      proof
+        assume same: "wr_id w = pwr_id req"
+        have "wr_id ?wn = wr_id w \<longrightarrow> wr_seq_no ?wn \<le> wr_seq_no w"
+          using le by blast
+        with same id_wn seq_wn have "?n \<le> wr_seq_no w" by simp
+        moreover have "wr_seq_no w < ?n" using wA below by blast
+        ultimately show False by simp
+      qed
+      have "last_accepted_write ?A w"
+        using wA le by (auto simp: last_accepted_write_def)
+      with old4 have "system_current_version st (wr_id w) = Some (receipt_version w)"
+        by blast
+      with cur_other[OF other] show ?thesis by simp
+    qed
+  qed
+  have p5: "\<forall>d. (\<forall>w \<in> insert ?wn ?A. wr_id w \<noteq> d) \<longrightarrow>
+              system_current_version ?st' d = sys_restored_versions ?st' d"
+  proof (intro allI impI)
+    fix d
+    assume none: "\<forall>w \<in> insert ?wn ?A. wr_id w \<noteq> d"
+    then have "d \<noteq> pwr_id req" and "\<forall>w \<in> ?A. wr_id w \<noteq> d"
+      using id_wn by auto
+    then show "system_current_version ?st' d = sys_restored_versions ?st' d"
+      using cur_other old5 restored' by auto
+  qed
+  show ?thesis
+    unfolding system_occ_history_ok_def acc
+    using p1 p2 p3 p4 p5 by blast
+qed
+
+lemma system_step_preserves_occ_history:
+  assumes inv: "system_occ_history_ok st"
+    and wr: "system_write_receipts_ok st"
+    and step: "system_step st st'"
+  shows "system_occ_history_ok st'"
+  using step inv
+proof (cases rule: system_step.cases)
+  case (sys_primary_write_locked req pt)
+  then have st': "st' = system_apply_primary_write req pt st"
+    and pt: "pt = pts_operation (sys_terms st)"
+    and fresh: "primary_append_only_fresh req (sys_primary st)"
+    by simp_all
+  show ?thesis
+    unfolding st' by (rule system_apply_primary_write_preserves_occ_history[OF inv wr pt fresh])
+next
+  case sys_crash
+  then show ?thesis
+    by (simp add: system_occ_history_ok_def system_current_version_def
+                  primary_current_version_def last_accepted_write_def)
+next
+  case (sys_bump_terms_under_block new_term terms' permits')
+  then have "pts_operation (sys_terms st) \<le> pts_operation terms'"
+    by (auto dest: bump_terms_under_block_operation_monotone)
+  with sys_bump_terms_under_block show ?thesis
+    using inv by (auto simp: system_occ_history_ok_def system_current_version_def)
+next
+  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  then show ?thesis
+    using inv
+    by (simp add: system_occ_history_ok_def system_current_version_def
+                  system_apply_replica_permit_preserves_receipts
+                  system_apply_replica_permit_preserves_terms)
+qed (simp_all add: system_occ_history_ok_def system_current_version_def
+                   primary_current_version_def system_set_cs_observer_def)
+
+lemma system_reachable_occ_history_ok:
+  "system_reachable st \<Longrightarrow> system_occ_history_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def by (auto simp: system_occ_history_initial)
+next
+  case (reachable_step state state')
+  then show ?case
+    using system_step_preserves_occ_history system_reachable_write_receipts_ok
+    by blast
+qed
+
+text \<open>
+  Only the locked primary write adds an accepted write, and it is that request's
+  receipt with the operation primary term and the next seqno.
+\<close>
+
+lemma system_step_new_accepted_write:
+  assumes step: "system_step st st'"
+    and new: "w \<in> sys_accepted_writes st'" "w \<notin> sys_accepted_writes st"
+  shows "\<exists>req. primary_write_ok (sys_primary st) req
+           \<and> primary_append_only_fresh req (sys_primary st)
+           \<and> w = write_receipt_of req (pts_operation (sys_terms st))
+                 (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1)
+                 (primary_assigned_version req (sys_primary st))"
+  using step new
+proof (cases rule: system_step.cases)
+  case (sys_primary_write_locked req pt)
+  then have st': "st' = system_apply_primary_write req pt st"
+    and pt: "pt = pts_operation (sys_terms st)"
+    and fresh: "primary_append_only_fresh req (sys_primary st)"
+    by simp_all
+  show ?thesis
+  proof (cases "primary_write_ok (sys_primary st) req")
+    case True
+    then have "sys_accepted_writes st' =
+                 insert (write_receipt_of req pt (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1)
+                           (primary_assigned_version req (sys_primary st)))
+                   (sys_accepted_writes st)"
+      unfolding st' by (rule system_apply_primary_write_accept(2))
+    with new pt have "w = write_receipt_of req (pts_operation (sys_terms st))
+                            (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1)
+                            (primary_assigned_version req (sys_primary st))"
+      by auto
+    with True fresh show ?thesis by blast
+  next
+    case False
+    then have "sys_accepted_writes st' = sys_accepted_writes st"
+      unfolding st' by (rule system_apply_primary_write_reject(2))
+    with new show ?thesis by simp
+  qed
+next
+  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  with new show ?thesis
+    by (simp add: system_apply_replica_permit_preserves_receipts)
+qed (use new in \<open>simp_all add: system_set_cs_observer_def\<close>)
 
 end
 

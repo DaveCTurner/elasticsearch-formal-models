@@ -267,7 +267,7 @@ Not a substitute for theory text.
 | Guarantee | Capture baseline / crash restore (M38 / A4); crash clears version map; LCP at persisted; no silent ack. |
 | Guarantee | Stale CS view / adversary RMW / rmw-from-view (M39 / A13); stale success refused; no silent ack. |
 | Guarantee | Refined Predicates over System (M40): acked / refreshed_for / serving_* / visibility / OCC. |
-| Guarantee | T3 on reachable + crash clears OCC / held locks (M41). |
+| Guarantee | T3 on reachable (restated M92, see Safety / T3) + crash clears held locks (M41); after a crash OCC reads the restored Lucene doc values. |
 | Guarantee | T2 on reachable + serving-realtime / crash breaks acked-live (M42). |
 | Guarantee | T1 on reachable + serving-search / refreshed_for bridge (M43). |
 | Out of scope | Lucene segment/merge fidelity (Phase G non-goal). |
@@ -338,8 +338,10 @@ Not a substitute for theory text.
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | `seqno_occ_correct` — accept iff OCC; reject unchanged; accept assigns seqno. |
-| Guarantee | Stale primary term rejects. |
+| Guarantee | `seqno_occ_correct` — one step: accept iff OCC on the resolved current version; reject unchanged; accept assigns seqno. |
+| Guarantee | `seqno_occ_correct_on_reachable` (M92) — on reachable states, a CAS write (internal, MATCH_ANY) is accepted iff the last accepted write to its id since the last crash is an index with that seqno and term; with none, iff the version restored by the crash matches (`seqno_occ_unwritten_on_reachable`). |
+| Guarantee | Accepted writes (M92): seqnos unique, terms monotone in seqno and at most the operation term; a newly accepted write carries the operation term (`accepted_write_uses_operation_term_on_reachable`); the operation term never decreases. |
+| Guarantee | CAS with another primary term rejects. |
 
 ## Safety / T2 (M19)
 
