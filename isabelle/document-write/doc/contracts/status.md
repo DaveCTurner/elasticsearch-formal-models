@@ -63,3 +63,12 @@ Not a substitute for theory text.
 | Guarantee | OCC fail ⇒ reject, no seqno, state unchanged. |
 | Guarantee | OCC ok ⇒ accept and assign `max_seq_no + 1`, then update live version map. |
 | Rely | Live_Version_Map get for OCC; LCP generate/mark; per-id lock (A5). |
+
+## Replica_Apply (M9)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Processed seqno ⇒ skip; version map unchanged. |
+| Guarantee | Stale vs newer live ⇒ keep newer live entry. |
+| Guarantee | Apply updates live version; no ifSeqNo on replica ops. |
+| Rely | LCP processed prefix; Live_Version_Map. |

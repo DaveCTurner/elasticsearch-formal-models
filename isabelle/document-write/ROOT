@@ -12,3 +12,4 @@ session Elasticsearch_Document_Write = HOL +
     "Translog"
     "Engine_Searcher"
     "Primary_Write"
+    "Replica_Apply"

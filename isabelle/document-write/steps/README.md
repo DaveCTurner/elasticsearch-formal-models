@@ -30,4 +30,7 @@ its brief. Write the next brief after reading the previous report.
 | M8 | [M8.md](M8.md) | Primary_Write | done ([M8-report.md](M8-report.md)) |
 | M8-R | [M8-R.md](M8-R.md) | Review Primary_Write | done ([M8-R-report.md](M8-R-report.md)) |
 | M8-C | [M8-C.md](M8-C.md) | Primary_Write contracts | done ([M8-C-report.md](M8-C-report.md)) |
-| M9 | — | Replica_Apply | pending |
+| M9 | [M9.md](M9.md) | Replica_Apply | done ([M9-report.md](M9-report.md)) |
+| M9-R | [M9-R.md](M9-R.md) | Review Replica_Apply | done ([M9-R-report.md](M9-R-report.md)) |
+| M9-C | [M9-C.md](M9-C.md) | Replica_Apply contracts | done ([M9-C-report.md](M9-C-report.md)) |
+| M10 | — | Replication_Tracker | pending |
