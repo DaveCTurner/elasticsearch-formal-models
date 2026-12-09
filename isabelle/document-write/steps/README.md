@@ -48,4 +48,7 @@ its brief. Write the next brief after reading the previous report.
 | M14 | [M14.md](M14.md) | Primary_Promotion | done ([M14-report.md](M14-report.md)) |
 | M14-R | [M14-R.md](M14-R.md) | Review Primary_Promotion | done ([M14-R-report.md](M14-R-report.md)) |
 | M14-C | [M14-C.md](M14-C.md) | Primary_Promotion contracts | done ([M14-C-report.md](M14-C-report.md)) |
-| M15 | — | Recovery | pending |
+| M15 | [M15.md](M15.md) | Recovery | done ([M15-report.md](M15-report.md)) |
+| M15-R | [M15-R.md](M15-R.md) | Review Recovery | done ([M15-R-report.md](M15-R-report.md)) |
+| M15-C | [M15-C.md](M15-C.md) | Recovery contracts | done ([M15-C-report.md](M15-C-report.md)) |
+| M16 | — | Relocation | pending |

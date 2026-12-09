@@ -18,3 +18,4 @@ session Elasticsearch_Document_Write = HOL +
     "Realtime_Get"
     "Refresh_Listeners"
     "Primary_Promotion"
+    "Recovery"

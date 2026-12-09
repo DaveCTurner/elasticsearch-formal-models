@@ -116,3 +116,12 @@ Not a substitute for theory text.
 | Guarantee | Happy path: idle → term bump → fill gaps → resync done. |
 | Guarantee | Successful term bump increments primary term and sets resync pending. |
 | Rely | Cluster_State RMW success; LCP for gap fill. Faults → M21. |
+
+## Recovery (M15)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | File copy uses Lucene disk-copy from source. |
+| Guarantee | Order: copy → translog replay → post-recovery. |
+| Guarantee | Post-recovery enables refresh listeners. |
+| Rely | Lucene / Translog / Refresh_Listeners. Faults → M22. |
