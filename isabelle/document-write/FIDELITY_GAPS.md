@@ -29,31 +29,29 @@ actually mutates) unblocks most of the rest.
 
 ## A. Structural / composition gaps (High)
 
-### A1. T1 and T2 are vacuous: no System step produces their premises — **DONE M80/M81**
-- **Fixed (M75+M80+M81):** primary engine mutates Lucene/translog/map; write syncs
-  realtime map+translog; accepted index/delete update listener/realtime searchers
-  (`engine_index_tracked` / `engine_delete_tracked`). T2/T1 premises no longer
-  duplicate visibility; `primary_write_establishes_acked_id_live` and
-  `primary_index_then_refresh_establishes_t1` show System steps produce them
-  (append-only unsafe maybePut still excludes T2 live-entry, matching B4).
-- Stronger “every later reachable state” persistence left to ack-event modeling (A3).
+### A1. T1 and T2 are vacuous: no System step produces their premises — **OPEN**
+- **Partial (M75+M80+M81):** primary engine mutates Lucene/translog/map; write
+  syncs realtime map+translog; accepted index/delete update searchers.
+  Establishment lemmas exist but are not the criterion.
+- **Still open (criterion):** `acked_realtime_get_visible_on_reachable` must not
+  *assume* `system_acked_id_live` (live/synced). Ack must *imply* the live entry;
+  T1/T2 = every-ack⟹visible on reachable states, deriving live/synced from
+  reachability. Do not mark DONE until that holds.
 
-### A2. T3 only restates the definition of the primary step — **DONE M82**
-- **Fixed (M82):** live-match characterization (`seqno_occ_iff_live_match`);
-  fresh seqno / LCP max increase; accept updates live seqno+term for index/delete;
-  System write enabled only with `primary_op_term_bounded` (stale op term cannot
-  satisfy the write-step premises). B1 already rejects ifSeqNo on deleted/missing.
-- `seqno_occ_correct_on_reachable` still delegates to the single-state theorem
-  (reachability unused); cross-history seqno uniqueness left implicit in LCP
-  generate.
+### A2. T3 only restates the definition of the primary step — **OPEN**
+- **Partial (M82):** live-match characterization; fresh seqno / LCP max; term
+  fence on the write step; B1 OCC reject on deleted/missing.
+- **Still open (criterion):** `seqno_occ_correct_on_reachable` still unused-
+  reachability; need a reachable-state invariant for accepted writes across
+  steps, and a term-monotonicity invariant. Do not mark DONE until that holds.
 
-### A3. Ack is a global flag, not an event tied to a write and a replication group — **PARTIAL M83–M85**
-- **Fixed (M83–M85):** mark-primary requires a primary write; ack has no N-successes
-  rule; mark-stale/fail-shard complete without `rop_failed` and remove from
-  tracker in-sync; `sys_after_write_clear` after may-respond; `sys_replication_reset`
-  after ack starts a fresh op sized from `card (rt_in_sync …)`.
-- **Still open:** fan-out group sampled as the in-sync set (not only a card);
-  `Replica_success` tied to replica apply (see A5).
+### A3. Ack is a global flag, not an event tied to a write and a replication group — **OPEN**
+- **Partial (M83–M89):** mark-primary gated on a write; targets from in-sync;
+  fan-out gated; replica apply/success wired; no N-successes rule.
+- **Still open (criterion):** `system_ack_ok` is still a global flag, not an
+  event tied to a write. `replication_may_ack` is satisfiable right after
+  `sys_mark_primary_applied` with no replica contacted — fix that. Do not
+  mark DONE until ack is a write-tied event.
 
 ### A4. Promotion and relocation are unreachable in System — **DONE M79**
 - **Fixed (M79):** `sys_start_promotion` / `sys_start_relocation` create from
