@@ -140,6 +140,18 @@ definition advance_global_checkpoint :: "replication_tracker \<Rightarrow> repli
   "advance_global_checkpoint tracker =
      tracker\<lparr>rt_global_checkpoint := compute_global_checkpoint tracker\<rparr>"
 
+text \<open>
+  M84 / FIDELITY_GAPS A3: mark-stale / fail-shard remove the copy from the
+  in-sync set (Java master path). GCP may be recomputed by a later
+  \<^verbatim>\<open>updateFromMaster\<close> / advance step.
+\<close>
+
+definition remove_in_sync ::
+  "allocation_id \<Rightarrow> replication_tracker \<Rightarrow> replication_tracker"
+  where
+  "remove_in_sync allocation_id tracker =
+     tracker\<lparr>rt_in_sync := rt_in_sync tracker - {allocation_id}\<rparr>"
+
 definition activate_primary_mode ::
   "allocation_id \<Rightarrow> seq_no \<Rightarrow> replication_tracker \<Rightarrow> replication_tracker option"
   where
@@ -565,6 +577,12 @@ definition tracker_gcp_ok :: "replication_tracker \<Rightarrow> bool" where
      finite (rt_in_sync tracker) \<and>
      (\<forall>cp. cp \<in> assigned_in_sync_checkpoints tracker
            \<longrightarrow> rt_global_checkpoint tracker \<le> cp)"
+
+lemma remove_in_sync_preserves_tracker_gcp_ok:
+  assumes "tracker_gcp_ok tracker"
+  shows "tracker_gcp_ok (remove_in_sync allocation_id tracker)"
+  using assms
+  by (auto simp: remove_in_sync_def tracker_gcp_ok_def assigned_in_sync_checkpoints_def)
 
 lemma assigned_in_sync_checkpoints_finite:
   assumes "finite (rt_in_sync tracker)"
