@@ -275,8 +275,9 @@ lemma sys_recovery_of_primary_update [simp]:
   by simp
 
 text \<open>
-  Skeleton alphabet (M26) plus Doc_Id_Lock steps (M27). Peer-recovery/syncer
-  fidelity comes in later Phase-G milestones.
+  Skeleton alphabet (M26) plus Doc_Id_Lock steps (M27) and fillSeqNoGaps
+  alphabet (M28). Peer-recovery/syncer fidelity comes in later Phase-G
+  milestones.
 \<close>
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -294,6 +295,23 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      system_step st
        (st\<lparr>sys_promotion :=
              Some (bump_primary_term modify_step Cluster_state_failed pps)\<rparr>)"
+| sys_promotion_gap_noop:
+    "sys_promotion st = Some pps \<Longrightarrow>
+     pps_phase pps = Promotion_term_bumped \<Longrightarrow>
+     lcp_processed_checkpoint (pps_lcp pps) < lcp_max_seq_no (pps_lcp pps) \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_promotion := Some (promotion_gap_noop_step pps)\<rparr>)"
+| sys_promotion_finish_gap_fill:
+    "sys_promotion st = Some pps \<Longrightarrow>
+     pps_phase pps = Promotion_term_bumped \<Longrightarrow>
+     lcp_processed_checkpoint (pps_lcp pps) = lcp_max_seq_no (pps_lcp pps) \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_promotion := Some (promotion_finish_gap_fill pps)\<rparr>)"
+| sys_fill_seq_no_gaps:
+    "sys_promotion st = Some pps \<Longrightarrow>
+     pps_phase pps = Promotion_term_bumped \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_promotion := Some (fill_seq_no_gaps pps)\<rparr>)"
 | sys_relocation_fail_step:
     "sys_relocation st = Some rel \<Longrightarrow>
      rel_phase rel \<noteq> Relocation_handed_off \<Longrightarrow>
@@ -363,6 +381,30 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
+  case (sys_promotion_gap_noop pps)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_promotion_finish_gap_fill pps)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_fill_seq_no_gaps pps)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
   case (sys_relocation_fail_step rel)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -411,6 +453,18 @@ next
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next
   case (sys_promotion_bump_failed_step pps modify_step)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_promotion_gap_noop pps)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_promotion_finish_gap_fill pps)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_fill_seq_no_gaps pps)
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next

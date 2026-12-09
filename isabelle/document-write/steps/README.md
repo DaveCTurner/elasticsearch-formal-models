@@ -87,7 +87,9 @@ its brief. Write the next brief after reading the previous report.
 | M27 | [M27.md](M27.md) | Doc_Id_Lock in System (A5) | done ([M27-report.md](M27-report.md)) |
 | M27-R | [M27-R.md](M27-R.md) | Review Doc_Id_Lock wiring | done ([M27-R-report.md](M27-R-report.md)) |
 | M27-C | [M27-C.md](M27-C.md) | Doc_Id_Lock contracts | done ([M27-C-report.md](M27-C-report.md)) |
-| M28 | — | fillSeqNoGaps fidelity | pending |
+| M28 | [M28.md](M28.md) | fillSeqNoGaps fidelity | done ([M28-report.md](M28-report.md)) |
+| M28-R | [M28-R.md](M28-R.md) | Review fillSeqNoGaps | done ([M28-R-report.md](M28-R-report.md)) |
+| M28-C | [M28-C.md](M28-C.md) | fillSeqNoGaps contracts | done ([M28-C-report.md](M28-C-report.md)) |
 | M29 | — | PrimaryReplicaSyncer | pending |
 | M30 | — | Peer-recovery file phase | pending |
 | M31 | — | Peer-recovery translog/finalize | pending |
