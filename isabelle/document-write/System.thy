@@ -618,18 +618,30 @@ definition system_apply_primary_write ::
                   rgs_translog    := pes_translog pes'
                 \<rparr>;
           (listeners', rt') =
-            (if outcome = Primary_accept \<and> pwr_kind req = Primary_index then
-               ((sys_listeners st)\<lparr>
-                  rls_searcher :=
-                    engine_index_tracked (pwr_id req) (pwr_content req)
-                      (rls_searcher (sys_listeners st))
-                \<rparr>,
-                rt0\<lparr>
-                  rgs_searcher :=
-                    engine_index_tracked (pwr_id req) (pwr_content req)
-                      (rgs_searcher rt0)
-                \<rparr>)
-             else (sys_listeners st, rt0))
+            (if outcome \<noteq> Primary_accept then (sys_listeners st, rt0)
+             else (case pwr_kind req of
+                     Primary_index \<Rightarrow>
+                       ((sys_listeners st)\<lparr>
+                          rls_searcher :=
+                            engine_index_tracked (pwr_id req) (pwr_content req)
+                              (rls_searcher (sys_listeners st))
+                        \<rparr>,
+                        rt0\<lparr>
+                          rgs_searcher :=
+                            engine_index_tracked (pwr_id req) (pwr_content req)
+                              (rgs_searcher rt0)
+                        \<rparr>)
+                   | Primary_delete \<Rightarrow>
+                       ((sys_listeners st)\<lparr>
+                          rls_searcher :=
+                            engine_delete_tracked (pwr_id req)
+                              (rls_searcher (sys_listeners st))
+                        \<rparr>,
+                        rt0\<lparr>
+                          rgs_searcher :=
+                            engine_delete_tracked (pwr_id req)
+                              (rgs_searcher rt0)
+                        \<rparr>)))
       in st\<lparr>
            sys_primary   := pes',
            sys_realtime  := rt',
@@ -651,8 +663,9 @@ lemma system_apply_primary_write_preserves_replication:
 lemma system_apply_primary_write_preserves_allowed:
   "rls_allowed (sys_listeners (system_apply_primary_write req pt st)) =
      rls_allowed (sys_listeners st)"
-  by (simp add: system_apply_primary_write_def engine_index_tracked_def Let_def
-                split: prod.splits)
+  by (simp add: system_apply_primary_write_def engine_index_tracked_def
+                engine_delete_tracked_def Let_def
+                split: prod.splits primary_write_kind.splits if_splits)
 
 lemma system_apply_primary_write_preserves_terms:
   "sys_terms (system_apply_primary_write req pt st) = sys_terms st"
@@ -661,7 +674,55 @@ lemma system_apply_primary_write_preserves_terms:
 lemma system_apply_primary_write_syncs_version_map:
   "rgs_version_map (sys_realtime (system_apply_primary_write req pt st)) =
      pes_version_map (sys_primary (system_apply_primary_write req pt st))"
-  by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
+  by (simp add: system_apply_primary_write_def Let_def
+                split: prod.splits primary_write_kind.splits if_splits)
+
+lemma system_apply_primary_accept_live_entry:
+  assumes "primary_occ_ok (pes_version_map (sys_primary st)) req"
+    and "pwr_kind req = Primary_delete
+         \<or> fst (primary_auto_id_step req (pes_auto_id (sys_primary st)))
+              \<noteq> Some Lucene_add_document"
+  shows "\<exists>v. lvm_get
+               (pes_version_map (sys_primary (system_apply_primary_write req pt st)))
+               (pwr_id req) = Some v"
+proof (cases "pwr_kind req")
+  case Primary_delete
+  with assms(1) show ?thesis
+    by (simp add: system_apply_primary_write_def primary_write_step_def
+                  plan_as_primary_def apply_primary_accept_def
+                  lcp_generate_seq_no_def lvm_put_delete_def lvm_get_def
+                  lvm_get_for_write_def Let_def split: prod.splits)
+next
+  case Primary_index
+  with assms obtain mode aid' where
+    step: "primary_auto_id_step req (pes_auto_id (sys_primary st)) = (mode, aid')"
+    and mode: "mode \<noteq> Some Lucene_add_document"
+    by (cases "primary_auto_id_step req (pes_auto_id (sys_primary st))") auto
+  from assms(1) Primary_index step mode show ?thesis
+    by (simp add: system_apply_primary_write_def primary_write_step_def
+                  plan_as_primary_def apply_primary_accept_def
+                  lcp_generate_seq_no_def lvm_put_index_def lvm_get_def
+                  lvm_get_for_write_def Let_def split: prod.splits)
+qed
+
+lemma system_index_write_then_refresh_external_visible:
+  assumes "primary_occ_ok (pes_version_map (sys_primary st)) req"
+    and "pwr_kind req = Primary_index"
+    and "rls_allowed (sys_listeners st)"
+  shows "engine_visible_in_scope
+           (rls_searcher
+              (public_shard_refresh
+                 (sys_listeners (system_apply_primary_write req pt st))))
+           Searcher_external (pwr_id req) =
+         Some (pwr_content req)"
+  using assms
+  by (simp add: system_apply_primary_write_def primary_write_step_def
+                plan_as_primary_def public_shard_refresh_def
+                fire_covered_listeners_def engine_index_tracked_def
+                engine_index_def engine_refresh_external_tracked_def
+                engine_refresh_external_def engine_visible_in_scope_def
+                scope_generation_def lucene_index_def lucene_refresh_def
+                lucene_visible_at_reader_def Let_def split: prod.splits)
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
   sys_mark_primary_applied:

@@ -132,6 +132,27 @@ lemma acked_realtime_needs_no_external:
   shows "realtime_get (sys_realtime st) document_id \<noteq> Realtime_not_found"
   using assms acked_realtime_get_visible by simp
 
+lemma primary_write_establishes_acked_id_live:
+  assumes "primary_occ_ok (pes_version_map (sys_primary st)) req"
+    and "pwr_kind req = Primary_delete
+         \<or> fst (primary_auto_id_step req (pes_auto_id (sys_primary st)))
+              \<noteq> Some Lucene_add_document"
+    and "system_ack_ok (system_apply_primary_write req pt st)"
+  shows "\<exists>v. system_acked_id_live
+               (system_apply_primary_write req pt st) (pwr_id req) v"
+proof -
+  from assms(1,2) obtain v where
+    hit: "lvm_get (pes_version_map (sys_primary (system_apply_primary_write req pt st)))
+            (pwr_id req) = Some v"
+    by (blast dest: system_apply_primary_accept_live_entry)
+  moreover have
+    "rgs_version_map (sys_realtime (system_apply_primary_write req pt st)) =
+       pes_version_map (sys_primary (system_apply_primary_write req pt st))"
+    by (rule system_apply_primary_write_syncs_version_map)
+  ultimately show ?thesis
+    using assms(3) by (auto simp: system_acked_id_live_def)
+qed
+
 subsection \<open>T1 — acked + refreshed \<Rightarrow> search-visible\<close>
 
 text \<open>
@@ -157,6 +178,48 @@ theorem acked_refreshed_search_visible:
   using assms
   by (auto simp: system_acked_refreshed_indexed_def engine_visible_in_scope_def
                  scope_generation_def lucene_visible_at_reader_def)
+
+lemma primary_index_then_refresh_establishes_t1:
+  assumes "primary_occ_ok (pes_version_map (sys_primary st)) req"
+    and "pwr_kind req = Primary_index"
+    and "rls_allowed (sys_listeners st)"
+    and "system_ack_ok
+           (st\<lparr>sys_primary := sys_primary (system_apply_primary_write req pt st),
+               sys_realtime := sys_realtime (system_apply_primary_write req pt st),
+               sys_listeners :=
+                 public_shard_refresh
+                   (sys_listeners (system_apply_primary_write req pt st))\<rparr>)"
+  shows "system_acked_refreshed_indexed
+           (st\<lparr>sys_primary := sys_primary (system_apply_primary_write req pt st),
+               sys_realtime := sys_realtime (system_apply_primary_write req pt st),
+               sys_listeners :=
+                 public_shard_refresh
+                   (sys_listeners (system_apply_primary_write req pt st))\<rparr>)
+           (pwr_id req) (pwr_content req)"
+proof -
+  let ?st1 = "system_apply_primary_write req pt st"
+  let ?listeners = "public_shard_refresh (sys_listeners ?st1)"
+  let ?st2 = "st\<lparr>sys_primary := sys_primary ?st1,
+                 sys_realtime := sys_realtime ?st1,
+                 sys_listeners := ?listeners\<rparr>"
+  from assms(1-3) have
+    vis: "engine_visible_in_scope (rls_searcher ?listeners) Searcher_external (pwr_id req) =
+            Some (pwr_content req)"
+    by (rule system_index_write_then_refresh_external_visible)
+  from vis have
+    "\<exists>g. esh_last_change_gen (rls_searcher ?listeners) (pwr_id req) = Some g
+       \<and> g < es_external_generation (esh_searcher (rls_searcher ?listeners))
+       \<and> lucene_docs (es_store (esh_searcher (rls_searcher ?listeners))) (pwr_id req) =
+           Some (pwr_content req)"
+    by (auto simp: engine_visible_in_scope_def scope_generation_def
+                   lucene_visible_at_reader_def split: option.splits if_splits)
+  moreover from assms(3) have "rls_allowed ?listeners"
+    by (simp add: system_apply_primary_write_preserves_allowed
+                  public_shard_refresh_preserves_allowed)
+  ultimately show ?thesis
+    using assms(4)
+    by (simp add: system_acked_refreshed_indexed_def)
+qed
 
 lemma immediate_refresh_exposes_indexed_doc:
   assumes "rls_allowed listeners"

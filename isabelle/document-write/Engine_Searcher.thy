@@ -83,6 +83,18 @@ definition engine_index_tracked ::
         esh_last_change_gen = (esh_last_change_gen esh)(document_id \<mapsto> gen)
       \<rparr>)"
 
+definition engine_delete_tracked ::
+  "document_id \<Rightarrow> engine_searcher_with_history \<Rightarrow> engine_searcher_with_history"
+  where
+  "engine_delete_tracked document_id esh =
+     (let es = esh_searcher esh;
+          gen = lucene_reader_generation (es_store es);
+          es' = es\<lparr>es_store := lucene_delete document_id (es_store es)\<rparr>
+      in \<lparr>
+        esh_searcher        = es',
+        esh_last_change_gen = (esh_last_change_gen esh)(document_id \<mapsto> gen)
+      \<rparr>)"
+
 definition engine_refresh_internal_tracked ::
   "engine_searcher_with_history \<Rightarrow> engine_searcher_with_history"
   where
