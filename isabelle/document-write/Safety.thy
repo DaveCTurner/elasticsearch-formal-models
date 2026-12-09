@@ -62,13 +62,25 @@ lemma seqno_occ_matches_live_version:
   assumes "pwr_if_seq_no req = Some if_seq_no"
     and "pwr_if_primary_term req = Some if_primary_term"
   shows "system_primary_occ_ok st req \<longleftrightarrow>
-           live_seq_no_of (pes_version_map (sys_primary st)) (pwr_id req) =
+           \<not> live_not_found_or_deleted (pes_version_map (sys_primary st)) (pwr_id req)
+           \<and> live_seq_no_of (pes_version_map (sys_primary st)) (pwr_id req) =
              Some if_seq_no
            \<and> live_primary_term_of (pes_version_map (sys_primary st)) (pwr_id req) =
                Some if_primary_term
            \<and> primary_version_ok (pes_version_map (sys_primary st)) req"
   using assms
   by (simp add: system_primary_occ_ok_def primary_occ_ok_def primary_if_seq_ok_def)
+
+lemma seqno_occ_rejects_if_seq_on_deleted_or_missing:
+  assumes "pwr_if_seq_no req = Some if_seq_no"
+    and "pwr_if_primary_term req = Some if_primary_term"
+    and "live_not_found_or_deleted (pes_version_map (sys_primary st)) (pwr_id req)"
+  shows "\<not> system_primary_occ_ok st req"
+    and "fst (primary_write_step req primary_term (sys_primary st)) =
+           Primary_reject_occ"
+  using assms
+  by (auto simp: system_primary_occ_ok_def primary_occ_ok_def primary_if_seq_ok_def
+                 primary_write_step_def plan_as_primary_def)
 
 lemma seqno_occ_rejects_stale_primary_term:
   assumes "pwr_if_seq_no req = Some if_seq_no"
@@ -232,7 +244,8 @@ lemma system_primary_occ_ok_iff_occ_match:
   assumes "pwr_if_seq_no req = Some if_seq_no"
     and "pwr_if_primary_term req = Some if_primary_term"
   shows "system_primary_occ_ok st req \<longleftrightarrow>
-           system_occ_match st (pwr_id req) if_seq_no if_primary_term
+           \<not> live_not_found_or_deleted (pes_version_map (sys_primary st)) (pwr_id req)
+           \<and> system_occ_match st (pwr_id req) if_seq_no if_primary_term
            \<and> primary_version_ok (pes_version_map (sys_primary st)) req"
   using assms
   by (simp add: system_primary_occ_ok_def primary_occ_ok_def primary_if_seq_ok_def

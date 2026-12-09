@@ -17,6 +17,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `translog_append` / sync / location order | `Translog.add` / sync; `IndexShard.syncAfterWrite` | Append then location | Location = (gen, offset) | `Translog` |
 | `engine_refresh_external` / INTERNAL scope | `Engine.SearcherScope` EXTERNAL/INTERNAL; `InternalEngine` refresh | Refresh advances gens | Façade over Lucene | `Engine_Searcher` |
 | `plan_as_primary` / `primary_write_step` | `planIndexingAsPrimary` / `planDeletionAsPrimary` (`InternalEngine` ~2067+) | OCC before seqno | Reject unchanged | `Primary_Write` |
+| `primary_if_seq_ok` rejects not-found/deleted | `InternalEngine` ~2125–2135 / ~2630–2639 (`ifSeqNo` + `currentNotFoundOrDeleted`) | OCC before seqno | No resurrect via tombstone match (M74 / FIDELITY_GAPS B1) | `Primary_Write` / `Safety` |
 | `replica_apply_step` / skip / stale / apply | `plan*AsNonPrimary`; `hasBeenProcessedBefore` (~4111) | Skip if processed | No ifSeqNo (A6) | `Replica_Apply` |
 | `plan_indexing_as_non_primary` / OpVsLucene / MSU | `planIndexingAsNonPrimary` (~2172–2208); `OpVsLuceneDocStatus` | MSU ≤ LCP ⇒ append-only | Lucene load via LVM | `Replica_Apply` |
 | `rt_global_checkpoint` / `pendingInSync` | `ReplicationTracker` GCP / in-sync / pending | Tracker update | GCP ≤ min in-sync | `Replication_Tracker` |

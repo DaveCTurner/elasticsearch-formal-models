@@ -58,12 +58,20 @@ definition live_not_found_or_deleted :: "live_version_map \<Rightarrow> document
         None \<Rightarrow> True
       | Some v \<Rightarrow> is_delete_version v)"
 
+text \<open>
+  Java \<^verbatim>\<open>planIndexingAsPrimary\<close> / \<^verbatim>\<open>planDeletionAsPrimary\<close>
+  (\<^verbatim>\<open>InternalEngine\<close> ~2125–2135, ~2630–2639): if \<open>ifSeqNo\<close> is assigned and
+  the live version is missing or a delete, the plan is a version conflict —
+  even when a tombstone happens to carry the same seqno/term (FIDELITY_GAPS B1).
+\<close>
+
 definition primary_if_seq_ok :: "live_version_map \<Rightarrow> primary_write_request \<Rightarrow> bool" where
   "primary_if_seq_ok m req \<longleftrightarrow>
      (case (pwr_if_seq_no req, pwr_if_primary_term req) of
         (None, None) \<Rightarrow> True
       | (Some if_seq_no, Some if_primary_term) \<Rightarrow>
-          live_seq_no_of m (pwr_id req) = Some if_seq_no
+          \<not> live_not_found_or_deleted m (pwr_id req)
+        \<and> live_seq_no_of m (pwr_id req) = Some if_seq_no
         \<and> live_primary_term_of m (pwr_id req) = Some if_primary_term
       | _ \<Rightarrow> False)"
 
@@ -207,15 +215,24 @@ lemma primary_if_seq_match_shape:
   assumes "pwr_if_seq_no req = Some if_seq_no"
     and "pwr_if_primary_term req = Some if_primary_term"
   shows "primary_if_seq_ok m req \<longleftrightarrow>
-           live_seq_no_of m (pwr_id req) = Some if_seq_no
+           \<not> live_not_found_or_deleted m (pwr_id req)
+           \<and> live_seq_no_of m (pwr_id req) = Some if_seq_no
            \<and> live_primary_term_of m (pwr_id req) = Some if_primary_term"
+  using assms by (simp add: primary_if_seq_ok_def)
+
+lemma primary_if_seq_rejects_not_found_or_deleted:
+  assumes "pwr_if_seq_no req = Some if_seq_no"
+    and "pwr_if_primary_term req = Some if_primary_term"
+    and "live_not_found_or_deleted m (pwr_id req)"
+  shows "\<not> primary_if_seq_ok m req"
   using assms by (simp add: primary_if_seq_ok_def)
 
 lemma primary_occ_match_shape:
   assumes "pwr_if_seq_no req = Some if_seq_no"
     and "pwr_if_primary_term req = Some if_primary_term"
   shows "primary_occ_ok m req \<longleftrightarrow>
-           live_seq_no_of m (pwr_id req) = Some if_seq_no
+           \<not> live_not_found_or_deleted m (pwr_id req)
+           \<and> live_seq_no_of m (pwr_id req) = Some if_seq_no
            \<and> live_primary_term_of m (pwr_id req) = Some if_primary_term
            \<and> primary_version_ok m req"
   using assms by (simp add: primary_occ_ok_def primary_if_seq_ok_def)

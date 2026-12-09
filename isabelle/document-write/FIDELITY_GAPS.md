@@ -184,14 +184,12 @@ actually mutates) unblocks most of the rest.
 
 ## B. Java behaviours missing or different (Medium/High, component-level)
 
-### B1. OCC accepts `ifSeqNo`/`ifPrimaryTerm` against a delete tombstone (High)
-- `Primary_Write.thy:61-68` `primary_if_seq_ok` compares `lvm_get` values, which
-  include `Delete_version`. Java `InternalEngine.java:2121-2133` (index) and
-  `:2623-2633` (delete): `ifSeqNo != UNASSIGNED && currentNotFoundOrDeleted` ⇒
-  version conflict regardless of match. The model can resurrect a deleted doc;
-  `seqno_occ_correct` (`Safety.thy:20-60`) encodes this. Fill: require
-  `¬ live_not_found_or_deleted` when `if_seq_no = Some`. *Spot-checked: model code
-  matches the description.*
+### B1. OCC accepts `ifSeqNo`/`ifPrimaryTerm` against a delete tombstone (High) — **DONE M74**
+- Was: `primary_if_seq_ok` compared `lvm_get` values including `Delete_version`.
+  Java `InternalEngine.java:2121-2133` (index) and `:2623-2633` (delete):
+  `ifSeqNo != UNASSIGNED && currentNotFoundOrDeleted` ⇒ version conflict.
+- **Fixed (M74):** `primary_if_seq_ok` requires `¬ live_not_found_or_deleted`
+  when `if_seq_no = Some`; Safety lemmas updated.
 
 ### B2. Append-only (auto-id) decision discarded on the primary (High)
 - `apply_primary_accept` drops the `lucene_index_mode` from `primary_auto_id_step`
