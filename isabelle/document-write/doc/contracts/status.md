@@ -184,6 +184,16 @@ Not a substitute for theory text.
 | Guarantee | T1 on reachable + serving-search / refreshed_for bridge (M43). |
 | Out of scope | Lucene segment/merge fidelity (Phase G non-goal). |
 
+## Auto_Id (M45)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Well-formed ⇒ maxUnsafe ≤ maxSeen; both ≥ unset (-1). |
+| Guarantee | `update_auto_id_timestamp` raises maxSeen; raises maxUnsafe iff unsafe. |
+| Guarantee | Retry ⇒ `may_have_been_indexed_before` true and bumps maxUnsafe. |
+| Guarantee | Non-retry ⇒ may-have iff maxUnsafe ≥ ts; advances seen only. |
+| Rely | Callers only pass ts ≥ -1; append-only strategy in M46. |
+
 ## Safety / T3 (M18)
 
 | Role | Claim |

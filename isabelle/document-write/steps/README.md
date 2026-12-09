@@ -138,7 +138,9 @@ its brief. Write the next brief after reading the previous report.
 | M44 | [M44.md](M44.md) | Phase H docs/inventory | done ([M44-report.md](M44-report.md)) |
 | M44-R | [M44-R.md](M44-R.md) | Review Phase H inventory | done ([M44-R-report.md](M44-R-report.md)) |
 | M44-C | [M44-C.md](M44-C.md) | Phase H inventory contracts | done ([M44-C-report.md](M44-C-report.md)) |
-| M45 | — | Auto_Id core | pending |
+| M45 | [M45.md](M45.md) | Auto_Id core | done ([M45-report.md](M45-report.md)) |
+| M45-R | [M45-R.md](M45-R.md) | Review Auto_Id core | done ([M45-R-report.md](M45-R-report.md)) |
+| M45-C | [M45-C.md](M45-C.md) | Auto_Id core contracts | done ([M45-C-report.md](M45-C-report.md)) |
 | M46 | — | Auto_Id append-only vs update | pending |
 | M47 | — | Auto_Id commit userData | pending |
 | M48 | — | Safe_Commit | pending |

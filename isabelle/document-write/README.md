@@ -124,7 +124,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | Phase G | complete through M43 |
 | M44 | done (Phase H docs/inventory) |
 | M44-R/C | done |
-| M45–M56 | pending (Phase H — Java fidelity; see §8) |
+| M45 | done (Auto_Id core) |
+| M45-R/C | done |
+| M46–M56 | pending (Phase H — Java fidelity; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 
