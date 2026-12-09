@@ -109,14 +109,15 @@ Not a substitute for theory text.
 | Guarantee | WAIT_UNTIL registers listener; fires when location covered. |
 | Rely | Post-recovery enable before listeners are live. |
 
-## Primary_Promotion (M14 / M21 / M28)
+## Primary_Promotion (M14 / M21 / M28 / M29)
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | Happy path: idle → term bump → fill gaps → resync done. |
+| Guarantee | Happy path: idle → term bump → fill gaps → resync stream → resync done. |
 | Guarantee | Successful term bump increments primary term and sets resync pending. |
 | Guarantee | Failed/thrown cluster-state RMW leaves promotion state unchanged. |
 | Guarantee | Gap fill (M28): NoOps advance processed to existing max; sync sets persisted to max; max unchanged. |
+| Guarantee | Resync (M29): send moves remaining→in-flight; ack requires in-flight; complete only when drained. |
 | Rely | Cluster_State RMW alphabet; LCP for gap fill. |
 
 ## Recovery (M15 / M22)
@@ -152,6 +153,7 @@ Not a substitute for theory text.
 | Guarantee | `system_reachable` ⇒ `system_guarantee_holds` (M26 LTS skeleton). |
 | Guarantee | Acquire only when `¬ holds_doc_id_lock`; locked primary write requires hold (M27 / A5). |
 | Guarantee | Promotion gap NoOp / finish / composite fillSeqNoGaps steps (M28). |
+| Guarantee | PrimaryReplicaSyncer start / send / ack / complete steps (M29). |
 | Out of scope | T1–T3 proved in Safety (M18–M20); full disruption alphabet in later G. |
 
 ## Safety / T3 (M18)

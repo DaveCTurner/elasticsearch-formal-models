@@ -8,14 +8,16 @@ text \<open>
   Primary promotion (pin promotion / \<^verbatim>\<open>fillSeqNoGaps\<close> /
   \<^verbatim>\<open>PrimaryReplicaSyncer\<close>). Alphabet: term bump via cluster-state RMW
   (success or failed/thrown), gap fill via successive NoOps to
-  \<^verbatim>\<open>maxSeqNo\<close> then sync/persist (M28), resync record. Failed/thrown
-  cluster-state outcomes leave the promotion state unchanged (M21).
+  \<^verbatim>\<open>maxSeqNo\<close> then sync/persist (M28), PrimaryReplicaSyncer op stream
+  (M29). Failed/thrown cluster-state outcomes leave the promotion state
+  unchanged (M21).
 \<close>
 
 datatype promotion_phase =
     Promotion_idle
   | Promotion_term_bumped
   | Promotion_gaps_filled
+  | Promotion_resyncing
   | Promotion_resync_done
 
 record primary_promotion_state =
@@ -24,17 +26,23 @@ record primary_promotion_state =
   pps_lcp :: local_checkpoint_tracker
   pps_cluster :: cluster_state_register
   pps_resync_pending :: bool
+  pps_resync_remaining :: "seq_no list"
+  pps_resync_in_flight :: "seq_no set"
+  pps_resync_acked :: "seq_no set"
 
 definition primary_promotion_initial ::
   "primary_term \<Rightarrow> cluster_state \<Rightarrow> primary_promotion_state"
   where
   "primary_promotion_initial term initial_cs =
      \<lparr>
-       pps_phase          = Promotion_idle,
-       pps_primary_term   = term,
-       pps_lcp            = lcp_initial,
-       pps_cluster        = \<lparr>cluster_state_value = initial_cs\<rparr>,
-       pps_resync_pending = False
+       pps_phase             = Promotion_idle,
+       pps_primary_term      = term,
+       pps_lcp               = lcp_initial,
+       pps_cluster           = \<lparr>cluster_state_value = initial_cs\<rparr>,
+       pps_resync_pending    = False,
+       pps_resync_remaining  = [],
+       pps_resync_in_flight  = {},
+       pps_resync_acked      = {}
      \<rparr>"
 
 definition bump_primary_term ::
@@ -121,12 +129,70 @@ text \<open>
   \<^const>\<open>promotion_finish_gap_fill\<close>.
 \<close>
 
+subsection \<open>PrimaryReplicaSyncer stream (M29)\<close>
+
+text \<open>
+  Java \<^verbatim>\<open>PrimaryReplicaSyncer.resync\<close>: snapshot ops from
+  \<open>lastKnownGlobalCheckpoint + 1\<close> through max, send in batches
+  (\<^verbatim>\<open>ResyncReplicationRequest\<close>), await replica responses, then complete.
+  We model the stream as remaining / in-flight / acked seqno sets.
+\<close>
+
+definition seqnos_from_to :: "seq_no \<Rightarrow> seq_no \<Rightarrow> seq_no list" where
+  "seqnos_from_to lo hi =
+     (if lo \<le> hi then map (\<lambda>i. lo + int i) [0..<Suc (nat (hi - lo))] else [])"
+
+definition start_primary_replica_sync ::
+  "seq_no \<Rightarrow> primary_promotion_state \<Rightarrow> primary_promotion_state"
+  where
+  "start_primary_replica_sync starting_seq_no st =
+     (if pps_phase st \<noteq> Promotion_gaps_filled \<or> \<not> pps_resync_pending st then st
+      else
+        let max_sn = lcp_max_seq_no (pps_lcp st)
+        in st\<lparr>
+             pps_phase            := Promotion_resyncing,
+             pps_resync_remaining := seqnos_from_to starting_seq_no max_sn,
+             pps_resync_in_flight := {},
+             pps_resync_acked     := {}
+           \<rparr>)"
+
+definition resync_send_one ::
+  "primary_promotion_state \<Rightarrow> primary_promotion_state"
+  where
+  "resync_send_one st =
+     (if pps_phase st \<noteq> Promotion_resyncing then st
+      else case pps_resync_remaining st of
+             [] \<Rightarrow> st
+           | sn # rest \<Rightarrow>
+               st\<lparr>
+                 pps_resync_remaining := rest,
+                 pps_resync_in_flight := insert sn (pps_resync_in_flight st)
+               \<rparr>)"
+
+definition resync_ack_one ::
+  "seq_no \<Rightarrow> primary_promotion_state \<Rightarrow> primary_promotion_state"
+  where
+  "resync_ack_one sn st =
+     (if pps_phase st \<noteq> Promotion_resyncing then st
+      else if sn \<notin> pps_resync_in_flight st then st
+      else
+        st\<lparr>
+          pps_resync_in_flight := pps_resync_in_flight st - {sn},
+          pps_resync_acked     := insert sn (pps_resync_acked st)
+        \<rparr>)"
+
 definition complete_primary_replica_sync ::
   "primary_promotion_state \<Rightarrow> primary_promotion_state"
   where
   "complete_primary_replica_sync st =
-     (if pps_phase st \<noteq> Promotion_gaps_filled then st
-      else st\<lparr>pps_phase := Promotion_resync_done, pps_resync_pending := False\<rparr>)"
+     (if pps_phase st \<noteq> Promotion_resyncing then st
+      else if pps_resync_remaining st \<noteq> [] \<or> pps_resync_in_flight st \<noteq> {}
+           then st
+      else
+        st\<lparr>
+          pps_phase          := Promotion_resync_done,
+          pps_resync_pending := False
+        \<rparr>)"
 
 lemma bump_requires_idle:
   assumes "pps_phase st \<noteq> Promotion_idle"
@@ -223,26 +289,69 @@ lemma promotion_finish_gap_fill_phase:
   shows "pps_phase (promotion_finish_gap_fill st) = Promotion_gaps_filled"
   using assms by (simp add: promotion_finish_gap_fill_def Let_def)
 
-lemma sync_completes_after_gaps:
+lemma start_resync_after_gaps:
   assumes "pps_phase st = Promotion_gaps_filled"
+    and "pps_resync_pending st"
+  shows "pps_phase (start_primary_replica_sync starting st) = Promotion_resyncing"
+    and "pps_resync_remaining (start_primary_replica_sync starting st) =
+           seqnos_from_to starting (lcp_max_seq_no (pps_lcp st))"
+  using assms by (simp_all add: start_primary_replica_sync_def Let_def)
+
+lemma resync_send_moves_to_in_flight:
+  assumes "pps_phase st = Promotion_resyncing"
+    and "pps_resync_remaining st = sn # rest"
+  shows "pps_resync_remaining (resync_send_one st) = rest"
+    and "sn \<in> pps_resync_in_flight (resync_send_one st)"
+  using assms by (simp_all add: resync_send_one_def)
+
+lemma resync_ack_moves_to_acked:
+  assumes "pps_phase st = Promotion_resyncing"
+    and "sn \<in> pps_resync_in_flight st"
+  shows "sn \<notin> pps_resync_in_flight (resync_ack_one sn st)"
+    and "sn \<in> pps_resync_acked (resync_ack_one sn st)"
+  using assms by (simp_all add: resync_ack_one_def)
+
+lemma resync_ack_requires_in_flight:
+  assumes "pps_phase st = Promotion_resyncing"
+    and "sn \<notin> pps_resync_in_flight st"
+  shows "resync_ack_one sn st = st"
+  using assms by (simp add: resync_ack_one_def)
+
+lemma complete_resync_when_drained:
+  assumes "pps_phase st = Promotion_resyncing"
+    and "pps_resync_remaining st = []"
+    and "pps_resync_in_flight st = {}"
   shows "pps_phase (complete_primary_replica_sync st) = Promotion_resync_done"
     and "\<not> pps_resync_pending (complete_primary_replica_sync st)"
   using assms by (simp_all add: complete_primary_replica_sync_def)
 
-lemma promotion_order_term_then_gaps_then_sync:
+lemma complete_resync_blocked_while_pending:
+  assumes "pps_phase st = Promotion_resyncing"
+    and "pps_resync_remaining st \<noteq> [] \<or> pps_resync_in_flight st \<noteq> {}"
+  shows "complete_primary_replica_sync st = st"
+  using assms by (auto simp: complete_primary_replica_sync_def)
+
+lemma promotion_order_term_gaps_resync:
   assumes "pps_phase st = Promotion_idle"
+    and "pps_resync_remaining st = []"
+    and "pps_resync_in_flight st = {}"
     and "cluster_state_rmw_allowed
              (cluster_state_value (pps_cluster st))
              modify_step
              (Cluster_state_success new_state)"
+    and "starting > lcp_max_seq_no (pps_lcp st)"
   shows "pps_phase
            (complete_primary_replica_sync
-              (fill_seq_no_gaps
-                 (bump_primary_term modify_step (Cluster_state_success new_state) st))) =
+              (start_primary_replica_sync starting
+                 (fill_seq_no_gaps
+                    (bump_primary_term modify_step
+                       (Cluster_state_success new_state) st)))) =
          Promotion_resync_done"
   using assms
   by (simp add: bump_primary_term_def fill_seq_no_gaps_def
-                complete_primary_replica_sync_def)
+                start_primary_replica_sync_def complete_primary_replica_sync_def
+                seqnos_from_to_def lcp_apply_gap_noops_def
+                lcp_mark_persisted_def Let_def)
 
 subsection \<open>Faults (failed / thrown cluster-state updates)\<close>
 

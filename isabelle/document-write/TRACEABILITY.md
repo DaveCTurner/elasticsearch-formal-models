@@ -22,7 +22,8 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `replication_may_ack` / replica success count | `ReplicationOperation.execute`; `WritePrimaryResult` | After required replicas | Ack ⇒ primary applied | `Replication_Operation` |
 | `realtime_get` / version-map hit | `InternalEngine.get` / `getFromTranslog`; `TransportGetAction` | Under lock | No EXTERNAL required | `Realtime_Get` |
 | `post_write_refresh` / WAIT_UNTIL / IMMEDIATE | `PostWriteRefresh`; `RefreshListeners`; `WriteRequest.RefreshPolicy` | Policy case | Inert until post-recovery | `Refresh_Listeners` |
-| `bump_primary_term` / `fill_seq_no_gaps` / gap NoOp / sync done | Primary term via CS; `InternalEngine.fillSeqNoGaps` (~607); `PrimaryReplicaSyncer` | Phase machine | Gap NoOps + persist M28; syncer shell until M29 | `Primary_Promotion` / `System` |
+| `bump_primary_term` / `fill_seq_no_gaps` / gap NoOp / sync done | Primary term via CS; `InternalEngine.fillSeqNoGaps` (~607) | Phase machine | Gap NoOps + persist M28 | `Primary_Promotion` / `System` |
+| `start_primary_replica_sync` / send / ack / complete | `PrimaryReplicaSyncer.resync` / `SnapshotSender` | Batch send + response | Seqno stream; no byte chunks / trimmedAbove | `Primary_Promotion` / `System` |
 | `recovery_copy_files` / replay / `post_recovery` | `RecoverySourceHandler` / `RecoveryTarget` / `postRecovery` | Phase machine | Shell until M30–M31; disk-copy | `Recovery` |
 | `relocation_drain` / force refresh / handoff | `IndexShard.relocated`; `ReplicationTracker` handoff | Phase machine | Shell until M32 | `Relocation` |
 | `system_guarantee_holds` / listeners after recovery | Composition of above | Record fields | LTS skeleton M26; Doc_Id_Lock steps M27 | `System` |

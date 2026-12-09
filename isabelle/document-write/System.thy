@@ -275,9 +275,9 @@ lemma sys_recovery_of_primary_update [simp]:
   by simp
 
 text \<open>
-  Skeleton alphabet (M26) plus Doc_Id_Lock steps (M27) and fillSeqNoGaps
-  alphabet (M28). Peer-recovery/syncer fidelity comes in later Phase-G
-  milestones.
+  Skeleton alphabet (M26) plus Doc_Id_Lock (M27), fillSeqNoGaps (M28), and
+  PrimaryReplicaSyncer stream (M29). Peer-recovery fidelity comes in later
+  Phase-G milestones.
 \<close>
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -312,6 +312,32 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      pps_phase pps = Promotion_term_bumped \<Longrightarrow>
      system_step st
        (st\<lparr>sys_promotion := Some (fill_seq_no_gaps pps)\<rparr>)"
+| sys_start_primary_replica_sync:
+    "sys_promotion st = Some pps \<Longrightarrow>
+     pps_phase pps = Promotion_gaps_filled \<Longrightarrow>
+     pps_resync_pending pps \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_promotion :=
+             Some (start_primary_replica_sync starting pps)\<rparr>)"
+| sys_resync_send_one:
+    "sys_promotion st = Some pps \<Longrightarrow>
+     pps_phase pps = Promotion_resyncing \<Longrightarrow>
+     pps_resync_remaining pps \<noteq> [] \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_promotion := Some (resync_send_one pps)\<rparr>)"
+| sys_resync_ack_one:
+    "sys_promotion st = Some pps \<Longrightarrow>
+     pps_phase pps = Promotion_resyncing \<Longrightarrow>
+     sn \<in> pps_resync_in_flight pps \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_promotion := Some (resync_ack_one sn pps)\<rparr>)"
+| sys_complete_primary_replica_sync:
+    "sys_promotion st = Some pps \<Longrightarrow>
+     pps_phase pps = Promotion_resyncing \<Longrightarrow>
+     pps_resync_remaining pps = [] \<Longrightarrow>
+     pps_resync_in_flight pps = {} \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_promotion := Some (complete_primary_replica_sync pps)\<rparr>)"
 | sys_relocation_fail_step:
     "sys_relocation st = Some rel \<Longrightarrow>
      rel_phase rel \<noteq> Relocation_handed_off \<Longrightarrow>
@@ -405,6 +431,38 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
+  case (sys_start_primary_replica_sync pps starting)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_resync_send_one pps)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_resync_ack_one pps sn)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_complete_primary_replica_sync pps)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
   case (sys_relocation_fail_step rel)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -465,6 +523,22 @@ next
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next
   case (sys_fill_seq_no_gaps pps)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_start_primary_replica_sync pps starting)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_resync_send_one pps)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_resync_ack_one pps sn)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_complete_primary_replica_sync pps)
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next

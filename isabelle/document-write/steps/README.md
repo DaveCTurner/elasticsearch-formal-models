@@ -90,7 +90,9 @@ its brief. Write the next brief after reading the previous report.
 | M28 | [M28.md](M28.md) | fillSeqNoGaps fidelity | done ([M28-report.md](M28-report.md)) |
 | M28-R | [M28-R.md](M28-R.md) | Review fillSeqNoGaps | done ([M28-R-report.md](M28-R-report.md)) |
 | M28-C | [M28-C.md](M28-C.md) | fillSeqNoGaps contracts | done ([M28-C-report.md](M28-C-report.md)) |
-| M29 | — | PrimaryReplicaSyncer | pending |
+| M29 | [M29.md](M29.md) | PrimaryReplicaSyncer | done ([M29-report.md](M29-report.md)) |
+| M29-R | [M29-R.md](M29-R.md) | Review PrimaryReplicaSyncer | done ([M29-R-report.md](M29-R-report.md)) |
+| M29-C | [M29-C.md](M29-C.md) | PrimaryReplicaSyncer contracts | done ([M29-C-report.md](M29-C-report.md)) |
 | M30 | — | Peer-recovery file phase | pending |
 | M31 | — | Peer-recovery translog/finalize | pending |
 | M32 | — | Deepen Relocation | pending |
