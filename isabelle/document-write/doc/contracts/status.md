@@ -111,13 +111,14 @@ Not a substitute for theory text.
 | Guarantee | WAIT_UNTIL registers listener; fires when location covered. |
 | Rely | Post-recovery enable before listeners are live. |
 
-## Refresh_API (M56)
+## Refresh_API (M56 / M57)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | Public shard refresh inert while listeners not allowed. |
 | Guarantee | When allowed, advances EXTERNAL independently of write RefreshPolicy. |
 | Guarantee | Preserves `rls_allowed` and `rls_synced_through`. |
+| Guarantee | Force refresh (M57): no-op under listener cap; at/above cap forces EXTERNAL (`too_many_listeners`). |
 | Rely | Same listener/searcher state as M13; System step `sys_public_shard_refresh`. |
 
 ## Primary_Promotion (M14 / M21 / M28 / M29)
