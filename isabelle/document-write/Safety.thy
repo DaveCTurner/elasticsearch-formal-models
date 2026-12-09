@@ -83,4 +83,33 @@ lemma seqno_occ_rejects_stale_primary_term:
   by (auto simp: system_primary_occ_ok_def primary_occ_ok_def
                  primary_write_step_def plan_as_primary_def)
 
+subsection \<open>T2 — acked \<Rightarrow> realtime-get-visible\<close>
+
+text \<open>
+  On an acked write, if the realtime view carries the primary’s live version map
+  entry for that id (composition wiring), realtime get succeeds without EXTERNAL.
+\<close>
+
+definition system_acked_id_live ::
+  "system_state \<Rightarrow> document_id \<Rightarrow> live_version_value \<Rightarrow> bool"
+  where
+  "system_acked_id_live st document_id v \<longleftrightarrow>
+     system_ack_ok st
+     \<and> lvm_get (pes_version_map (sys_primary st)) document_id = Some v
+     \<and> lvm_get (rgs_version_map (sys_realtime st)) document_id = Some v"
+
+theorem acked_realtime_get_visible:
+  assumes "system_acked_id_live st document_id v"
+  shows "realtime_get (sys_realtime st) document_id =
+           Realtime_from_version_map v"
+    and "realtime_visible_without_external (sys_realtime st) document_id"
+  using assms
+  by (simp_all add: system_acked_id_live_def realtime_from_version_map
+                    version_map_hit_is_realtime_visible)
+
+lemma acked_realtime_needs_no_external:
+  assumes "system_acked_id_live st document_id v"
+  shows "realtime_get (sys_realtime st) document_id \<noteq> Realtime_not_found"
+  using assms acked_realtime_get_visible by simp
+
 end

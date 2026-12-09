@@ -60,4 +60,7 @@ its brief. Write the next brief after reading the previous report.
 | M18 | [M18.md](M18.md) | T3 seqno OCC | done ([M18-report.md](M18-report.md)) |
 | M18-R | [M18-R.md](M18-R.md) | Review T3 | done ([M18-R-report.md](M18-R-report.md)) |
 | M18-C | [M18-C.md](M18-C.md) | T3 contracts | done ([M18-C-report.md](M18-C-report.md)) |
-| M19 | — | T2 realtime visibility | pending |
+| M19 | [M19.md](M19.md) | T2 realtime visibility | done ([M19-report.md](M19-report.md)) |
+| M19-R | [M19-R.md](M19-R.md) | Review T2 | done ([M19-R-report.md](M19-R-report.md)) |
+| M19-C | [M19-C.md](M19-C.md) | T2 contracts | done ([M19-C-report.md](M19-C-report.md)) |
+| M20 | — | T1 search visibility | pending |

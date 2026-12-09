@@ -148,3 +148,9 @@ Not a substitute for theory text.
 | --- | --- |
 | Guarantee | `seqno_occ_correct` — accept iff OCC; reject unchanged; accept assigns seqno. |
 | Guarantee | Stale primary term rejects. |
+
+## Safety / T2 (M19)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | `acked_realtime_get_visible` — acked live id ⇒ realtime from version map, no EXTERNAL. |

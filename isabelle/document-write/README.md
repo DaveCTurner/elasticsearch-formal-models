@@ -70,7 +70,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M17-R/C | done |
 | M18 | done (T3) |
 | M18-R/C | done |
-| M19+ | pending (T2) |
+| M19 | done (T2) |
+| M19-R/C | done |
+| M20+ | pending (T1) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 
