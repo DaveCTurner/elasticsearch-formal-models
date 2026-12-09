@@ -178,7 +178,8 @@ Not a substitute for theory text.
 | Guarantee | Message bag send/deliver/drop/duplicate (M37 / A3); bag steps do not grant ack. |
 | Guarantee | Capture baseline / crash restore (M38 / A4); crash clears version map; LCP at persisted; no silent ack. |
 | Guarantee | Stale CS view / adversary RMW / rmw-from-view (M39 / A13); stale success refused; no silent ack. |
-| Out of scope | T1–T3 proved in Safety (M18–M20); full disruption alphabet in later G. |
+| Guarantee | Refined Predicates over System (M40): acked / refreshed_for / serving_* / visibility / OCC. |
+| Out of scope | T1–T3 proved in Safety (M18–M20); disruption strengthenings M41–M43. |
 
 ## Safety / T3 (M18)
 

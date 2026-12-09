@@ -1,5 +1,5 @@
 theory Safety
-  imports System
+  imports System Predicates_System
 begin
 
 section \<open>Headline safety theorems\<close>

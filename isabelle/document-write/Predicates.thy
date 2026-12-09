@@ -6,9 +6,10 @@ section \<open>Visibility and OCC predicates (shapes frozen at M1)\<close>
 
 text \<open>
   These definitions fix the \<^emph>\<open>shapes\<close> used by headline sketches T1–T3 in
-  README §4. Concrete models of execution history and shard state are refined
-  in place by later milestones; theorem \<^emph>\<open>statements\<close> keep quantifying over
-  these names. Until system composition (M17), do not prove T1–T3.
+  README §4. M40 refines the opaque roles over \<^verbatim>\<open>system_state\<close> in
+  \<^verbatim>\<open>Predicates_System\<close> (acked / refreshed_for / serving_* / visibility /
+  OCC). This theory keeps \<^verbatim>\<open>document_content\<close> and the abstract carriers for
+  early components (e.g. Lucene).
 \<close>
 
 subsection \<open>Document content\<close>

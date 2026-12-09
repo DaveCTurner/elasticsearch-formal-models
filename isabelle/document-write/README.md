@@ -113,7 +113,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M38-R/C | done |
 | M39 | done (A13 stale Cluster_State) |
 | M39-R/C | done |
-| M40–M43 | pending (Phase G — see §8) |
+| M40 | done (refine Predicates) |
+| M40-R/C | done |
+| M41–M43 | pending (Phase G — see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 
