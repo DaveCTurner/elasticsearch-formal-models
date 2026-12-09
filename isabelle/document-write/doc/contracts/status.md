@@ -46,3 +46,12 @@ Not a substitute for theory text.
 | Guarantee | Sync up to a present location covers that location (and prior synced ≤ it). |
 | Guarantee | Successive appends produce ordered locations (generation, then offset). |
 | Rely | Callers use `translog_location_le` for WAIT_UNTIL / durability frontiers. |
+
+## Engine_Searcher (M7)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | INTERNAL refresh advances internal generation only. |
+| Guarantee | EXTERNAL refresh advances both generations. |
+| Guarantee | EXTERNAL visibility requires change generation `<` EXTERNAL generation (ops in that refresh). |
+| Rely | Lucene refresh/index from M3; scopes are this façade, not Lucene itself. |

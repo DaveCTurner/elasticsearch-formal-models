@@ -24,4 +24,7 @@ its brief. Write the next brief after reading the previous report.
 | M6 | [M6.md](M6.md) | Translog | done ([M6-report.md](M6-report.md)) |
 | M6-R | [M6-R.md](M6-R.md) | Review Translog | done ([M6-R-report.md](M6-R-report.md)) |
 | M6-C | [M6-C.md](M6-C.md) | Translog contracts | done ([M6-C-report.md](M6-C-report.md)) |
-| M7 | — | Engine_Searcher | pending |
+| M7 | [M7.md](M7.md) | Engine_Searcher | done ([M7-report.md](M7-report.md)) |
+| M7-R | [M7-R.md](M7-R.md) | Review Engine_Searcher | done ([M7-R-report.md](M7-R-report.md)) |
+| M7-C | [M7-C.md](M7-C.md) | Engine_Searcher contracts | done ([M7-C-report.md](M7-C-report.md)) |
+| M8 | — | Primary_Write | pending |

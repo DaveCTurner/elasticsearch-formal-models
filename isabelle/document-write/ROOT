@@ -10,3 +10,4 @@ session Elasticsearch_Document_Write = HOL +
     "Local_Checkpoint_Tracker"
     "Live_Version_Map"
     "Translog"
+    "Engine_Searcher"
