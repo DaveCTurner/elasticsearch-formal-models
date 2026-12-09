@@ -2,3 +2,9 @@ session Elasticsearch_Document_Write = HOL +
   sessions "HOL-Library"
   theories
     "Identifiers"
+    "Transition_System"
+    "Doc_Id_Lock"
+    "Predicates"
+    "Cluster_State"
+    "Lucene"
+    "Local_Checkpoint_Tracker"

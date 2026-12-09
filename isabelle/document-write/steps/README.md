@@ -5,6 +5,6 @@ its brief. Write the next brief after reading the previous report.
 
 | Step | Brief | What | Status |
 | --- | --- | --- | --- |
-| M0 | [M0.md](M0.md) | Pin, session, docs, inventory Java notes | done (this commit) |
-| M0-R | *(orchestrator)* | Review M0 docs/notes before M1 | todo |
-| M1 | *(after M0-R)* | Foundations; freeze T1–T3 shapes | todo |
+| M0 | [M0.md](M0.md) | Pin, session, docs, inventory Java notes | done |
+| M0-R | [M0-R.md](M0-R.md) | Review M0 docs/notes | done ([M0-R-report.md](M0-R-report.md)) |
+| M1 | [M1.md](M1.md) | Foundations; freeze T1–T3 shapes | todo |

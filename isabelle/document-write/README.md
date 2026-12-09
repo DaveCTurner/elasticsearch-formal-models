@@ -32,8 +32,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 
 | Milestone | Status |
 | --- | --- |
-| M0 | done (this landing) — ready for M0-R |
-| M1+ | not started |
+| M0 | done |
+| M0-R | done |
+| M1+ | in progress |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 
@@ -122,9 +123,9 @@ Close each M≥1 with M\<n\>-R then M\<n\>-C; tag `m<n>`.
 
 ## 9. Decisions recorded at M0
 
-See [doc/decisions.md](doc/decisions.md) (D1–D8): no monolith; one component per
+See [doc/decisions.md](doc/decisions.md) (D1–D9): no monolith; one component per
 milestone; headlines after composition; Cluster_State RMW; abstract Lucene;
-faithful subjects; Java-close names; shared theories.
+faithful subjects; Java-close names; shared theories; elasticsearch pin.
 
 ## 10. Layout
 
