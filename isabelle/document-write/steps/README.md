@@ -126,7 +126,9 @@ its brief. Write the next brief after reading the previous report.
 | M40 | [M40.md](M40.md) | Refine Predicates | done ([M40-report.md](M40-report.md)) |
 | M40-R | [M40-R.md](M40-R.md) | Review refined Predicates | done ([M40-R-report.md](M40-R-report.md)) |
 | M40-C | [M40-C.md](M40-C.md) | Refined Predicates contracts | done ([M40-C-report.md](M40-C-report.md)) |
-| M41 | — | T3 across disruption | pending |
+| M41 | [M41.md](M41.md) | T3 across disruption | done ([M41-report.md](M41-report.md)) |
+| M41-R | [M41-R.md](M41-R.md) | Review T3 across disruption | done ([M41-R-report.md](M41-R-report.md)) |
+| M41-C | [M41-C.md](M41-C.md) | T3 across disruption contracts | done ([M41-C-report.md](M41-C-report.md)) |
 | M42 | — | T2 across disruption | pending |
 | M43 | — | T1 across disruption | pending |
 

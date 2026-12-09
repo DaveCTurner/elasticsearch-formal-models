@@ -198,5 +198,118 @@ lemma system_acked_refreshed_stable_under_recovery_fail:
   by (simp add: system_acked_refreshed_indexed_def system_ack_ok_def
                 recovery_fail_def)
 
+subsection \<open>T3 across disruption (M41)\<close>
+
+text \<open>
+  Seqno OCC remains a property of the primary live map on reachable states,
+  including under Phase G disruption steps that do not rewrite that map.
+  Crash clears the map, so prior ifSeqNo/ifPrimaryTerm matches fail.
+\<close>
+
+theorem seqno_occ_correct_on_reachable:
+  fixes st :: system_state
+    and req :: primary_write_request
+    and primary_term :: primary_term
+  assumes "system_reachable st"
+    and "pwr_if_seq_no req = Some if_seq_no"
+    and "pwr_if_primary_term req = Some if_primary_term"
+  shows
+    "(fst (primary_write_step req primary_term (sys_primary st)) = Primary_accept)
+     \<longleftrightarrow> system_primary_occ_ok st req"
+    and
+    "(\<not> system_primary_occ_ok st req \<longrightarrow>
+        snd (snd (primary_write_step req primary_term (sys_primary st))) =
+          sys_primary st
+        \<and> fst (snd (primary_write_step req primary_term (sys_primary st))) = None)"
+    and
+    "(system_primary_occ_ok st req \<longrightarrow>
+        fst (primary_write_step req primary_term (sys_primary st)) = Primary_accept
+        \<and> fst (snd (primary_write_step req primary_term (sys_primary st))) =
+             Some (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1))"
+  using assms(2,3) by (rule seqno_occ_correct)+
+
+lemma system_primary_occ_ok_iff_occ_match:
+  assumes "pwr_if_seq_no req = Some if_seq_no"
+    and "pwr_if_primary_term req = Some if_primary_term"
+  shows "system_primary_occ_ok st req \<longleftrightarrow>
+           system_occ_match st (pwr_id req) if_seq_no if_primary_term"
+  using assms
+  by (simp add: system_primary_occ_ok_def primary_occ_ok_def system_occ_match_iff_live)
+
+lemma system_primary_occ_ok_stable_under_messages:
+  "system_primary_occ_ok (st\<lparr>sys_messages := b\<rparr>) req = system_primary_occ_ok st req"
+  by (simp add: system_primary_occ_ok_def)
+
+lemma system_primary_occ_ok_stable_under_baseline:
+  "system_primary_occ_ok (st\<lparr>sys_baseline := b\<rparr>) req = system_primary_occ_ok st req"
+  by (simp add: system_primary_occ_ok_def)
+
+lemma system_primary_occ_ok_stable_under_cs_view:
+  "system_primary_occ_ok (st\<lparr>sys_cs_view := v\<rparr>) req = system_primary_occ_ok st req"
+  by (simp add: system_primary_occ_ok_def)
+
+lemma system_primary_occ_ok_stable_under_routing:
+  "system_primary_occ_ok (st\<lparr>sys_routing := r\<rparr>) req = system_primary_occ_ok st req"
+  by (simp add: system_primary_occ_ok_def)
+
+lemma system_primary_occ_ok_stable_under_cs_observer_set:
+  "system_primary_occ_ok (system_set_cs_observer st obs) req =
+     system_primary_occ_ok st req"
+  by (simp add: system_primary_occ_ok_def system_set_cs_observer_def)
+
+lemma crash_clears_primary_occ_ok:
+  assumes "pwr_if_seq_no req = Some if_seq_no"
+    and "pwr_if_primary_term req = Some if_primary_term"
+  shows "\<not> system_primary_occ_ok
+            (st\<lparr>sys_primary :=
+                  \<lparr>pes_version_map =
+                     ve_version_map (restore_after_crash (sys_baseline st)),
+                   pes_lcp = ve_lcp (restore_after_crash (sys_baseline st))\<rparr>,
+                sys_held_doc_ids := {},
+                sys_realtime := realtime_get_initial\<rparr>)
+            req"
+  using assms
+  by (simp add: system_primary_occ_ok_def primary_occ_ok_def restore_after_crash_def
+                live_seq_no_of_def lvm_get_def lvm_initial_def)
+
+lemma crash_rejects_prior_if_seq_no:
+  assumes "pwr_if_seq_no req = Some if_seq_no"
+    and "pwr_if_primary_term req = Some if_primary_term"
+  shows "fst (primary_write_step req primary_term
+                (sys_primary
+                   (st\<lparr>sys_primary :=
+                         \<lparr>pes_version_map =
+                            ve_version_map (restore_after_crash (sys_baseline st)),
+                          pes_lcp = ve_lcp (restore_after_crash (sys_baseline st))\<rparr>,
+                       sys_held_doc_ids := {},
+                       sys_realtime := realtime_get_initial\<rparr>))) =
+           Primary_reject_occ"
+proof -
+  from crash_clears_primary_occ_ok[OF assms]
+  have "\<not> primary_occ_ok
+          (pes_version_map
+             (sys_primary
+                (st\<lparr>sys_primary :=
+                      \<lparr>pes_version_map =
+                         ve_version_map (restore_after_crash (sys_baseline st)),
+                       pes_lcp = ve_lcp (restore_after_crash (sys_baseline st))\<rparr>,
+                    sys_held_doc_ids := {},
+                    sys_realtime := realtime_get_initial\<rparr>)))
+          req"
+    by (simp add: system_primary_occ_ok_def)
+  then show ?thesis
+    by (simp add: primary_write_step_def plan_as_primary_def)
+qed
+
+lemma crash_clears_held_doc_locks:
+  "sys_held_doc_ids
+     (st\<lparr>sys_primary :=
+           \<lparr>pes_version_map =
+              ve_version_map (restore_after_crash (sys_baseline st)),
+            pes_lcp = ve_lcp (restore_after_crash (sys_baseline st))\<rparr>,
+         sys_held_doc_ids := {},
+         sys_realtime := realtime_get_initial\<rparr>) = {}"
+  by simp
+
 end
 

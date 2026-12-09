@@ -41,6 +41,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `capture_baseline` / `crash_step` / `sys_crash` | Engine crash / durable recovery baseline (A4) | Flushed Lucene + synced translog + persisted LCP | Version map not durable (M38) | `Crash_Durability` / `System` |
 | `sys_cs_view` / refresh / adversary RMW / rmw-from-view | Master failover as stale CS + failed-late RMW (A13) | Local view vs register | Stale success refused (M39) | `Stale_Cluster_State` / `System` |
 | `system_acked` / `system_refreshed_for` / `system_serving_*` / visibility | Predicate shapes over System reachable (M40) | System fields | No new headlines yet | `Predicates_System` |
+| `seqno_occ_correct_on_reachable` / crash clears OCC | T3 across disruption (M41) | Primary live map + crash restore | Stale ifSeqNo rejected after crash | `Safety` |
 
 Phase G (M25–M43) will extend rows as syncer, peer-recovery, failure, and
 unassign/reassign rules land. Lucene segment/merge remains deliberately absent.

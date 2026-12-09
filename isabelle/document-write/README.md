@@ -115,7 +115,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M39-R/C | done |
 | M40 | done (refine Predicates) |
 | M40-R/C | done |
-| M41–M43 | pending (Phase G — see §8) |
+| M41 | done (T3 across disruption) |
+| M41-R/C | done |
+| M42–M43 | pending (Phase G — see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 
