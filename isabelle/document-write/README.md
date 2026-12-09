@@ -158,7 +158,8 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M63 | done (ReplicationTracker mode bits) |
 | M64 | done (pendingInSync wait/notify alphabet) |
 | M65 | done (updateFromMaster ‖ handoff) |
-| M66–M71 | pending (Phase H — interleavings + wire-up; see §8) |
+| M66 | done (dual primary terms pending vs operation) |
+| M67–M71 | pending (Phase H — interleavings + wire-up; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

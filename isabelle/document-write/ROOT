@@ -18,6 +18,7 @@ session Elasticsearch_Document_Write = HOL +
     "Primary_Write"
     "Replica_Apply"
     "Replication_Tracker"
+    "Primary_Terms"
     "Retention_Leases"
     "Replication_Operation"
     "Realtime_Get"

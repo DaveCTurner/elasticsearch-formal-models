@@ -71,6 +71,16 @@ Not a substitute for theory text.
 | Guarantee | Peer-recovery floor ≤ 1 + safe-commit LCP; without peer-recovery floor = 1 + GCP. |
 | Rely | Callers supply GCP / leases / safe-commit LCP. |
 
+## Primary_Terms (M66)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Well-formed ⇒ operation ≤ pending; idle ⇒ equal. |
+| Guarantee | Bump (idle, new > pending) sets pending and blocking phase. |
+| Guarantee | Apply after block sets operation := pending and returns to idle. |
+| Guarantee | Replica accepts iff op_term ≥ operation; primary ops bounded by operation. |
+| Rely | Operation permits drain during blocking (M67). |
+
 ## Rare_Paths (M62)
 
 | Role | Claim |
