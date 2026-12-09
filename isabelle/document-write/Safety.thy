@@ -176,7 +176,7 @@ lemma system_primary_occ_ok_ignores_promotion:
 lemma system_acked_id_live_ignores_relocation:
   "system_acked_id_live (st\<lparr>sys_relocation := relocation\<rparr>) document_id v =
      system_acked_id_live st document_id v"
-  by (simp add: system_acked_id_live_def system_ack_ok_def)
+  by (simp add: system_acked_id_live_def)
 
 lemma system_acked_refreshed_stable_under_relocation_fail:
   assumes "sys_relocation st = Some rel"
@@ -186,8 +186,7 @@ lemma system_acked_refreshed_stable_under_relocation_fail:
            (st\<lparr>sys_relocation := Some (relocation_fail rel)\<rparr>) document_id content =
          system_acked_refreshed_indexed st document_id content"
   using assms
-  by (simp add: system_acked_refreshed_indexed_def system_ack_ok_def
-                relocation_fail_def)
+  by (simp add: system_acked_refreshed_indexed_def relocation_fail_def)
 
 lemma system_acked_refreshed_stable_under_recovery_fail:
   assumes "sys_recovery st = Some rec"
@@ -197,8 +196,7 @@ lemma system_acked_refreshed_stable_under_recovery_fail:
            (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>) document_id content =
          system_acked_refreshed_indexed st document_id content"
   using assms
-  by (simp add: system_acked_refreshed_indexed_def system_ack_ok_def
-                recovery_fail_def)
+  by (simp add: system_acked_refreshed_indexed_def recovery_fail_def)
 
 subsection \<open>T3 across disruption (M41)\<close>
 
@@ -345,22 +343,27 @@ qed
 lemma system_acked_id_live_stable_under_messages:
   "system_acked_id_live (st\<lparr>sys_messages := b\<rparr>) document_id v =
      system_acked_id_live st document_id v"
-  by (simp add: system_acked_id_live_def system_ack_ok_def)
+  by (simp add: system_acked_id_live_def)
 
 lemma system_acked_id_live_stable_under_baseline:
   "system_acked_id_live (st\<lparr>sys_baseline := b\<rparr>) document_id v =
      system_acked_id_live st document_id v"
-  by (simp add: system_acked_id_live_def system_ack_ok_def)
+  by (simp add: system_acked_id_live_def)
 
 lemma system_acked_id_live_stable_under_cs_observer_set:
   "system_acked_id_live (system_set_cs_observer st obs) document_id v =
      system_acked_id_live st document_id v"
-  by (simp add: system_acked_id_live_def system_ack_ok_def system_set_cs_observer_def)
+proof -
+  have "system_ack_ok (system_set_cs_observer st obs) = system_ack_ok st"
+    by simp
+  then show ?thesis
+    by (simp add: system_acked_id_live_def system_set_cs_observer_def)
+qed
 
 lemma system_acked_id_live_stable_under_routing_fail:
   "system_acked_id_live (st\<lparr>sys_routing := r\<rparr>) document_id v =
      system_acked_id_live st document_id v"
-  by (simp add: system_acked_id_live_def system_ack_ok_def)
+  by (simp add: system_acked_id_live_def)
 
 lemma serving_realtime_required_for_correct_copy:
   assumes "system_serving_realtime st aid"
@@ -425,18 +428,22 @@ qed
 lemma system_acked_refreshed_stable_under_messages:
   "system_acked_refreshed_indexed (st\<lparr>sys_messages := b\<rparr>) document_id content =
      system_acked_refreshed_indexed st document_id content"
-  by (simp add: system_acked_refreshed_indexed_def system_ack_ok_def)
+  by (simp add: system_acked_refreshed_indexed_def)
 
 lemma system_acked_refreshed_stable_under_baseline:
   "system_acked_refreshed_indexed (st\<lparr>sys_baseline := b\<rparr>) document_id content =
      system_acked_refreshed_indexed st document_id content"
-  by (simp add: system_acked_refreshed_indexed_def system_ack_ok_def)
+  by (simp add: system_acked_refreshed_indexed_def)
 
 lemma system_acked_refreshed_stable_under_cs_observer_set:
   "system_acked_refreshed_indexed (system_set_cs_observer st obs) document_id content =
      system_acked_refreshed_indexed st document_id content"
-  by (simp add: system_acked_refreshed_indexed_def system_ack_ok_def
-                system_set_cs_observer_def)
+proof -
+  have "system_ack_ok (system_set_cs_observer st obs) = system_ack_ok st"
+    by simp
+  then show ?thesis
+    by (simp add: system_acked_refreshed_indexed_def system_set_cs_observer_def)
+qed
 
 lemma serving_search_requires_allowed_listeners:
   assumes "system_serving_search st aid"
@@ -542,6 +549,12 @@ lemma system_no_silent_ack_while_pending:
   assumes "\<not> rop_finished (sys_replication st)"
   shows "\<not> system_ack_ok st"
   using assms by (simp add: system_ack_ok_def no_ack_while_pending)
+
+lemma system_request_without_after_write_blocks_ack:
+  assumes "sys_durability st = Durability_request"
+    and "sys_after_write st = None"
+  shows "\<not> system_ack_ok st"
+  using assms by (simp add: system_ack_ok_def)
 
 lemma system_ack_requires_primary_applied:
   assumes "system_ack_ok st"

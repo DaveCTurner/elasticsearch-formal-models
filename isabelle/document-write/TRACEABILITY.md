@@ -70,6 +70,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `sys_tracker_*` / `sys_permits_*` / `sys_bump_terms_under_block` / `sys_replication_*` | `ReplicationTracker` / permits / pendingActions / dual terms | System fine-grain concurrent alphabet (M70) | — | `System` |
 | `system_msu_allows_append_only` / handoff blocks / REQUEST sync / no silent ack | Engine MSU; tracker handoff; AsyncAfterWrite; pendingActions | Phase H characterizing invariants (M71) | — | `Safety` |
 | `tracker_gcp_ok` / `system_gcp_ok` preservation | `ReplicationTracker` invariant / `computeGlobalCheckpoint` | No post-state System GCP filters (M72); enable on `Some` | Assigned (non-UNASSIGNED) LCP bound | `Replication_Tracker` / `System` |
+| `system_ack_ok` + `sys_after_write` / REQUEST | `AsyncAfterWriteAction`; `Translog.Durability.REQUEST` | Ack waits for after-write when REQUEST (M73) | ASYNC may ack with no after-write | `System` / `Write_Durability` / `Safety` |
 
 Phase H (M50–M71) extends rows from the independent fidelity audit
 (engine gaps + shared-state interleavings). Lucene segment/merge remains

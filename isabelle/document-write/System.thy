@@ -94,7 +94,11 @@ definition system_listeners_allowed_after_recovery :: "system_state \<Rightarrow
       | None \<Rightarrow> True)"
 
 definition system_ack_ok :: "system_state \<Rightarrow> bool" where
-  "system_ack_ok st \<longleftrightarrow> replication_may_ack (sys_replication st)"
+  "system_ack_ok st \<longleftrightarrow>
+     replication_may_ack (sys_replication st) \<and>
+     (case sys_after_write st of
+        None \<Rightarrow> sys_durability st \<noteq> Durability_request
+      | Some awa \<Rightarrow> after_write_may_respond awa)"
 
 definition system_gcp_well_formed :: "system_state \<Rightarrow> bool" where
   "system_gcp_well_formed st \<longleftrightarrow>
@@ -118,7 +122,8 @@ lemma initial_listeners_inert:
 lemma ack_ok_implies_primary_applied:
   assumes "system_ack_ok st"
   shows "rop_primary_applied (sys_replication st)"
-  using assms by (simp add: system_ack_ok_def replication_may_ack_def)
+  using assms
+  by (simp add: system_ack_ok_def replication_may_ack_def split: option.splits)
 
 lemma system_guarantee_ack_discharge:
   assumes "system_guarantee_holds st"
@@ -324,6 +329,143 @@ lemma sys_listeners_of_messages_update [simp]:
 lemma sys_replication_of_messages_update [simp]:
   "sys_replication (st\<lparr>sys_messages := b\<rparr>) = sys_replication st"
   by simp
+
+lemma sys_durability_of_messages_update [simp]:
+  "sys_durability (st\<lparr>sys_messages := b\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_messages_update [simp]:
+  "sys_after_write (st\<lparr>sys_messages := b\<rparr>) = sys_after_write st"
+  by simp
+
+
+lemma sys_durability_of_replication_update [simp]:
+  "sys_durability (st\<lparr>sys_replication := r\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_replication_update [simp]:
+  "sys_after_write (st\<lparr>sys_replication := r\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_recovery_update [simp]:
+  "sys_durability (st\<lparr>sys_recovery := r\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_recovery_update [simp]:
+  "sys_after_write (st\<lparr>sys_recovery := r\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_promotion_update [simp]:
+  "sys_durability (st\<lparr>sys_promotion := p\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_promotion_update [simp]:
+  "sys_after_write (st\<lparr>sys_promotion := p\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_relocation_update [simp]:
+  "sys_durability (st\<lparr>sys_relocation := r\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_relocation_update [simp]:
+  "sys_after_write (st\<lparr>sys_relocation := r\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_listeners_update [simp]:
+  "sys_durability (st\<lparr>sys_listeners := l\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_listeners_update [simp]:
+  "sys_after_write (st\<lparr>sys_listeners := l\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_held_update [simp]:
+  "sys_durability (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_held_update [simp]:
+  "sys_after_write (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_primary_update [simp]:
+  "sys_durability (st\<lparr>sys_primary := p\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_primary_update [simp]:
+  "sys_after_write (st\<lparr>sys_primary := p\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_replica_update [simp]:
+  "sys_durability (st\<lparr>sys_replica := r\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_replica_update [simp]:
+  "sys_after_write (st\<lparr>sys_replica := r\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_routing_update [simp]:
+  "sys_durability (st\<lparr>sys_routing := r\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_routing_update [simp]:
+  "sys_after_write (st\<lparr>sys_routing := r\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_baseline_update [simp]:
+  "sys_durability (st\<lparr>sys_baseline := b\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_baseline_update [simp]:
+  "sys_after_write (st\<lparr>sys_baseline := b\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_realtime_update [simp]:
+  "sys_durability (st\<lparr>sys_realtime := r\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_realtime_update [simp]:
+  "sys_after_write (st\<lparr>sys_realtime := r\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_tracker_update [simp]:
+  "sys_durability (st\<lparr>sys_tracker := t\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_tracker_update [simp]:
+  "sys_after_write (st\<lparr>sys_tracker := t\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_terms_update [simp]:
+  "sys_durability (st\<lparr>sys_terms := t\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_terms_update [simp]:
+  "sys_after_write (st\<lparr>sys_terms := t\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_permits_update [simp]:
+  "sys_durability (st\<lparr>sys_permits := p\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_permits_update [simp]:
+  "sys_after_write (st\<lparr>sys_permits := p\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_msu_update [simp]:
+  "sys_durability (st\<lparr>sys_msu := m\<rparr>) = sys_durability st"
+  by simp
+
+lemma sys_after_write_of_msu_update [simp]:
+  "sys_after_write (st\<lparr>sys_msu := m\<rparr>) = sys_after_write st"
+  by simp
+
+lemma sys_durability_of_cs_observer_set [simp]:
+  "sys_durability (system_set_cs_observer st v) = sys_durability st"
+  by (simp add: system_set_cs_observer_def)
+
+lemma sys_after_write_of_cs_observer_set [simp]:
+  "sys_after_write (system_set_cs_observer st v) = sys_after_write st"
+  by (simp add: system_set_cs_observer_def)
 
 lemma sys_tracker_of_baseline_update [simp]:
   "sys_tracker (st\<lparr>sys_baseline := b\<rparr>) = sys_tracker st"
@@ -1777,236 +1919,236 @@ proof (cases)
 next
   case sys_public_shard_refresh
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_recovery_fail_step rec)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_recovery_prepare_files rec files)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_recovery_send_file rec)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_recovery_ack_file rec f)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_recovery_complete_file_phase rec)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_recovery_bind_starting_seq_no rec commits gcp)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_recovery_prepare_translog rec ops)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_recovery_index_translog_op rec)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_recovery_finalize rec)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_recovery_post_recovery rec)
   then have "sys_replication st' = sys_replication st" by simp
-  with assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_promotion_bump_failed_step pps modify_step)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_promotion_gap_noop pps)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_promotion_finish_gap_fill pps)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_fill_seq_no_gaps pps)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_start_primary_replica_sync pps starting)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_resync_send_one pps)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_resync_ack_one pps sn)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_complete_primary_replica_sync pps)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_relocation_fail_step rel)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_relocation_begin_write rel)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_relocation_end_write rel)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_relocation_block_operations rel)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_relocation_drain rel)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_relocation_force_refreshes rel)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_relocation_start_handoff rel target)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_relocation_complete_handoff rel)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_relocation_abort_handoff rel)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_assign_shard_copy aid cp)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_fail_shard_copy aid modify_step outcome)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_fail_node_copies aids modify_step outcome)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_unassign_shard_copy aid modify_step outcome)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_reassign_shard_start_recovery aid cp modify_step outcome
                                           source_lucene tr)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_send_message m)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_deliver_message m)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_drop_message m)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_duplicate_message m)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case sys_capture_baseline
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case sys_crash
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case sys_refresh_cs_view
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_adversary_cs_rmw modify_step outcome)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_cs_rmw_from_view modify_step outcome)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_acquire_doc_lock doc)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_release_doc_lock doc)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_primary_write_locked req pt)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_force_refresh_wait_until max_listeners)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_advance_msu seq_no)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_set_durability durability)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_after_write_start loc needs_refresh tr)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_after_write_finish_core awa)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_after_write_sync awa)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_after_write_finish_refresh awa)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_permits_try_acquire permits' acquired)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_permits_release permits')
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_permits_begin_block permits')
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_permits_acquire_block permits')
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_permits_release_block permits')
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_bump_terms_under_block new_term terms' permits')
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_replication_start_replica_fanout replica_id)
   then show ?thesis
@@ -2039,35 +2181,35 @@ next
 next
   case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_tracker_start_handoff tracker')
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_tracker_abort_handoff tracker')
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_tracker_complete_handoff tracker')
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_tracker_begin_mark_in_sync allocation_id local_checkpoint tracker' waiting)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_tracker_interrupt_pending allocation_id)
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_tracker_update_from_master version in_sync_ids initializing_ids tracker')
   then have "sys_replication st' = sys_replication st" by simp
-  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 qed
 
 lemma crash_clears_primary_version_map:
@@ -2101,6 +2243,111 @@ lemma crash_lcp_at_baseline_persisted:
    db_lcp_persisted (sys_baseline st)"
   by (simp add: restore_after_crash_def)
 
+
+lemma system_ack_ok_ignores_relocation [simp]:
+  "system_ack_ok (st\<lparr>sys_relocation := r\<rparr>) \<longleftrightarrow> system_ack_ok st"
+proof -
+  have d: "sys_durability (st\<lparr>sys_relocation := r\<rparr>) = sys_durability st"
+    by (rule sys_durability_of_relocation_update)
+  have a: "sys_after_write (st\<lparr>sys_relocation := r\<rparr>) = sys_after_write st"
+    by (rule sys_after_write_of_relocation_update)
+  have rep: "sys_replication (st\<lparr>sys_relocation := r\<rparr>) = sys_replication st"
+    by simp
+  show ?thesis
+    unfolding system_ack_ok_def d a rep by simp
+qed
+
+lemma system_ack_ok_ignores_recovery [simp]:
+  "system_ack_ok (st\<lparr>sys_recovery := r\<rparr>) \<longleftrightarrow> system_ack_ok st"
+proof -
+  have d: "sys_durability (st\<lparr>sys_recovery := r\<rparr>) = sys_durability st"
+    by (rule sys_durability_of_recovery_update)
+  have a: "sys_after_write (st\<lparr>sys_recovery := r\<rparr>) = sys_after_write st"
+    by (rule sys_after_write_of_recovery_update)
+  have rep: "sys_replication (st\<lparr>sys_recovery := r\<rparr>) = sys_replication st"
+    by simp
+  show ?thesis
+    unfolding system_ack_ok_def d a rep by simp
+qed
+
+lemma system_ack_ok_ignores_promotion [simp]:
+  "system_ack_ok (st\<lparr>sys_promotion := p\<rparr>) \<longleftrightarrow> system_ack_ok st"
+proof -
+  have d: "sys_durability (st\<lparr>sys_promotion := p\<rparr>) = sys_durability st"
+    by (rule sys_durability_of_promotion_update)
+  have a: "sys_after_write (st\<lparr>sys_promotion := p\<rparr>) = sys_after_write st"
+    by (rule sys_after_write_of_promotion_update)
+  have rep: "sys_replication (st\<lparr>sys_promotion := p\<rparr>) = sys_replication st"
+    by simp
+  show ?thesis
+    unfolding system_ack_ok_def d a rep by simp
+qed
+
+lemma system_ack_ok_ignores_messages [simp]:
+  "system_ack_ok (st\<lparr>sys_messages := b\<rparr>) \<longleftrightarrow> system_ack_ok st"
+proof -
+  have d: "sys_durability (st\<lparr>sys_messages := b\<rparr>) = sys_durability st"
+    by (rule sys_durability_of_messages_update)
+  have a: "sys_after_write (st\<lparr>sys_messages := b\<rparr>) = sys_after_write st"
+    by (rule sys_after_write_of_messages_update)
+  have rep: "sys_replication (st\<lparr>sys_messages := b\<rparr>) = sys_replication st"
+    by simp
+  show ?thesis
+    unfolding system_ack_ok_def d a rep by simp
+qed
+
+lemma system_ack_ok_ignores_baseline [simp]:
+  "system_ack_ok (st\<lparr>sys_baseline := b\<rparr>) \<longleftrightarrow> system_ack_ok st"
+proof -
+  have d: "sys_durability (st\<lparr>sys_baseline := b\<rparr>) = sys_durability st"
+    by (rule sys_durability_of_baseline_update)
+  have a: "sys_after_write (st\<lparr>sys_baseline := b\<rparr>) = sys_after_write st"
+    by (rule sys_after_write_of_baseline_update)
+  have rep: "sys_replication (st\<lparr>sys_baseline := b\<rparr>) = sys_replication st"
+    by simp
+  show ?thesis
+    unfolding system_ack_ok_def d a rep by simp
+qed
+
+lemma system_ack_ok_ignores_routing [simp]:
+  "system_ack_ok (st\<lparr>sys_routing := r\<rparr>) \<longleftrightarrow> system_ack_ok st"
+proof -
+  have d: "sys_durability (st\<lparr>sys_routing := r\<rparr>) = sys_durability st"
+    by (rule sys_durability_of_routing_update)
+  have a: "sys_after_write (st\<lparr>sys_routing := r\<rparr>) = sys_after_write st"
+    by (rule sys_after_write_of_routing_update)
+  have rep: "sys_replication (st\<lparr>sys_routing := r\<rparr>) = sys_replication st"
+    by simp
+  show ?thesis
+    unfolding system_ack_ok_def d a rep by simp
+qed
+
+lemma system_ack_ok_ignores_cs_observer [simp]:
+  "system_ack_ok (system_set_cs_observer st v) \<longleftrightarrow> system_ack_ok st"
+proof -
+  have d: "sys_durability (system_set_cs_observer st v) = sys_durability st"
+    by (rule sys_durability_of_cs_observer_set)
+  have a: "sys_after_write (system_set_cs_observer st v) = sys_after_write st"
+    by (rule sys_after_write_of_cs_observer_set)
+  have rep: "sys_replication (system_set_cs_observer st v) = sys_replication st"
+    by simp
+  show ?thesis
+    unfolding system_ack_ok_def d a rep by simp
+qed
+
+lemma system_ack_ok_ignores_crash_fields [simp]:
+  "system_ack_ok
+     (st\<lparr>sys_primary := p, sys_realtime := r, sys_held_doc_ids := h\<rparr>) \<longleftrightarrow>
+   system_ack_ok st"
+proof -
+  let ?st' = "st\<lparr>sys_primary := p, sys_realtime := r, sys_held_doc_ids := h\<rparr>"
+  have d: "sys_durability ?st' = sys_durability st" by simp
+  have a: "sys_after_write ?st' = sys_after_write st" by simp
+  have rep: "sys_replication ?st' = sys_replication st" by simp
+  show ?thesis
+    unfolding system_ack_ok_def d a rep by simp
+qed
+
 lemma message_steps_preserve_ack_state:
   shows "system_ack_ok (st\<lparr>sys_messages := send_message m (sys_messages st)\<rparr>) =
            system_ack_ok st"
@@ -2109,7 +2356,7 @@ lemma message_steps_preserve_ack_state:
     and "rop_primary_applied
            (sys_replication (st\<lparr>sys_messages := drop_message m (sys_messages st)\<rparr>)) =
          rop_primary_applied (sys_replication st)"
-  by (simp_all add: system_ack_ok_def)
+  by (simp_all add: system_ack_ok_def split: option.splits)
 
 lemma refresh_cs_view_makes_fresh:
   "view_is_fresh
