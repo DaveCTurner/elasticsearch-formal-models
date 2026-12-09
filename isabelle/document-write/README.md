@@ -144,7 +144,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M53-R/C | done |
 | M54 | done (NoOp Lucene+translog+LCP) |
 | M54-R/C | done |
-| M55–M71 | pending (Phase H — audit fidelity + interleavings; see §8) |
+| M55 | done (safe commit → recovery starting seqno) |
+| M55-R/C | done |
+| M56–M71 | pending (Phase H — audit fidelity + interleavings; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

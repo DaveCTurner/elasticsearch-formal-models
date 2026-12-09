@@ -60,8 +60,7 @@ definition find_safe_commit_point ::
 
 definition safe_commit_info_of :: "index_commit_info \<Rightarrow> safe_commit_info" where
   "safe_commit_info_of c =
-     \<lparr>sci_local_checkpoint = ic_local_checkpoint c,
-      sci_doc_count = ic_doc_count c\<rparr>"
+     \<lparr>sci_local_checkpoint = ic_local_checkpoint c, sci_doc_count = ic_doc_count c\<rparr>"
 
 definition recovery_starting_seq_no :: "safe_commit_info \<Rightarrow> seq_no" where
   "recovery_starting_seq_no sci = sci_local_checkpoint sci + 1"
@@ -183,5 +182,52 @@ lemma find_safe_index_commit_none_when_fallback_unsafe:
     and "\<not> (ic_max_seq_no c \<le> gcp)"
   shows "find_safe_index_commit commits gcp = None"
   using assms by (simp add: find_safe_index_commit_def)
+
+subsection \<open>Peer-recovery starting seqno (M55)\<close>
+
+text \<open>
+  Java \<^verbatim>\<open>IndexShard.doLocalRecovery\<close> / peer recovery start: starting seqno is
+  \<open>safeCommit.localCheckpoint + 1\<close>, except when the safe commit is already at
+  GCP (local up-to-date skip) the start is \<open>GCP + 1\<close>. Missing safe commit ⇒
+  \<^const>\<open>unassigned_seq_no\<close> (ops-based start deferred).
+\<close>
+
+definition peer_recovery_starting_seq_no ::
+  "index_commit_info option \<Rightarrow> seq_no \<Rightarrow> seq_no"
+  where
+  "peer_recovery_starting_seq_no safe_opt gcp =
+     (case safe_opt of
+        None \<Rightarrow> unassigned_seq_no
+      | Some c \<Rightarrow>
+          (if ic_local_checkpoint c = gcp then gcp + 1
+           else recovery_starting_seq_no (safe_commit_info_of c)))"
+
+definition peer_recovery_starting_from_commits ::
+  "index_commit_list \<Rightarrow> seq_no \<Rightarrow> seq_no"
+  where
+  "peer_recovery_starting_from_commits commits gcp =
+     peer_recovery_starting_seq_no (find_safe_index_commit commits gcp) gcp"
+
+lemma peer_recovery_start_unassigned_without_safe:
+  "peer_recovery_starting_seq_no None gcp = unassigned_seq_no"
+  by (simp add: peer_recovery_starting_seq_no_def)
+
+lemma peer_recovery_start_succ_lcp_when_behind:
+  assumes "ic_local_checkpoint c \<noteq> gcp"
+  shows "peer_recovery_starting_seq_no (Some c) gcp =
+           ic_local_checkpoint c + 1"
+  using assms
+  by (simp add: peer_recovery_starting_seq_no_def recovery_starting_seq_no_def
+                safe_commit_info_of_def)
+
+lemma peer_recovery_start_gcp_succ_when_up_to_date:
+  assumes "ic_local_checkpoint c = gcp"
+  shows "peer_recovery_starting_seq_no (Some c) gcp = gcp + 1"
+  using assms by (simp add: peer_recovery_starting_seq_no_def)
+
+lemma peer_recovery_from_commits_uses_safe_index:
+  "peer_recovery_starting_from_commits commits gcp =
+     peer_recovery_starting_seq_no (find_safe_index_commit commits gcp) gcp"
+  by (simp add: peer_recovery_starting_from_commits_def)
 
 end

@@ -1,5 +1,6 @@
 theory Recovery
   imports Lucene Translog Local_Checkpoint_Tracker Refresh_Listeners Replica_Apply
+    Safe_Commit
 begin
 
 section \<open>Recovery\<close>
@@ -10,7 +11,8 @@ text \<open>
   list and transfers files over a peer RPC alphabet before applying
   \<^const>\<open>lucene_disk_copy\<close>. Translog / finalize / postRecovery (M31) apply
   ops on the target via \<^const>\<open>replica_apply_step\<close>. Abort before
-  post-recovery leaves listeners disabled (M22).
+  post-recovery leaves listeners disabled (M22). M55: starting seqno from
+  safe commit / GCP (\<^const>\<open>peer_recovery_starting_from_commits\<close>).
 \<close>
 
 typedecl recovery_file_id
@@ -37,6 +39,7 @@ record recovery_state =
   rec_files_in_flight :: "recovery_file_id set"
   rec_files_received :: "recovery_file_id set"
   rec_ops_remaining :: "replica_operation list"
+  rec_starting_seq_no :: seq_no
 
 definition recovery_initial ::
   "lucene_store \<Rightarrow> translog \<Rightarrow> recovery_state"
@@ -53,7 +56,8 @@ definition recovery_initial ::
        rec_files_remaining = [],
        rec_files_in_flight = {},
        rec_files_received  = {},
-       rec_ops_remaining   = []
+       rec_ops_remaining   = [],
+       rec_starting_seq_no = unassigned_seq_no
      \<rparr>"
 
 subsection \<open>Peer-recovery file phase (M30)\<close>
@@ -105,11 +109,12 @@ definition recovery_ack_file ::
 definition recovery_complete_file_phase :: "recovery_state \<Rightarrow> recovery_state" where
   "recovery_complete_file_phase st =
      (if (rec_phase st = Recovery_prepared \<or> rec_phase st = Recovery_transferring)
-          \<and> rec_files_remaining st = [] \<and> rec_files_in_flight st = {}
+         \<and> rec_files_remaining st = []
+         \<and> rec_files_in_flight st = {}
       then st\<lparr>
-             rec_phase         := Recovery_files_copied,
-             rec_target_lucene := lucene_disk_copy (rec_source_lucene st)
-           \<rparr>
+        rec_phase         := Recovery_files_copied,
+        rec_target_lucene := lucene_disk_copy (rec_source_lucene st)
+      \<rparr>
       else st)"
 
 definition recovery_copy_files ::
@@ -134,6 +139,13 @@ text \<open>
   replica-apply alphabet (not an LCP-only bump).
 \<close>
 
+definition recovery_bind_starting_seq_no ::
+  "index_commit_list \<Rightarrow> seq_no \<Rightarrow> recovery_state \<Rightarrow> recovery_state"
+  where
+  "recovery_bind_starting_seq_no commits gcp st =
+     st\<lparr>rec_starting_seq_no :=
+          peer_recovery_starting_from_commits commits gcp\<rparr>"
+
 definition recovery_prepare_translog ::
   "replica_operation list \<Rightarrow> recovery_state \<Rightarrow> recovery_state"
   where
@@ -141,7 +153,8 @@ definition recovery_prepare_translog ::
      (if rec_phase st \<noteq> Recovery_files_copied then st
       else st\<lparr>
         rec_phase         := Recovery_translog_ready,
-        rec_ops_remaining := ops
+        rec_ops_remaining := (if rec_starting_seq_no st = unassigned_seq_no then ops
+                              else filter (\<lambda>op. ro_seq_no op \<ge> rec_starting_seq_no st) ops)
       \<rparr>)"
 
 definition recovery_index_translog_op :: "recovery_state \<Rightarrow> recovery_state" where
@@ -150,15 +163,17 @@ definition recovery_index_translog_op :: "recovery_state \<Rightarrow> recovery_
       else case rec_ops_remaining st of
              [] \<Rightarrow> st
            | op # rest \<Rightarrow>
-               (let eng0 = \<lparr>res_version_map = rec_version_map st,
-                            res_lcp = rec_lcp st,
-                            res_msu = msu_initial\<rparr>;
+               (let eng0 = \<lparr>
+                 res_version_map = rec_version_map st,
+                 res_lcp         = rec_lcp st,
+                 res_msu         = msu_initial
+               \<rparr>;
                     eng1 = snd (replica_apply_step op eng0)
                 in st\<lparr>
-                     rec_ops_remaining := rest,
-                     rec_version_map   := res_version_map eng1,
-                     rec_lcp           := res_lcp eng1
-                   \<rparr>))"
+                  rec_ops_remaining := rest,
+                  rec_version_map   := res_version_map eng1,
+                  rec_lcp           := res_lcp eng1
+                \<rparr>))"
 
 definition recovery_finalize :: "recovery_state \<Rightarrow> recovery_state" where
   "recovery_finalize st =
@@ -220,9 +235,22 @@ lemma recovery_copy_files_atomic:
 
 lemma recovery_prepare_translog_ready:
   assumes "rec_phase st = Recovery_files_copied"
+    and "rec_starting_seq_no st = unassigned_seq_no"
   shows "rec_phase (recovery_prepare_translog ops st) = Recovery_translog_ready"
     and "rec_ops_remaining (recovery_prepare_translog ops st) = ops"
   using assms by (simp_all add: recovery_prepare_translog_def)
+
+lemma recovery_bind_sets_starting_from_safe:
+  "rec_starting_seq_no (recovery_bind_starting_seq_no commits gcp st) =
+     peer_recovery_starting_from_commits commits gcp"
+  by (simp add: recovery_bind_starting_seq_no_def)
+
+lemma recovery_prepare_filters_below_starting:
+  assumes "rec_phase st = Recovery_files_copied"
+    and "rec_starting_seq_no st \<noteq> unassigned_seq_no"
+  shows "\<forall>op \<in> set (rec_ops_remaining (recovery_prepare_translog ops st)).
+            ro_seq_no op \<ge> rec_starting_seq_no st"
+  using assms by (simp add: recovery_prepare_translog_def)
 
 lemma recovery_index_applies_replica_step:
   assumes "rec_phase st = Recovery_translog_ready"
@@ -231,9 +259,11 @@ lemma recovery_index_applies_replica_step:
     and "rec_version_map (recovery_index_translog_op st) =
            res_version_map
              (snd (replica_apply_step op
-                     \<lparr>res_version_map = rec_version_map st,
-                      res_lcp = rec_lcp st,
-                      res_msu = msu_initial\<rparr>))"
+                     \<lparr>
+                       res_version_map = rec_version_map st,
+                       res_lcp         = rec_lcp st,
+                       res_msu         = msu_initial
+                     \<rparr>))"
   using assms by (simp_all add: recovery_index_translog_op_def Let_def)
 
 lemma recovery_finalize_when_drained:

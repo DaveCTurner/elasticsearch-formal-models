@@ -122,17 +122,18 @@ Not a substitute for theory text.
 | Guarantee | Resync (M29): send moves remaining→in-flight; ack requires in-flight; complete only when drained. |
 | Rely | Cluster_State RMW alphabet; LCP for gap fill. |
 
-## Recovery (M15 / M22 / M30 / M31)
+## Recovery (M15 / M22 / M30 / M31 / M55)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | File phase (M30): prepare → send/ack files → complete applies Lucene disk-copy. |
 | Guarantee | Translog phase (M31): prepare → index ops via replica apply → finalize → post. |
-| Guarantee | Order: files → translog → post-recovery. |
+| Guarantee | Starting seqno (M55): from safe commit / GCP; prepare filters ops below start. |
+| Guarantee | Order: files → bind start → translog → post-recovery. |
 | Guarantee | Post-recovery enables refresh listeners (synced onto System listeners). |
 | Guarantee | Abort/`Recovery_failed` before post-recovery leaves listeners unchanged (disabled if initially so). |
 | Guarantee | Out-of-phase prepare/finalize/post are no-ops; finalize blocked while ops pending. |
-| Rely | Lucene / Translog / Refresh_Listeners / Replica_Apply. |
+| Rely | Lucene / Translog / Refresh_Listeners / Replica_Apply / Safe_Commit. |
 
 ## Relocation (M16 / M23 / M32)
 

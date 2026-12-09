@@ -36,38 +36,39 @@ definition system_initial ::
   where
   "system_initial required_replicas initial_gcp term initial_cs =
      \<lparr>
-       sys_primary       = primary_engine_initial,
-       sys_replica       = replica_engine_initial,
-       sys_tracker       = replication_tracker_initial initial_gcp,
-       sys_replication   = replication_operation_initial required_replicas,
-       sys_realtime      = realtime_get_initial,
-       sys_listeners     = refresh_listeners_initial,
-       sys_promotion     = None,
-       sys_recovery      = None,
-       sys_relocation    = None,
-       sys_held_doc_ids  = {},
-       sys_routing       = shard_routing_initial initial_gcp initial_cs,
-       sys_messages      = message_bag_empty,
-       sys_baseline      =
-         \<lparr>db_lucene = lucene_initial,
-          db_translog = translog_initial,
-          db_lcp_persisted = no_ops_performed,
-          db_max_unsafe_auto_id = unset_auto_generated_timestamp\<rparr>,
-       sys_cs_view       = initial_cs
+       sys_primary      = primary_engine_initial,
+       sys_replica      = replica_engine_initial,
+       sys_tracker      = replication_tracker_initial initial_gcp,
+       sys_replication  = replication_operation_initial required_replicas,
+       sys_realtime     = realtime_get_initial,
+       sys_listeners    = refresh_listeners_initial,
+       sys_promotion    = None,
+       sys_recovery     = None,
+       sys_relocation   = None,
+       sys_held_doc_ids = {},
+       sys_routing      = shard_routing_initial initial_gcp initial_cs,
+       sys_messages     = message_bag_empty,
+       sys_baseline     = \<lparr>
+         db_lucene             = lucene_initial,
+         db_translog           = translog_initial,
+         db_lcp_persisted      = no_ops_performed,
+         db_max_unsafe_auto_id = unset_auto_generated_timestamp
+       \<rparr>,
+       sys_cs_view      = initial_cs
      \<rparr>"
 
 definition system_cs_observer :: "system_state \<Rightarrow> cluster_state_observer" where
   "system_cs_observer st =
-     \<lparr>cso_register = srv_cluster (sys_routing st),
-      cso_view = sys_cs_view st\<rparr>"
+     \<lparr>cso_register = srv_cluster (sys_routing st), cso_view = sys_cs_view st\<rparr>"
 
 definition system_set_cs_observer ::
   "system_state \<Rightarrow> cluster_state_observer \<Rightarrow> system_state"
   where
   "system_set_cs_observer st obs =
-     st\<lparr>sys_routing :=
-          (sys_routing st)\<lparr>srv_cluster := cso_register obs\<rparr>,
-        sys_cs_view := cso_view obs\<rparr>"
+     st\<lparr>
+       sys_routing := (sys_routing st)\<lparr>srv_cluster := cso_register obs\<rparr>,
+       sys_cs_view := cso_view obs
+     \<rparr>"
 
 definition system_listeners_allowed_after_recovery :: "system_state \<Rightarrow> bool" where
   "system_listeners_allowed_after_recovery st \<longleftrightarrow>
@@ -150,9 +151,9 @@ lemma system_recovery_fail_keeps_listeners:
   shows "\<not> rls_allowed
            (sys_listeners
               (st\<lparr>
-                 sys_recovery  := Some (recovery_fail rec),
-                 sys_listeners := rec_listeners (recovery_fail rec)
-               \<rparr>))"
+                sys_recovery  := Some (recovery_fail rec),
+                sys_listeners := rec_listeners (recovery_fail rec)
+              \<rparr>))"
   using assms by (simp add: recovery_fail_def)
 
 lemma system_promotion_bump_failed_noop:
@@ -325,22 +326,38 @@ lemma sys_replication_of_baseline_update [simp]:
   by simp
 
 lemma sys_tracker_of_crash_update [simp]:
-  "sys_tracker (st\<lparr>sys_primary := p, sys_realtime := r, sys_held_doc_ids := h\<rparr>) =
+  "sys_tracker (st\<lparr>
+    sys_primary      := p,
+    sys_realtime     := r,
+    sys_held_doc_ids := h
+  \<rparr>) =
      sys_tracker st"
   by simp
 
 lemma sys_recovery_of_crash_update [simp]:
-  "sys_recovery (st\<lparr>sys_primary := p, sys_realtime := r, sys_held_doc_ids := h\<rparr>) =
+  "sys_recovery (st\<lparr>
+    sys_primary      := p,
+    sys_realtime     := r,
+    sys_held_doc_ids := h
+  \<rparr>) =
      sys_recovery st"
   by simp
 
 lemma sys_listeners_of_crash_update [simp]:
-  "sys_listeners (st\<lparr>sys_primary := p, sys_realtime := r, sys_held_doc_ids := h\<rparr>) =
+  "sys_listeners (st\<lparr>
+    sys_primary      := p,
+    sys_realtime     := r,
+    sys_held_doc_ids := h
+  \<rparr>) =
      sys_listeners st"
   by simp
 
 lemma sys_replication_of_crash_update [simp]:
-  "sys_replication (st\<lparr>sys_primary := p, sys_realtime := r, sys_held_doc_ids := h\<rparr>) =
+  "sys_replication (st\<lparr>
+    sys_primary      := p,
+    sys_realtime     := r,
+    sys_held_doc_ids := h
+  \<rparr>) =
      sys_replication st"
   by simp
 
@@ -409,8 +426,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
        (st\<lparr>sys_recovery := Some (recovery_prepare_files files rec)\<rparr>)"
 | sys_recovery_send_file:
     "sys_recovery st = Some rec \<Longrightarrow>
-     rec_phase rec = Recovery_prepared \<or>
-       rec_phase rec = Recovery_transferring \<Longrightarrow>
+     rec_phase rec = Recovery_prepared
+     \<or> rec_phase rec = Recovery_transferring \<Longrightarrow>
      rec_files_remaining rec \<noteq> [] \<Longrightarrow>
      system_step st
        (st\<lparr>sys_recovery := Some (recovery_send_file rec)\<rparr>)"
@@ -422,12 +439,17 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
        (st\<lparr>sys_recovery := Some (recovery_ack_file f rec)\<rparr>)"
 | sys_recovery_complete_file_phase:
     "sys_recovery st = Some rec \<Longrightarrow>
-     rec_phase rec = Recovery_prepared \<or>
-       rec_phase rec = Recovery_transferring \<Longrightarrow>
+     rec_phase rec = Recovery_prepared
+     \<or> rec_phase rec = Recovery_transferring \<Longrightarrow>
      rec_files_remaining rec = [] \<Longrightarrow>
      rec_files_in_flight rec = {} \<Longrightarrow>
      system_step st
        (st\<lparr>sys_recovery := Some (recovery_complete_file_phase rec)\<rparr>)"
+| sys_recovery_bind_starting_seq_no:
+    "sys_recovery st = Some rec \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_recovery :=
+             Some (recovery_bind_starting_seq_no commits gcp rec)\<rparr>)"
 | sys_recovery_prepare_translog:
     "sys_recovery st = Some rec \<Longrightarrow>
      rec_phase rec = Recovery_files_copied \<Longrightarrow>
@@ -449,8 +471,10 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "sys_recovery st = Some rec \<Longrightarrow>
      rec_phase rec = Recovery_translog_replayed \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_recovery := Some (recovery_post_recovery rec),
-           sys_listeners := rec_listeners (recovery_post_recovery rec)\<rparr>)"
+       (st\<lparr>
+         sys_recovery  := Some (recovery_post_recovery rec),
+         sys_listeners := rec_listeners (recovery_post_recovery rec)
+       \<rparr>)"
 | sys_promotion_bump_failed_step:
     "sys_promotion st = Some pps \<Longrightarrow>
      system_step st
@@ -554,16 +578,14 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
        (st\<lparr>sys_routing :=
              (let r = sys_routing st
               in r\<lparr>
-                   srv_assigned := insert aid (srv_assigned r),
-                   srv_serving  := insert aid (srv_serving r),
-                   srv_tracker  :=
-                     add_in_sync aid
-                       (update_local_checkpoint aid cp (srv_tracker r)),
-                   srv_primary :=
-                     (case srv_primary r of
-                        None \<Rightarrow> Some aid
-                      | Some _ \<Rightarrow> srv_primary r)
-                 \<rparr>)\<rparr>)"
+                srv_assigned := insert aid (srv_assigned r),
+                srv_serving  := insert aid (srv_serving r),
+                srv_tracker  := add_in_sync aid
+                                  (update_local_checkpoint aid cp (srv_tracker r)),
+                srv_primary  := (case srv_primary r of
+                                   None \<Rightarrow> Some aid
+                                 | Some _ \<Rightarrow> srv_primary r)
+              \<rparr>)\<rparr>)"
 | sys_fail_shard_copy:
     "system_step st
        (st\<lparr>sys_routing :=
@@ -581,9 +603,10 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      aid \<notin> srv_assigned (sys_routing st) \<Longrightarrow>
      aid \<notin> srv_failed (sys_routing st) \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_routing :=
-             reassign_shard_copy aid cp modify_step outcome (sys_routing st),
-           sys_recovery := Some (recovery_initial source_lucene tr)\<rparr>)"
+       (st\<lparr>
+         sys_routing  := reassign_shard_copy aid cp modify_step outcome (sys_routing st),
+         sys_recovery := Some (recovery_initial source_lucene tr)
+       \<rparr>)"
 | sys_send_message:
     "system_step st
        (st\<lparr>sys_messages := send_message m (sys_messages st)\<rparr>)"
@@ -603,21 +626,24 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "system_step st
        (st\<lparr>sys_baseline :=
              capture_baseline
-               \<lparr>ve_lucene = es_store (esh_searcher (rls_searcher (sys_listeners st))),
-                ve_translog = db_translog (sys_baseline st),
-                ve_version_map = pes_version_map (sys_primary st),
-                ve_lcp = pes_lcp (sys_primary st),
-                ve_auto_id = pes_auto_id (sys_primary st)\<rparr>\<rparr>)"
+               \<lparr>
+                 ve_lucene      = es_store (esh_searcher (rls_searcher (sys_listeners st))),
+                 ve_translog    = db_translog (sys_baseline st),
+                 ve_version_map = pes_version_map (sys_primary st),
+                 ve_lcp         = pes_lcp (sys_primary st),
+                 ve_auto_id     = pes_auto_id (sys_primary st)
+               \<rparr>\<rparr>)"
 | sys_crash:
     "system_step st
-       (st\<lparr>sys_primary :=
-             \<lparr>pes_version_map =
-                ve_version_map (restore_after_crash (sys_baseline st)),
-              pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-              pes_auto_id =
-                ve_auto_id (restore_after_crash (sys_baseline st))\<rparr>,
-           sys_held_doc_ids := {},
-           sys_realtime := realtime_get_initial\<rparr>)"
+       (st\<lparr>
+         sys_primary      := \<lparr>
+           pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
+           pes_lcp         = ve_lcp (restore_after_crash (sys_baseline st)),
+           pes_auto_id     = ve_auto_id (restore_after_crash (sys_baseline st))
+         \<rparr>,
+         sys_held_doc_ids := {},
+         sys_realtime     := realtime_get_initial
+       \<rparr>)"
 | sys_refresh_cs_view:
     "system_step st
        (system_set_cs_observer st
@@ -625,8 +651,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_adversary_cs_rmw:
     "system_step st
        (system_set_cs_observer st
-          (adversary_cluster_state_rmw modify_step outcome
-             (system_cs_observer st)))"
+          (adversary_cluster_state_rmw modify_step outcome (system_cs_observer st)))"
 | sys_cs_rmw_from_view:
     "system_step st
        (system_set_cs_observer st
@@ -708,6 +733,12 @@ next
     by (simp add: system_listeners_allowed_after_recovery_def
                   recovery_complete_file_phase_def)
 next
+  case (sys_recovery_bind_starting_seq_no rec commits gcp)
+  then show ?thesis
+    using assms(1)
+    by (simp add: system_listeners_allowed_after_recovery_def
+                  recovery_bind_starting_seq_no_def)
+next
   case (sys_recovery_prepare_translog rec ops)
   then show ?thesis
     using assms(1)
@@ -717,7 +748,8 @@ next
   case (sys_recovery_index_translog_op rec)
   then obtain op rest where rem: "rec_ops_remaining rec = op # rest"
     by (cases "rec_ops_remaining rec") auto
-  from sys_recovery_index_translog_op rem assms(1) show ?thesis
+  from sys_recovery_index_translog_op rem assms(1)
+  show ?thesis
     by (simp add: system_listeners_allowed_after_recovery_def
                   recovery_index_translog_op_def Let_def)
 next
@@ -1033,6 +1065,10 @@ next
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next
+  case (sys_recovery_bind_starting_seq_no rec commits gcp)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
   case (sys_recovery_prepare_translog rec ops)
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
@@ -1190,13 +1226,15 @@ qed
 lemma crash_clears_primary_version_map:
   "pes_version_map
      (sys_primary
-        (st\<lparr>sys_primary :=
-              \<lparr>pes_version_map =
-                 ve_version_map (restore_after_crash (sys_baseline st)),
-               pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-              pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st))\<rparr>,
-            sys_held_doc_ids := {},
-            sys_realtime := realtime_get_initial\<rparr>)) =
+        (st\<lparr>
+          sys_primary      := \<lparr>
+            pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
+            pes_lcp         = ve_lcp (restore_after_crash (sys_baseline st)),
+            pes_auto_id     = ve_auto_id (restore_after_crash (sys_baseline st))
+          \<rparr>,
+          sys_held_doc_ids := {},
+          sys_realtime     := realtime_get_initial
+        \<rparr>)) =
    lvm_initial"
   by (simp add: restore_after_crash_def)
 
@@ -1204,13 +1242,15 @@ lemma crash_lcp_at_baseline_persisted:
   "lcp_persisted_checkpoint
      (pes_lcp
         (sys_primary
-           (st\<lparr>sys_primary :=
-                 \<lparr>pes_version_map =
-                    ve_version_map (restore_after_crash (sys_baseline st)),
-                  pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-              pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st))\<rparr>,
-               sys_held_doc_ids := {},
-               sys_realtime := realtime_get_initial\<rparr>))) =
+           (st\<lparr>
+             sys_primary      := \<lparr>
+               pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
+               pes_lcp         = ve_lcp (restore_after_crash (sys_baseline st)),
+               pes_auto_id     = ve_auto_id (restore_after_crash (sys_baseline st))
+             \<rparr>,
+             sys_held_doc_ids := {},
+             sys_realtime     := realtime_get_initial
+           \<rparr>))) =
    db_lcp_persisted (sys_baseline st)"
   by (simp add: restore_after_crash_def)
 
@@ -1251,14 +1291,17 @@ lemma fail_shard_copy_not_serving:
   assumes "aid \<in> srv_assigned (sys_routing st)"
     and "aid \<notin> srv_failed (sys_routing st)"
     and "cluster_state_rmw_allowed
-           (cluster_state_value (srv_cluster (sys_routing st)))
-           modify_step
-           (Cluster_state_success new_state)"
+             (cluster_state_value (srv_cluster (sys_routing st)))
+             modify_step
+             (Cluster_state_success new_state)"
   shows "\<not> shard_copy_may_serve
            (sys_routing
               (st\<lparr>sys_routing :=
-                    fail_shard_copy aid modify_step
-                      (Cluster_state_success new_state) (sys_routing st)\<rparr>))
+                    fail_shard_copy
+                        aid
+                        modify_step
+                        (Cluster_state_success new_state)
+                        (sys_routing st)\<rparr>))
            aid"
   using assms by (simp add: fail_implies_not_serving)
 
