@@ -101,10 +101,7 @@ definition system_gcp_well_formed :: "system_state \<Rightarrow> bool" where
      replication_tracker_well_formed (sys_tracker st)"
 
 definition system_gcp_ok :: "system_state \<Rightarrow> bool" where
-  "system_gcp_ok st \<longleftrightarrow>
-     (\<forall>min_cp. min_in_sync_local_checkpoint (sys_tracker st) = Some min_cp
-       \<longrightarrow> rt_global_checkpoint (sys_tracker st) \<le> min_cp
-         \<or> rt_pending_in_sync (sys_tracker st) \<noteq> {})"
+  "system_gcp_ok st \<longleftrightarrow> tracker_gcp_ok (sys_tracker st)"
 
 definition system_guarantee_holds :: "system_state \<Rightarrow> bool" where
   "system_guarantee_holds st \<longleftrightarrow>
@@ -134,10 +131,9 @@ lemma system_guarantee_initial:
      (system_initial required initial_gcp term initial_cs)"
   by (simp add: system_guarantee_holds_def system_listeners_allowed_after_recovery_def
                 system_ack_ok_def system_initial_def system_gcp_ok_def
+                initial_tracker_gcp_ok
                 replication_operation_initial_def
-                replication_tracker_initial_def
                 replication_may_ack_def replica_success_count_def
-                min_in_sync_local_checkpoint_def in_sync_checkpoints_def
                 primary_terms_initial_def primary_terms_well_formed_def
                 operation_permits_initial_def msu_initial_def)
 
@@ -796,41 +792,31 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_tracker_activate_primary:
     "activate_primary_mode primary_aid local_checkpoint (sys_tracker st) =
        Some tracker' \<Longrightarrow>
-     system_gcp_ok (st\<lparr>sys_tracker := tracker'\<rparr>) \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 | sys_tracker_start_handoff:
     "start_relocation_handoff (sys_tracker st) = Some tracker' \<Longrightarrow>
-     system_gcp_ok (st\<lparr>sys_tracker := tracker'\<rparr>) \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 | sys_tracker_abort_handoff:
     "abort_relocation_handoff (sys_tracker st) = Some tracker' \<Longrightarrow>
-     system_gcp_ok (st\<lparr>sys_tracker := tracker'\<rparr>) \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 | sys_tracker_complete_handoff:
     "complete_relocation_handoff (sys_tracker st) = Some tracker' \<Longrightarrow>
-     system_gcp_ok (st\<lparr>sys_tracker := tracker'\<rparr>) \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 | sys_tracker_begin_mark_in_sync:
     "begin_mark_allocation_in_sync allocation_id local_checkpoint (sys_tracker st) =
        Some (tracker', waiting) \<Longrightarrow>
-     system_gcp_ok (st\<lparr>sys_tracker := tracker'\<rparr>) \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 | sys_tracker_lcp_may_notify:
     "update_local_checkpoint_may_notify allocation_id local_checkpoint
        (sys_tracker st) = Some tracker' \<Longrightarrow>
-     system_gcp_ok (st\<lparr>sys_tracker := tracker'\<rparr>) \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 | sys_tracker_interrupt_pending:
-    "system_gcp_ok
-       (st\<lparr>sys_tracker :=
-             interrupt_pending_in_sync_wait allocation_id (sys_tracker st)\<rparr>) \<Longrightarrow>
-     system_step st
+    "system_step st
        (st\<lparr>sys_tracker :=
              interrupt_pending_in_sync_wait allocation_id (sys_tracker st)\<rparr>)"
 | sys_tracker_update_from_master:
     "update_from_master version in_sync_ids initializing_ids (sys_tracker st) =
        Some tracker' \<Longrightarrow>
-     system_gcp_ok (st\<lparr>sys_tracker := tracker'\<rparr>) \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 
 definition system_is_initial :: "system_state \<Rightarrow> bool" where
@@ -872,28 +858,84 @@ proof -
     using step
   proof (cases)
     case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
-    then show ?thesis by simp
+    then have act: "activate_primary_mode primary_aid local_checkpoint (sys_tracker st) =
+                      Some tracker'"
+      and "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp_all
+    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
+    then have "tracker_gcp_ok tracker'"
+      using act by (rule activate_primary_preserves_tracker_gcp_ok)
+    then show ?thesis using \<open>st' = st\<lparr>sys_tracker := tracker'\<rparr>\<close>
+      by (simp add: system_gcp_ok_def)
   next
     case (sys_tracker_start_handoff tracker')
-    then show ?thesis by simp
+    then have ho: "start_relocation_handoff (sys_tracker st) = Some tracker'"
+      and "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp_all
+    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
+    then have "tracker_gcp_ok tracker'"
+      using ho by (rule start_handoff_preserves_tracker_gcp_ok)
+    then show ?thesis using \<open>st' = st\<lparr>sys_tracker := tracker'\<rparr>\<close>
+      by (simp add: system_gcp_ok_def)
   next
     case (sys_tracker_abort_handoff tracker')
-    then show ?thesis by simp
+    then have ho: "abort_relocation_handoff (sys_tracker st) = Some tracker'"
+      and "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp_all
+    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
+    then have "tracker_gcp_ok tracker'"
+      using ho by (rule abort_handoff_preserves_tracker_gcp_ok)
+    then show ?thesis using \<open>st' = st\<lparr>sys_tracker := tracker'\<rparr>\<close>
+      by (simp add: system_gcp_ok_def)
   next
     case (sys_tracker_complete_handoff tracker')
-    then show ?thesis by simp
+    then have ho: "complete_relocation_handoff (sys_tracker st) = Some tracker'"
+      and "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp_all
+    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
+    then have "tracker_gcp_ok tracker'"
+      using ho by (rule complete_handoff_preserves_tracker_gcp_ok)
+    then show ?thesis using \<open>st' = st\<lparr>sys_tracker := tracker'\<rparr>\<close>
+      by (simp add: system_gcp_ok_def)
   next
     case (sys_tracker_begin_mark_in_sync allocation_id local_checkpoint tracker' waiting)
-    then show ?thesis by simp
+    then have bm: "begin_mark_allocation_in_sync allocation_id local_checkpoint
+                     (sys_tracker st) = Some (tracker', waiting)"
+      and "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp_all
+    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
+    then have "tracker_gcp_ok tracker'"
+      using bm by (rule begin_mark_preserves_tracker_gcp_ok)
+    then show ?thesis using \<open>st' = st\<lparr>sys_tracker := tracker'\<rparr>\<close>
+      by (simp add: system_gcp_ok_def)
   next
     case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
-    then show ?thesis by simp
+    then have nt: "update_local_checkpoint_may_notify allocation_id local_checkpoint
+                     (sys_tracker st) = Some tracker'"
+      and "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp_all
+    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
+    then have "tracker_gcp_ok tracker'"
+      using nt by (rule notify_preserves_tracker_gcp_ok)
+    then show ?thesis using \<open>st' = st\<lparr>sys_tracker := tracker'\<rparr>\<close>
+      by (simp add: system_gcp_ok_def)
   next
     case (sys_tracker_interrupt_pending allocation_id)
-    then show ?thesis by simp
+    then have "st' = st\<lparr>sys_tracker :=
+                          interrupt_pending_in_sync_wait allocation_id
+                            (sys_tracker st)\<rparr>" by simp
+    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
+    then have "tracker_gcp_ok
+                 (interrupt_pending_in_sync_wait allocation_id (sys_tracker st))"
+      by (rule interrupt_preserves_tracker_gcp_ok)
+    then show ?thesis using \<open>st' = st\<lparr>sys_tracker :=
+                          interrupt_pending_in_sync_wait allocation_id
+                            (sys_tracker st)\<rparr>\<close>
+      by (simp add: system_gcp_ok_def)
   next
     case (sys_tracker_update_from_master version in_sync_ids initializing_ids tracker')
-    then show ?thesis by simp
+    then have uf: "update_from_master version in_sync_ids initializing_ids
+                     (sys_tracker st) = Some tracker'"
+      and "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp_all
+    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
+    then have "tracker_gcp_ok tracker'"
+      using uf by (rule update_from_master_preserves_tracker_gcp_ok)
+    then show ?thesis using \<open>st' = st\<lparr>sys_tracker := tracker'\<rparr>\<close>
+      by (simp add: system_gcp_ok_def)
   next
     case sys_mark_primary_applied
     then have "sys_tracker st' = sys_tracker st" by simp
