@@ -221,7 +221,7 @@ lemma replica_apply_updates_live:
   by (auto simp: replica_apply_step_def plan_as_non_primary_def
                  plan_indexing_as_non_primary_def apply_replica_op_def
                  mark_replica_seq_processed_def lvm_put_index_def lvm_get_def
-                 Let_def
+                 lvm_get_for_write_def Let_def
            split: op_vs_lucene_doc_status.splits)
 
 lemma compare_missing_is_not_found:

@@ -31,14 +31,16 @@ Not a substitute for theory text.
 | Guarantee | `lcp_mark_persisted` / generate preserve well-formedness and monotonicity of the relevant checkpoint. |
 | Rely | Callers treat pending ∪ ≤ checkpoint as “processed before” (replica skip). |
 
-## Live_Version_Map (M5 / M58)
+## Live_Version_Map (M5 / M58 / M59)
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | At most one live entry per `document_id` after put-index / put-delete. |
-| Guarantee | Index clears tombstone; delete removes index entry and installs tombstone. |
-| Guarantee | Safe-access mode records index versions; unsafe skip marks the map unsafe. |
+| Guarantee | Get consults current then old then tombstones (M59). |
+| Guarantee | `before_refresh` moves current→old with empty current; `after_refresh` drops old. |
+| Guarantee | Index put records in current and clears tombstone; delete installs tombstone and clears current/old. |
+| Guarantee | Safe-access mode records index versions; unsafe skip marks current unsafe. |
 | Guarantee | Each live entry carries Lucene uid `lvv_doc_version` (M58). |
+| Guarantee | `safe_generation_for_gets` is -1 while current∨old unsafe; else last committed. |
 | Rely | Callers hold per-id exclusion (Doc_Id_Lock / A5) around map mutations. |
 
 ## Translog (M6)

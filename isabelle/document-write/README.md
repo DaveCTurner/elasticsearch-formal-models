@@ -151,7 +151,8 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M57 | done (refresh sources + WAIT_UNTIL forceRefresh) |
 | M57-R/C | done |
 | M58 | done (VersionType / MATCH_* primary OCC) |
-| M59–M71 | pending (Phase H — audit fidelity + interleavings; see §8) |
+| M59 | done (LiveVersionMap dual current/old) |
+| M60–M71 | pending (Phase H — audit fidelity + interleavings; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

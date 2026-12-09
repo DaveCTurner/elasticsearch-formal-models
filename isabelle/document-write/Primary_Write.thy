@@ -191,7 +191,7 @@ lemma primary_accept_updates_live_version:
   using assms
   by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
                 lcp_generate_seq_no_def lvm_put_index_def lvm_get_def
-                primary_auto_id_step_def Let_def
+                lvm_get_for_write_def primary_auto_id_step_def Let_def
            split: prod.splits)
 
 lemma primary_retry_auto_id_forces_update_mode:

@@ -275,7 +275,9 @@ lemma crash_clears_primary_occ_ok:
             req"
   using assms
   by (simp add: system_primary_occ_ok_def primary_occ_ok_def primary_if_seq_ok_def
-                restore_after_crash_def live_seq_no_of_def lvm_get_def lvm_initial_def)
+                restore_after_crash_def live_seq_no_of_def live_primary_term_of_def
+                lvm_get_def lvm_get_for_write_def lvm_initial_def
+                version_lookup_empty_def)
 
 lemma crash_rejects_prior_if_seq_no:
   assumes "pwr_if_seq_no req = Some if_seq_no"
@@ -289,7 +291,8 @@ lemma crash_rejects_prior_if_seq_no:
   using assms
   by (simp add: primary_write_step_def plan_as_primary_def primary_occ_ok_def
                 primary_if_seq_ok_def restore_after_crash_def live_seq_no_of_def
-                live_primary_term_of_def lvm_get_def lvm_initial_def)
+                live_primary_term_of_def lvm_get_def lvm_get_for_write_def
+                lvm_initial_def version_lookup_empty_def)
 
 lemma crash_clears_held_doc_locks:
   "sys_held_doc_ids
@@ -376,7 +379,8 @@ lemma crash_breaks_acked_id_live:
             sys_realtime := realtime_get_initial\<rparr>)
         document_id v"
   by (simp add: system_acked_id_live_def realtime_get_initial_def
-                lvm_get_def lvm_initial_def)
+                lvm_get_def lvm_get_for_write_def lvm_initial_def
+                version_lookup_empty_def)
 
 subsection \<open>T1 across disruption (M43)\<close>
 
