@@ -178,4 +178,59 @@ lemma fail_node_cons_applies_head:
        (fail_shard_copy aid modify_step outcome st)"
   by (simp add: fail_node_copies_def)
 
+subsection \<open>Unassign shard (M35)\<close>
+
+text \<open>
+  Remove an assignment from routing without necessarily marking failed:
+  copy leaves assigned / serving / in-sync sets (cluster RMW).
+\<close>
+
+definition unassign_shard_copy ::
+  "allocation_id \<Rightarrow> cluster_state_modify \<Rightarrow> cluster_state_outcome \<Rightarrow>
+     shard_routing_view \<Rightarrow> shard_routing_view"
+  where
+  "unassign_shard_copy aid modify_step outcome st =
+     (if aid \<notin> srv_assigned st then st
+      else if \<not> cluster_state_rmw_allowed
+                  (cluster_state_value (srv_cluster st)) modify_step outcome
+           then st
+      else if outcome = Cluster_state_failed \<or> outcome = Cluster_state_thrown
+           then st
+      else
+        st\<lparr>
+          srv_assigned := srv_assigned st - {aid},
+          srv_serving  := srv_serving st - {aid},
+          srv_primary :=
+            (if srv_primary st = Some aid then None else srv_primary st),
+          srv_tracker := remove_from_in_sync aid (srv_tracker st),
+          srv_cluster :=
+            srv_cluster st\<lparr>cluster_state_value :=
+              apply_cluster_state_rmw
+                (cluster_state_value (srv_cluster st)) modify_step outcome\<rparr>
+        \<rparr>)"
+
+lemma unassign_leaves_serving:
+  assumes "aid \<in> srv_assigned st"
+    and "cluster_state_rmw_allowed
+           (cluster_state_value (srv_cluster st))
+           modify_step
+           (Cluster_state_success new_state)"
+  shows "aid \<notin> srv_assigned
+           (unassign_shard_copy aid modify_step
+              (Cluster_state_success new_state) st)"
+    and "aid \<notin> srv_serving
+           (unassign_shard_copy aid modify_step
+              (Cluster_state_success new_state) st)"
+    and "\<not> shard_copy_may_serve
+           (unassign_shard_copy aid modify_step
+              (Cluster_state_success new_state) st)
+           aid"
+  using assms
+  by (simp_all add: unassign_shard_copy_def shard_copy_may_serve_def)
+
+lemma unassign_failed_or_thrown_noop:
+  assumes "outcome = Cluster_state_failed \<or> outcome = Cluster_state_thrown"
+  shows "unassign_shard_copy aid modify_step outcome st = st"
+  using assms by (auto simp: unassign_shard_copy_def)
+
 end
