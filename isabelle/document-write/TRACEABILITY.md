@@ -39,6 +39,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `reassign_shard_copy` / start recovery | Reassign + peer-recovery start | CS RMW + `recovery_initial` | Recovery phases via M30–M31 steps (M36) | `Shard_Failure` / `System` |
 | `send_message` / deliver / drop / duplicate | Transport / recovery / resync RPC (A3) | Message bag | Opaque payloads; delay/reorder/dup/drop (M37) | `Message_Bag` / `System` |
 | `capture_baseline` / `crash_step` / `sys_crash` | Engine crash / durable recovery baseline (A4) | Flushed Lucene + synced translog + persisted LCP | Version map not durable (M38) | `Crash_Durability` / `System` |
+| `sys_cs_view` / refresh / adversary RMW / rmw-from-view | Master failover as stale CS + failed-late RMW (A13) | Local view vs register | Stale success refused (M39) | `Stale_Cluster_State` / `System` |
 
 Phase G (M25–M43) will extend rows as syncer, peer-recovery, failure, and
 unassign/reassign rules land. Lucene segment/merge remains deliberately absent.

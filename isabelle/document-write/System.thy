@@ -3,7 +3,7 @@ theory System
     Transition_System Doc_Id_Lock
     Primary_Write Replica_Apply Replication_Tracker Replication_Operation
     Realtime_Get Refresh_Listeners Primary_Promotion Recovery Relocation
-    Shard_Failure Message_Bag Crash_Durability
+    Shard_Failure Message_Bag Crash_Durability Stale_Cluster_State
 begin
 
 section \<open>System composition\<close>
@@ -29,6 +29,7 @@ record system_state =
   sys_routing :: shard_routing_view
   sys_messages :: message_bag
   sys_baseline :: durable_baseline
+  sys_cs_view :: cluster_state
 
 definition system_initial ::
   "nat \<Rightarrow> seq_no \<Rightarrow> primary_term \<Rightarrow> cluster_state \<Rightarrow> system_state"
@@ -50,8 +51,22 @@ definition system_initial ::
        sys_baseline      =
          \<lparr>db_lucene = lucene_initial,
           db_translog = translog_initial,
-          db_lcp_persisted = no_ops_performed\<rparr>
+          db_lcp_persisted = no_ops_performed\<rparr>,
+       sys_cs_view       = initial_cs
      \<rparr>"
+
+definition system_cs_observer :: "system_state \<Rightarrow> cluster_state_observer" where
+  "system_cs_observer st =
+     \<lparr>cso_register = srv_cluster (sys_routing st),
+      cso_view = sys_cs_view st\<rparr>"
+
+definition system_set_cs_observer ::
+  "system_state \<Rightarrow> cluster_state_observer \<Rightarrow> system_state"
+  where
+  "system_set_cs_observer st obs =
+     st\<lparr>sys_routing :=
+          (sys_routing st)\<lparr>srv_cluster := cso_register obs\<rparr>,
+        sys_cs_view := cso_view obs\<rparr>"
 
 definition system_listeners_allowed_after_recovery :: "system_state \<Rightarrow> bool" where
   "system_listeners_allowed_after_recovery st \<longleftrightarrow>
@@ -328,6 +343,22 @@ lemma sys_replication_of_crash_update [simp]:
      sys_replication st"
   by simp
 
+lemma sys_tracker_of_cs_observer_set [simp]:
+  "sys_tracker (system_set_cs_observer st obs) = sys_tracker st"
+  by (simp add: system_set_cs_observer_def)
+
+lemma sys_recovery_of_cs_observer_set [simp]:
+  "sys_recovery (system_set_cs_observer st obs) = sys_recovery st"
+  by (simp add: system_set_cs_observer_def)
+
+lemma sys_listeners_of_cs_observer_set [simp]:
+  "sys_listeners (system_set_cs_observer st obs) = sys_listeners st"
+  by (simp add: system_set_cs_observer_def)
+
+lemma sys_replication_of_cs_observer_set [simp]:
+  "sys_replication (system_set_cs_observer st obs) = sys_replication st"
+  by (simp add: system_set_cs_observer_def)
+
 lemma sys_replication_of_held_update [simp]:
   "sys_replication (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_replication st"
   by simp
@@ -356,7 +387,8 @@ text \<open>
   Skeleton alphabet (M26) plus Doc_Id_Lock (M27), fillSeqNoGaps (M28),
   PrimaryReplicaSyncer (M29), peer-recovery files/translog (M30–M31),
   deepened Relocation (M32), shard/node failure (M33–M34), unassign (M35),
-  reassign (M36), A3 message bag (M37), and A4 crash/durability (M38).
+  reassign (M36), A3 message bag (M37), A4 crash/durability (M38),
+  and A13 stale Cluster_State views (M39).
 \<close>
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -582,6 +614,19 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
               pes_lcp = ve_lcp (restore_after_crash (sys_baseline st))\<rparr>,
            sys_held_doc_ids := {},
            sys_realtime := realtime_get_initial\<rparr>)"
+| sys_refresh_cs_view:
+    "system_step st
+       (system_set_cs_observer st
+          (refresh_cluster_state_view (system_cs_observer st)))"
+| sys_adversary_cs_rmw:
+    "system_step st
+       (system_set_cs_observer st
+          (adversary_cluster_state_rmw modify_step outcome
+             (system_cs_observer st)))"
+| sys_cs_rmw_from_view:
+    "system_step st
+       (system_set_cs_observer st
+          (rmw_from_view modify_step outcome (system_cs_observer st)))"
 | sys_acquire_doc_lock:
     "\<not> holds_doc_id_lock (sys_held_doc_ids st) doc \<Longrightarrow>
      system_step st
@@ -905,6 +950,30 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
+  case sys_refresh_cs_view
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_adversary_cs_rmw modify_step outcome)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_cs_rmw_from_view modify_step outcome)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
   case (sys_acquire_doc_lock doc)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -1089,6 +1158,18 @@ next
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next
+  case sys_refresh_cs_view
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_adversary_cs_rmw modify_step outcome)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_cs_rmw_from_view modify_step outcome)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
   case (sys_acquire_doc_lock doc)
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
@@ -1136,6 +1217,29 @@ lemma message_steps_preserve_ack_state:
            (sys_replication (st\<lparr>sys_messages := drop_message m (sys_messages st)\<rparr>)) =
          rop_primary_applied (sys_replication st)"
   by (simp_all add: system_ack_ok_def)
+
+lemma refresh_cs_view_makes_fresh:
+  "view_is_fresh
+     (system_cs_observer
+        (system_set_cs_observer st
+           (refresh_cluster_state_view (system_cs_observer st))))"
+  by (simp add: system_cs_observer_def system_set_cs_observer_def
+                refresh_cluster_state_view_def view_is_fresh_def)
+
+lemma stale_cs_rmw_from_view_preserves_register:
+  assumes "\<not> view_is_fresh (system_cs_observer st)"
+  shows "srv_cluster
+           (sys_routing
+              (system_set_cs_observer st
+                 (rmw_from_view modify_step outcome (system_cs_observer st)))) =
+         srv_cluster (sys_routing st)"
+    and "sys_cs_view
+           (system_set_cs_observer st
+              (rmw_from_view modify_step outcome (system_cs_observer st))) =
+         sys_cs_view st"
+  using assms
+  by (simp_all add: system_set_cs_observer_def system_cs_observer_def
+                    stale_rmw_from_view_noop)
 
 lemma fail_shard_copy_not_serving:
   assumes "aid \<in> srv_assigned (sys_routing st)"

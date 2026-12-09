@@ -120,7 +120,9 @@ its brief. Write the next brief after reading the previous report.
 | M38 | [M38.md](M38.md) | A4 crash/durability | done ([M38-report.md](M38-report.md)) |
 | M38-R | [M38-R.md](M38-R.md) | Review A4 crash/durability | done ([M38-R-report.md](M38-R-report.md)) |
 | M38-C | [M38-C.md](M38-C.md) | A4 crash/durability contracts | done ([M38-C-report.md](M38-C-report.md)) |
-| M39 | — | A13 stale Cluster_State | pending |
+| M39 | [M39.md](M39.md) | A13 stale Cluster_State | done ([M39-report.md](M39-report.md)) |
+| M39-R | [M39-R.md](M39-R.md) | Review A13 stale Cluster_State | done ([M39-R-report.md](M39-R-report.md)) |
+| M39-C | [M39-C.md](M39-C.md) | A13 stale Cluster_State contracts | done ([M39-C-report.md](M39-C-report.md)) |
 | M40 | — | Refine Predicates | pending |
 | M41 | — | T3 across disruption | pending |
 | M42 | — | T2 across disruption | pending |
