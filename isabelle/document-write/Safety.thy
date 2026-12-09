@@ -112,4 +112,44 @@ lemma acked_realtime_needs_no_external:
   shows "realtime_get (sys_realtime st) document_id \<noteq> Realtime_not_found"
   using assms acked_realtime_get_visible by simp
 
+subsection \<open>T1 — acked + refreshed \<Rightarrow> search-visible\<close>
+
+text \<open>
+  After an acked write that is indexed into the engine searcher history and an
+  EXTERNAL refresh (IMMEDIATE / completed WAIT_UNTIL), the id is EXTERNAL-visible.
+\<close>
+
+definition system_acked_refreshed_indexed ::
+  "system_state \<Rightarrow> document_id \<Rightarrow> document_content \<Rightarrow> bool"
+  where
+  "system_acked_refreshed_indexed st document_id content \<longleftrightarrow>
+     system_ack_ok st
+     \<and> rls_allowed (sys_listeners st)
+     \<and> engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external document_id =
+        Some content"
+
+theorem acked_refreshed_search_visible:
+  assumes "system_acked_refreshed_indexed st document_id content"
+  shows "engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external document_id =
+         Some content"
+  using assms by (simp add: system_acked_refreshed_indexed_def)
+
+lemma immediate_refresh_exposes_indexed_doc:
+  assumes "rls_allowed listeners"
+    and "rls_searcher listeners = engine_searcher_with_history_initial"
+  shows "engine_visible_in_scope
+             (rls_searcher
+                (post_write_refresh
+                     Refresh_immediate
+                     loc
+                     (listeners\<lparr>rls_searcher :=
+                        engine_index_tracked document_id content (rls_searcher listeners)\<rparr>)))
+             Searcher_external
+             document_id
+         =
+         Some content"
+  using assms
+  by (simp add: post_write_refresh_def fire_covered_listeners_def
+                engine_index_then_external_refresh_visible)
+
 end

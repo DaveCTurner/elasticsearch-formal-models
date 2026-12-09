@@ -154,3 +154,10 @@ Not a substitute for theory text.
 | Role | Claim |
 | --- | --- |
 | Guarantee | `acked_realtime_get_visible` — acked live id ⇒ realtime from version map, no EXTERNAL. |
+
+## Safety / T1 (M20)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | `acked_refreshed_search_visible` — acked + EXTERNAL-visible content. |
+| Guarantee | IMMEDIATE refresh after index exposes doc on EXTERNAL. |

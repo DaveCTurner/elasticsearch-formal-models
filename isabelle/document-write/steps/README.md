@@ -63,4 +63,7 @@ its brief. Write the next brief after reading the previous report.
 | M19 | [M19.md](M19.md) | T2 realtime visibility | done ([M19-report.md](M19-report.md)) |
 | M19-R | [M19-R.md](M19-R.md) | Review T2 | done ([M19-R-report.md](M19-R-report.md)) |
 | M19-C | [M19-C.md](M19-C.md) | T2 contracts | done ([M19-C-report.md](M19-C-report.md)) |
-| M20 | — | T1 search visibility | pending |
+| M20 | [M20.md](M20.md) | T1 search visibility | done ([M20-report.md](M20-report.md)) |
+| M20-R | [M20-R.md](M20-R.md) | Review T1 | done ([M20-R-report.md](M20-R-report.md)) |
+| M20-C | [M20-C.md](M20-C.md) | T1 contracts | done ([M20-C-report.md](M20-C-report.md)) |
+| M21 | — | Primary_Promotion faults | pending |
