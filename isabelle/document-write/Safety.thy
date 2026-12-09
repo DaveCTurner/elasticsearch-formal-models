@@ -152,4 +152,51 @@ lemma immediate_refresh_exposes_indexed_doc:
   by (simp add: post_write_refresh_def fire_covered_listeners_def
                 engine_index_then_external_refresh_visible)
 
+subsection \<open>T1–T3 under Phase-F disruptions (M24)\<close>
+
+text \<open>
+  Headline predicates read primary / realtime / listener searcher state. Component
+  fault steps on promotion, recovery, and relocation do not rewrite those fields
+  unless composition wires them; the lemmas below record the independence used in
+  the M21–M23 fault pass.
+\<close>
+
+lemma system_primary_occ_ok_ignores_recovery:
+  "system_primary_occ_ok (st\<lparr>sys_recovery := recovery\<rparr>) req =
+     system_primary_occ_ok st req"
+  by (simp add: system_primary_occ_ok_def)
+
+lemma system_primary_occ_ok_ignores_promotion:
+  "system_primary_occ_ok (st\<lparr>sys_promotion := promotion\<rparr>) req =
+     system_primary_occ_ok st req"
+  by (simp add: system_primary_occ_ok_def)
+
+lemma system_acked_id_live_ignores_relocation:
+  "system_acked_id_live (st\<lparr>sys_relocation := relocation\<rparr>) document_id v =
+     system_acked_id_live st document_id v"
+  by (simp add: system_acked_id_live_def system_ack_ok_def)
+
+lemma system_acked_refreshed_stable_under_relocation_fail:
+  assumes "sys_relocation st = Some rel"
+    and "rel_phase rel \<noteq> Relocation_handed_off"
+    and "rel_phase rel \<noteq> Relocation_failed"
+  shows "system_acked_refreshed_indexed
+           (st\<lparr>sys_relocation := Some (relocation_fail rel)\<rparr>) document_id content =
+         system_acked_refreshed_indexed st document_id content"
+  using assms
+  by (simp add: system_acked_refreshed_indexed_def system_ack_ok_def
+                relocation_fail_def)
+
+lemma system_acked_refreshed_stable_under_recovery_fail:
+  assumes "sys_recovery st = Some rec"
+    and "rec_phase rec \<noteq> Recovery_post_recovery"
+    and "rec_phase rec \<noteq> Recovery_failed"
+  shows "system_acked_refreshed_indexed
+           (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>) document_id content =
+         system_acked_refreshed_indexed st document_id content"
+  using assms
+  by (simp add: system_acked_refreshed_indexed_def system_ack_ok_def
+                recovery_fail_def)
+
 end
+

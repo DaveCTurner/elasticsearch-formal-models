@@ -80,7 +80,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M22-R/C | done |
 | M23 | done (Relocation faults) |
 | M23-R/C | done |
-| M24+ | pending (further faults) |
+| M24 | done (Phase F wrap-up) |
+| M24-R/C | done |
+| Further F | by bug yield only |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

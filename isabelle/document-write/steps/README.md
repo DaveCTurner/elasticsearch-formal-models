@@ -75,4 +75,6 @@ its brief. Write the next brief after reading the previous report.
 | M23 | [M23.md](M23.md) | Relocation faults | done ([M23-report.md](M23-report.md)) |
 | M23-R | [M23-R.md](M23-R.md) | Review relocation faults | done ([M23-R-report.md](M23-R-report.md)) |
 | M23-C | [M23-C.md](M23-C.md) | Relocation fault contracts | done ([M23-C-report.md](M23-C-report.md)) |
-| M24 | — | Further faults / F wrap-up | pending |
+| M24 | [M24.md](M24.md) | Phase F wrap-up | done ([M24-report.md](M24-report.md)) |
+| M24-R | [M24-R.md](M24-R.md) | Review F wrap-up | done ([M24-R-report.md](M24-R-report.md)) |
+| M24-C | [M24-C.md](M24-C.md) | F wrap-up contracts | done ([M24-C-report.md](M24-C-report.md)) |

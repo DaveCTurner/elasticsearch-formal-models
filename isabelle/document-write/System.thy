@@ -109,4 +109,67 @@ text \<open>
   ack implies primary apply. T1–T3 remain for M18–M20.
 \<close>
 
+subsection \<open>Fault composition (M24)\<close>
+
+lemma system_recovery_fail_keeps_listeners:
+  assumes "sys_recovery st = Some rec"
+    and "sys_listeners st = rec_listeners rec"
+    and "\<not> rls_allowed (rec_listeners rec)"
+    and "rec_phase rec \<noteq> Recovery_post_recovery"
+    and "rec_phase rec \<noteq> Recovery_failed"
+  shows "\<not> rls_allowed
+           (sys_listeners
+              (st\<lparr>
+                 sys_recovery  := Some (recovery_fail rec),
+                 sys_listeners := rec_listeners (recovery_fail rec)
+               \<rparr>))"
+  using assms by (simp add: recovery_fail_def)
+
+lemma system_promotion_bump_failed_noop:
+  assumes "sys_promotion st = Some pps"
+    and "pps_phase pps = Promotion_idle"
+  shows "sys_promotion
+           (st\<lparr>sys_promotion :=
+                 Some (bump_primary_term modify_step Cluster_state_failed pps)\<rparr>) =
+         sys_promotion st"
+  using assms by (simp add: bump_primary_term_def)
+
+lemma system_promotion_bump_thrown_noop:
+  assumes "sys_promotion st = Some pps"
+    and "pps_phase pps = Promotion_idle"
+  shows "sys_promotion
+           (st\<lparr>sys_promotion :=
+                 Some (bump_primary_term modify_step Cluster_state_thrown pps)\<rparr>) =
+         sys_promotion st"
+  using assms by (simp add: bump_primary_term_def)
+
+lemma system_relocation_fail_keeps_primary:
+  assumes "sys_relocation st = Some rel"
+    and "rel_phase rel \<noteq> Relocation_handed_off"
+    and "rel_phase rel \<noteq> Relocation_failed"
+    and "rel_primary_mode rel"
+  shows "rel_primary_mode
+           (the (sys_relocation
+              (st\<lparr>sys_relocation := Some (relocation_fail rel)\<rparr>)))"
+  using assms by (simp add: relocation_fail_def)
+
+lemma system_recovery_fail_preserves_replication_tracker:
+  assumes "sys_recovery st = Some rec"
+    and "rec_phase rec \<noteq> Recovery_post_recovery"
+    and "rec_phase rec \<noteq> Recovery_failed"
+  shows "sys_tracker (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>) =
+           sys_tracker st"
+    and "sys_replication (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>) =
+           sys_replication st"
+    and "system_listeners_allowed_after_recovery
+           (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>) =
+         system_listeners_allowed_after_recovery st"
+  using assms
+  by (simp_all add: recovery_fail_def system_listeners_allowed_after_recovery_def)
+
 end
+
+
+
+
+

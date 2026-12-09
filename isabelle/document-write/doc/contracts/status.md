@@ -139,12 +139,15 @@ Not a substitute for theory text.
 | Guarantee | Abort after force-refresh retains EXTERNAL generation advance. |
 | Rely | Engine_Searcher / Refresh_Listeners. |
 
-## System (M17)
+## System (M17 / M24)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | `system_guarantee_holds` — listeners after recovery post; ack ⇒ primary applied. |
 | Guarantee | Initial system satisfies the composition guarantee. |
+| Guarantee | Recovery fail preserves tracker/replication and listeners-allowed predicate. |
+| Guarantee | Failed/thrown promotion bump is a no-op on `sys_promotion`. |
+| Guarantee | Relocation fail before handoff keeps primary mode. |
 | Out of scope | T1–T3 proved in Safety (M18–M20). |
 
 ## Safety / T3 (M18)
@@ -166,3 +169,11 @@ Not a substitute for theory text.
 | --- | --- |
 | Guarantee | `acked_refreshed_search_visible` — acked + EXTERNAL-visible content. |
 | Guarantee | IMMEDIATE refresh after index exposes doc on EXTERNAL. |
+
+## Safety / Phase-F independence (M24)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | T3 OCC predicate ignores recovery/promotion fields. |
+| Guarantee | T2 acked-live predicate ignores relocation field. |
+| Guarantee | T1 acked-refreshed predicate stable under recovery/relocation fail updates. |
