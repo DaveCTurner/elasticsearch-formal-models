@@ -83,7 +83,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M24 | done (Phase F wrap-up) |
 | M24-R/C | done |
 | Further F | by bug yield only |
-| M25–M43 | pending (Phase G — see §8) |
+| M25 | done (TRACEABILITY fill) |
+| M25-R/C | done |
+| M26–M43 | pending (Phase G — see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

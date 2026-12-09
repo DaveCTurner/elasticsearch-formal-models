@@ -78,7 +78,9 @@ its brief. Write the next brief after reading the previous report.
 | M24 | [M24.md](M24.md) | Phase F wrap-up | done ([M24-report.md](M24-report.md)) |
 | M24-R | [M24-R.md](M24-R.md) | Review F wrap-up | done ([M24-R-report.md](M24-R-report.md)) |
 | M24-C | [M24-C.md](M24-C.md) | F wrap-up contracts | done ([M24-C-report.md](M24-C-report.md)) |
-| M25 | — | TRACEABILITY fill | pending |
+| M25 | [M25.md](M25.md) | TRACEABILITY fill | done ([M25-report.md](M25-report.md)) |
+| M25-R | [M25-R.md](M25-R.md) | Review TRACEABILITY | done ([M25-R-report.md](M25-R-report.md)) |
+| M25-C | [M25-C.md](M25-C.md) | TRACEABILITY contracts | done ([M25-C-report.md](M25-C-report.md)) |
 | M26 | — | System LTS skeleton | pending |
 | M27 | — | Doc_Id_Lock in System (A5) | pending |
 | M28 | — | fillSeqNoGaps fidelity | pending |

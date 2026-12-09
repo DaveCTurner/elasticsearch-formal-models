@@ -4,9 +4,32 @@ One row per model rule → Java method (pinned commit), atomicity reason,
 abstraction, and any name deviation. Extended every milestone that adds rules.
 
 Elasticsearch pin: `63c8c5e8a0cca33bcdb3b60e6a422e8783327666`.
+Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
+[steps/M0-java-notes.md](steps/M0-java-notes.md).
 
 | Rule / definition | Java | Atomicity | Abstraction | Name notes |
 | --- | --- | --- | --- | --- |
-| *(none yet — M0)* | | | | |
+| `doc_id_locks_disjoint` / A5 | Engine uid lock / `InternalEngine` same-id serialize | Lock hold | Predicate only until M27 | `Doc_Id_Lock` |
+| `cluster_state_rmw` / fail/throw | Shard routing / primary-term RMW consumers (`TransportReplicationAction`) | Register success or no-op | Linearizable RMW; no consensus | `Cluster_State` |
+| `lucene_refresh` / `lucene_flush` / `lucene_disk_copy` | `InternalEngine` refresh/flush; store directory copy in recovery | Per op | Flush/refresh/disk-copy only; no segments | `Lucene` |
+| `lcp_generate_seq_no` / mark processed/persisted | `LocalCheckpointTracker.generateSeqNo` / `markSeqNoAsProcessed` | After OCC accept | Contiguous processed prefix | `Local_Checkpoint_Tracker` |
+| `lvm_put_index` / `lvm_put_delete` / get | `LiveVersionMap` put/get under engine lock | Under uid lock | ≤1 live/uid; unsafe/safe | `Live_Version_Map` |
+| `translog_append` / sync / location order | `Translog.add` / sync; `IndexShard.syncAfterWrite` | Append then location | Location = (gen, offset) | `Translog` |
+| `engine_refresh_external` / INTERNAL scope | `Engine.SearcherScope` EXTERNAL/INTERNAL; `InternalEngine` refresh | Refresh advances gens | Façade over Lucene | `Engine_Searcher` |
+| `plan_as_primary` / `primary_write_step` | `planIndexingAsPrimary` / `planDeletionAsPrimary` (`InternalEngine` ~2067+) | OCC before seqno | Reject unchanged | `Primary_Write` |
+| `replica_apply_step` / skip / stale | `plan*AsNonPrimary`; `hasBeenProcessedBefore` (~4111) | Skip if processed | No ifSeqNo (A6) | `Replica_Apply` |
+| `rt_global_checkpoint` / `pendingInSync` | `ReplicationTracker` GCP / in-sync / pending | Tracker update | GCP ≤ min in-sync | `Replication_Tracker` |
+| `replication_may_ack` / replica success count | `ReplicationOperation.execute`; `WritePrimaryResult` | After required replicas | Ack ⇒ primary applied | `Replication_Operation` |
+| `realtime_get` / version-map hit | `InternalEngine.get` / `getFromTranslog`; `TransportGetAction` | Under lock | No EXTERNAL required | `Realtime_Get` |
+| `post_write_refresh` / WAIT_UNTIL / IMMEDIATE | `PostWriteRefresh`; `RefreshListeners`; `WriteRequest.RefreshPolicy` | Policy case | Inert until post-recovery | `Refresh_Listeners` |
+| `bump_primary_term` / `fill_seq_no_gaps` / sync done | Primary term via CS; `InternalEngine.fillSeqNoGaps` (~607); `PrimaryReplicaSyncer` | Phase machine | Shell until M28–M29 | `Primary_Promotion` |
+| `recovery_copy_files` / replay / `post_recovery` | `RecoverySourceHandler` / `RecoveryTarget` / `postRecovery` | Phase machine | Shell until M30–M31; disk-copy | `Recovery` |
+| `relocation_drain` / force refresh / handoff | `IndexShard.relocated`; `ReplicationTracker` handoff | Phase machine | Shell until M32 | `Relocation` |
+| `system_guarantee_holds` / listeners after recovery | Composition of above | Record fields | No full LTS until M26 | `System` |
+| `seqno_occ_correct` (T3) | Primary OCC path | Primary write step | Single-state until M41 | `Safety` |
+| `acked_realtime_get_visible` (T2) | Realtime get + ack | Composition wiring | Wiring assume until M42 | `Safety` |
+| `acked_refreshed_search_visible` (T1) | EXTERNAL after refresh + ack | Composition wiring | Assume visible until M43 | `Safety` |
+| `recovery_fail` / `relocation_fail` / bump fail-throw | Fault alphabets M21–M23 | No-op / failed phase | Component-level | Phase F |
 
-Inventory Java loci for upcoming components: [steps/M0-java-notes.md](steps/M0-java-notes.md).
+Phase G (M25–M43) will extend rows as syncer, peer-recovery, failure, and
+unassign/reassign rules land. Lucene segment/merge remains deliberately absent.
