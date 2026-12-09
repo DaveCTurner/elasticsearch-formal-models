@@ -2,16 +2,22 @@ theory Recovery
   imports Lucene Translog Local_Checkpoint_Tracker Refresh_Listeners
 begin
 
-section \<open>Recovery shell\<close>
+section \<open>Recovery\<close>
 
 text \<open>
   Recovery (pin \<^verbatim>\<open>RecoverySourceHandler\<close> / \<^verbatim>\<open>RecoveryTarget\<close> /
-  \<^verbatim>\<open>recoverFromTranslog\<close>). Uses Lucene disk-copy then translog replay.
+  \<^verbatim>\<open>recoverFromTranslog\<close>). Peer-recovery file phase (M30) prepares a file
+  list and transfers files over a peer RPC alphabet before applying
+  \<^const>\<open>lucene_disk_copy\<close>. Translog replay remains a shell until M31.
   Abort before post-recovery leaves listeners disabled (M22).
 \<close>
 
+typedecl recovery_file_id
+
 datatype recovery_phase =
     Recovery_idle
+  | Recovery_prepared
+  | Recovery_transferring
   | Recovery_files_copied
   | Recovery_translog_replayed
   | Recovery_post_recovery
@@ -24,27 +30,95 @@ record recovery_state =
   rec_translog :: translog
   rec_lcp :: local_checkpoint_tracker
   rec_listeners :: refresh_listeners_state
+  rec_files_remaining :: "recovery_file_id list"
+  rec_files_in_flight :: "recovery_file_id set"
+  rec_files_received :: "recovery_file_id set"
 
 definition recovery_initial ::
   "lucene_store \<Rightarrow> translog \<Rightarrow> recovery_state"
   where
   "recovery_initial source_lucene tr =
      \<lparr>
-       rec_phase         = Recovery_idle,
-       rec_source_lucene = source_lucene,
-       rec_target_lucene = lucene_initial,
-       rec_translog      = tr,
-       rec_lcp           = lcp_initial,
-       rec_listeners     = refresh_listeners_initial
+       rec_phase           = Recovery_idle,
+       rec_source_lucene   = source_lucene,
+       rec_target_lucene   = lucene_initial,
+       rec_translog        = tr,
+       rec_lcp             = lcp_initial,
+       rec_listeners       = refresh_listeners_initial,
+       rec_files_remaining = [],
+       rec_files_in_flight = {},
+       rec_files_received  = {}
      \<rparr>"
 
-definition recovery_copy_files :: "recovery_state \<Rightarrow> recovery_state" where
-  "recovery_copy_files st =
+subsection \<open>Peer-recovery file phase (M30)\<close>
+
+text \<open>
+  Java phase1: files-info exchange, then \<^verbatim>\<open>sendFiles\<close> /
+  \<^verbatim>\<open>RecoveryFileChunkRequest\<close> over peer RPC, then clean/prepare for
+  translog. File payloads stay abstract (no Lucene segments).
+\<close>
+
+definition recovery_prepare_files ::
+  "recovery_file_id list \<Rightarrow> recovery_state \<Rightarrow> recovery_state"
+  where
+  "recovery_prepare_files files st =
      (if rec_phase st \<noteq> Recovery_idle then st
       else st\<lparr>
-        rec_phase         := Recovery_files_copied,
-        rec_target_lucene := lucene_disk_copy (rec_source_lucene st)
+        rec_phase           := Recovery_prepared,
+        rec_files_remaining := files,
+        rec_files_in_flight := {},
+        rec_files_received  := {}
       \<rparr>)"
+
+definition recovery_send_file :: "recovery_state \<Rightarrow> recovery_state" where
+  "recovery_send_file st =
+     (if rec_phase st = Recovery_prepared \<or> rec_phase st = Recovery_transferring
+      then
+        (case rec_files_remaining st of
+           [] \<Rightarrow> st
+         | f # rest \<Rightarrow>
+             st\<lparr>
+               rec_phase           := Recovery_transferring,
+               rec_files_remaining := rest,
+               rec_files_in_flight := insert f (rec_files_in_flight st)
+             \<rparr>)
+      else st)"
+
+definition recovery_ack_file ::
+  "recovery_file_id \<Rightarrow> recovery_state \<Rightarrow> recovery_state"
+  where
+  "recovery_ack_file f st =
+     (if rec_phase st \<noteq> Recovery_transferring then st
+      else if f \<notin> rec_files_in_flight st then st
+      else
+        st\<lparr>
+          rec_files_in_flight := rec_files_in_flight st - {f},
+          rec_files_received  := insert f (rec_files_received st)
+        \<rparr>)"
+
+definition recovery_complete_file_phase :: "recovery_state \<Rightarrow> recovery_state" where
+  "recovery_complete_file_phase st =
+     (if (rec_phase st = Recovery_prepared \<or> rec_phase st = Recovery_transferring)
+          \<and> rec_files_remaining st = [] \<and> rec_files_in_flight st = {}
+      then st\<lparr>
+             rec_phase         := Recovery_files_copied,
+             rec_target_lucene := lucene_disk_copy (rec_source_lucene st)
+           \<rparr>
+      else st)"
+
+definition recovery_copy_files ::
+  "recovery_file_id list \<Rightarrow> recovery_state \<Rightarrow> recovery_state"
+  where
+  "recovery_copy_files files st =
+     (if rec_phase st \<noteq> Recovery_idle then st
+      else
+        st\<lparr>
+          rec_phase           := Recovery_files_copied,
+          rec_target_lucene   := lucene_disk_copy (rec_source_lucene st),
+          rec_files_remaining := [],
+          rec_files_in_flight := {},
+          rec_files_received  := set files
+        \<rparr>)"
 
 definition recovery_replay_translog ::
   "seq_no \<Rightarrow> recovery_state \<Rightarrow> recovery_state"
@@ -67,11 +141,42 @@ definition recovery_post_recovery :: "recovery_state \<Rightarrow> recovery_stat
         rec_listeners := enable_refresh_listeners (rec_listeners st)
       \<rparr>)"
 
-lemma recovery_copy_uses_disk_copy:
+lemma recovery_prepare_sets_files:
   assumes "rec_phase st = Recovery_idle"
-  shows "rec_target_lucene (recovery_copy_files st) =
+  shows "rec_phase (recovery_prepare_files files st) = Recovery_prepared"
+    and "rec_files_remaining (recovery_prepare_files files st) = files"
+  using assms by (simp_all add: recovery_prepare_files_def)
+
+lemma recovery_send_moves_in_flight:
+  assumes "rec_phase st = Recovery_prepared \<or> rec_phase st = Recovery_transferring"
+    and "rec_files_remaining st = f # rest"
+  shows "rec_files_remaining (recovery_send_file st) = rest"
+    and "f \<in> rec_files_in_flight (recovery_send_file st)"
+    and "rec_phase (recovery_send_file st) = Recovery_transferring"
+  using assms by (auto simp: recovery_send_file_def)
+
+lemma recovery_ack_moves_received:
+  assumes "rec_phase st = Recovery_transferring"
+    and "f \<in> rec_files_in_flight st"
+  shows "f \<notin> rec_files_in_flight (recovery_ack_file f st)"
+    and "f \<in> rec_files_received (recovery_ack_file f st)"
+  using assms by (simp_all add: recovery_ack_file_def)
+
+lemma recovery_complete_files_applies_disk_copy:
+  assumes "rec_phase st = Recovery_prepared \<or> rec_phase st = Recovery_transferring"
+    and "rec_files_remaining st = []"
+    and "rec_files_in_flight st = {}"
+  shows "rec_target_lucene (recovery_complete_file_phase st) =
            lucene_disk_copy (rec_source_lucene st)"
-    and "rec_phase (recovery_copy_files st) = Recovery_files_copied"
+    and "rec_phase (recovery_complete_file_phase st) = Recovery_files_copied"
+  using assms by (auto simp: recovery_complete_file_phase_def)
+
+lemma recovery_copy_files_atomic:
+  assumes "rec_phase st = Recovery_idle"
+  shows "rec_target_lucene (recovery_copy_files files st) =
+           lucene_disk_copy (rec_source_lucene st)"
+    and "rec_phase (recovery_copy_files files st) = Recovery_files_copied"
+    and "rec_files_received (recovery_copy_files files st) = set files"
   using assms by (simp_all add: recovery_copy_files_def)
 
 lemma recovery_replay_after_copy:
@@ -90,7 +195,8 @@ lemma recovery_order_copy_replay_post:
   assumes "rec_phase st = Recovery_idle"
   shows "rec_phase
            (recovery_post_recovery
-              (recovery_replay_translog up_to (recovery_copy_files st))) =
+              (recovery_replay_translog up_to
+                 (recovery_copy_files files st))) =
          Recovery_post_recovery"
   using assms
   by (simp add: recovery_copy_files_def recovery_replay_translog_def
@@ -104,10 +210,16 @@ definition recovery_fail :: "recovery_state \<Rightarrow> recovery_state" where
       then st
       else st\<lparr>rec_phase := Recovery_failed\<rparr>)"
 
-lemma recovery_copy_out_of_phase:
+lemma recovery_prepare_out_of_phase:
   assumes "rec_phase st \<noteq> Recovery_idle"
-  shows "recovery_copy_files st = st"
-  using assms by (simp add: recovery_copy_files_def)
+  shows "recovery_prepare_files files st = st"
+  using assms by (simp add: recovery_prepare_files_def)
+
+lemma recovery_complete_blocked_while_pending:
+  assumes "rec_phase st = Recovery_prepared \<or> rec_phase st = Recovery_transferring"
+    and "rec_files_remaining st \<noteq> [] \<or> rec_files_in_flight st \<noteq> {}"
+  shows "recovery_complete_file_phase st = st"
+  using assms by (auto simp: recovery_complete_file_phase_def)
 
 lemma recovery_replay_out_of_phase:
   assumes "rec_phase st \<noteq> Recovery_files_copied"
@@ -141,7 +253,7 @@ lemma copy_replay_keep_listeners_disabled:
     and "rec_phase st = Recovery_idle"
   shows "\<not> rls_allowed
            (rec_listeners
-              (recovery_replay_translog up_to (recovery_copy_files st)))"
+              (recovery_replay_translog up_to (recovery_copy_files files st)))"
   using assms
   by (simp add: recovery_copy_files_def recovery_replay_translog_def Let_def)
 
@@ -149,7 +261,7 @@ lemma fail_after_copy_keeps_listeners_disabled:
   assumes "\<not> rls_allowed (rec_listeners st)"
     and "rec_phase st = Recovery_idle"
   shows "\<not> rls_allowed
-           (rec_listeners (recovery_fail (recovery_copy_files st)))"
+           (rec_listeners (recovery_fail (recovery_copy_files files st)))"
   using assms by (simp add: recovery_copy_files_def recovery_fail_def)
 
 lemma fail_after_replay_keeps_listeners_disabled:
@@ -158,10 +270,10 @@ lemma fail_after_replay_keeps_listeners_disabled:
   shows "\<not> rls_allowed
            (rec_listeners
               (recovery_fail
-                 (recovery_replay_translog up_to (recovery_copy_files st))))"
+                 (recovery_replay_translog up_to
+                    (recovery_copy_files files st))))"
   using assms
   by (simp add: recovery_copy_files_def recovery_replay_translog_def
                 recovery_fail_def Let_def)
 
 end
-

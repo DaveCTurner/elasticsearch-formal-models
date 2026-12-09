@@ -93,7 +93,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M28-R/C | done |
 | M29 | done (PrimaryReplicaSyncer stream) |
 | M29-R/C | done |
-| M30–M43 | pending (Phase G — see §8) |
+| M30 | done (peer-recovery file phase) |
+| M30-R/C | done |
+| M31–M43 | pending (Phase G — see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

@@ -275,9 +275,9 @@ lemma sys_recovery_of_primary_update [simp]:
   by simp
 
 text \<open>
-  Skeleton alphabet (M26) plus Doc_Id_Lock (M27), fillSeqNoGaps (M28), and
-  PrimaryReplicaSyncer stream (M29). Peer-recovery fidelity comes in later
-  Phase-G milestones.
+  Skeleton alphabet (M26) plus Doc_Id_Lock (M27), fillSeqNoGaps (M28),
+  PrimaryReplicaSyncer (M29), and peer-recovery file phase (M30). Translog
+  recovery fidelity comes in M31.
 \<close>
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -290,6 +290,32 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      rec_phase rec \<noteq> Recovery_failed \<Longrightarrow>
      system_step st
        (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>)"
+| sys_recovery_prepare_files:
+    "sys_recovery st = Some rec \<Longrightarrow>
+     rec_phase rec = Recovery_idle \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_recovery := Some (recovery_prepare_files files rec)\<rparr>)"
+| sys_recovery_send_file:
+    "sys_recovery st = Some rec \<Longrightarrow>
+     rec_phase rec = Recovery_prepared \<or>
+       rec_phase rec = Recovery_transferring \<Longrightarrow>
+     rec_files_remaining rec \<noteq> [] \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_recovery := Some (recovery_send_file rec)\<rparr>)"
+| sys_recovery_ack_file:
+    "sys_recovery st = Some rec \<Longrightarrow>
+     rec_phase rec = Recovery_transferring \<Longrightarrow>
+     f \<in> rec_files_in_flight rec \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_recovery := Some (recovery_ack_file f rec)\<rparr>)"
+| sys_recovery_complete_file_phase:
+    "sys_recovery st = Some rec \<Longrightarrow>
+     rec_phase rec = Recovery_prepared \<or>
+       rec_phase rec = Recovery_transferring \<Longrightarrow>
+     rec_files_remaining rec = [] \<Longrightarrow>
+     rec_files_in_flight rec = {} \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_recovery := Some (recovery_complete_file_phase rec)\<rparr>)"
 | sys_promotion_bump_failed_step:
     "sys_promotion st = Some pps \<Longrightarrow>
      system_step st
@@ -399,6 +425,28 @@ next
   then show ?thesis
     by (simp add: system_listeners_allowed_after_recovery_def recovery_fail_def)
 next
+  case (sys_recovery_prepare_files rec files)
+  then have eqs: "sys_listeners st' = sys_listeners st" by simp
+  from sys_recovery_prepare_files eqs assms(1) show ?thesis
+    by (simp add: system_listeners_allowed_after_recovery_def recovery_prepare_files_def)
+next
+  case (sys_recovery_send_file rec)
+  then obtain f rest where rem: "rec_files_remaining rec = f # rest"
+    by (cases "rec_files_remaining rec") auto
+  from sys_recovery_send_file rem assms(1) show ?thesis
+    by (simp add: system_listeners_allowed_after_recovery_def recovery_send_file_def)
+next
+  case (sys_recovery_ack_file rec f)
+  then show ?thesis
+    using assms(1)
+    by (simp add: system_listeners_allowed_after_recovery_def recovery_ack_file_def)
+next
+  case (sys_recovery_complete_file_phase rec)
+  then show ?thesis
+    using assms(1)
+    by (simp add: system_listeners_allowed_after_recovery_def
+                  recovery_complete_file_phase_def)
+next
   case (sys_promotion_bump_failed_step pps modify_step)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -507,6 +555,22 @@ proof (cases)
     by (simp add: system_ack_ok_def mark_primary_applied_def replication_may_ack_def)
 next
   case (sys_recovery_fail_step rec)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_recovery_prepare_files rec files)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_recovery_send_file rec)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_recovery_ack_file rec f)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_recovery_complete_file_phase rec)
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next

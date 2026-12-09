@@ -93,7 +93,9 @@ its brief. Write the next brief after reading the previous report.
 | M29 | [M29.md](M29.md) | PrimaryReplicaSyncer | done ([M29-report.md](M29-report.md)) |
 | M29-R | [M29-R.md](M29-R.md) | Review PrimaryReplicaSyncer | done ([M29-R-report.md](M29-R-report.md)) |
 | M29-C | [M29-C.md](M29-C.md) | PrimaryReplicaSyncer contracts | done ([M29-C-report.md](M29-C-report.md)) |
-| M30 | — | Peer-recovery file phase | pending |
+| M30 | [M30.md](M30.md) | Peer-recovery file phase | done ([M30-report.md](M30-report.md)) |
+| M30-R | [M30-R.md](M30-R.md) | Review peer-recovery files | done ([M30-R-report.md](M30-R-report.md)) |
+| M30-C | [M30-C.md](M30-C.md) | Peer-recovery file contracts | done ([M30-C-report.md](M30-C-report.md)) |
 | M31 | — | Peer-recovery translog/finalize | pending |
 | M32 | — | Deepen Relocation | pending |
 | M33 | — | Shard failure | pending |
