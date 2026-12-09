@@ -16,33 +16,33 @@ text \<open>
   eligibility) only when pending reaches zero.
 \<close>
 
-typedecl replica_id
-
 datatype replica_response =
     Replica_success
   | Replica_failure
 
 datatype pending_action_kind =
     Pending_primary
-  | Pending_replica replica_id
-  | Pending_mark_stale replica_id
-  | Pending_fail_shard replica_id
+  | Pending_replica allocation_id
+  | Pending_mark_stale allocation_id
+  | Pending_fail_shard allocation_id
 
 record replication_operation =
   rop_primary_applied :: bool
   rop_required_replicas :: nat
-  rop_replica_results :: "replica_id \<rightharpoonup> replica_response"
+  rop_targets :: "allocation_id set"
+  rop_replica_results :: "allocation_id \<rightharpoonup> replica_response"
   rop_pending_actions :: nat
   rop_finished :: bool
   rop_failed :: bool
 
 definition replication_operation_initial ::
-  "nat \<Rightarrow> replication_operation"
+  "allocation_id set \<Rightarrow> replication_operation"
   where
-  "replication_operation_initial required =
+  "replication_operation_initial targets =
      \<lparr>
        rop_primary_applied   = False,
-       rop_required_replicas = required,
+       rop_required_replicas = card targets,
+       rop_targets           = targets,
        rop_replica_results   = Map.empty,
        rop_pending_actions   = 1,
        rop_finished          = False,
@@ -74,45 +74,58 @@ definition fail_pending_action :: "replication_operation \<Rightarrow> replicati
            rop_finished := False
          \<rparr>)"
 
-definition mark_primary_applied :: "replication_operation \<Rightarrow> replication_operation" where
-  "mark_primary_applied op =
-     complete_pending_action (op\<lparr>rop_primary_applied := True\<rparr>)"
+definition mark_primary_applied ::
+  "allocation_id set \<Rightarrow> replication_operation \<Rightarrow> replication_operation"
+  where
+  "mark_primary_applied targets op =
+     complete_pending_action
+       (op\<lparr>rop_primary_applied := True, rop_targets := targets\<rparr>)"
 
 definition start_replica_fanout ::
-  "replica_id \<Rightarrow> replication_operation \<Rightarrow> replication_operation"
+  "allocation_id \<Rightarrow> replication_operation \<Rightarrow> replication_operation option"
   where
-  "start_replica_fanout replica_id op = acquire_pending_action op"
+  "start_replica_fanout allocation_id op =
+     (if allocation_id \<in> rop_targets op then Some (acquire_pending_action op)
+      else None)"
 
 definition start_mark_stale ::
-  "replica_id \<Rightarrow> replication_operation \<Rightarrow> replication_operation"
+  "allocation_id \<Rightarrow> replication_operation \<Rightarrow> replication_operation option"
   where
-  "start_mark_stale replica_id op = acquire_pending_action op"
+  "start_mark_stale allocation_id op =
+     (if allocation_id \<in> rop_targets op then Some (acquire_pending_action op)
+      else None)"
 
 definition start_fail_shard ::
-  "replica_id \<Rightarrow> replication_operation \<Rightarrow> replication_operation"
+  "allocation_id \<Rightarrow> replication_operation \<Rightarrow> replication_operation option"
   where
-  "start_fail_shard replica_id op = acquire_pending_action op"
+  "start_fail_shard allocation_id op =
+     (if allocation_id \<in> rop_targets op then Some (acquire_pending_action op)
+      else None)"
 
 definition record_replica_response ::
-  "replica_id \<Rightarrow> replica_response \<Rightarrow> replication_operation \<Rightarrow> replication_operation"
+  "allocation_id \<Rightarrow> replica_response \<Rightarrow> replication_operation \<Rightarrow>
+     replication_operation option"
   where
-  "record_replica_response replica_id response op =
-     complete_pending_action
-       (op\<lparr>rop_replica_results := (rop_replica_results op)(replica_id \<mapsto> response)\<rparr>)"
+  "record_replica_response allocation_id response op =
+     (if allocation_id \<in> rop_targets op then
+        Some (complete_pending_action
+                (op\<lparr>rop_replica_results :=
+                      (rop_replica_results op)(allocation_id \<mapsto> response)\<rparr>))
+      else None)"
 
 definition complete_mark_stale ::
-  "replica_id \<Rightarrow> replication_operation \<Rightarrow> replication_operation"
+  "allocation_id \<Rightarrow> replication_operation \<Rightarrow> replication_operation"
   where
-  "complete_mark_stale replica_id op = complete_pending_action op"
+  "complete_mark_stale allocation_id op = complete_pending_action op"
 
 definition complete_fail_shard ::
-  "replica_id \<Rightarrow> replication_operation \<Rightarrow> replication_operation"
+  "allocation_id \<Rightarrow> replication_operation \<Rightarrow> replication_operation"
   where
-  "complete_fail_shard replica_id op = complete_pending_action op"
+  "complete_fail_shard allocation_id op = complete_pending_action op"
 
 definition replica_success_count :: "replication_operation \<Rightarrow> nat" where
   "replica_success_count op =
-     card {replica_id. rop_replica_results op replica_id = Some Replica_success}"
+     card {allocation_id. rop_replica_results op allocation_id = Some Replica_success}"
 
 definition replication_may_ack :: "replication_operation \<Rightarrow> bool" where
   "replication_may_ack op \<longleftrightarrow>
@@ -147,10 +160,12 @@ lemma no_ack_when_failed:
   using assms by (simp add: replication_may_ack_def)
 
 lemma record_success_mem:
-  "rop_replica_results
-     (record_replica_response replica_id Replica_success
-        (acquire_pending_action op)) replica_id =
-   Some Replica_success"
+  assumes "allocation_id \<in> rop_targets op"
+  shows "map_option (\<lambda>op'. rop_replica_results op' allocation_id)
+           (record_replica_response allocation_id Replica_success
+              (acquire_pending_action op)) =
+         Some (Some Replica_success)"
+  using assms
   by (simp add: record_replica_response_def complete_pending_action_def
                 acquire_pending_action_def Let_def)
 
@@ -189,17 +204,27 @@ lemma primary_only_finish_acks:
   assumes "rop_pending_actions op = 1"
     and "\<not> rop_failed op"
     and "rop_primary_applied op = False"
-  shows "replication_may_ack (mark_primary_applied op)"
+  shows "replication_may_ack (mark_primary_applied targets op)"
   using assms
   by (simp add: mark_primary_applied_def complete_pending_action_def
                 replication_may_ack_def Let_def)
 
+lemma fanout_requires_target:
+  assumes "allocation_id \<notin> rop_targets op"
+  shows "start_replica_fanout allocation_id op = None"
+    and "start_mark_stale allocation_id op = None"
+    and "start_fail_shard allocation_id op = None"
+    and "record_replica_response allocation_id response op = None"
+  using assms
+  by (simp_all add: start_replica_fanout_def start_mark_stale_def
+                    start_fail_shard_def record_replica_response_def)
+
 lemma mark_stale_complete_does_not_fail:
-  "\<not> rop_failed (complete_mark_stale replica_id op) \<longleftrightarrow> \<not> rop_failed op"
+  "\<not> rop_failed (complete_mark_stale allocation_id op) \<longleftrightarrow> \<not> rop_failed op"
   by (simp add: complete_mark_stale_def complete_pending_action_def Let_def)
 
 lemma fail_shard_complete_does_not_fail:
-  "\<not> rop_failed (complete_fail_shard replica_id op) \<longleftrightarrow> \<not> rop_failed op"
+  "\<not> rop_failed (complete_fail_shard allocation_id op) \<longleftrightarrow> \<not> rop_failed op"
   by (simp add: complete_fail_shard_def complete_pending_action_def Let_def)
 
 end

@@ -49,7 +49,7 @@ definition system_initial ::
        sys_primary      = primary_engine_initial,
        sys_replica      = replica_engine_initial,
        sys_tracker      = replication_tracker_initial initial_gcp,
-       sys_replication  = replication_operation_initial required_replicas,
+       sys_replication  = replication_operation_initial {},
        sys_realtime     = realtime_get_initial,
        sys_listeners    = refresh_listeners_initial,
        sys_promotion    = None,
@@ -728,7 +728,9 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
   sys_mark_primary_applied:
     "pes_last_translog_loc (sys_primary st) \<noteq> None \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_replication := mark_primary_applied (sys_replication st)\<rparr>)"
+       (st\<lparr>sys_replication :=
+             mark_primary_applied (rt_in_sync (sys_tracker st))
+               (sys_replication st)\<rparr>)"
 | sys_public_shard_refresh:
     "system_step st
        (st\<lparr>sys_listeners := public_shard_refresh (sys_listeners st)\<rparr>)"
@@ -1052,8 +1054,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "replication_may_ack (sys_replication st) \<Longrightarrow>
      system_step st
        (st\<lparr>sys_replication :=
-             replication_operation_initial
-               (card (rt_in_sync (sys_tracker st)))\<rparr>)"
+             replication_operation_initial (rt_in_sync (sys_tracker st))\<rparr>)"
 | sys_permits_try_acquire:
     "try_acquire_permit (sys_permits st) = Some (permits', acquired) \<Longrightarrow>
      system_step st (st\<lparr>sys_permits := permits'\<rparr>)"
@@ -1075,21 +1076,17 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      system_step st
        (st\<lparr>sys_terms := terms', sys_permits := permits'\<rparr>)"
 | sys_replication_start_replica_fanout:
-    "system_step st
-       (st\<lparr>sys_replication :=
-             start_replica_fanout replica_id (sys_replication st)\<rparr>)"
+    "start_replica_fanout aid (sys_replication st) = Some rop' \<Longrightarrow>
+     system_step st (st\<lparr>sys_replication := rop'\<rparr>)"
 | sys_replication_start_mark_stale:
-    "system_step st
-       (st\<lparr>sys_replication :=
-             start_mark_stale replica_id (sys_replication st)\<rparr>)"
+    "start_mark_stale aid (sys_replication st) = Some rop' \<Longrightarrow>
+     system_step st (st\<lparr>sys_replication := rop'\<rparr>)"
 | sys_replication_start_fail_shard:
-    "system_step st
-       (st\<lparr>sys_replication :=
-             start_fail_shard replica_id (sys_replication st)\<rparr>)"
+    "start_fail_shard aid (sys_replication st) = Some rop' \<Longrightarrow>
+     system_step st (st\<lparr>sys_replication := rop'\<rparr>)"
 | sys_replication_record_response:
-    "system_step st
-       (st\<lparr>sys_replication :=
-             record_replica_response replica_id response (sys_replication st)\<rparr>)"
+    "record_replica_response aid response (sys_replication st) = Some rop' \<Longrightarrow>
+     system_step st (st\<lparr>sys_replication := rop'\<rparr>)"
 | sys_replication_fail_pending:
     "rop_pending_actions (sys_replication st) > 0 \<Longrightarrow>
      system_step st
@@ -1097,19 +1094,21 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_replication_complete_mark_stale:
     "rop_pending_actions (sys_replication st) > 0 \<Longrightarrow>
      aid \<in> rt_in_sync (sys_tracker st) \<Longrightarrow>
+     aid \<in> rop_targets (sys_replication st) \<Longrightarrow>
      system_step st
        (st\<lparr>
           sys_replication :=
-            complete_mark_stale rid (sys_replication st),
+            complete_mark_stale aid (sys_replication st),
           sys_tracker := remove_in_sync aid (sys_tracker st)
         \<rparr>)"
 | sys_replication_complete_fail_shard:
     "rop_pending_actions (sys_replication st) > 0 \<Longrightarrow>
      aid \<in> rt_in_sync (sys_tracker st) \<Longrightarrow>
+     aid \<in> rop_targets (sys_replication st) \<Longrightarrow>
      system_step st
        (st\<lparr>
           sys_replication :=
-            complete_fail_shard rid (sys_replication st),
+            complete_fail_shard aid (sys_replication st),
           sys_tracker := remove_in_sync aid (sys_tracker st)
         \<rparr>)"
 | sys_tracker_activate_primary:
@@ -1517,19 +1516,19 @@ proof -
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case (sys_replication_start_replica_fanout replica_id)
+    case (sys_replication_start_replica_fanout aid rop')
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case (sys_replication_start_mark_stale replica_id)
+    case (sys_replication_start_mark_stale aid rop')
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case (sys_replication_start_fail_shard replica_id)
+    case (sys_replication_start_fail_shard aid rop')
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case (sys_replication_record_response replica_id response)
+    case (sys_replication_record_response aid response rop')
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
@@ -1537,10 +1536,10 @@ proof -
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case (sys_replication_complete_mark_stale aid rid)
+    case (sys_replication_complete_mark_stale aid)
     then have "st' = st\<lparr>
                   sys_replication :=
-                    complete_mark_stale rid (sys_replication st),
+                    complete_mark_stale aid (sys_replication st),
                   sys_tracker := remove_in_sync aid (sys_tracker st)\<rparr>"
       by simp
     from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
@@ -1549,14 +1548,14 @@ proof -
     then show ?thesis
       using \<open>st' = st\<lparr>
                   sys_replication :=
-                    complete_mark_stale rid (sys_replication st),
+                    complete_mark_stale aid (sys_replication st),
                   sys_tracker := remove_in_sync aid (sys_tracker st)\<rparr>\<close>
       by (simp add: system_gcp_ok_def)
   next
-    case (sys_replication_complete_fail_shard aid rid)
+    case (sys_replication_complete_fail_shard aid)
     then have "st' = st\<lparr>
                   sys_replication :=
-                    complete_fail_shard rid (sys_replication st),
+                    complete_fail_shard aid (sys_replication st),
                   sys_tracker := remove_in_sync aid (sys_tracker st)\<rparr>"
       by simp
     from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
@@ -1565,7 +1564,7 @@ proof -
     then show ?thesis
       using \<open>st' = st\<lparr>
                   sys_replication :=
-                    complete_fail_shard rid (sys_replication st),
+                    complete_fail_shard aid (sys_replication st),
                   sys_tracker := remove_in_sync aid (sys_tracker st)\<rparr>\<close>
       by (simp add: system_gcp_ok_def)
   qed
@@ -2079,7 +2078,7 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_replication_start_replica_fanout replica_id)
+  case (sys_replication_start_replica_fanout aid rop')
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2087,7 +2086,7 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_replication_start_mark_stale replica_id)
+  case (sys_replication_start_mark_stale aid rop')
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2095,7 +2094,7 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_replication_start_fail_shard replica_id)
+  case (sys_replication_start_fail_shard aid rop')
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2103,7 +2102,7 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_replication_record_response replica_id response)
+  case (sys_replication_record_response aid response rop')
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2119,7 +2118,7 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_replication_complete_mark_stale aid rid)
+  case (sys_replication_complete_mark_stale aid)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2127,7 +2126,7 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_replication_complete_fail_shard aid rid)
+  case (sys_replication_complete_fail_shard aid)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2466,42 +2465,42 @@ next
   then have "sys_replication st' = sys_replication st" by simp
   then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
-  case (sys_replication_start_replica_fanout replica_id)
+  case (sys_replication_start_replica_fanout aid rop')
   then show ?thesis
     using assms(1)
     by (simp add: system_ack_ok_def start_replica_fanout_def acquire_pending_action_def
-                  replication_may_ack_def)
+                  replication_may_ack_def split: if_splits)
 next
-  case (sys_replication_start_mark_stale replica_id)
+  case (sys_replication_start_mark_stale aid rop')
   then show ?thesis
     using assms(1)
     by (simp add: system_ack_ok_def start_mark_stale_def acquire_pending_action_def
-                  replication_may_ack_def)
+                  replication_may_ack_def split: if_splits)
 next
-  case (sys_replication_start_fail_shard replica_id)
+  case (sys_replication_start_fail_shard aid rop')
   then show ?thesis
     using assms(1)
     by (simp add: system_ack_ok_def start_fail_shard_def acquire_pending_action_def
-                  replication_may_ack_def)
+                  replication_may_ack_def split: if_splits)
 next
-  case (sys_replication_record_response replica_id response)
+  case (sys_replication_record_response aid response rop')
   then show ?thesis
     using assms(1)
     by (simp add: system_ack_ok_def record_replica_response_def complete_pending_action_def
-                  replication_may_ack_def Let_def)
+                  replication_may_ack_def Let_def split: if_splits)
 next
   case sys_replication_fail_pending
   then show ?thesis
     using assms(1)
     by (simp add: system_ack_ok_def fail_pending_action_def replication_may_ack_def Let_def)
 next
-  case (sys_replication_complete_mark_stale aid rid)
+  case (sys_replication_complete_mark_stale aid)
   then show ?thesis
     using assms(1)
     by (simp add: system_ack_ok_def complete_mark_stale_def complete_pending_action_def
                   replication_may_ack_def remove_in_sync_def Let_def)
 next
-  case (sys_replication_complete_fail_shard aid rid)
+  case (sys_replication_complete_fail_shard aid)
   then show ?thesis
     using assms(1)
     by (simp add: system_ack_ok_def complete_fail_shard_def complete_pending_action_def
