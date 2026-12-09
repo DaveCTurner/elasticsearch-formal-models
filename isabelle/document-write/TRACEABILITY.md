@@ -26,7 +26,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `start_primary_replica_sync` / send / ack / complete | `PrimaryReplicaSyncer.resync` / `SnapshotSender` | Batch send + response | Seqno stream; no byte chunks / trimmedAbove | `Primary_Promotion` / `System` |
 | `recovery_prepare_files` / send / ack / complete | `RecoverySourceHandler` phase1 / `sendFiles` / `RecoveryFileChunkRequest` | Peer RPC + disk-copy | File ids abstract; no segment bytes (M30) | `Recovery` / `System` |
 | `recovery_prepare_translog` / index op / finalize / post | `prepareTargetForTranslog` / `indexTranslogOperations` / `finalizeRecovery` / `postRecovery` | Replica apply on target | Trim/GCP abstract (M31) | `Recovery` / `System` |
-| `relocation_drain` / force refresh / handoff | `IndexShard.relocated`; `ReplicationTracker` handoff | Phase machine | Shell until M32 | `Relocation` |
+| `relocation_block` / drain / refresh / start/complete handoff | `IndexShard.relocated`; `ReplicationTracker.start/completeRelocationHandoff` | Block+drain+context | In-flight count; context payload abstract (M32) | `Relocation` / `System` |
 | `system_guarantee_holds` / listeners after recovery | Composition of above | Record fields | LTS skeleton M26; Doc_Id_Lock steps M27 | `System` |
 | `sys_acquire_doc_lock` / `sys_primary_write_locked` | `InternalEngine` uid lock around index/delete | Held id set | One global held set; no timed wait | `System` |
 | `seqno_occ_correct` (T3) | Primary OCC path | Primary write step | Single-state until M41 | `Safety` |

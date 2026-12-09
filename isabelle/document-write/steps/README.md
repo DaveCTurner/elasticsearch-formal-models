@@ -99,7 +99,9 @@ its brief. Write the next brief after reading the previous report.
 | M31 | [M31.md](M31.md) | Peer-recovery translog/finalize | done ([M31-report.md](M31-report.md)) |
 | M31-R | [M31-R.md](M31-R.md) | Review peer-recovery translog | done ([M31-R-report.md](M31-R-report.md)) |
 | M31-C | [M31-C.md](M31-C.md) | Peer-recovery translog contracts | done ([M31-C-report.md](M31-C-report.md)) |
-| M32 | — | Deepen Relocation | pending |
+| M32 | [M32.md](M32.md) | Deepen Relocation | done ([M32-report.md](M32-report.md)) |
+| M32-R | [M32-R.md](M32-R.md) | Review Relocation deepen | done ([M32-R-report.md](M32-R-report.md)) |
+| M32-C | [M32-C.md](M32-C.md) | Relocation deepen contracts | done ([M32-C-report.md](M32-C-report.md)) |
 | M33 | — | Shard failure | pending |
 | M34 | — | Node failure | pending |
 | M35 | — | Unassign shard | pending |

@@ -276,8 +276,8 @@ lemma sys_recovery_of_primary_update [simp]:
 
 text \<open>
   Skeleton alphabet (M26) plus Doc_Id_Lock (M27), fillSeqNoGaps (M28),
-  PrimaryReplicaSyncer (M29), peer-recovery files (M30), and peer-recovery
-  translog / finalize / post (M31).
+  PrimaryReplicaSyncer (M29), peer-recovery files/translog (M30–M31), and
+  deepened Relocation drain/handoff (M32).
 \<close>
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -393,6 +393,49 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      rel_phase rel \<noteq> Relocation_failed \<Longrightarrow>
      system_step st
        (st\<lparr>sys_relocation := Some (relocation_fail rel)\<rparr>)"
+| sys_relocation_begin_write:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_phase rel = Relocation_idle \<Longrightarrow>
+     rel_primary_mode rel \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_relocation := Some (relocation_begin_write rel)\<rparr>)"
+| sys_relocation_end_write:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_inflight rel \<noteq> 0 \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_relocation := Some (relocation_end_write rel)\<rparr>)"
+| sys_relocation_block_operations:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_phase rel = Relocation_idle \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_relocation := Some (relocation_block_operations rel)\<rparr>)"
+| sys_relocation_drain:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_phase rel = Relocation_blocked \<Longrightarrow>
+     rel_inflight rel = 0 \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_relocation := Some (relocation_drain rel)\<rparr>)"
+| sys_relocation_force_refreshes:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_phase rel = Relocation_drained \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_relocation := Some (relocation_force_refreshes rel)\<rparr>)"
+| sys_relocation_start_handoff:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_phase rel = Relocation_refreshed \<Longrightarrow>
+     rel_primary_mode rel \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_relocation := Some (relocation_start_handoff target rel)\<rparr>)"
+| sys_relocation_complete_handoff:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_phase rel = Relocation_handoff_started \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_relocation := Some (relocation_complete_handoff rel)\<rparr>)"
+| sys_relocation_abort_handoff:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_phase rel = Relocation_handoff_started \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_relocation := Some (relocation_abort_handoff rel)\<rparr>)"
 | sys_acquire_doc_lock:
     "\<not> holds_doc_id_lock (sys_held_doc_ids st) doc \<Longrightarrow>
      system_step st
@@ -565,6 +608,70 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
+  case (sys_relocation_begin_write rel)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_end_write rel)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_block_operations rel)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_drain rel)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_force_refreshes rel)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_start_handoff rel target)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_complete_handoff rel)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_abort_handoff rel)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
   case (sys_acquire_doc_lock doc)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -669,6 +776,38 @@ next
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next
   case (sys_relocation_fail_step rel)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_relocation_begin_write rel)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_relocation_end_write rel)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_relocation_block_operations rel)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_relocation_drain rel)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_relocation_force_refreshes rel)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_relocation_start_handoff rel target)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_relocation_complete_handoff rel)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_relocation_abort_handoff rel)
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next

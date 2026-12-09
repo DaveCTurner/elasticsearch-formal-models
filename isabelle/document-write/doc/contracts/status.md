@@ -132,15 +132,16 @@ Not a substitute for theory text.
 | Guarantee | Out-of-phase prepare/finalize/post are no-ops; finalize blocked while ops pending. |
 | Rely | Lucene / Translog / Refresh_Listeners / Replica_Apply. |
 
-## Relocation (M16 / M23)
+## Relocation (M16 / M23 / M32)
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | Order: drain → force EXTERNAL refresh → handoff. |
-| Guarantee | Handoff clears primary mode. |
-| Guarantee | Abort before handoff leaves primary mode; out-of-phase steps are no-ops. |
-| Guarantee | Abort after force-refresh retains EXTERNAL generation advance. |
-| Rely | Engine_Searcher / Refresh_Listeners. |
+| Guarantee | Order: block → drain (inflight=0) → force EXTERNAL refresh → start/complete handoff. |
+| Guarantee | Drain blocked while inflight writes remain (M32). |
+| Guarantee | Complete handoff clears primary mode; abort handoff restores refreshed. |
+| Guarantee | Fail before handed-off leaves primary mode; out-of-phase steps are no-ops. |
+| Guarantee | Fail after force-refresh retains EXTERNAL generation advance. |
+| Rely | Engine_Searcher / Refresh_Listeners / Replication_Tracker. |
 
 ## System (M17 / M24)
 
@@ -157,6 +158,7 @@ Not a substitute for theory text.
 | Guarantee | PrimaryReplicaSyncer start / send / ack / complete steps (M29). |
 | Guarantee | Peer-recovery prepare / send / ack / complete file-phase steps (M30). |
 | Guarantee | Peer-recovery prepare-translog / index / finalize / post steps (M31). |
+| Guarantee | Relocation block / drain / refresh / handoff steps (M32). |
 | Out of scope | T1–T3 proved in Safety (M18–M20); full disruption alphabet in later G. |
 
 ## Safety / T3 (M18)
