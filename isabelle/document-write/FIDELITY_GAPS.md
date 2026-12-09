@@ -8,12 +8,12 @@ references are from the reviewers; the headline structural findings (A1, A2, A4
 below) were re-checked by grep. Items marked *(single reviewer)* were not
 independently re-verified. Nothing was run in Isabelle.
 
-**Status: every gap below is OPEN.** *Attempted* notes record model changes
-made after the review (M74 onward); an attempt does not close a gap. A gap may
-be marked closed only after its key theorem statements are quoted and checked:
-no premise assumes the conclusion, `system_reachable` carries real inductive
-content where claimed, and the ack/OCC criterion matches this file's wording
-under reachability alone.
+**Status: every gap below is OPEN except A1 (closed after M91).** *Attempted*
+notes record model changes made after the review (M74 onward); an attempt does
+not close a gap. A gap may be marked closed only after its key theorem
+statements are quoted and checked: no premise assumes the conclusion,
+`system_reachable` carries real inductive content where claimed, and the
+ack/OCC criterion matches this file's wording under reachability alone.
 
 ## Summary
 
@@ -36,7 +36,7 @@ actually mutates) unblocks most of the rest.
 
 ## A. Structural / composition gaps (High)
 
-### A1. T1 and T2 are vacuous: no System step produces their premises — **OPEN**
+### A1. T1 and T2 are vacuous: no System step produces their premises — **CLOSED** (M90–M91; crash survival is A6)
 - Model: `Safety.thy:~83-148` — `system_acked_id_live` requires
   `lvm_get (rgs_version_map (sys_realtime st)) id = Some v` as a hypothesis;
   `system_acked_refreshed_indexed` has `engine_visible_in_scope … = Some content`
@@ -95,9 +95,11 @@ actually mutates) unblocks most of the rest.
 - Bar check after M91: (1) the premises of T1/T2 are reachability, the ack
   event and (T1) the refresh event, with no visibility premise; (2) both follow
   from reachable invariants proved over every step; (3) the ack ⟹ visible
-  criterion holds in every later state up to the next crash. Still OPEN: crash
-  clears acks, so "in every later state" does not hold across a crash; an acked
-  write surviving a crash needs translog replay (A6).
+  criterion holds in every later state up to the next crash. Crash clears
+  acks, so nothing is claimed across a crash; an acked write surviving a crash
+  needs translog replay (A6).
+- Closed after M91 (David, 2026-12-09): T1/T2 as stated meet A1; crash
+  resilience is deferred to A6.
 
 ### A2. T3 only restates the definition of the primary step — **OPEN**
 - Model: `Safety.thy:15-57` proves `accept ⟷ primary_occ_ok`, where
@@ -232,6 +234,11 @@ actually mutates) unblocks most of the rest.
   only that the *premise* fails after crash. No "acked survives crash" theorem.
 - Fill: committed-vs-uncommitted docs in `Lucene`; crash restores from commit +
   synced translog and marks the copy failed (forcing recovery/promotion).
+- Required crash semantics (David, 2026-12-09): a crash resets all in-memory
+  state on one node and leaves its durable state in place; it can happen at
+  any time; clients do not forget acks they observed, so the ack record
+  (`sys_acked_writes`) must survive a crash and T1/T2 must be re-proved across
+  crashes for the acks Java keeps.
 
 ### A7. After-write action is free-floating
 - Model: `System.thy:872-893`, `Write_Durability.thy:36-90`. `loc`, `needs_refresh`,
