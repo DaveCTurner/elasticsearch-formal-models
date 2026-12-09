@@ -67,7 +67,8 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `try_acquire_permit` / `begin_block_operations` / drain | `IndexShardOperationPermits.acquire` / `blockOperations` | Delay while queued blocks; drain then hold | Fair semaphore/timeout abstract (M67) | `Operation_Permits` |
 | `acquire_pending_action` / `rop_finished` / ack gate | `ReplicationOperation` `RefCountingListener` pendingActions | Finish only at pending 0; fail blocks ack | Fan-out ‖ stale ‖ fail (M68) | `Replication_Operation` |
 | `acquire_replica_permit_with_effects` | `IndexShard.innerAcquireReplicaOperationPermit` | After permit: term check → GCP → MSU | Before engine apply (M69) | `Replica_Permit_Effects` |
-| `sys_tracker_*` / `sys_permits_*` / `sys_bump_terms_under_block` / `sys_replication_*` | `ReplicationTracker` / permits / pendingActions / dual terms | System fine-grain concurrent alphabet (M70) | H characterizing invariants M71 | `System` |
+| `sys_tracker_*` / `sys_permits_*` / `sys_bump_terms_under_block` / `sys_replication_*` | `ReplicationTracker` / permits / pendingActions / dual terms | System fine-grain concurrent alphabet (M70) | — | `System` |
+| `system_msu_allows_append_only` / handoff blocks / REQUEST sync / no silent ack | Engine MSU; tracker handoff; AsyncAfterWrite; pendingActions | Phase H characterizing invariants (M71) | — | `Safety` |
 
 Phase H (M50–M71) extends rows from the independent fidelity audit
 (engine gaps + shared-state interleavings). Lucene segment/merge remains

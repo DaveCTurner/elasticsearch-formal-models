@@ -163,7 +163,7 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M68 | done (ReplicationOperation pendingActions) |
 | M69 | done (replica permit side effects before apply) |
 | M70 | done (System Phase H wire-up + concurrent steps) |
-| M71 | pending (Phase H characterizing invariants; see §8) |
+| M71 | done (Phase H characterizing invariants) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

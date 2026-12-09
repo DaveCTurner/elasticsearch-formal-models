@@ -1,5 +1,5 @@
 theory Safety
-  imports System Predicates_System
+  imports System Predicates_System Safe_Commit
 begin
 
 section \<open>Headline safety theorems\<close>
@@ -449,6 +449,114 @@ lemma failed_copy_not_search_serving:
   assumes "aid \<in> srv_failed (sys_routing st)"
   shows "\<not> system_serving_search st aid"
   using assms by (rule failed_copy_not_serving_search)
+
+
+subsection \<open>Phase H characterizing invariants (M71)\<close>
+
+text \<open>
+  Lift component characterizations to the composed system: append-only gating,
+  safe-commit vs GCP, public refresh EXTERNAL advance, REQUEST durability before
+  respond, no in-sync growth during handoff, pending ≥ operation term, and no
+  silent ack while pendingActions remain.
+\<close>
+
+definition system_msu_allows_append_only :: "system_state \<Rightarrow> bool" where
+  "system_msu_allows_append_only st \<longleftrightarrow>
+     msu_allows_append_only (sys_msu st) (pes_lcp (sys_primary st))"
+
+lemma system_append_only_requires_msu_le_processed:
+  assumes "system_msu_allows_append_only st"
+  shows "sys_msu st \<le> lcp_processed_checkpoint (pes_lcp (sys_primary st))"
+  using assms by (simp add: system_msu_allows_append_only_def msu_allows_append_only_def)
+
+lemma system_msu_blocks_append_only_when_above_processed:
+  assumes "sys_msu st > lcp_processed_checkpoint (pes_lcp (sys_primary st))"
+  shows "\<not> system_msu_allows_append_only st"
+  using assms by (simp add: system_msu_allows_append_only_def msu_allows_append_only_def)
+
+lemma system_safe_commit_max_le_gcp:
+  assumes "find_safe_index_commit commits gcp = Some commit"
+  shows "ic_max_seq_no commit \<le> gcp"
+  using assms by (rule find_safe_index_commit_implies_max_le_gcp)
+
+lemma system_public_refresh_advances_external:
+  assumes "rls_allowed (sys_listeners st)"
+  shows "es_external_generation
+           (esh_searcher (rls_searcher
+              (sys_listeners (st\<lparr>sys_listeners :=
+                    public_shard_refresh (sys_listeners st)\<rparr>)))) =
+         Suc (lucene_reader_generation
+                (es_store (esh_searcher (rls_searcher (sys_listeners st)))))"
+  using assms by (simp add: public_refresh_advances_external_when_allowed)
+
+lemma system_force_refresh_advances_external_at_cap:
+  assumes "rls_allowed (sys_listeners st)"
+    and "\<not> length (rls_listeners (sys_listeners st)) < max_listeners"
+  shows "es_external_generation
+           (esh_searcher (rls_searcher
+              (sys_listeners (st\<lparr>sys_listeners :=
+                    force_refresh_for_wait_until max_listeners
+                      (sys_listeners st)\<rparr>)))) =
+         Suc (lucene_reader_generation
+                (es_store (esh_searcher (rls_searcher (sys_listeners st)))))"
+  using assms by (simp add: force_refresh_advances_external_at_cap)
+
+lemma system_request_sync_pending_blocks_respond:
+  assumes "awa =
+             after_write_finish_core
+               (after_write_initial Durability_request (Some loc) False tr)"
+  shows "awa_sync_pending awa"
+    and "\<not> after_write_may_respond awa"
+proof -
+  from assms show "awa_sync_pending awa"
+    by (rule request_pending_sync_blocks_respond)
+  from assms show "\<not> after_write_may_respond awa"
+    by (rule request_pending_sync_blocks_respond)
+qed
+
+lemma system_async_may_respond_without_sync:
+  "let awa = after_write_finish_core
+               (after_write_initial Durability_async (Some loc) False tr)
+   in after_write_may_respond awa"
+  by (rule async_may_respond_without_sync)
+
+lemma system_handoff_blocks_in_sync_growth:
+  assumes "rt_handoff_in_progress (sys_tracker st)"
+  shows "try_add_in_sync aid (sys_tracker st) = None"
+    and "begin_mark_allocation_in_sync aid cp (sys_tracker st) = None"
+  using assms
+  by (simp_all add: handoff_blocks_checkpoint_mutation handoff_blocks_begin_mark_in_sync)
+
+lemma system_pending_ge_operation_term:
+  assumes "primary_terms_well_formed (sys_terms st)"
+  shows "pts_operation (sys_terms st) \<le> pts_pending (sys_terms st)"
+  using assms by (simp add: primary_terms_well_formed_def)
+
+lemma system_reachable_pending_ge_operation_term:
+  assumes "system_reachable st"
+  shows "pts_operation (sys_terms st) \<le> pts_pending (sys_terms st)"
+  using assms system_reachable_guarantee system_guarantee_holds_def
+        primary_terms_well_formed_def by auto
+
+lemma system_no_silent_ack_while_pending:
+  assumes "\<not> rop_finished (sys_replication st)"
+  shows "\<not> system_ack_ok st"
+  using assms by (simp add: system_ack_ok_def no_ack_while_pending)
+
+lemma system_ack_requires_primary_applied:
+  assumes "system_ack_ok st"
+  shows "rop_primary_applied (sys_replication st)"
+  using assms by (simp add: system_ack_ok_def ack_requires_primary_applied)
+
+lemma system_guarantee_no_silent_ack:
+  assumes "system_guarantee_holds st"
+    and "system_ack_ok st"
+  shows "rop_primary_applied (sys_replication st)"
+    and "rop_finished (sys_replication st)"
+  using assms
+  by (simp_all add: system_guarantee_holds_def system_ack_ok_def
+                    replication_may_ack_def)
+
 
 end
 
