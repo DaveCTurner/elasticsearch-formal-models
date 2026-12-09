@@ -42,4 +42,7 @@ its brief. Write the next brief after reading the previous report.
 | M12 | [M12.md](M12.md) | Realtime_Get | done ([M12-report.md](M12-report.md)) |
 | M12-R | [M12-R.md](M12-R.md) | Review Realtime_Get | done ([M12-R-report.md](M12-R-report.md)) |
 | M12-C | [M12-C.md](M12-C.md) | Realtime_Get contracts | done ([M12-C-report.md](M12-C-report.md)) |
-| M13 | — | Refresh_Listeners | pending |
+| M13 | [M13.md](M13.md) | Refresh_Listeners | done ([M13-report.md](M13-report.md)) |
+| M13-R | [M13-R.md](M13-R.md) | Review Refresh_Listeners | done ([M13-R-report.md](M13-R-report.md)) |
+| M13-C | [M13-C.md](M13-C.md) | Refresh_Listeners contracts | done ([M13-C-report.md](M13-C-report.md)) |
+| M14 | — | Primary_Promotion | pending |

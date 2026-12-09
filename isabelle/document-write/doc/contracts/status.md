@@ -98,3 +98,13 @@ Not a substitute for theory text.
 | Guarantee | Searcher fallback uses INTERNAL scope only. |
 | Guarantee | EXTERNAL generation unused for realtime get. |
 | Rely | Live_Version_Map, Translog, Engine_Searcher INTERNAL. |
+
+## Refresh_Listeners (M13)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Listeners inert while `rls_allowed = False`. |
+| Guarantee | NONE leaves state unchanged. |
+| Guarantee | IMMEDIATE advances EXTERNAL generation. |
+| Guarantee | WAIT_UNTIL registers listener; fires when location covered. |
+| Rely | Post-recovery enable before listeners are live. |

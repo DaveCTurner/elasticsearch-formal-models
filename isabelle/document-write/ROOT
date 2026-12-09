@@ -16,3 +16,4 @@ session Elasticsearch_Document_Write = HOL +
     "Replication_Tracker"
     "Replication_Operation"
     "Realtime_Get"
+    "Refresh_Listeners"
