@@ -110,16 +110,22 @@ definition system_acked_id_live ::
   "system_acked_id_live st document_id v \<longleftrightarrow>
      system_ack_ok st
      \<and> lvm_get (pes_version_map (sys_primary st)) document_id = Some v
-     \<and> lvm_get (rgs_version_map (sys_realtime st)) document_id = Some v"
+     \<and> rgs_version_map (sys_realtime st) = pes_version_map (sys_primary st)"
 
 theorem acked_realtime_get_visible:
   assumes "system_acked_id_live st document_id v"
   shows "realtime_get (sys_realtime st) document_id =
            Realtime_from_version_map v"
     and "realtime_visible_without_external (sys_realtime st) document_id"
-  using assms
-  by (simp_all add: system_acked_id_live_def realtime_from_version_map
-                    version_map_hit_is_realtime_visible)
+proof -
+  from assms have
+    "lvm_get (rgs_version_map (sys_realtime st)) document_id = Some v"
+    by (simp add: system_acked_id_live_def)
+  then show
+    "realtime_get (sys_realtime st) document_id = Realtime_from_version_map v"
+    and "realtime_visible_without_external (sys_realtime st) document_id"
+    by (simp_all add: realtime_from_version_map version_map_hit_is_realtime_visible)
+qed
 
 lemma acked_realtime_needs_no_external:
   assumes "system_acked_id_live st document_id v"
@@ -139,14 +145,18 @@ definition system_acked_refreshed_indexed ::
   "system_acked_refreshed_indexed st document_id content \<longleftrightarrow>
      system_ack_ok st
      \<and> rls_allowed (sys_listeners st)
-     \<and> engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external document_id =
-        Some content"
+     \<and> (\<exists>g. esh_last_change_gen (rls_searcher (sys_listeners st)) document_id = Some g
+          \<and> g < es_external_generation (esh_searcher (rls_searcher (sys_listeners st)))
+          \<and> lucene_docs (es_store (esh_searcher (rls_searcher (sys_listeners st))))
+                document_id = Some content)"
 
 theorem acked_refreshed_search_visible:
   assumes "system_acked_refreshed_indexed st document_id content"
   shows "engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external document_id =
          Some content"
-  using assms by (simp add: system_acked_refreshed_indexed_def)
+  using assms
+  by (auto simp: system_acked_refreshed_indexed_def engine_visible_in_scope_def
+                 scope_generation_def lucene_visible_at_reader_def)
 
 lemma immediate_refresh_exposes_indexed_doc:
   assumes "rls_allowed listeners"
@@ -406,9 +416,26 @@ lemma crash_breaks_acked_id_live:
             sys_held_doc_ids := {},
             sys_realtime := realtime_get_initial\<rparr>)
         document_id v"
-  by (simp add: system_acked_id_live_def realtime_get_initial_def
-                lvm_get_def lvm_get_for_write_def lvm_initial_def
-                version_lookup_empty_def)
+proof
+  assume "system_acked_id_live
+            (st\<lparr>sys_primary :=
+                  \<lparr>pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
+                       pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
+                       pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st)),
+                       pes_lucene = ve_lucene (restore_after_crash (sys_baseline st)),
+                       pes_translog = ve_translog (restore_after_crash (sys_baseline st)),
+                       pes_msu = msu_initial,
+                       pes_last_translog_loc = None\<rparr>,
+                sys_held_doc_ids := {},
+                sys_realtime := realtime_get_initial\<rparr>)
+            document_id v"
+  then have
+    "lvm_get (rgs_version_map realtime_get_initial) document_id = Some v"
+    by (simp add: system_acked_id_live_def)
+  then show False
+    by (simp add: realtime_get_initial_def lvm_get_def lvm_get_for_write_def
+                  lvm_initial_def version_lookup_empty_def)
+qed
 
 subsection \<open>T1 across disruption (M43)\<close>
 
@@ -430,10 +457,16 @@ proof -
     "engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external document_id =
        Some content"
     by (rule acked_refreshed_search_visible)
-  from idx show "system_search_visible st document_id content"
-    by (simp add: system_search_visible_def system_acked_refreshed_indexed_def)
-  from idx show "system_refreshed_for st document_id"
-    by (simp add: system_refreshed_for_def system_acked_refreshed_indexed_def)
+  from idx have vis:
+    "engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external document_id =
+       Some content"
+    by (rule acked_refreshed_search_visible)
+  from idx have allowed: "rls_allowed (sys_listeners st)"
+    by (simp add: system_acked_refreshed_indexed_def)
+  from allowed vis show "system_search_visible st document_id content"
+    by (simp add: system_search_visible_def)
+  from allowed vis show "system_refreshed_for st document_id"
+    by (simp add: system_refreshed_for_def)
 qed
 
 lemma system_acked_refreshed_implies_refined:
@@ -444,10 +477,16 @@ lemma system_acked_refreshed_implies_refined:
 proof -
   from assms show "system_acked st"
     by (simp add: system_acked_refreshed_indexed_def system_acked_def)
-  from assms show "system_search_visible st document_id content"
-    by (simp add: system_search_visible_def system_acked_refreshed_indexed_def)
-  from assms show "system_refreshed_for st document_id"
-    by (simp add: system_refreshed_for_def system_acked_refreshed_indexed_def)
+  from assms have vis:
+    "engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external document_id =
+       Some content"
+    by (rule acked_refreshed_search_visible)
+  from assms have allowed: "rls_allowed (sys_listeners st)"
+    by (simp add: system_acked_refreshed_indexed_def)
+  from allowed vis show "system_search_visible st document_id content"
+    by (simp add: system_search_visible_def)
+  from allowed vis show "system_refreshed_for st document_id"
+    by (simp add: system_refreshed_for_def)
 qed
 
 lemma system_acked_refreshed_stable_under_messages:

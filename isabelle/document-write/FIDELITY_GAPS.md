@@ -29,22 +29,16 @@ actually mutates) unblocks most of the rest.
 
 ## A. Structural / composition gaps (High)
 
-### A1. T1 and T2 are vacuous: no System step produces their premises
-- Model: `Safety.thy:~83-148` — `system_acked_id_live` requires
-  `lvm_get (rgs_version_map (sys_realtime st)) id = Some v` as a hypothesis;
-  `system_acked_refreshed_indexed` has `engine_visible_in_scope … = Some content`
-  as a conjunct of the hypothesis, so T1 is `P ⟹ P`. `Predicates_System.thy:34-39`
-  likewise. `sys_realtime` is assigned only by `sys_crash` (reset to initial;
-  re-verified). `engine_index_tracked` (`Engine_Searcher.thy:74`) has no use in
-  `System.thy`. `sys_primary_write_locked` (`System.thy:~861`) updates only
-  `sys_primary`.
-- Java: `InternalEngine.index` writes Lucene + translog, then the live version
-  map, under the uid lock; get/refresh read the same engine.
-- Why it matters: the premises are unsatisfiable on reachable states, so the
-  theorems hold vacuously. TRACEABILITY still says "wiring assume until M42/M43".
-- Fill: one engine record per copy (Lucene, version map, translog, LCP) that the
-  write step mutates; restate T1/T2 as "for every ack event, in every later state
-  the op is visible (unless superseded)", without the conclusion in the premise.
+### A1. T1 and T2 are vacuous: no System step produces their premises — **PARTIAL M80**
+- **Fixed (M75+M80):** primary engine mutates Lucene/translog/map; write syncs
+  `sys_realtime` map+translog from primary and `engine_index_tracked` into
+  listener/realtime searchers on accepted index. T2 premise is ack + primary
+  live entry + maps-in-sync (visibility proved). T1 premise is ack + allowed +
+  index-generation/Lucene ingredients (visibility derived via
+  `engine_visible_in_scope`).
+- **Still open:** temporal form “for every ack event, in every later state
+  visible (unless superseded)”; delete path searcher update; replica engine
+  share (see A5).
 
 ### A2. T3 only restates the definition of the primary step
 - Model: `Safety.thy:15-57` proves `accept ⟷ primary_occ_ok`, where

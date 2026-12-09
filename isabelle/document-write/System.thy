@@ -601,6 +601,68 @@ text \<open>
   and A13 stale Cluster_State views (M39).
 \<close>
 
+text \<open>
+  M80 (FIDELITY_GAPS A1): Java realtime get / searcher indexing share the
+  primary engine’s map and Lucene. After a locked primary write, sync the
+  realtime map+translog from the primary; on an accepted index, also track the
+  id into the listener and realtime searchers (refresh later makes EXTERNAL).
+\<close>
+
+definition system_apply_primary_write ::
+  "primary_write_request \<Rightarrow> primary_term \<Rightarrow> system_state \<Rightarrow> system_state"
+  where
+  "system_apply_primary_write req pt st =
+     (let (outcome, _, pes') = primary_write_step req pt (sys_primary st);
+          rt0 = (sys_realtime st)\<lparr>
+                  rgs_version_map := pes_version_map pes',
+                  rgs_translog    := pes_translog pes'
+                \<rparr>;
+          (listeners', rt') =
+            (if outcome = Primary_accept \<and> pwr_kind req = Primary_index then
+               ((sys_listeners st)\<lparr>
+                  rls_searcher :=
+                    engine_index_tracked (pwr_id req) (pwr_content req)
+                      (rls_searcher (sys_listeners st))
+                \<rparr>,
+                rt0\<lparr>
+                  rgs_searcher :=
+                    engine_index_tracked (pwr_id req) (pwr_content req)
+                      (rgs_searcher rt0)
+                \<rparr>)
+             else (sys_listeners st, rt0))
+      in st\<lparr>
+           sys_primary   := pes',
+           sys_realtime  := rt',
+           sys_listeners := listeners'
+         \<rparr>)"
+
+lemma system_apply_primary_write_preserves_tracker:
+  "sys_tracker (system_apply_primary_write req pt st) = sys_tracker st"
+  by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
+
+lemma system_apply_primary_write_preserves_recovery:
+  "sys_recovery (system_apply_primary_write req pt st) = sys_recovery st"
+  by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
+
+lemma system_apply_primary_write_preserves_replication:
+  "sys_replication (system_apply_primary_write req pt st) = sys_replication st"
+  by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
+
+lemma system_apply_primary_write_preserves_allowed:
+  "rls_allowed (sys_listeners (system_apply_primary_write req pt st)) =
+     rls_allowed (sys_listeners st)"
+  by (simp add: system_apply_primary_write_def engine_index_tracked_def Let_def
+                split: prod.splits)
+
+lemma system_apply_primary_write_preserves_terms:
+  "sys_terms (system_apply_primary_write req pt st) = sys_terms st"
+  by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
+
+lemma system_apply_primary_write_syncs_version_map:
+  "rgs_version_map (sys_realtime (system_apply_primary_write req pt st)) =
+     pes_version_map (sys_primary (system_apply_primary_write req pt st))"
+  by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
+
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
   sys_mark_primary_applied:
     "system_step st
@@ -891,9 +953,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req) \<Longrightarrow>
      op_active (sys_permits st) > 0 \<Longrightarrow>
      primary_op_term_bounded pt (sys_terms st) \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_primary :=
-             snd (snd (primary_write_step req pt (sys_primary st)))\<rparr>)"
+     system_step st (system_apply_primary_write req pt st)"
 | sys_force_refresh_wait_until:
     "system_step st
        (st\<lparr>sys_listeners :=
@@ -1303,7 +1363,8 @@ proof -
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
     case (sys_primary_write_locked req pt)
-    then have "sys_tracker st' = sys_tracker st" by simp
+    then have "sys_tracker st' = sys_tracker st"
+      by (simp add: system_apply_primary_write_preserves_tracker)
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
     case (sys_force_refresh_wait_until max_listeners)
@@ -1756,12 +1817,15 @@ next
   with assms(1) show ?thesis by simp
 next
   case (sys_primary_write_locked req pt)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  then have rec_eq: "sys_recovery st' = sys_recovery st"
+    by (simp add: system_apply_primary_write_preserves_recovery)
+  from sys_primary_write_locked
+  have allowed_eq:
+    "rls_allowed (sys_listeners st') = rls_allowed (sys_listeners st)"
+    by (simp add: system_apply_primary_write_preserves_allowed)
+  show ?thesis
+    using assms(1) rec_eq allowed_eq
+    by (auto simp: system_listeners_allowed_after_recovery_def split: option.split)
 next
   case (sys_force_refresh_wait_until max_listeners)
   then have rec_eq: "sys_recovery st' = sys_recovery st" by simp
@@ -2174,7 +2238,8 @@ next
   then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_primary_write_locked req pt)
-  then have "sys_replication st' = sys_replication st" by simp
+  then have "sys_replication st' = sys_replication st"
+    by (simp add: system_apply_primary_write_preserves_replication)
   then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_force_refresh_wait_until max_listeners)
@@ -2515,9 +2580,7 @@ lemma primary_write_locked_intro:
   assumes "holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req)"
     and "op_active (sys_permits st) > 0"
     and "primary_op_term_bounded pt (sys_terms st)"
-  shows "system_step st
-           (st\<lparr>sys_primary :=
-                 snd (snd (primary_write_step req pt (sys_primary st)))\<rparr>)"
+  shows "system_step st (system_apply_primary_write req pt st)"
   using assms by (rule sys_primary_write_locked)
 
 
@@ -2546,7 +2609,8 @@ proof -
     case (sys_bump_terms_under_block new_term terms' permits')
     then show ?thesis
       using terms0 bump_terms_under_block_well_formed by auto
-  qed (simp_all add: system_set_cs_observer_def)
+  qed (simp_all add: system_set_cs_observer_def
+                     system_apply_primary_write_preserves_terms)
   from listeners ack gcp terms show ?thesis
     by (simp add: system_guarantee_holds_def)
 qed
