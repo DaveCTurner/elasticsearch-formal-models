@@ -36,4 +36,7 @@ its brief. Write the next brief after reading the previous report.
 | M10 | [M10.md](M10.md) | Replication_Tracker | done ([M10-report.md](M10-report.md)) |
 | M10-R | [M10-R.md](M10-R.md) | Review Replication_Tracker | done ([M10-R-report.md](M10-R-report.md)) |
 | M10-C | [M10-C.md](M10-C.md) | Replication_Tracker contracts | done ([M10-C-report.md](M10-C-report.md)) |
-| M11 | — | Replication_Operation | pending |
+| M11 | [M11.md](M11.md) | Replication_Operation | done ([M11-report.md](M11-report.md)) |
+| M11-R | [M11-R.md](M11-R.md) | Review Replication_Operation | done ([M11-R-report.md](M11-R-report.md)) |
+| M11-C | [M11-C.md](M11-C.md) | Replication_Operation contracts | done ([M11-C-report.md](M11-C-report.md)) |
+| M12 | — | Realtime_Get | pending |

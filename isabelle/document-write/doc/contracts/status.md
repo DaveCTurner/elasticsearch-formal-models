@@ -81,3 +81,11 @@ Not a substitute for theory text.
 | Guarantee | Non-empty pendingInSync blocks GCP advance. |
 | Guarantee | Advance is monotone in GCP. |
 | Rely | Callers maintain in-sync checkpoint map completeness. |
+
+## Replication_Operation (M11)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Ack requires primary applied. |
+| Guarantee | Ack requires replica success count ≥ required replicas. |
+| Rely | Primary apply success from Primary_Write / Replica_Apply path. |
