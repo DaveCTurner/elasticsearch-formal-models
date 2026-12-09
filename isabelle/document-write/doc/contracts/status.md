@@ -61,6 +61,16 @@ Not a substitute for theory text.
 | Guarantee | Sync/refresh failure blocks `after_write_may_respond`. |
 | Rely | Translog sync frontier; System ack composition M70. |
 
+## Retention_Leases (M61)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Renew requires existing lease and non-decreasing retaining seqno. |
+| Guarantee | Retention lock held ⇒ `min_retained_seq_no` does not advance. |
+| Guarantee | Unlocked get advances min retained to max(old, computed floor); monotone. |
+| Guarantee | Peer-recovery floor ≤ 1 + safe-commit LCP; without peer-recovery floor = 1 + GCP. |
+| Rely | Callers supply GCP / leases / safe-commit LCP. |
+
 ## Engine_Searcher (M7)
 
 | Role | Claim |

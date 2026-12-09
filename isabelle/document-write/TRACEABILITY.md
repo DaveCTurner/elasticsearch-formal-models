@@ -57,6 +57,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `lvm_before_refresh` / `lvm_after_refresh` / `lvm_get_for_write` | `LiveVersionMap.beforeRefresh` / `afterRefresh` / `getForWriteUnderLock` | Refresh handoff current→old→drop | Archive/stateless out of scope (M59) | `Live_Version_Map` |
 | `lvm_safe_generation_for_gets` / `lvm_note_unsafe_generation_for_gets` | `LiveVersionMap.safeGenerationForGets`; `InternalEngine.lastUnsafeSegmentGenerationForGets` | Get path when map unsafe | Committed gen abstracted as `int` (M59) | `Live_Version_Map` |
 | `needs_request_sync` / `sync_after_write` / `after_write_may_respond` | `Translog.Durability`; `AsyncAfterWriteAction`; `IndexShard.syncAfterWrite` | REQUEST sync pending before respond | ASYNC may ack unsynced (M60); System wire M70 | `Write_Durability` |
+| `get_min_retained_seq_no` / `add_retention_lease` / renew | `SoftDeletesPolicy.getMinRetainedSeqNo`; `RetentionLease` add/renew | Lock blocks advance; monotone min | Peer-recovery vs GCP-only (M61) | `Retention_Leases` |
 | *(Phase H)* tracker modes / pendingInSync wait / dual terms / permits | `ReplicationTracker` / `IndexShard.bumpPrimaryTerm` / permits | Pending M63–M69 | Coarse tracker / single term | TBD |
 
 Phase H (M50–M71) extends rows from the independent fidelity audit
