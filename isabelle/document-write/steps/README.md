@@ -135,7 +135,9 @@ its brief. Write the next brief after reading the previous report.
 | M43 | [M43.md](M43.md) | T1 across disruption | done ([M43-report.md](M43-report.md)) |
 | M43-R | [M43-R.md](M43-R.md) | Review T1 across disruption | done ([M43-R-report.md](M43-R-report.md)) |
 | M43-C | [M43-C.md](M43-C.md) | T1 across disruption contracts | done ([M43-C-report.md](M43-C-report.md)) |
-| M44 | — | Phase H docs/inventory | pending |
+| M44 | [M44.md](M44.md) | Phase H docs/inventory | done ([M44-report.md](M44-report.md)) |
+| M44-R | [M44-R.md](M44-R.md) | Review Phase H inventory | done ([M44-R-report.md](M44-R-report.md)) |
+| M44-C | [M44-C.md](M44-C.md) | Phase H inventory contracts | done ([M44-C-report.md](M44-C-report.md)) |
 | M45 | — | Auto_Id core | pending |
 | M46 | — | Auto_Id append-only vs update | pending |
 | M47 | — | Auto_Id commit userData | pending |

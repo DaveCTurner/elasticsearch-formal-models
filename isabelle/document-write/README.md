@@ -122,7 +122,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M43 | done (T1 across disruption) |
 | M43-R/C | done |
 | Phase G | complete through M43 |
-| M44–M56 | pending (Phase H — Java fidelity; see §8) |
+| M44 | done (Phase H docs/inventory) |
+| M44-R/C | done |
+| M45–M56 | pending (Phase H — Java fidelity; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 
