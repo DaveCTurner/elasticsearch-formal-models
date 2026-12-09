@@ -108,3 +108,11 @@ Not a substitute for theory text.
 | Guarantee | IMMEDIATE advances EXTERNAL generation. |
 | Guarantee | WAIT_UNTIL registers listener; fires when location covered. |
 | Rely | Post-recovery enable before listeners are live. |
+
+## Primary_Promotion (M14)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Happy path: idle → term bump → fill gaps → resync done. |
+| Guarantee | Successful term bump increments primary term and sets resync pending. |
+| Rely | Cluster_State RMW success; LCP for gap fill. Faults → M21. |

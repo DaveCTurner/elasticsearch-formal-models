@@ -45,4 +45,7 @@ its brief. Write the next brief after reading the previous report.
 | M13 | [M13.md](M13.md) | Refresh_Listeners | done ([M13-report.md](M13-report.md)) |
 | M13-R | [M13-R.md](M13-R.md) | Review Refresh_Listeners | done ([M13-R-report.md](M13-R-report.md)) |
 | M13-C | [M13-C.md](M13-C.md) | Refresh_Listeners contracts | done ([M13-C-report.md](M13-C-report.md)) |
-| M14 | — | Primary_Promotion | pending |
+| M14 | [M14.md](M14.md) | Primary_Promotion | done ([M14-report.md](M14-report.md)) |
+| M14-R | [M14-R.md](M14-R.md) | Review Primary_Promotion | done ([M14-R-report.md](M14-R-report.md)) |
+| M14-C | [M14-C.md](M14-C.md) | Primary_Promotion contracts | done ([M14-C-report.md](M14-C-report.md)) |
+| M15 | — | Recovery | pending |
