@@ -155,7 +155,8 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M60 | done (Translog Durability REQUEST/ASYNC) |
 | M61 | done (Retention leases + SoftDeletesPolicy) |
 | M62 | done (rare misc: auto_id=-1 / optimize off / unpromotable) |
-| M63–M71 | pending (Phase H — interleavings + wire-up; see §8) |
+| M63 | done (ReplicationTracker mode bits) |
+| M64–M71 | pending (Phase H — interleavings + wire-up; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

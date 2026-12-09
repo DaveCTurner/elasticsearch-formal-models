@@ -116,13 +116,15 @@ Not a substitute for theory text.
 | Guarantee | Apply updates live version; no ifSeqNo on replica ops. |
 | Rely | LCP processed prefix; Live_Version_Map. |
 
-## Replication_Tracker (M10)
+## Replication_Tracker (M10 / M63)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | GCP ≤ min in-sync local checkpoint when defined. |
 | Guarantee | Non-empty pendingInSync blocks GCP advance. |
 | Guarantee | Advance is monotone in GCP. |
+| Guarantee | Mode bits (M63): relocated ⇒ ¬primary; handoff ⇒ primary ∧ pending empty. |
+| Guarantee | Handoff/relocated ⇒ `try_add_in_sync` / LCP update / mark-pending refuse. |
 | Rely | Callers maintain in-sync checkpoint map completeness. |
 
 ## Replication_Operation (M11)

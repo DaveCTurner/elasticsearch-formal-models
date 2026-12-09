@@ -60,6 +60,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `get_min_retained_seq_no` / `add_retention_lease` / renew | `SoftDeletesPolicy.getMinRetainedSeqNo`; `RetentionLease` add/renew | Lock blocks advance; monotone min | Peer-recovery vs GCP-only (M61) | `Retention_Leases` |
 | `soft_deletes_recovery_auto_id_timestamp` / optimize setting | `LuceneChangesSnapshot` auto_id=-1; `index.optimize_auto_generated_id` | No append-only when unset or setting off | Deprecated setting still characterized (M62) | `Rare_Paths` |
 | `start_unpromotable_refresh` / flush complete | `PostWriteRefresh.refreshUnpromotables` | Wait flush gen then refresh | Transport fan-out stub (M62) | `Rare_Paths` |
+| `rt_primary_mode` / handoff / `try_add_in_sync` | `ReplicationTracker.primaryMode` / `handoffInProgress` / `relocated` | Handoff blocks in-sync/LCP mutation | Wait/notify alphabet M64 | `Replication_Tracker` |
 | *(Phase H)* tracker modes / pendingInSync wait / dual terms / permits | `ReplicationTracker` / `IndexShard.bumpPrimaryTerm` / permits | Pending M63–M69 | Coarse tracker / single term | TBD |
 
 Phase H (M50–M71) extends rows from the independent fidelity audit
