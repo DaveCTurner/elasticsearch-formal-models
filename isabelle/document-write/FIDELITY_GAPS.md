@@ -47,13 +47,13 @@ actually mutates) unblocks most of the rest.
   (reachability unused); cross-history seqno uniqueness left implicit in LCP
   generate.
 
-### A3. Ack is a global flag, not an event tied to a write and a replication group — **PARTIAL M83/M84**
-- **Fixed (M83+M84):** `sys_mark_primary_applied` requires a primary write;
-  `replication_may_ack` has no N-successes rule; mark-stale/fail-shard completion
-  steps finish pending without `rop_failed` and `remove_in_sync` the allocation
-  from the tracker.
-- **Still open:** per-op replication reset; group sampled from tracker at primary
-  completion; success tied to replica apply; `sys_after_write` still one-shot.
+### A3. Ack is a global flag, not an event tied to a write and a replication group — **PARTIAL M83–M85**
+- **Fixed (M83–M85):** mark-primary requires a primary write; ack has no N-successes
+  rule; mark-stale/fail-shard complete without `rop_failed` and remove from
+  tracker in-sync; `sys_after_write_clear` after may-respond; `sys_replication_reset`
+  after ack starts a fresh op sized from `card (rt_in_sync …)`.
+- **Still open:** fan-out group sampled as the in-sync set (not only a card);
+  `Replica_success` tied to replica apply (see A5).
 
 ### A4. Promotion and relocation are unreachable in System — **DONE M79**
 - **Fixed (M79):** `sys_start_promotion` / `sys_start_relocation` create from

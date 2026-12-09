@@ -1044,6 +1044,16 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      awa_refresh_pending awa \<Longrightarrow>
      system_step st
        (st\<lparr>sys_after_write := Some (after_write_finish_refresh awa)\<rparr>)"
+| sys_after_write_clear:
+    "sys_after_write st = Some awa \<Longrightarrow>
+     after_write_may_respond awa \<Longrightarrow>
+     system_step st (st\<lparr>sys_after_write := None\<rparr>)"
+| sys_replication_reset:
+    "replication_may_ack (sys_replication st) \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_replication :=
+             replication_operation_initial
+               (card (rt_in_sync (sys_tracker st)))\<rparr>)"
 | sys_permits_try_acquire:
     "try_acquire_permit (sys_permits st) = Some (permits', acquired) \<Longrightarrow>
      system_step st (st\<lparr>sys_permits := permits'\<rparr>)"
@@ -1472,6 +1482,14 @@ proof -
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
     case (sys_after_write_finish_refresh awa)
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
+    case (sys_after_write_clear awa)
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
+    case sys_replication_reset
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
@@ -1997,6 +2015,22 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
+  case (sys_after_write_clear awa)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case sys_replication_reset
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
   case (sys_permits_try_acquire permits' acquired)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -2397,6 +2431,16 @@ next
   case (sys_after_write_finish_refresh awa)
   then have "sys_replication st' = sys_replication st" by simp
   then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
+next
+  case (sys_after_write_clear awa)
+  then have "sys_replication st' = sys_replication st" by simp
+  then show ?thesis
+    by (auto simp: system_ack_ok_def replication_may_ack_def split: option.splits)
+next
+  case sys_replication_reset
+  then show ?thesis
+    by (simp add: system_ack_ok_def replication_may_ack_def
+                  replication_operation_initial_def)
 next
   case (sys_permits_try_acquire permits' acquired)
   then have "sys_replication st' = sys_replication st" by simp
