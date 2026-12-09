@@ -269,4 +269,113 @@ lemma try_add_in_sync_when_allowed:
   shows "try_add_in_sync aid tracker = Some (add_in_sync aid tracker)"
   using assms by (simp add: try_add_in_sync_def)
 
+subsection \<open>pendingInSync wait/notify alphabet (M64)\<close>
+
+text \<open>
+  Fine-grained model of \<^verbatim>\<open>markAllocationIdAsInSync\<close> /
+  \<^verbatim>\<open>updateLocalCheckpoint\<close> / interrupt cleanup:
+  if the replica’s local checkpoint is still below GCP, the primary adds the
+  allocation to \<open>pendingInSync\<close> and waits; a concurrent local-checkpoint
+  update that reaches GCP promotes to in-sync and notifies waiters; interrupt
+  removes the pending entry and recomputes GCP.
+\<close>
+
+definition begin_mark_allocation_in_sync ::
+  "allocation_id \<Rightarrow> seq_no \<Rightarrow> replication_tracker \<Rightarrow>
+     (replication_tracker \<times> bool) option"
+  where
+  "begin_mark_allocation_in_sync allocation_id local_checkpoint tracker =
+     (if \<not> may_mutate_primary_checkpoints tracker then None
+      else
+        (let tracker1 = update_local_checkpoint allocation_id local_checkpoint tracker
+         in if local_checkpoint \<ge> rt_global_checkpoint tracker1 then
+              Some (advance_global_checkpoint (add_in_sync allocation_id tracker1), False)
+            else Some (mark_pending_in_sync allocation_id tracker1, True)))"
+
+definition still_waiting_in_sync ::
+  "allocation_id \<Rightarrow> replication_tracker \<Rightarrow> bool"
+  where
+  "still_waiting_in_sync allocation_id tracker \<longleftrightarrow>
+     allocation_id \<in> rt_pending_in_sync tracker"
+
+definition update_local_checkpoint_may_notify ::
+  "allocation_id \<Rightarrow> seq_no \<Rightarrow> replication_tracker \<Rightarrow> replication_tracker option"
+  where
+  "update_local_checkpoint_may_notify allocation_id local_checkpoint tracker =
+     (if \<not> may_mutate_primary_checkpoints tracker then None
+      else
+        (let tracker1 = update_local_checkpoint allocation_id local_checkpoint tracker;
+             pending = allocation_id \<in> rt_pending_in_sync tracker1
+         in if pending \<and> local_checkpoint \<ge> rt_global_checkpoint tracker1 then
+              Some (advance_global_checkpoint
+                      (add_in_sync allocation_id
+                         (clear_pending_in_sync allocation_id tracker1)))
+            else if \<not> pending then
+              Some (advance_global_checkpoint tracker1)
+            else Some tracker1))"
+
+definition interrupt_pending_in_sync_wait ::
+  "allocation_id \<Rightarrow> replication_tracker \<Rightarrow> replication_tracker"
+  where
+  "interrupt_pending_in_sync_wait allocation_id tracker =
+     (if allocation_id \<in> rt_pending_in_sync tracker then
+        advance_global_checkpoint (clear_pending_in_sync allocation_id tracker)
+      else tracker)"
+
+lemma begin_mark_in_sync_immediate_when_caught_up:
+  assumes "may_mutate_primary_checkpoints tracker"
+    and "local_checkpoint \<ge> rt_global_checkpoint tracker"
+  shows "\<exists>tracker'.
+           begin_mark_allocation_in_sync allocation_id local_checkpoint tracker =
+             Some (tracker', False)
+           \<and> allocation_id \<in> rt_in_sync tracker'
+           \<and> allocation_id \<notin> rt_pending_in_sync tracker'"
+  using assms
+  by (auto simp: begin_mark_allocation_in_sync_def update_local_checkpoint_def
+                 add_in_sync_def clear_pending_in_sync_def advance_global_checkpoint_def
+                 Let_def)
+
+lemma begin_mark_in_sync_waits_when_behind:
+  assumes "may_mutate_primary_checkpoints tracker"
+    and "local_checkpoint < rt_global_checkpoint tracker"
+  shows "\<exists>tracker'.
+           begin_mark_allocation_in_sync allocation_id local_checkpoint tracker =
+             Some (tracker', True)
+           \<and> still_waiting_in_sync allocation_id tracker'"
+  using assms
+  by (auto simp: begin_mark_allocation_in_sync_def update_local_checkpoint_def
+                 mark_pending_in_sync_def still_waiting_in_sync_def Let_def)
+
+lemma notify_promotes_pending_when_caught_up:
+  assumes "may_mutate_primary_checkpoints tracker"
+    and "allocation_id \<in> rt_pending_in_sync tracker"
+    and "local_checkpoint \<ge> rt_global_checkpoint tracker"
+  shows "\<exists>tracker'.
+           update_local_checkpoint_may_notify allocation_id local_checkpoint tracker =
+             Some tracker'
+           \<and> allocation_id \<in> rt_in_sync tracker'
+           \<and> allocation_id \<notin> rt_pending_in_sync tracker'"
+  using assms
+  by (auto simp: update_local_checkpoint_may_notify_def update_local_checkpoint_def
+                 add_in_sync_def clear_pending_in_sync_def advance_global_checkpoint_def
+                 Let_def)
+
+lemma interrupt_clears_pending_and_recomputes_gcp:
+  assumes "allocation_id \<in> rt_pending_in_sync tracker"
+  shows "allocation_id \<notin>
+           rt_pending_in_sync (interrupt_pending_in_sync_wait allocation_id tracker)"
+    and "rt_global_checkpoint
+           (interrupt_pending_in_sync_wait allocation_id tracker) =
+         compute_global_checkpoint
+           (clear_pending_in_sync allocation_id tracker)"
+  using assms
+  by (simp_all add: interrupt_pending_in_sync_wait_def clear_pending_in_sync_def
+                    advance_global_checkpoint_def)
+
+lemma handoff_blocks_begin_mark_in_sync:
+  assumes "rt_handoff_in_progress tracker"
+  shows "begin_mark_allocation_in_sync allocation_id local_checkpoint tracker = None"
+  using assms
+  by (simp add: begin_mark_allocation_in_sync_def may_mutate_primary_checkpoints_def)
+
 end

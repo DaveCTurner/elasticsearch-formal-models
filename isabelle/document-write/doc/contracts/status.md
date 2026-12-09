@@ -125,6 +125,7 @@ Not a substitute for theory text.
 | Guarantee | Advance is monotone in GCP. |
 | Guarantee | Mode bits (M63): relocated ⇒ ¬primary; handoff ⇒ primary ∧ pending empty. |
 | Guarantee | Handoff/relocated ⇒ `try_add_in_sync` / LCP update / mark-pending refuse. |
+| Guarantee | Wait/notify (M64): behind GCP ⇒ pending wait; LCP catch-up promotes + clears pending; interrupt clears pending and recomputes GCP. |
 | Rely | Callers maintain in-sync checkpoint map completeness. |
 
 ## Replication_Operation (M11)
