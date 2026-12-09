@@ -1,5 +1,6 @@
 theory System
   imports
+    Transition_System
     Primary_Write Replica_Apply Replication_Tracker Replication_Operation
     Realtime_Get Refresh_Listeners Primary_Promotion Recovery Relocation
 begin
@@ -9,7 +10,8 @@ section \<open>System composition\<close>
 text \<open>
   Compose document-write components into a system state and discharge
   cross-component relies at the composition boundary. Headline theorems T1–T3
-  are \<^emph>\<open>not\<close> proved here (M18–M20).
+  are proved in \<^verbatim>\<open>Safety\<close> (M18–M20); Phase G strengthens them across
+  disruption. M26 adds a System LTS skeleton.
 \<close>
 
 record system_state =
@@ -167,7 +169,239 @@ lemma system_recovery_fail_preserves_replication_tracker:
   using assms
   by (simp_all add: recovery_fail_def system_listeners_allowed_after_recovery_def)
 
+subsection \<open>System LTS skeleton (M26)\<close>
+
+text \<open>
+  One shared-object effect per step over existing component alphabets. Message
+  bag, crash, and failure routing come in later Phase-G milestones.
+\<close>
+
+lemma sys_tracker_of_replication_update [simp]:
+  "sys_tracker (st\<lparr>sys_replication := r\<rparr>) = sys_tracker st"
+  by simp
+
+lemma sys_tracker_of_recovery_update [simp]:
+  "sys_tracker (st\<lparr>sys_recovery := r\<rparr>) = sys_tracker st"
+  by simp
+
+lemma sys_tracker_of_promotion_update [simp]:
+  "sys_tracker (st\<lparr>sys_promotion := p\<rparr>) = sys_tracker st"
+  by simp
+
+lemma sys_tracker_of_relocation_update [simp]:
+  "sys_tracker (st\<lparr>sys_relocation := r\<rparr>) = sys_tracker st"
+  by simp
+
+lemma sys_tracker_of_recovery_listeners_update [simp]:
+  "sys_tracker (st\<lparr>sys_recovery := r, sys_listeners := l\<rparr>) = sys_tracker st"
+  by simp
+
+lemma sys_replication_of_recovery_update [simp]:
+  "sys_replication (st\<lparr>sys_recovery := r\<rparr>) = sys_replication st"
+  by simp
+
+lemma sys_replication_of_promotion_update [simp]:
+  "sys_replication (st\<lparr>sys_promotion := p\<rparr>) = sys_replication st"
+  by simp
+
+lemma sys_replication_of_relocation_update [simp]:
+  "sys_replication (st\<lparr>sys_relocation := r\<rparr>) = sys_replication st"
+  by simp
+
+lemma sys_replication_of_recovery_listeners_update [simp]:
+  "sys_replication (st\<lparr>sys_recovery := r, sys_listeners := l\<rparr>) = sys_replication st"
+  by simp
+
+lemma sys_listeners_of_replication_update [simp]:
+  "sys_listeners (st\<lparr>sys_replication := r\<rparr>) = sys_listeners st"
+  by simp
+
+lemma sys_listeners_of_recovery_only_update [simp]:
+  "sys_listeners (st\<lparr>sys_recovery := r\<rparr>) = sys_listeners st"
+  by simp
+
+lemma sys_listeners_of_promotion_update [simp]:
+  "sys_listeners (st\<lparr>sys_promotion := p\<rparr>) = sys_listeners st"
+  by simp
+
+lemma sys_listeners_of_relocation_update [simp]:
+  "sys_listeners (st\<lparr>sys_relocation := r\<rparr>) = sys_listeners st"
+  by simp
+
+lemma sys_recovery_of_replication_update [simp]:
+  "sys_recovery (st\<lparr>sys_replication := r\<rparr>) = sys_recovery st"
+  by simp
+
+lemma sys_recovery_of_promotion_update [simp]:
+  "sys_recovery (st\<lparr>sys_promotion := p\<rparr>) = sys_recovery st"
+  by simp
+
+lemma sys_recovery_of_relocation_update [simp]:
+  "sys_recovery (st\<lparr>sys_relocation := r\<rparr>) = sys_recovery st"
+  by simp
+
+
+text \<open>
+  Skeleton alphabet (M26): steps that preserve listeners/ack/tracker without
+  peer-recovery or syncer fidelity. Later Phase-G milestones extend the
+  relation in place.
+\<close>
+
+inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
+  sys_mark_primary_applied:
+    "system_step st
+       (st\<lparr>sys_replication := mark_primary_applied (sys_replication st)\<rparr>)"
+| sys_recovery_fail_step:
+    "sys_recovery st = Some rec \<Longrightarrow>
+     rec_phase rec \<noteq> Recovery_post_recovery \<Longrightarrow>
+     rec_phase rec \<noteq> Recovery_failed \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>)"
+| sys_promotion_bump_failed_step:
+    "sys_promotion st = Some pps \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_promotion :=
+             Some (bump_primary_term modify_step Cluster_state_failed pps)\<rparr>)"
+| sys_relocation_fail_step:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_phase rel \<noteq> Relocation_handed_off \<Longrightarrow>
+     rel_phase rel \<noteq> Relocation_failed \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_relocation := Some (relocation_fail rel)\<rparr>)"
+
+definition system_is_initial :: "system_state \<Rightarrow> bool" where
+  "system_is_initial st \<longleftrightarrow>
+     (\<exists>required initial_gcp term initial_cs.
+        st = system_initial required initial_gcp term initial_cs)"
+
+interpretation document_write_system:
+  transition_system system_is_initial system_step
+  .
+
+abbreviation system_reachable :: "system_state \<Rightarrow> bool" where
+  "system_reachable \<equiv> document_write_system.reachable"
+
+lemma system_step_preserves_tracker:
+  "system_step st st' \<Longrightarrow> sys_tracker st' = sys_tracker st"
+  by (erule system_step.cases) simp_all
+
+lemma system_listeners_allowed_cong:
+  assumes "sys_recovery a = sys_recovery b"
+    and "sys_listeners a = sys_listeners b"
+  shows "system_listeners_allowed_after_recovery a =
+         system_listeners_allowed_after_recovery b"
+  unfolding system_listeners_allowed_after_recovery_def
+  using assms by (auto split: option.split)
+
+lemma system_step_preserves_listeners_allowed:
+  assumes "system_listeners_allowed_after_recovery st"
+    and "system_step st st'"
+  shows "system_listeners_allowed_after_recovery st'"
+  using assms(2)
+proof (cases)
+  case sys_mark_primary_applied
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_recovery_fail_step rec)
+  then show ?thesis
+    by (simp add: system_listeners_allowed_after_recovery_def recovery_fail_def)
+next
+  case (sys_promotion_bump_failed_step pps modify_step)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_fail_step rel)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+qed
+
+lemma system_step_preserves_ack_discharge:
+  assumes "system_ack_ok st \<longrightarrow> rop_primary_applied (sys_replication st)"
+    and "system_step st st'"
+  shows "system_ack_ok st' \<longrightarrow> rop_primary_applied (sys_replication st')"
+  using assms(2)
+proof (cases)
+  case sys_mark_primary_applied
+  then show ?thesis
+    by (simp add: system_ack_ok_def mark_primary_applied_def replication_may_ack_def)
+next
+  case (sys_recovery_fail_step rec)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_promotion_bump_failed_step pps modify_step)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_relocation_fail_step rel)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+qed
+
+
+
+
+lemma system_step_preserves_guarantee:
+  assumes g: "system_guarantee_holds st"
+    and step: "system_step st st'"
+  shows "system_guarantee_holds st'"
+proof -
+  from g have listeners0: "system_listeners_allowed_after_recovery st"
+    and ack0: "system_ack_ok st \<longrightarrow> rop_primary_applied (sys_replication st)"
+    and gcp0: "case min_in_sync_local_checkpoint (sys_tracker st) of
+                 None \<Rightarrow> True
+               | Some min_cp \<Rightarrow>
+                   rt_global_checkpoint (sys_tracker st) \<le> min_cp
+                 \<or> rt_pending_in_sync (sys_tracker st) \<noteq> {}"
+    by (simp_all add: system_guarantee_holds_def)
+  have listeners: "system_listeners_allowed_after_recovery st'"
+    using listeners0 step by (rule system_step_preserves_listeners_allowed)
+  have ack: "system_ack_ok st' \<longrightarrow> rop_primary_applied (sys_replication st')"
+    using ack0 step by (rule system_step_preserves_ack_discharge)
+  from step have tr: "sys_tracker st' = sys_tracker st"
+    by (rule system_step_preserves_tracker)
+  from gcp0 tr have gcp:
+    "case min_in_sync_local_checkpoint (sys_tracker st') of
+       None \<Rightarrow> True
+     | Some min_cp \<Rightarrow>
+         rt_global_checkpoint (sys_tracker st') \<le> min_cp
+       \<or> rt_pending_in_sync (sys_tracker st') \<noteq> {}"
+    by (auto split: option.split)
+  from listeners ack gcp show ?thesis
+    by (simp add: system_guarantee_holds_def)
+qed
+
+
+lemma system_reachable_guarantee:
+  "system_reachable st \<Longrightarrow> system_guarantee_holds st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def by (auto simp: system_guarantee_initial)
+next
+  case (reachable_step state state')
+  then show ?case using system_step_preserves_guarantee by blast
+qed
+
 end
+
+
+
+
+
 
 
 

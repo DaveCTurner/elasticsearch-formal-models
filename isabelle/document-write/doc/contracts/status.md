@@ -148,7 +148,8 @@ Not a substitute for theory text.
 | Guarantee | Recovery fail preserves tracker/replication and listeners-allowed predicate. |
 | Guarantee | Failed/thrown promotion bump is a no-op on `sys_promotion`. |
 | Guarantee | Relocation fail before handoff keeps primary mode. |
-| Out of scope | T1–T3 proved in Safety (M18–M20). |
+| Guarantee | `system_reachable` ⇒ `system_guarantee_holds` (M26 LTS skeleton). |
+| Out of scope | T1–T3 proved in Safety (M18–M20); full disruption alphabet in later G. |
 
 ## Safety / T3 (M18)
 

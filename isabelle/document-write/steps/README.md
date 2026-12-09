@@ -81,7 +81,9 @@ its brief. Write the next brief after reading the previous report.
 | M25 | [M25.md](M25.md) | TRACEABILITY fill | done ([M25-report.md](M25-report.md)) |
 | M25-R | [M25-R.md](M25-R.md) | Review TRACEABILITY | done ([M25-R-report.md](M25-R-report.md)) |
 | M25-C | [M25-C.md](M25-C.md) | TRACEABILITY contracts | done ([M25-C-report.md](M25-C-report.md)) |
-| M26 | — | System LTS skeleton | pending |
+| M26 | [M26.md](M26.md) | System LTS skeleton | done ([M26-report.md](M26-report.md)) |
+| M26-R | [M26-R.md](M26-R.md) | Review System LTS | done ([M26-R-report.md](M26-R-report.md)) |
+| M26-C | [M26-C.md](M26-C.md) | System LTS contracts | done ([M26-C-report.md](M26-C-report.md)) |
 | M27 | — | Doc_Id_Lock in System (A5) | pending |
 | M28 | — | fillSeqNoGaps fidelity | pending |
 | M29 | — | PrimaryReplicaSyncer | pending |
