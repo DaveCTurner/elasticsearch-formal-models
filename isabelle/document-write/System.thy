@@ -138,7 +138,7 @@ lemma system_guarantee_initial:
                 system_ack_ok_def system_initial_def system_gcp_ok_def
                 initial_tracker_gcp_ok
                 replication_operation_initial_def
-                replication_may_ack_def replica_success_count_def
+                replication_may_ack_def
                 primary_terms_initial_def primary_terms_well_formed_def
                 operation_permits_initial_def msu_initial_def)
 
@@ -726,7 +726,8 @@ lemma system_index_write_then_refresh_external_visible:
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
   sys_mark_primary_applied:
-    "system_step st
+    "pes_last_translog_loc (sys_primary st) \<noteq> None \<Longrightarrow>
+     system_step st
        (st\<lparr>sys_replication := mark_primary_applied (sys_replication st)\<rparr>)"
 | sys_public_shard_refresh:
     "system_step st
@@ -1083,6 +1084,16 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "rop_pending_actions (sys_replication st) > 0 \<Longrightarrow>
      system_step st
        (st\<lparr>sys_replication := fail_pending_action (sys_replication st)\<rparr>)"
+| sys_replication_complete_mark_stale:
+    "rop_pending_actions (sys_replication st) > 0 \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_replication :=
+             complete_mark_stale replica_id (sys_replication st)\<rparr>)"
+| sys_replication_complete_fail_shard:
+    "rop_pending_actions (sys_replication st) > 0 \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_replication :=
+             complete_fail_shard replica_id (sys_replication st)\<rparr>)"
 | sys_tracker_activate_primary:
     "activate_primary_mode primary_aid local_checkpoint (sys_tracker st) =
        Some tracker' \<Longrightarrow>
@@ -1497,6 +1508,14 @@ proof -
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
     case sys_replication_fail_pending
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
+    case (sys_replication_complete_mark_stale replica_id)
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
+    case (sys_replication_complete_fail_shard replica_id)
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   qed
@@ -2034,6 +2053,22 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
+  case (sys_replication_complete_mark_stale replica_id)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_replication_complete_fail_shard replica_id)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
   case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -2383,6 +2418,18 @@ next
   then show ?thesis
     using assms(1)
     by (simp add: system_ack_ok_def fail_pending_action_def replication_may_ack_def Let_def)
+next
+  case (sys_replication_complete_mark_stale replica_id)
+  then show ?thesis
+    using assms(1)
+    by (simp add: system_ack_ok_def complete_mark_stale_def complete_pending_action_def
+                  replication_may_ack_def Let_def)
+next
+  case (sys_replication_complete_fail_shard replica_id)
+  then show ?thesis
+    using assms(1)
+    by (simp add: system_ack_ok_def complete_fail_shard_def complete_pending_action_def
+                  replication_may_ack_def Let_def)
 next
   case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
   then have "sys_replication st' = sys_replication st" by simp

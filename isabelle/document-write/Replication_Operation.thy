@@ -5,10 +5,12 @@ begin
 section \<open>Replication operation\<close>
 
 text \<open>
-  Abstract \<^verbatim>\<open>ReplicationOperation\<close> fan-out / wait-for-active-shards / ack
+  Abstract \<^verbatim>\<open>ReplicationOperation\<close> fan-out / ack
   (pin \<^verbatim>\<open>action/support/replication/ReplicationOperation.java\<close>). Client ack
-  requires the primary apply to have succeeded (rely) and the required number of
-  replica successes.
+  requires the primary apply to have succeeded and pendingActions to finish
+  without \<^verbatim>\<open>onNoLongerPrimary\<close> failure. There is \<^emph>\<open>no\<close> “N replica successes”
+  rule (FIDELITY_GAPS A3 / M83); \<^verbatim>\<open>wait_for_active_shards\<close> is checked up front
+  only. \<^verbatim>\<open>rop_required_replicas\<close> is retained as historical/up-front metadata.
   M68: \<^verbatim>\<open>RefCountingListener\<close> pendingActions — primary apply ‖ replica fan-out ‖
   markStale ‖ failShard share one completion gate; finish (and thus ack
   eligibility) only when pending reaches zero.
@@ -116,17 +118,11 @@ definition replication_may_ack :: "replication_operation \<Rightarrow> bool" whe
   "replication_may_ack op \<longleftrightarrow>
      rop_finished op
      \<and> \<not> rop_failed op
-     \<and> rop_primary_applied op
-     \<and> replica_success_count op \<ge> rop_required_replicas op"
+     \<and> rop_primary_applied op"
 
 lemma ack_requires_primary_applied:
   assumes "replication_may_ack op"
   shows "rop_primary_applied op"
-  using assms by (simp add: replication_may_ack_def)
-
-lemma ack_requires_enough_replica_successes:
-  assumes "replication_may_ack op"
-  shows "replica_success_count op \<ge> rop_required_replicas op"
   using assms by (simp add: replication_may_ack_def)
 
 lemma ack_requires_finished_pending:
@@ -142,6 +138,11 @@ lemma no_ack_without_primary:
 
 lemma no_ack_while_pending:
   assumes "\<not> rop_finished op"
+  shows "\<not> replication_may_ack op"
+  using assms by (simp add: replication_may_ack_def)
+
+lemma no_ack_when_failed:
+  assumes "rop_failed op"
   shows "\<not> replication_may_ack op"
   using assms by (simp add: replication_may_ack_def)
 
@@ -177,23 +178,28 @@ lemma fail_pending_blocks_finish:
     and "rop_failed (fail_pending_action op)"
   using assms by (simp_all add: fail_pending_action_def Let_def)
 
-lemma ack_after_primary_and_enough_successes:
+lemma ack_after_primary_finished:
   assumes "rop_primary_applied op"
-    and "replica_success_count op \<ge> rop_required_replicas op"
     and "rop_finished op"
     and "\<not> rop_failed op"
   shows "replication_may_ack op"
   using assms by (simp add: replication_may_ack_def)
 
-lemma primary_only_finish_acks_when_required_zero:
-  assumes "rop_required_replicas op = 0"
-    and "rop_pending_actions op = 1"
+lemma primary_only_finish_acks:
+  assumes "rop_pending_actions op = 1"
     and "\<not> rop_failed op"
     and "rop_primary_applied op = False"
-  shows "replication_may_ack
-           (mark_primary_applied op)"
+  shows "replication_may_ack (mark_primary_applied op)"
   using assms
   by (simp add: mark_primary_applied_def complete_pending_action_def
-                replication_may_ack_def replica_success_count_def Let_def)
+                replication_may_ack_def Let_def)
+
+lemma mark_stale_complete_does_not_fail:
+  "\<not> rop_failed (complete_mark_stale replica_id op) \<longleftrightarrow> \<not> rop_failed op"
+  by (simp add: complete_mark_stale_def complete_pending_action_def Let_def)
+
+lemma fail_shard_complete_does_not_fail:
+  "\<not> rop_failed (complete_fail_shard replica_id op) \<longleftrightarrow> \<not> rop_failed op"
+  by (simp add: complete_fail_shard_def complete_pending_action_def Let_def)
 
 end

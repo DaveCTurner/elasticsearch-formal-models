@@ -47,27 +47,16 @@ actually mutates) unblocks most of the rest.
   (reachability unused); cross-history seqno uniqueness left implicit in LCP
   generate.
 
-### A3. Ack is a global flag, not an event tied to a write and a replication group
-- Model: `System.thy:97-101` (`system_ack_ok`), `sys_mark_primary_applied` (~606)
-  is unguarded and independent of any write; `sys_replication` is one object never
-  reset; `sys_after_write` is only enabled when `None` and is never reset, so
-  effectively one write per run. `rop_required_replicas` is a free constant.
-  `complete_pending_action` decrements a nat (0-1=0 sets finished).
-  `record_replica_response` needs no matching fan-out and `replica_id` need not
-  be in any group. "Ack ⇒ primary applied" (`System.thy:113`) holds by definition.
-- Java: `ReplicationOperation.java` — samples the replication group after the
-  primary op; every replica either responds or `failShardIfNeeded` /
-  `markShardCopyAsStale` succeeds at the master (removing it from in-sync);
-  there is **no "N successes" rule** (`wait_for_active_shards` is checked up front).
-  Only `onNoLongerPrimary` fails the op.
-- Gap: the central no-lost-acked-writes path (replica failed → removed from
-  in-sync → ack still sent) is **blocked** in the model (`fail_pending_action`
-  sets `rop_failed` permanently), while forged success counts are **allowed**.
-  The invariant that matters — ack ⇒ every in-sync copy applied or was removed
-  from in-sync — cannot be stated.
-- Fill: derive the group from the tracker at primary completion; per-op
-  replication state; success tied to replica apply; failure + mark-stale/fail-shard
-  allowed and removes from in-sync; guard `mark_primary_applied` on a real write.
+### A3. Ack is a global flag, not an event tied to a write and a replication group — **PARTIAL M83**
+- **Fixed (M83):** `sys_mark_primary_applied` requires `pes_last_translog_loc ≠ None`;
+  `replication_may_ack` drops the N-successes threshold (Java: no such rule);
+  System steps `sys_replication_complete_mark_stale` /
+  `sys_replication_complete_fail_shard` complete pending without setting
+  `rop_failed`.
+- **Still open:** per-op replication reset; group derived from tracker in-sync;
+  success tied to replica apply; mark-stale/fail-shard must remove from tracker
+  in-sync; `sys_after_write` still one-shot; `fail_pending_action` still the
+  onNoLongerPrimary-only failure path (ok) but not yet distinguished in docs.
 
 ### A4. Promotion and relocation are unreachable in System — **DONE M79**
 - **Fixed (M79):** `sys_start_promotion` / `sys_start_relocation` create from
