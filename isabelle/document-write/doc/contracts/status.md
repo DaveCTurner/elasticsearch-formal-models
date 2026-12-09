@@ -140,4 +140,11 @@ Not a substitute for theory text.
 | --- | --- |
 | Guarantee | `system_guarantee_holds` — listeners after recovery post; ack ⇒ primary applied. |
 | Guarantee | Initial system satisfies the composition guarantee. |
-| Out of scope | T1–T3 (M18–M20). |
+| Out of scope | T1–T3 proved in Safety (M18–M20). |
+
+## Safety / T3 (M18)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | `seqno_occ_correct` — accept iff OCC; reject unchanged; accept assigns seqno. |
+| Guarantee | Stale primary term rejects. |

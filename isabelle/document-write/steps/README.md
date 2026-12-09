@@ -57,4 +57,7 @@ its brief. Write the next brief after reading the previous report.
 | M17 | [M17.md](M17.md) | System composition | done ([M17-report.md](M17-report.md)) |
 | M17-R | [M17-R.md](M17-R.md) | Review System | done ([M17-R-report.md](M17-R-report.md)) |
 | M17-C | [M17-C.md](M17-C.md) | System contracts | done ([M17-C-report.md](M17-C-report.md)) |
-| M18 | — | T3 seqno OCC | pending |
+| M18 | [M18.md](M18.md) | T3 seqno OCC | done ([M18-report.md](M18-report.md)) |
+| M18-R | [M18-R.md](M18-R.md) | Review T3 | done ([M18-R-report.md](M18-R-report.md)) |
+| M18-C | [M18-C.md](M18-C.md) | T3 contracts | done ([M18-C-report.md](M18-C-report.md)) |
+| M19 | — | T2 realtime visibility | pending |
