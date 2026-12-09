@@ -15,3 +15,4 @@ session Elasticsearch_Document_Write = HOL +
     "Replica_Apply"
     "Replication_Tracker"
     "Replication_Operation"
+    "Realtime_Get"

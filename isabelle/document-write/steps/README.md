@@ -39,4 +39,7 @@ its brief. Write the next brief after reading the previous report.
 | M11 | [M11.md](M11.md) | Replication_Operation | done ([M11-report.md](M11-report.md)) |
 | M11-R | [M11-R.md](M11-R.md) | Review Replication_Operation | done ([M11-R-report.md](M11-R-report.md)) |
 | M11-C | [M11-C.md](M11-C.md) | Replication_Operation contracts | done ([M11-C-report.md](M11-C-report.md)) |
-| M12 | — | Realtime_Get | pending |
+| M12 | [M12.md](M12.md) | Realtime_Get | done ([M12-report.md](M12-report.md)) |
+| M12-R | [M12-R.md](M12-R.md) | Review Realtime_Get | done ([M12-R-report.md](M12-R-report.md)) |
+| M12-C | [M12-C.md](M12-C.md) | Realtime_Get contracts | done ([M12-C-report.md](M12-C-report.md)) |
+| M13 | — | Refresh_Listeners | pending |

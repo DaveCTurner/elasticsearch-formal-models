@@ -89,3 +89,12 @@ Not a substitute for theory text.
 | Guarantee | Ack requires primary applied. |
 | Guarantee | Ack requires replica success count ≥ required replicas. |
 | Rely | Primary apply success from Primary_Write / Replica_Apply path. |
+
+## Realtime_Get (M12)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Version-map hit returns that live version. |
+| Guarantee | Searcher fallback uses INTERNAL scope only. |
+| Guarantee | EXTERNAL generation unused for realtime get. |
+| Rely | Live_Version_Map, Translog, Engine_Searcher INTERNAL. |
