@@ -41,7 +41,7 @@ definition has_been_processed_before ::
   "local_checkpoint_tracker \<Rightarrow> seq_no \<Rightarrow> bool"
   where
   "has_been_processed_before tracker seq_no \<longleftrightarrow>
-     seq_no ≤ lcp_processed_checkpoint tracker"
+     lcp_has_processed tracker seq_no"
 
 definition live_is_newer :: "live_version_map \<Rightarrow> replica_operation \<Rightarrow> bool" where
   "live_is_newer m op \<longleftrightarrow>
@@ -96,9 +96,11 @@ record replica_engine_state =
 
 definition replica_engine_initial :: replica_engine_state where
   "replica_engine_initial =
-     \<lparr>res_version_map = lvm_initial,
-      res_lcp = lcp_initial,
-      res_msu = msu_initial\<rparr>"
+     \<lparr>
+       res_version_map = lvm_initial,
+       res_lcp         = lcp_initial,
+       res_msu         = msu_initial
+     \<rparr>"
 
 definition mark_replica_seq_processed ::
   "seq_no \<Rightarrow> replica_engine_state \<Rightarrow> replica_engine_state"

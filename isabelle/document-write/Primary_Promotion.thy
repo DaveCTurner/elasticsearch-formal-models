@@ -35,14 +35,14 @@ definition primary_promotion_initial ::
   where
   "primary_promotion_initial term initial_cs =
      \<lparr>
-       pps_phase             = Promotion_idle,
-       pps_primary_term      = term,
-       pps_lcp               = lcp_initial,
-       pps_cluster           = \<lparr>cluster_state_value = initial_cs\<rparr>,
-       pps_resync_pending    = False,
-       pps_resync_remaining  = [],
-       pps_resync_in_flight  = {},
-       pps_resync_acked      = {}
+       pps_phase            = Promotion_idle,
+       pps_primary_term     = term,
+       pps_lcp              = lcp_initial,
+       pps_cluster          = \<lparr>cluster_state_value = initial_cs\<rparr>,
+       pps_resync_pending   = False,
+       pps_resync_remaining = [],
+       pps_resync_in_flight = {},
+       pps_resync_acked     = {}
      \<rparr>"
 
 definition bump_primary_term ::
@@ -83,7 +83,7 @@ definition lcp_apply_gap_noops ::
   "lcp_apply_gap_noops tracker =
      (gap_noop_count tracker,
       (if lcp_processed_checkpoint tracker < lcp_max_seq_no tracker
-       then tracker\<lparr>lcp_processed_checkpoint := lcp_max_seq_no tracker\<rparr>
+       then lcp_set_processed_checkpoint (lcp_max_seq_no tracker) tracker
        else tracker))"
 
 definition promotion_gap_noop_step ::
@@ -117,10 +117,11 @@ definition fill_seq_no_gaps ::
   "fill_seq_no_gaps st =
      (if pps_phase st \<noteq> Promotion_term_bumped then st
       else
-        st\<lparr>pps_phase := Promotion_gaps_filled,
-           pps_lcp :=
-             (let lcp1 = snd (lcp_apply_gap_noops (pps_lcp st))
-              in lcp_mark_persisted (lcp_max_seq_no lcp1) lcp1)\<rparr>)"
+        st\<lparr>
+          pps_phase := Promotion_gaps_filled,
+          pps_lcp   := (let lcp1 = snd (lcp_apply_gap_noops (pps_lcp st))
+                        in lcp_mark_persisted (lcp_max_seq_no lcp1) lcp1)
+        \<rparr>)"
 
 text \<open>
   Single NoOp alphabet step \<^const>\<open>promotion_gap_noop_step\<close> is one iteration of
@@ -150,11 +151,11 @@ definition start_primary_replica_sync ::
       else
         let max_sn = lcp_max_seq_no (pps_lcp st)
         in st\<lparr>
-             pps_phase            := Promotion_resyncing,
-             pps_resync_remaining := seqnos_from_to starting_seq_no max_sn,
-             pps_resync_in_flight := {},
-             pps_resync_acked     := {}
-           \<rparr>)"
+          pps_phase            := Promotion_resyncing,
+          pps_resync_remaining := seqnos_from_to starting_seq_no max_sn,
+          pps_resync_in_flight := {},
+          pps_resync_acked     := {}
+        \<rparr>)"
 
 definition resync_send_one ::
   "primary_promotion_state \<Rightarrow> primary_promotion_state"
@@ -189,10 +190,7 @@ definition complete_primary_replica_sync ::
       else if pps_resync_remaining st \<noteq> [] \<or> pps_resync_in_flight st \<noteq> {}
            then st
       else
-        st\<lparr>
-          pps_phase          := Promotion_resync_done,
-          pps_resync_pending := False
-        \<rparr>)"
+        st\<lparr>pps_phase := Promotion_resync_done, pps_resync_pending := False\<rparr>)"
 
 lemma bump_requires_idle:
   assumes "pps_phase st \<noteq> Promotion_idle"
@@ -226,7 +224,9 @@ lemma lcp_apply_gap_noops_closes:
     and "lcp_max_seq_no (snd (lcp_apply_gap_noops tracker)) =
            lcp_max_seq_no tracker"
     and "lcp_well_formed (snd (lcp_apply_gap_noops tracker))"
-  using assms by (auto simp: lcp_apply_gap_noops_def lcp_well_formed_def)
+  using assms
+  by (auto simp: lcp_apply_gap_noops_def lcp_set_processed_checkpoint_def
+                 lcp_well_formed_def)
 
 lemma fill_gaps_after_term_bump:
   assumes "pps_phase st = Promotion_term_bumped"
@@ -244,33 +244,55 @@ lemma fill_gaps_closes_processed_to_max:
            lcp_max_seq_no (pps_lcp st)"
   using assms
   by (auto simp: fill_seq_no_gaps_def lcp_apply_gap_noops_def
+                 lcp_set_processed_checkpoint_def
                  lcp_mark_persisted_def lcp_well_formed_def Let_def)
 
 lemma fill_gaps_noop_count:
   "fst (lcp_apply_gap_noops (pps_lcp st)) = gap_noop_count (pps_lcp st)"
   by (simp add: lcp_apply_gap_noops_count)
 
+lemma lcp_mark_next_empty_pending:
+  assumes "lcp_processed_pending tracker = {}"
+    and "seq_no = lcp_processed_checkpoint tracker + 1"
+  shows "lcp_processed_checkpoint (lcp_mark_processed seq_no tracker) = seq_no"
+    and "lcp_max_seq_no (lcp_mark_processed seq_no tracker) =
+           max (lcp_max_seq_no tracker) seq_no"
+    and "lcp_processed_pending (lcp_mark_processed seq_no tracker) = {}"
+  using assms
+  by (simp_all add: lcp_mark_processed_def Let_def split_beta
+                    advance_processed_checkpoint_def card_insert_if)
+
 lemma gap_noop_step_reduces_count:
   assumes "pps_phase st = Promotion_term_bumped"
     and "lcp_processed_checkpoint (pps_lcp st) < lcp_max_seq_no (pps_lcp st)"
+    and "lcp_processed_pending (pps_lcp st) = {}"
   shows "gap_noop_count (pps_lcp (promotion_gap_noop_step st)) =
            gap_noop_count (pps_lcp st) - 1"
 proof -
   let ?p = "lcp_processed_checkpoint (pps_lcp st)"
   let ?m = "lcp_max_seq_no (pps_lcp st)"
-  from assms have step:
-    "promotion_gap_noop_step st =
-       st\<lparr>pps_lcp := (pps_lcp st)\<lparr>lcp_processed_checkpoint := ?p + 1\<rparr>\<rparr>"
-    by (simp add: promotion_gap_noop_step_def lcp_mark_processed_def)
+  from assms have marked_cp:
+    "lcp_processed_checkpoint
+       (lcp_mark_processed (?p + 1) (pps_lcp st)) = ?p + 1"
+    by (simp add: lcp_mark_next_empty_pending)
+  from assms have marked_max:
+    "lcp_max_seq_no (lcp_mark_processed (?p + 1) (pps_lcp st)) = ?m"
+    by (simp add: lcp_mark_next_empty_pending)
+  from assms marked_cp have step_cp:
+    "lcp_processed_checkpoint (pps_lcp (promotion_gap_noop_step st)) = ?p + 1"
+    by (simp add: promotion_gap_noop_step_def)
+  from assms marked_max have step_max:
+    "lcp_max_seq_no (pps_lcp (promotion_gap_noop_step st)) = ?m"
+    by (simp add: promotion_gap_noop_step_def)
   show ?thesis
   proof (cases "?p + 1 < ?m")
     case True
-    with assms step show ?thesis
+    with step_cp step_max show ?thesis
       by (simp add: gap_noop_count_def nat_diff_distrib')
   next
     case False
     with assms have "?p + 1 = ?m" by auto
-    with assms step show ?thesis
+    with step_cp step_max show ?thesis
       by (simp add: gap_noop_count_def)
   qed
 qed
@@ -278,10 +300,22 @@ qed
 lemma promotion_gap_noop_advances:
   assumes "pps_phase st = Promotion_term_bumped"
     and "lcp_processed_checkpoint (pps_lcp st) < lcp_max_seq_no (pps_lcp st)"
+    and "lcp_processed_pending (pps_lcp st) = {}"
   shows "lcp_processed_checkpoint (pps_lcp (promotion_gap_noop_step st)) =
            lcp_processed_checkpoint (pps_lcp st) + 1"
     and "pps_phase (promotion_gap_noop_step st) = Promotion_term_bumped"
-  using assms by (simp_all add: promotion_gap_noop_step_def lcp_mark_processed_def)
+proof -
+  let ?p = "lcp_processed_checkpoint (pps_lcp st)"
+  from assms have
+    "lcp_processed_checkpoint
+       (lcp_mark_processed (?p + 1) (pps_lcp st)) = ?p + 1"
+    by (simp add: lcp_mark_next_empty_pending)
+  then show
+    "lcp_processed_checkpoint (pps_lcp (promotion_gap_noop_step st)) =
+       lcp_processed_checkpoint (pps_lcp st) + 1"
+    and "pps_phase (promotion_gap_noop_step st) = Promotion_term_bumped"
+    using assms by (simp_all add: promotion_gap_noop_step_def)
+qed
 
 lemma promotion_finish_gap_fill_phase:
   assumes "pps_phase st = Promotion_term_bumped"
@@ -344,14 +378,13 @@ lemma promotion_order_term_gaps_resync:
            (complete_primary_replica_sync
               (start_primary_replica_sync starting
                  (fill_seq_no_gaps
-                    (bump_primary_term modify_step
-                       (Cluster_state_success new_state) st)))) =
+                    (bump_primary_term modify_step (Cluster_state_success new_state) st)))) =
          Promotion_resync_done"
   using assms
   by (simp add: bump_primary_term_def fill_seq_no_gaps_def
                 start_primary_replica_sync_def complete_primary_replica_sync_def
                 seqnos_from_to_def lcp_apply_gap_noops_def
-                lcp_mark_persisted_def Let_def)
+                lcp_set_processed_checkpoint_def lcp_mark_persisted_def Let_def)
 
 subsection \<open>Faults (failed / thrown cluster-state updates)\<close>
 

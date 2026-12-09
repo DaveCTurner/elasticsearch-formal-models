@@ -21,13 +21,15 @@ Not a substitute for theory text.
 | Guarantee | `lucene_disk_copy` copies docs and flushed generation; reader starts at flushed. |
 | Rely (callers) | Visibility/durability claims go through these three ops only (no segment fidelity). |
 
-## Local_Checkpoint_Tracker (M4)
+## Local_Checkpoint_Tracker (M4 / M52)
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | Well-formed ⇒ persisted ≤ processed ≤ max seqno. |
-| Guarantee | `lcp_mark_processed` / `lcp_mark_persisted` / generate preserve well-formedness and monotonicity of the relevant checkpoint. |
-| Rely | Contiguous processed prefix modelled by single checkpoint (+1 mark). |
+| Guarantee | Well-formed ⇒ persisted ≤ processed ≤ max seqno; pending finite and above processed. |
+| Guarantee | `lcp_mark_processed` may mark any seqno; advances contiguous prefix while next is pending (M52). |
+| Guarantee | `lcp_has_processed` ⇔ seq ≤ processed ∨ seq ∈ pending. |
+| Guarantee | `lcp_mark_persisted` / generate preserve well-formedness and monotonicity of the relevant checkpoint. |
+| Rely | Callers treat pending ∪ ≤ checkpoint as “processed before” (replica skip). |
 
 ## Live_Version_Map (M5)
 

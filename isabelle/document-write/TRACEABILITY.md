@@ -12,7 +12,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `doc_id_locks_disjoint` / `holds_doc_id_lock` / A5 | Engine uid lock / `InternalEngine` same-id serialize | Lock hold | System acquire/release + locked `primary_write` (M27) | `Doc_Id_Lock` / `System` |
 | `cluster_state_rmw` / fail/throw | Shard routing / primary-term RMW consumers (`TransportReplicationAction`) | Register success or no-op | Linearizable RMW; no consensus | `Cluster_State` |
 | `lucene_refresh` / `lucene_flush` / `lucene_disk_copy` | `InternalEngine` refresh/flush; store directory copy in recovery | Per op | Flush/refresh/disk-copy only; no segments | `Lucene` |
-| `lcp_generate_seq_no` / mark processed/persisted | `LocalCheckpointTracker.generateSeqNo` / `markSeqNoAsProcessed` | After OCC accept | Contiguous processed prefix | `Local_Checkpoint_Tracker` |
+| `lcp_generate_seq_no` / mark processed/persisted / `lcp_has_processed` | `LocalCheckpointTracker.generateSeqNo` / `markSeqNoAsProcessed` / `hasProcessed` | After OCC accept | Pending set ≈ processed bitset; contiguous prefix advance (M52) | `Local_Checkpoint_Tracker` |
 | `lvm_put_index` / `lvm_put_delete` / get | `LiveVersionMap` put/get under engine lock | Under uid lock | ≤1 live/uid; unsafe/safe | `Live_Version_Map` |
 | `translog_append` / sync / location order | `Translog.add` / sync; `IndexShard.syncAfterWrite` | Append then location | Location = (gen, offset) | `Translog` |
 | `engine_refresh_external` / INTERNAL scope | `Engine.SearcherScope` EXTERNAL/INTERNAL; `InternalEngine` refresh | Refresh advances gens | Façade over Lucene | `Engine_Searcher` |
@@ -48,7 +48,8 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `update_auto_id_timestamp` / `may_have_been_indexed_before` | `InternalEngine.updateAutoIdTimestamp` / `mayHaveBeenIndexedBefore` | maxSeen/maxUnsafe clocks | Append-only strategy M46 | `Auto_Id` |
 | `find_safe_commit_point` / `safe_commit_info` | `CombinedDeletionPolicy.findSafeCommitPoint` / `SafeCommitInfo` | max_seq_no ≤ GCP | trimUnsafe M49; recovery start M55 | `Safe_Commit` |
 | `advance_max_seq_no_of_updates` / `msu_allows_append_only` | `InternalEngine.maxSeqNoOfUpdatesOrDeletes` / `Engine#getMaxSeqNoOfUpdatesOrDeletes` | MSU ≤ processed ⇒ append-only candidate | Wired in M51 plan | `Max_Seq_No_Of_Updates` |
-| *(Phase H)* LCP bitsets / Origins / NoOp | `LocalCheckpointTracker` / `Operation.Origin` / `innerNoOp` | Pending M52–M54 | Contiguous-only / LCP bump | TBD |
+| `lcp_processed_pending` / `advance_processed_checkpoint` | `LocalCheckpointTracker.processedSeqNo` / `updateCheckpoint` | Mark any seqno; advance while next set | Finite set + card fuel vs CountedBitSet maps (M52) | `Local_Checkpoint_Tracker` |
+| *(Phase H)* Origins / NoOp | `Operation.Origin` / `innerNoOp` | Pending M53–M54 | No origin; gap fill LCP-only | TBD |
 | *(Phase H)* TransportShardRefresh / refresh(source) | Public refresh API | Pending M56–M57 | Only PostWriteRefresh | `Refresh_API` |
 | *(Phase H)* tracker modes / pendingInSync wait / dual terms / permits | `ReplicationTracker` / `IndexShard.bumpPrimaryTerm` / permits | Pending M63–M69 | Coarse tracker / single term | TBD |
 

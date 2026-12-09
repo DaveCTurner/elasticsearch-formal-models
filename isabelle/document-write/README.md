@@ -138,7 +138,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M50-R/C | done |
 | M51 | done (replica OpVsLucene / MSU plan) |
 | M51-R/C | done |
-| M52–M71 | pending (Phase H — audit fidelity + interleavings; see §8) |
+| M52 | done (LCP processed bitset + out-of-order mark) |
+| M52-R/C | done |
+| M53–M71 | pending (Phase H — audit fidelity + interleavings; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 
