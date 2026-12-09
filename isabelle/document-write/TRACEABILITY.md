@@ -50,7 +50,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `advance_max_seq_no_of_updates` / `msu_allows_append_only` | `InternalEngine.maxSeqNoOfUpdatesOrDeletes` / `Engine#getMaxSeqNoOfUpdatesOrDeletes` | MSU ≤ processed ⇒ append-only candidate | Wired in M51 plan | `Max_Seq_No_Of_Updates` |
 | `lcp_processed_pending` / `advance_processed_checkpoint` | `LocalCheckpointTracker.processedSeqNo` / `updateCheckpoint` | Mark any seqno; advance while next set | Finite set + card fuel vs CountedBitSet maps (M52) | `Local_Checkpoint_Tracker` |
 | `operation_origin` / `treat_document_failure_as_tragic` | `Engine.Operation.Origin` / `treatDocumentFailureAsTragicError` | Origin on ops; tragic by origin (M53) | Throttle / isRecovery helpers | `Operation_Origin` |
-| *(Phase H)* NoOp | `innerNoOp` | Pending M54 | Gap fill LCP-only | TBD |
+| `inner_noop` / `apply_noop_to_lucene` / `fill_seq_no_gaps_noops` | `InternalEngine.innerNoOp` / `applyNoOpToLucene` / `fillSeqNoGaps` | Lucene tombstone + translog + LCP (M54) | Tombstone set ghost; opaque translog payload | `Engine_NoOp` |
 | *(Phase H)* TransportShardRefresh / refresh(source) | Public refresh API | Pending M56–M57 | Only PostWriteRefresh | `Refresh_API` |
 | *(Phase H)* tracker modes / pendingInSync wait / dual terms / permits | `ReplicationTracker` / `IndexShard.bumpPrimaryTerm` / permits | Pending M63–M69 | Coarse tracker / single term | TBD |
 

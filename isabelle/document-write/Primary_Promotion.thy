@@ -1,5 +1,5 @@
 theory Primary_Promotion
-  imports Local_Checkpoint_Tracker Cluster_State
+  imports Local_Checkpoint_Tracker Cluster_State Engine_NoOp
 begin
 
 section \<open>Primary promotion\<close>
@@ -10,7 +10,9 @@ text \<open>
   (success or failed/thrown), gap fill via successive NoOps to
   \<^verbatim>\<open>maxSeqNo\<close> then sync/persist (M28), PrimaryReplicaSyncer op stream
   (M29). Failed/thrown cluster-state outcomes leave the promotion state
-  unchanged (M21).
+  unchanged (M21). M54: Lucene+translog+LCP NoOp lives in
+  \<^theory_text>\<open>Engine_NoOp\<close> (\<^verbatim>\<open>inner_noop\<close> / \<^verbatim>\<open>fill_seq_no_gaps_noops\<close>); this
+  alphabet keeps LCP-shaped gap steps for System until M70 composition.
 \<close>
 
 datatype promotion_phase =

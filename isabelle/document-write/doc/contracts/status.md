@@ -205,6 +205,15 @@ Not a substitute for theory text.
 | Guarantee | Fresh auto-id (maxUnsafe < ts) ⇒ Lucene_add_document / optimize. |
 | Guarantee | Primary accept advances `pes_auto_id` via `primary_auto_id_step`. |
 
+## Engine_NoOp (M54)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Fresh NoOp installs seq in Lucene tombstone set (when not already processed). |
+| Guarantee | From-translog origin skips translog append; otherwise appends and records seq. |
+| Guarantee | `inner_noop` always yields `lcp_has_processed` for the NoOp seq. |
+| Rely | `fillSeqNoGaps` uses primary-origin NoOps then sync persisted (M70 System wire). |
+
 ## Operation_Origin (M53)
 
 | Role | Claim |
