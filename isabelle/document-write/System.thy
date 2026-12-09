@@ -276,8 +276,8 @@ lemma sys_recovery_of_primary_update [simp]:
 
 text \<open>
   Skeleton alphabet (M26) plus Doc_Id_Lock (M27), fillSeqNoGaps (M28),
-  PrimaryReplicaSyncer (M29), and peer-recovery file phase (M30). Translog
-  recovery fidelity comes in M31.
+  PrimaryReplicaSyncer (M29), peer-recovery files (M30), and peer-recovery
+  translog / finalize / post (M31).
 \<close>
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -316,6 +316,29 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      rec_files_in_flight rec = {} \<Longrightarrow>
      system_step st
        (st\<lparr>sys_recovery := Some (recovery_complete_file_phase rec)\<rparr>)"
+| sys_recovery_prepare_translog:
+    "sys_recovery st = Some rec \<Longrightarrow>
+     rec_phase rec = Recovery_files_copied \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_recovery := Some (recovery_prepare_translog ops rec)\<rparr>)"
+| sys_recovery_index_translog_op:
+    "sys_recovery st = Some rec \<Longrightarrow>
+     rec_phase rec = Recovery_translog_ready \<Longrightarrow>
+     rec_ops_remaining rec \<noteq> [] \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_recovery := Some (recovery_index_translog_op rec)\<rparr>)"
+| sys_recovery_finalize:
+    "sys_recovery st = Some rec \<Longrightarrow>
+     rec_phase rec = Recovery_translog_ready \<Longrightarrow>
+     rec_ops_remaining rec = [] \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_recovery := Some (recovery_finalize rec)\<rparr>)"
+| sys_recovery_post_recovery:
+    "sys_recovery st = Some rec \<Longrightarrow>
+     rec_phase rec = Recovery_translog_replayed \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_recovery := Some (recovery_post_recovery rec),
+           sys_listeners := rec_listeners (recovery_post_recovery rec)\<rparr>)"
 | sys_promotion_bump_failed_step:
     "sys_promotion st = Some pps \<Longrightarrow>
      system_step st
@@ -447,6 +470,29 @@ next
     by (simp add: system_listeners_allowed_after_recovery_def
                   recovery_complete_file_phase_def)
 next
+  case (sys_recovery_prepare_translog rec ops)
+  then show ?thesis
+    using assms(1)
+    by (simp add: system_listeners_allowed_after_recovery_def
+                  recovery_prepare_translog_def)
+next
+  case (sys_recovery_index_translog_op rec)
+  then obtain op rest where rem: "rec_ops_remaining rec = op # rest"
+    by (cases "rec_ops_remaining rec") auto
+  from sys_recovery_index_translog_op rem assms(1) show ?thesis
+    by (simp add: system_listeners_allowed_after_recovery_def
+                  recovery_index_translog_op_def Let_def)
+next
+  case (sys_recovery_finalize rec)
+  then show ?thesis
+    using assms(1)
+    by (simp add: system_listeners_allowed_after_recovery_def recovery_finalize_def)
+next
+  case (sys_recovery_post_recovery rec)
+  then show ?thesis
+    by (simp add: system_listeners_allowed_after_recovery_def
+                  recovery_post_recovery_def enable_refresh_listeners_def)
+next
   case (sys_promotion_bump_failed_step pps modify_step)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -573,6 +619,22 @@ next
   case (sys_recovery_complete_file_phase rec)
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_recovery_prepare_translog rec ops)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_recovery_index_translog_op rec)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_recovery_finalize rec)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_recovery_post_recovery rec)
+  then have "sys_replication st' = sys_replication st" by simp
+  with assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next
   case (sys_promotion_bump_failed_step pps modify_step)
   then have "sys_replication st' = sys_replication st" by simp

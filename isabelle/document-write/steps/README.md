@@ -96,7 +96,9 @@ its brief. Write the next brief after reading the previous report.
 | M30 | [M30.md](M30.md) | Peer-recovery file phase | done ([M30-report.md](M30-report.md)) |
 | M30-R | [M30-R.md](M30-R.md) | Review peer-recovery files | done ([M30-R-report.md](M30-R-report.md)) |
 | M30-C | [M30-C.md](M30-C.md) | Peer-recovery file contracts | done ([M30-C-report.md](M30-C-report.md)) |
-| M31 | — | Peer-recovery translog/finalize | pending |
+| M31 | [M31.md](M31.md) | Peer-recovery translog/finalize | done ([M31-report.md](M31-report.md)) |
+| M31-R | [M31-R.md](M31-R.md) | Review peer-recovery translog | done ([M31-R-report.md](M31-R-report.md)) |
+| M31-C | [M31-C.md](M31-C.md) | Peer-recovery translog contracts | done ([M31-C-report.md](M31-C-report.md)) |
 | M32 | — | Deepen Relocation | pending |
 | M33 | — | Shard failure | pending |
 | M34 | — | Node failure | pending |

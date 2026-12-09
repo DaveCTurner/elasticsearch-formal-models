@@ -25,7 +25,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `bump_primary_term` / `fill_seq_no_gaps` / gap NoOp / sync done | Primary term via CS; `InternalEngine.fillSeqNoGaps` (~607) | Phase machine | Gap NoOps + persist M28 | `Primary_Promotion` / `System` |
 | `start_primary_replica_sync` / send / ack / complete | `PrimaryReplicaSyncer.resync` / `SnapshotSender` | Batch send + response | Seqno stream; no byte chunks / trimmedAbove | `Primary_Promotion` / `System` |
 | `recovery_prepare_files` / send / ack / complete | `RecoverySourceHandler` phase1 / `sendFiles` / `RecoveryFileChunkRequest` | Peer RPC + disk-copy | File ids abstract; no segment bytes (M30) | `Recovery` / `System` |
-| `recovery_replay_translog` / `post_recovery` | `indexTranslogOperations` / `finalizeRecovery` / `postRecovery` | Phase machine | Shell until M31 | `Recovery` |
+| `recovery_prepare_translog` / index op / finalize / post | `prepareTargetForTranslog` / `indexTranslogOperations` / `finalizeRecovery` / `postRecovery` | Replica apply on target | Trim/GCP abstract (M31) | `Recovery` / `System` |
 | `relocation_drain` / force refresh / handoff | `IndexShard.relocated`; `ReplicationTracker` handoff | Phase machine | Shell until M32 | `Relocation` |
 | `system_guarantee_holds` / listeners after recovery | Composition of above | Record fields | LTS skeleton M26; Doc_Id_Lock steps M27 | `System` |
 | `sys_acquire_doc_lock` / `sys_primary_write_locked` | `InternalEngine` uid lock around index/delete | Held id set | One global held set; no timed wait | `System` |

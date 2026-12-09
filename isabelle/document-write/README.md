@@ -95,7 +95,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M29-R/C | done |
 | M30 | done (peer-recovery file phase) |
 | M30-R/C | done |
-| M31–M43 | pending (Phase G — see §8) |
+| M31 | done (peer-recovery translog / finalize / post) |
+| M31-R/C | done |
+| M32–M43 | pending (Phase G — see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

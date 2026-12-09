@@ -1,5 +1,5 @@
 theory Recovery
-  imports Lucene Translog Local_Checkpoint_Tracker Refresh_Listeners
+  imports Lucene Translog Local_Checkpoint_Tracker Refresh_Listeners Replica_Apply
 begin
 
 section \<open>Recovery\<close>
@@ -8,8 +8,9 @@ text \<open>
   Recovery (pin \<^verbatim>\<open>RecoverySourceHandler\<close> / \<^verbatim>\<open>RecoveryTarget\<close> /
   \<^verbatim>\<open>recoverFromTranslog\<close>). Peer-recovery file phase (M30) prepares a file
   list and transfers files over a peer RPC alphabet before applying
-  \<^const>\<open>lucene_disk_copy\<close>. Translog replay remains a shell until M31.
-  Abort before post-recovery leaves listeners disabled (M22).
+  \<^const>\<open>lucene_disk_copy\<close>. Translog / finalize / postRecovery (M31) apply
+  ops on the target via \<^const>\<open>replica_apply_step\<close>. Abort before
+  post-recovery leaves listeners disabled (M22).
 \<close>
 
 typedecl recovery_file_id
@@ -19,6 +20,7 @@ datatype recovery_phase =
   | Recovery_prepared
   | Recovery_transferring
   | Recovery_files_copied
+  | Recovery_translog_ready
   | Recovery_translog_replayed
   | Recovery_post_recovery
   | Recovery_failed
@@ -29,10 +31,12 @@ record recovery_state =
   rec_target_lucene :: lucene_store
   rec_translog :: translog
   rec_lcp :: local_checkpoint_tracker
+  rec_version_map :: live_version_map
   rec_listeners :: refresh_listeners_state
   rec_files_remaining :: "recovery_file_id list"
   rec_files_in_flight :: "recovery_file_id set"
   rec_files_received :: "recovery_file_id set"
+  rec_ops_remaining :: "replica_operation list"
 
 definition recovery_initial ::
   "lucene_store \<Rightarrow> translog \<Rightarrow> recovery_state"
@@ -44,10 +48,12 @@ definition recovery_initial ::
        rec_target_lucene   = lucene_initial,
        rec_translog        = tr,
        rec_lcp             = lcp_initial,
+       rec_version_map     = lvm_initial,
        rec_listeners       = refresh_listeners_initial,
        rec_files_remaining = [],
        rec_files_in_flight = {},
-       rec_files_received  = {}
+       rec_files_received  = {},
+       rec_ops_remaining   = []
      \<rparr>"
 
 subsection \<open>Peer-recovery file phase (M30)\<close>
@@ -120,18 +126,50 @@ definition recovery_copy_files ::
           rec_files_received  := set files
         \<rparr>)"
 
-definition recovery_replay_translog ::
-  "seq_no \<Rightarrow> recovery_state \<Rightarrow> recovery_state"
+subsection \<open>Peer-recovery translog / finalize / post (M31)\<close>
+
+text \<open>
+  Java \<^verbatim>\<open>prepareTargetForTranslog\<close>, \<^verbatim>\<open>indexTranslogOperations\<close>,
+  \<^verbatim>\<open>finalizeRecovery\<close>, \<^verbatim>\<open>postRecovery\<close>. Ops apply on the target with the
+  replica-apply alphabet (not an LCP-only bump).
+\<close>
+
+definition recovery_prepare_translog ::
+  "replica_operation list \<Rightarrow> recovery_state \<Rightarrow> recovery_state"
   where
-  "recovery_replay_translog up_to st =
+  "recovery_prepare_translog ops st =
      (if rec_phase st \<noteq> Recovery_files_copied then st
-      else
-        let lcp0 = rec_lcp st;
-            lcp1 = lcp0\<lparr>lcp_max_seq_no := max (lcp_max_seq_no lcp0) up_to\<rparr>;
-            lcp2 = (if lcp_processed_checkpoint lcp1 < up_to
-                    then lcp1\<lparr>lcp_processed_checkpoint := up_to\<rparr>
-                    else lcp1)
-        in st\<lparr>rec_phase := Recovery_translog_replayed, rec_lcp := lcp2\<rparr>)"
+      else st\<lparr>
+        rec_phase         := Recovery_translog_ready,
+        rec_ops_remaining := ops
+      \<rparr>)"
+
+definition recovery_index_translog_op :: "recovery_state \<Rightarrow> recovery_state" where
+  "recovery_index_translog_op st =
+     (if rec_phase st \<noteq> Recovery_translog_ready then st
+      else case rec_ops_remaining st of
+             [] \<Rightarrow> st
+           | op # rest \<Rightarrow>
+               (let eng0 = \<lparr>res_version_map = rec_version_map st,
+                            res_lcp = rec_lcp st\<rparr>;
+                    eng1 = snd (replica_apply_step op eng0)
+                in st\<lparr>
+                     rec_ops_remaining := rest,
+                     rec_version_map   := res_version_map eng1,
+                     rec_lcp           := res_lcp eng1
+                   \<rparr>))"
+
+definition recovery_finalize :: "recovery_state \<Rightarrow> recovery_state" where
+  "recovery_finalize st =
+     (if rec_phase st = Recovery_translog_ready \<and> rec_ops_remaining st = []
+      then st\<lparr>rec_phase := Recovery_translog_replayed\<rparr>
+      else st)"
+
+definition recovery_replay_translog ::
+  "replica_operation list \<Rightarrow> recovery_state \<Rightarrow> recovery_state"
+  where
+  "recovery_replay_translog ops st =
+     recovery_finalize (recovery_prepare_translog ops st)"
 
 definition recovery_post_recovery :: "recovery_state \<Rightarrow> recovery_state" where
   "recovery_post_recovery st =
@@ -179,10 +217,41 @@ lemma recovery_copy_files_atomic:
     and "rec_files_received (recovery_copy_files files st) = set files"
   using assms by (simp_all add: recovery_copy_files_def)
 
-lemma recovery_replay_after_copy:
+lemma recovery_prepare_translog_ready:
   assumes "rec_phase st = Recovery_files_copied"
-  shows "rec_phase (recovery_replay_translog up_to st) = Recovery_translog_replayed"
-  using assms by (simp add: recovery_replay_translog_def Let_def)
+  shows "rec_phase (recovery_prepare_translog ops st) = Recovery_translog_ready"
+    and "rec_ops_remaining (recovery_prepare_translog ops st) = ops"
+  using assms by (simp_all add: recovery_prepare_translog_def)
+
+lemma recovery_index_applies_replica_step:
+  assumes "rec_phase st = Recovery_translog_ready"
+    and "rec_ops_remaining st = op # rest"
+  shows "rec_ops_remaining (recovery_index_translog_op st) = rest"
+    and "rec_version_map (recovery_index_translog_op st) =
+           res_version_map
+             (snd (replica_apply_step op
+                     \<lparr>res_version_map = rec_version_map st,
+                      res_lcp = rec_lcp st\<rparr>))"
+  using assms by (simp_all add: recovery_index_translog_op_def Let_def)
+
+lemma recovery_finalize_when_drained:
+  assumes "rec_phase st = Recovery_translog_ready"
+    and "rec_ops_remaining st = []"
+  shows "rec_phase (recovery_finalize st) = Recovery_translog_replayed"
+  using assms by (simp add: recovery_finalize_def)
+
+lemma recovery_finalize_blocked_while_ops:
+  assumes "rec_phase st = Recovery_translog_ready"
+    and "rec_ops_remaining st \<noteq> []"
+  shows "recovery_finalize st = st"
+  using assms by (simp add: recovery_finalize_def)
+
+lemma recovery_replay_empty_after_copy:
+  assumes "rec_phase st = Recovery_files_copied"
+  shows "rec_phase (recovery_replay_translog [] st) = Recovery_translog_replayed"
+  using assms
+  by (simp add: recovery_replay_translog_def recovery_prepare_translog_def
+                recovery_finalize_def)
 
 lemma recovery_post_enables_listeners:
   assumes "rec_phase st = Recovery_translog_replayed"
@@ -195,12 +264,13 @@ lemma recovery_order_copy_replay_post:
   assumes "rec_phase st = Recovery_idle"
   shows "rec_phase
            (recovery_post_recovery
-              (recovery_replay_translog up_to
+              (recovery_replay_translog []
                  (recovery_copy_files files st))) =
          Recovery_post_recovery"
   using assms
   by (simp add: recovery_copy_files_def recovery_replay_translog_def
-                recovery_post_recovery_def Let_def)
+                recovery_prepare_translog_def recovery_finalize_def
+                recovery_post_recovery_def)
 
 subsection \<open>Faults (abort / out-of-phase)\<close>
 
@@ -221,10 +291,18 @@ lemma recovery_complete_blocked_while_pending:
   shows "recovery_complete_file_phase st = st"
   using assms by (auto simp: recovery_complete_file_phase_def)
 
+lemma recovery_prepare_translog_out_of_phase:
+  assumes "rec_phase st \<noteq> Recovery_files_copied"
+  shows "recovery_prepare_translog ops st = st"
+  using assms by (simp add: recovery_prepare_translog_def)
+
 lemma recovery_replay_out_of_phase:
   assumes "rec_phase st \<noteq> Recovery_files_copied"
-  shows "recovery_replay_translog up_to st = st"
-  using assms by (simp add: recovery_replay_translog_def)
+    and "rec_phase st \<noteq> Recovery_translog_ready"
+  shows "recovery_replay_translog ops st = st"
+  using assms
+  by (simp add: recovery_replay_translog_def recovery_prepare_translog_def
+                recovery_finalize_def)
 
 lemma recovery_post_out_of_phase:
   assumes "rec_phase st \<noteq> Recovery_translog_replayed"
@@ -253,9 +331,10 @@ lemma copy_replay_keep_listeners_disabled:
     and "rec_phase st = Recovery_idle"
   shows "\<not> rls_allowed
            (rec_listeners
-              (recovery_replay_translog up_to (recovery_copy_files files st)))"
+              (recovery_replay_translog [] (recovery_copy_files files st)))"
   using assms
-  by (simp add: recovery_copy_files_def recovery_replay_translog_def Let_def)
+  by (simp add: recovery_copy_files_def recovery_replay_translog_def
+                recovery_prepare_translog_def recovery_finalize_def)
 
 lemma fail_after_copy_keeps_listeners_disabled:
   assumes "\<not> rls_allowed (rec_listeners st)"
@@ -270,10 +349,11 @@ lemma fail_after_replay_keeps_listeners_disabled:
   shows "\<not> rls_allowed
            (rec_listeners
               (recovery_fail
-                 (recovery_replay_translog up_to
+                 (recovery_replay_translog []
                     (recovery_copy_files files st))))"
   using assms
   by (simp add: recovery_copy_files_def recovery_replay_translog_def
-                recovery_fail_def Let_def)
+                recovery_prepare_translog_def recovery_finalize_def
+                recovery_fail_def)
 
 end

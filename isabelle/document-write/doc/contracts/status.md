@@ -120,16 +120,17 @@ Not a substitute for theory text.
 | Guarantee | Resync (M29): send moves remaining→in-flight; ack requires in-flight; complete only when drained. |
 | Rely | Cluster_State RMW alphabet; LCP for gap fill. |
 
-## Recovery (M15 / M22 / M30)
+## Recovery (M15 / M22 / M30 / M31)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | File phase (M30): prepare → send/ack files → complete applies Lucene disk-copy. |
-| Guarantee | Order: files → translog replay → post-recovery. |
-| Guarantee | Post-recovery enables refresh listeners. |
+| Guarantee | Translog phase (M31): prepare → index ops via replica apply → finalize → post. |
+| Guarantee | Order: files → translog → post-recovery. |
+| Guarantee | Post-recovery enables refresh listeners (synced onto System listeners). |
 | Guarantee | Abort/`Recovery_failed` before post-recovery leaves listeners unchanged (disabled if initially so). |
-| Guarantee | Out-of-phase prepare/replay/post are no-ops; complete blocked while files pending. |
-| Rely | Lucene / Translog / Refresh_Listeners. |
+| Guarantee | Out-of-phase prepare/finalize/post are no-ops; finalize blocked while ops pending. |
+| Rely | Lucene / Translog / Refresh_Listeners / Replica_Apply. |
 
 ## Relocation (M16 / M23)
 
@@ -155,6 +156,7 @@ Not a substitute for theory text.
 | Guarantee | Promotion gap NoOp / finish / composite fillSeqNoGaps steps (M28). |
 | Guarantee | PrimaryReplicaSyncer start / send / ack / complete steps (M29). |
 | Guarantee | Peer-recovery prepare / send / ack / complete file-phase steps (M30). |
+| Guarantee | Peer-recovery prepare-translog / index / finalize / post steps (M31). |
 | Out of scope | T1–T3 proved in Safety (M18–M20); full disruption alphabet in later G. |
 
 ## Safety / T3 (M18)
