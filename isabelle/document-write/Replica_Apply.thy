@@ -80,6 +80,23 @@ definition plan_indexing_as_non_primary ::
          | _ \<Rightarrow> RIS_process_normally))"
 
 text \<open>
+  Java \<^verbatim>\<open>planDeletionAsNonPrimary\<close> (~2587–2607): no MSU append-only branch
+  (FIDELITY_GAPS B19). Processed ⇒ skip Lucene; else OpVsLucene stale vs normal.
+\<close>
+
+definition plan_deletion_as_non_primary ::
+  "local_checkpoint_tracker \<Rightarrow> live_version_map \<Rightarrow> replica_operation \<Rightarrow>
+     replica_indexing_strategy"
+  where
+  "plan_deletion_as_non_primary tracker m op =
+     (if has_been_processed_before tracker (ro_seq_no op) then
+        RIS_skip_lucene
+      else
+        (case compare_op_to_version_map_on_seq_no m op of
+           Op_stale_or_equal \<Rightarrow> RIS_stale_op
+         | _ \<Rightarrow> RIS_process_normally))"
+
+text \<open>
   Coarse three-way outcome kept for existing System/Recovery wiring: skip /
   stale / apply. Append-only and process-normally both apply to the live map.
 \<close>
@@ -89,7 +106,9 @@ definition plan_as_non_primary ::
      replica_operation \<Rightarrow> replica_apply_outcome"
   where
   "plan_as_non_primary msu tracker m op =
-     (case plan_indexing_as_non_primary msu tracker m op of
+     (case (case ro_kind op of
+              Replica_index \<Rightarrow> plan_indexing_as_non_primary msu tracker m op
+            | Replica_delete \<Rightarrow> plan_deletion_as_non_primary tracker m op) of
         RIS_skip_lucene \<Rightarrow> Replica_skip_processed
       | RIS_stale_op \<Rightarrow> Replica_stale
       | RIS_append_only \<Rightarrow> Replica_apply
@@ -167,7 +186,8 @@ lemma replica_skip_if_processed:
     and "snd (replica_apply_step op st) = st"
   using assms
   by (simp_all add: replica_apply_step_def plan_as_non_primary_def
-                    plan_indexing_as_non_primary_def)
+                    plan_indexing_as_non_primary_def
+                    plan_deletion_as_non_primary_def split: replica_op_kind.splits)
 
 lemma replica_skip_preserves_version_map:
   assumes "has_been_processed_before (res_lcp st) (ro_seq_no op)"
@@ -206,7 +226,12 @@ lemma replica_stale_preserves_newer_live:
            Some v"
   using assms
   by (simp add: replica_apply_step_def plan_as_non_primary_def
-                plan_indexing_as_non_primary_def mark_replica_seq_processed_def)
+                plan_indexing_as_non_primary_def plan_deletion_as_non_primary_def
+                mark_replica_seq_processed_def split: replica_op_kind.splits)
+
+lemma plan_deletion_never_append_only:
+  "plan_deletion_as_non_primary tracker m op \<noteq> RIS_append_only"
+  by (simp add: plan_deletion_as_non_primary_def split: op_vs_lucene_doc_status.splits)
 
 lemma replica_apply_updates_live:
   assumes "¬ has_been_processed_before (res_lcp st) (ro_seq_no op)"

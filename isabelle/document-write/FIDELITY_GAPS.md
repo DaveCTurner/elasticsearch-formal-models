@@ -352,9 +352,8 @@ actually mutates) unblocks most of the rest.
 - Replica skip/stale/normal paths: no translog append (Java appends even for
   skipped/stale ops, `IE:1425-1450`), no replica auto-id clock update (matters
   after promotion), no stale soft-deleted doc in Lucene.
-- Replica delete can take the append-only branch (`Replica_Apply.thy:75-86`);
-  Java `planDeletionAsNonPrimary` (`IE:2587-2605`) has none (unreachable there
-  only because deletes raise MSU — assumption not stated).
+- Replica delete append-only — **DONE M78:** `plan_deletion_as_non_primary`
+  has no MSU append-only branch (match `IE:2587-2605`).
 - Translog: constant generation 1, no roll/trim/checkpoint file/tragic close;
   `syncUpTo` syncs all written ops (model syncs up to `loc` only, conservative);
   no retention rule `min_gen ≤ safe_commit.lcp+1`. Persisted vs in-memory GCP
