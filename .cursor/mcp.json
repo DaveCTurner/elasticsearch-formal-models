@@ -5,7 +5,7 @@
       "command": "python3",
       "args": [
         "/Users/davidturner/src/elasticsearch-formal-models/isabelle/tools/jedit-mcp/stdio.py",
-        "${userHome}/.isabelle/Isabelle2025-2/jedit/plugins/jedit_mcp.Plugin/endpoint"
+        "/Users/davidturner/.isabelle/Isabelle2025-2/jedit/plugins/jedit_mcp.Plugin/endpoint"
       ]
     }
   }
