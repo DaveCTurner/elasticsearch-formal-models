@@ -74,6 +74,7 @@ Java-close names. Common structures only in shared theories (CONVENTIONS §2).
 | U (M18–M20) | T3, then T2, then T1 |
 | F (M21–M24) | Keep T1–T3 under disruptions; fault pass; wrap-up at M24 |
 | G (M25–M43) | System LTS; PrimaryReplicaSyncer + peer-recovery (not shells); shard/node failure; unassign/reassign; A3/A4/A13; Predicates; T1–T3 across disruption. **No Lucene segments.** |
+| H (M44–M56) | Java fidelity raise for bug hunting: auto-generated IDs; safe commits in recovery; explicit/public refresh API; obscure rare paths. **Faithfulness over thin abstractions.** Lucene segments still out of scope except minimal commit userData hooks. |
 
 ## 5. Java spine (subject path)
 

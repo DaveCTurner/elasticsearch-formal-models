@@ -122,6 +122,7 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M43 | done (T1 across disruption) |
 | M43-R/C | done |
 | Phase G | complete through M43 |
+| M44–M56 | pending (Phase H — Java fidelity; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 
@@ -187,7 +188,10 @@ Subject: `Local_Checkpoint_Tracker` (M4), `Live_Version_Map` (M5), `Translog` (M
 Then System composition (M17), T3/T2/T1 (M18–M20), Phase F (M21–M24),
 Phase G (M25–M43): System LTS, syncer/peer-recovery fidelity, shard/node
 failure, unassign/reassign, A3/A4/A13, Predicates, T1–T3 across disruption.
-Lucene segments remain out of scope.
+Phase H (M44–M56): raise fidelity to Java for bug hunting — auto-generated
+IDs; safe commits in recovery; explicit/public refresh API; obscure rare
+paths. Prefer faithfulness over thin abstractions. Lucene segments remain
+out of scope unless a rare path needs a minimal commit userData hook.
 
 Full table and characterizing theorems: store plan / [DESIGN.md](DESIGN.md);
 Java loci: [steps/M0-java-notes.md](steps/M0-java-notes.md).
@@ -226,9 +230,22 @@ one shared-object effect per step when interleaving matters. Session:
 | M39 | A13 stale Cluster_State |
 | M40 | Refine Predicates over reachable |
 | M41–M43 | Strengthen T3 / T2 / T1 across disruption |
+| M44 | Phase H docs/inventory (Java loci) |
+| M45 | Auto_Id core (timestamps + maxSeen/maxUnsafe) |
+| M46 | Auto_Id append-only vs update (+ isRetry) |
+| M47 | Auto_Id durable commit userData + restore/propagate |
+| M48 | Safe_Commit findSafeCommitPoint / SafeCommitInfo |
+| M49 | trimUnsafeCommits |
+| M50 | Safe commit → recovery starting seqno |
+| M51 | Public Refresh API (shard refresh step) |
+| M52 | Refresh sources / scheduled / post_recovery |
+| M53 | Rare: soft-deletes recovery ops without auto_id |
+| M54 | Rare misc: optimize-auto-id off; get-from-translog; unpromotable refresh |
+| M55 | System wire-up of H alphabet |
+| M56 | H characterizing invariants |
 
-Close each M≥1 with M\<n\>-R then M\<n\>-C; tag `m<n>`. Phase G keeps Lucene
-segment/merge out of scope.
+Close each M≥1 with M\<n\>-R then M\<n\>-C; tag `m<n>`. Phase G/H keep Lucene
+segment/merge out of scope (except minimal commit userData hooks in H).
 
 ## 9. Decisions recorded at M0
 

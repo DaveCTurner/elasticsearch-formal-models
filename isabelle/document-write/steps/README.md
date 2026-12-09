@@ -135,6 +135,20 @@ its brief. Write the next brief after reading the previous report.
 | M43 | [M43.md](M43.md) | T1 across disruption | done ([M43-report.md](M43-report.md)) |
 | M43-R | [M43-R.md](M43-R.md) | Review T1 across disruption | done ([M43-R-report.md](M43-R-report.md)) |
 | M43-C | [M43-C.md](M43-C.md) | T1 across disruption contracts | done ([M43-C-report.md](M43-C-report.md)) |
+| M44 | — | Phase H docs/inventory | pending |
+| M45 | — | Auto_Id core | pending |
+| M46 | — | Auto_Id append-only vs update | pending |
+| M47 | — | Auto_Id commit userData | pending |
+| M48 | — | Safe_Commit | pending |
+| M49 | — | trimUnsafeCommits | pending |
+| M50 | — | Safe commit in recovery | pending |
+| M51 | — | Public Refresh API | pending |
+| M52 | — | Refresh sources / scheduled | pending |
+| M53 | — | Rare: soft-deletes recovery ops | pending |
+| M54 | — | Rare misc paths | pending |
+| M55 | — | System wire-up of H | pending |
+| M56 | — | H characterizing invariants | pending |
 
-Phase G details: store `plans/document-write-formal-model.plan.md` and session
-[README.md](../README.md) §8. Lucene segments remain out of scope.
+Phase G/H details: store `plans/document-write-formal-model.plan.md` and
+session [README.md](../README.md) §8. Lucene segments remain out of scope
+except minimal commit userData hooks in H.
