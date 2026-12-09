@@ -143,13 +143,14 @@ Not a substitute for theory text.
 | Guarantee | Fail after force-refresh retains EXTERNAL generation advance. |
 | Rely | Engine_Searcher / Refresh_Listeners / Replication_Tracker. |
 
-## Shard_Failure (M33)
+## Shard_Failure (M33 / M34)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | Successful fail removes copy from serving and in-sync; records failed. |
 | Guarantee | Failed copy does not `shard_copy_may_serve`. |
 | Guarantee | Failed/thrown cluster-state RMW leaves routing unchanged. |
+| Guarantee | Node failure (M34): fold shard-fail over the node's allocation list. |
 | Rely | Cluster_State RMW; Replication_Tracker in-sync sets. |
 
 ## System (M17 / M24)
@@ -169,6 +170,7 @@ Not a substitute for theory text.
 | Guarantee | Peer-recovery prepare-translog / index / finalize / post steps (M31). |
 | Guarantee | Relocation block / drain / refresh / handoff steps (M32). |
 | Guarantee | Assign / fail shard-copy routing steps (M33); no silent serve after fail. |
+| Guarantee | Fail-node-copies step (M34). |
 | Out of scope | T1–T3 proved in Safety (M18–M20); full disruption alphabet in later G. |
 
 ## Safety / T3 (M18)

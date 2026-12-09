@@ -132,4 +132,50 @@ lemma remove_from_in_sync_not_member:
   "aid \<notin> rt_in_sync (remove_from_in_sync aid tracker)"
   by (simp add: remove_from_in_sync_def)
 
+subsection \<open>Node failure (M34)\<close>
+
+text \<open>
+  Lose every shard copy hosted on a node: for each allocation id on that node
+  (presented as a list), apply \<^const>\<open>fail_shard_copy\<close>.
+\<close>
+
+typedecl node_id
+
+definition fail_node_copies ::
+  "allocation_id list \<Rightarrow> cluster_state_modify \<Rightarrow> cluster_state_outcome \<Rightarrow>
+     shard_routing_view \<Rightarrow> shard_routing_view"
+  where
+  "fail_node_copies aids modify_step outcome st =
+     fold (\<lambda>aid s. fail_shard_copy aid modify_step outcome s) aids st"
+
+lemma fail_node_empty:
+  "fail_node_copies [] modify_step outcome st = st"
+  by (simp add: fail_node_copies_def)
+
+lemma fail_node_singleton_success:
+  assumes "aid \<in> srv_assigned st"
+    and "aid \<notin> srv_failed st"
+    and "cluster_state_rmw_allowed
+           (cluster_state_value (srv_cluster st))
+           modify_step
+           (Cluster_state_success new_state)"
+  shows "\<not> shard_copy_may_serve
+           (fail_node_copies [aid] modify_step
+              (Cluster_state_success new_state) st)
+           aid"
+  using assms
+  by (simp add: fail_node_copies_def fail_implies_not_serving)
+
+lemma fail_node_failed_outcome_noop:
+  assumes "outcome = Cluster_state_failed \<or> outcome = Cluster_state_thrown"
+  shows "fail_node_copies aids modify_step outcome st = st"
+  using assms
+  by (induction aids) (simp_all add: fail_node_copies_def fail_failed_or_thrown_noop)
+
+lemma fail_node_cons_applies_head:
+  "fail_node_copies (aid # aids) modify_step outcome st =
+     fail_node_copies aids modify_step outcome
+       (fail_shard_copy aid modify_step outcome st)"
+  by (simp add: fail_node_copies_def)
+
 end

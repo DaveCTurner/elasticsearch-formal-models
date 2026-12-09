@@ -105,7 +105,9 @@ its brief. Write the next brief after reading the previous report.
 | M33 | [M33.md](M33.md) | Shard failure | done ([M33-report.md](M33-report.md)) |
 | M33-R | [M33-R.md](M33-R.md) | Review shard failure | done ([M33-R-report.md](M33-R-report.md)) |
 | M33-C | [M33-C.md](M33-C.md) | Shard failure contracts | done ([M33-C-report.md](M33-C-report.md)) |
-| M34 | — | Node failure | pending |
+| M34 | [M34.md](M34.md) | Node failure | done ([M34-report.md](M34-report.md)) |
+| M34-R | [M34-R.md](M34-R.md) | Review node failure | done ([M34-R-report.md](M34-R-report.md)) |
+| M34-C | [M34-C.md](M34-C.md) | Node failure contracts | done ([M34-C-report.md](M34-C-report.md)) |
 | M35 | — | Unassign shard | pending |
 | M36 | — | Reassign shard | pending |
 | M37 | — | A3 message bag | pending |

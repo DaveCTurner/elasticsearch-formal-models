@@ -296,7 +296,7 @@ lemma sys_recovery_of_primary_update [simp]:
 text \<open>
   Skeleton alphabet (M26) plus Doc_Id_Lock (M27), fillSeqNoGaps (M28),
   PrimaryReplicaSyncer (M29), peer-recovery files/translog (M30–M31),
-  deepened Relocation (M32), and shard-copy failure (M33).
+  deepened Relocation (M32), shard-copy failure (M33), and node failure (M34).
 \<close>
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -475,6 +475,10 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "system_step st
        (st\<lparr>sys_routing :=
              fail_shard_copy aid modify_step outcome (sys_routing st)\<rparr>)"
+| sys_fail_node_copies:
+    "system_step st
+       (st\<lparr>sys_routing :=
+             fail_node_copies aids modify_step outcome (sys_routing st)\<rparr>)"
 | sys_acquire_doc_lock:
     "\<not> holds_doc_id_lock (sys_held_doc_ids st) doc \<Longrightarrow>
      system_step st
@@ -727,6 +731,14 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
+  case (sys_fail_node_copies aids modify_step outcome)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
   case (sys_acquire_doc_lock doc)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -871,6 +883,10 @@ next
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next
   case (sys_fail_shard_copy aid modify_step outcome)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_fail_node_copies aids modify_step outcome)
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next

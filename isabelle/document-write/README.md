@@ -101,7 +101,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M32-R/C | done |
 | M33 | done (shard failure) |
 | M33-R/C | done |
-| M34–M43 | pending (Phase G — see §8) |
+| M34 | done (node failure) |
+| M34-R/C | done |
+| M35–M43 | pending (Phase G — see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

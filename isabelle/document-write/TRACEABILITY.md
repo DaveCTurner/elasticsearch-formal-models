@@ -34,6 +34,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `acked_refreshed_search_visible` (T1) | EXTERNAL after refresh + ack | Composition wiring | Assume visible until M43 | `Safety` |
 | `recovery_fail` / `relocation_fail` / bump fail-throw | Fault alphabets M21–M23 | No-op / failed phase | Component-level | Phase F |
 | `fail_shard_copy` / `shard_copy_may_serve` | Shard failure → routing / in-sync | CS RMW + set update | No silent serve after fail (M33) | `Shard_Failure` / `System` |
+| `fail_node_copies` | Node failure → all copies on node | Fold of shard fail | Allocation list = node contents (M34) | `Shard_Failure` / `System` |
 
 Phase G (M25–M43) will extend rows as syncer, peer-recovery, failure, and
 unassign/reassign rules land. Lucene segment/merge remains deliberately absent.
