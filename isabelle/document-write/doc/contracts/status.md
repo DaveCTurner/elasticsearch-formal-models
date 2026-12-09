@@ -109,13 +109,14 @@ Not a substitute for theory text.
 | Guarantee | WAIT_UNTIL registers listener; fires when location covered. |
 | Rely | Post-recovery enable before listeners are live. |
 
-## Primary_Promotion (M14)
+## Primary_Promotion (M14 / M21)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | Happy path: idle → term bump → fill gaps → resync done. |
 | Guarantee | Successful term bump increments primary term and sets resync pending. |
-| Rely | Cluster_State RMW success; LCP for gap fill. Faults → M21. |
+| Guarantee | Failed/thrown cluster-state RMW leaves promotion state unchanged. |
+| Rely | Cluster_State RMW alphabet; LCP for gap fill. |
 
 ## Recovery (M15)
 

@@ -74,7 +74,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M19-R/C | done |
 | M20 | done (T1) |
 | M20-R/C | done |
-| M21+ | pending (faults) |
+| M21 | done (Primary_Promotion faults) |
+| M21-R/C | done |
+| M22+ | pending (faults) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

@@ -5,9 +5,11 @@ begin
 section \<open>Primary promotion shell\<close>
 
 text \<open>
-  Happy-path shell for primary promotion (pin promotion / \<^verbatim>\<open>fillSeqNoGaps\<close> /
-  \<^verbatim>\<open>PrimaryReplicaSyncer\<close>). Fault expansions belong to M21. Alphabet: term bump
-  via cluster-state RMW, gap fill to advance local checkpoint, resync record.
+  Primary promotion (pin promotion / \<^verbatim>\<open>fillSeqNoGaps\<close> /
+  \<^verbatim>\<open>PrimaryReplicaSyncer\<close>). Alphabet: term bump via cluster-state RMW
+  (success or failed/thrown), gap fill to advance local checkpoint, resync
+  record. Failed/thrown cluster-state outcomes leave the promotion state
+  unchanged (M21).
 \<close>
 
 datatype promotion_phase =
@@ -125,4 +127,29 @@ lemma promotion_order_term_then_gaps_then_sync:
   by (simp add: bump_primary_term_def fill_seq_no_gaps_def
                 complete_primary_replica_sync_def Let_def)
 
+subsection \<open>Faults (failed / thrown cluster-state updates)\<close>
+
+lemma bump_failed_leaves_state:
+  assumes "pps_phase st = Promotion_idle"
+  shows "bump_primary_term modify_step Cluster_state_failed st = st"
+  using assms by (simp add: bump_primary_term_def)
+
+lemma bump_thrown_leaves_state:
+  assumes "pps_phase st = Promotion_idle"
+  shows "bump_primary_term modify_step Cluster_state_thrown st = st"
+  using assms by (simp add: bump_primary_term_def)
+
+lemma bump_failed_preserves_term:
+  "pps_primary_term (bump_primary_term modify_step Cluster_state_failed st) =
+     pps_primary_term st"
+  by (cases "pps_phase st = Promotion_idle")
+     (simp_all add: bump_primary_term_def)
+
+lemma bump_thrown_preserves_cluster_register:
+  "pps_cluster (bump_primary_term modify_step Cluster_state_thrown st) =
+     pps_cluster st"
+  by (cases "pps_phase st = Promotion_idle")
+     (simp_all add: bump_primary_term_def)
+
 end
+
