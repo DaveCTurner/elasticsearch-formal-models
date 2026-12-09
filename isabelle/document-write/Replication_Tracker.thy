@@ -23,17 +23,19 @@ record replication_tracker =
   rt_primary_mode :: bool
   rt_handoff_in_progress :: bool
   rt_relocated :: bool
+  rt_applied_cluster_state_version :: nat
 
 definition replication_tracker_initial :: "seq_no \<Rightarrow> replication_tracker" where
   "replication_tracker_initial initial_gcp =
      \<lparr>
-       rt_in_sync             = {},
-       rt_local_checkpoints   = Map.empty,
-       rt_global_checkpoint   = initial_gcp,
-       rt_pending_in_sync     = {},
-       rt_primary_mode        = False,
-       rt_handoff_in_progress = False,
-       rt_relocated           = False
+       rt_in_sync                       = {},
+       rt_local_checkpoints             = Map.empty,
+       rt_global_checkpoint             = initial_gcp,
+       rt_pending_in_sync               = {},
+       rt_primary_mode                  = False,
+       rt_handoff_in_progress           = False,
+       rt_relocated                     = False,
+       rt_applied_cluster_state_version = 0
      \<rparr>"
 
 definition in_sync_checkpoints :: "replication_tracker \<Rightarrow> seq_no set" where
@@ -377,5 +379,127 @@ lemma handoff_blocks_begin_mark_in_sync:
   shows "begin_mark_allocation_in_sync allocation_id local_checkpoint tracker = None"
   using assms
   by (simp add: begin_mark_allocation_in_sync_def may_mutate_primary_checkpoints_def)
+
+subsection \<open>updateFromMaster ‖ handoff (M65)\<close>
+
+text \<open>
+  \<^verbatim>\<open>updateFromMaster\<close> is allowed during relocation handoff (unlike in-sync /
+  LCP mutations). In primary mode the master must not fabricate new in-sync
+  IDs; removed allocation IDs are dropped from checkpoints/pending and GCP may
+  advance. Cluster-state version is monotone.
+\<close>
+
+definition master_in_sync_ids_locally_known ::
+  "allocation_id set \<Rightarrow> replication_tracker \<Rightarrow> bool"
+  where
+  "master_in_sync_ids_locally_known in_sync_ids tracker \<longleftrightarrow>
+     (\<forall>allocation_id \<in> in_sync_ids.
+        allocation_id \<in> rt_in_sync tracker
+        \<and> rt_local_checkpoints tracker allocation_id \<noteq> None)"
+
+definition known_allocation_ids :: "replication_tracker \<Rightarrow> allocation_id set" where
+  "known_allocation_ids tracker =
+     rt_in_sync tracker \<union> dom (rt_local_checkpoints tracker)
+     \<union> rt_pending_in_sync tracker"
+
+definition remove_unknown_allocations ::
+  "allocation_id set \<Rightarrow> replication_tracker \<Rightarrow> replication_tracker \<times> bool"
+  where
+  "remove_unknown_allocations keep tracker =
+     (let removed = known_allocation_ids tracker - keep;
+          tracker1 =
+            tracker\<lparr>
+              rt_in_sync := rt_in_sync tracker - removed,
+              rt_pending_in_sync := rt_pending_in_sync tracker - removed,
+              rt_local_checkpoints :=
+                (\<lambda>allocation_id.
+                   if allocation_id \<in> removed then None
+                   else rt_local_checkpoints tracker allocation_id)
+            \<rparr>
+      in (tracker1, removed \<noteq> {}))"
+
+definition add_initializing_ids_primary ::
+  "allocation_id set \<Rightarrow> replication_tracker \<Rightarrow> replication_tracker"
+  where
+  "add_initializing_ids_primary initializing_ids tracker =
+     tracker\<lparr>rt_local_checkpoints :=
+       (\<lambda>allocation_id.
+          if allocation_id \<in> initializing_ids
+             \<and> rt_local_checkpoints tracker allocation_id = None
+          then Some unassigned_seq_no
+          else rt_local_checkpoints tracker allocation_id)\<rparr>"
+
+definition update_from_master ::
+  "nat \<Rightarrow> allocation_id set \<Rightarrow> allocation_id set \<Rightarrow> replication_tracker \<Rightarrow>
+     replication_tracker option"
+  where
+  "update_from_master version in_sync_ids initializing_ids tracker =
+     (if version \<le> rt_applied_cluster_state_version tracker then Some tracker
+      else if rt_primary_mode tracker
+              \<and> \<not> master_in_sync_ids_locally_known in_sync_ids tracker then None
+      else
+        (let keep = in_sync_ids \<union> initializing_ids;
+             (tracker1, removed) = remove_unknown_allocations keep tracker;
+             tracker2 =
+               (if rt_primary_mode tracker1 then
+                  add_initializing_ids_primary initializing_ids tracker1
+                else
+                  tracker1\<lparr>
+                    rt_in_sync := in_sync_ids,
+                    rt_local_checkpoints :=
+                      (\<lambda>allocation_id.
+                         if allocation_id \<in> in_sync_ids \<union> initializing_ids then
+                           Some unassigned_seq_no
+                         else None)
+                  \<rparr>);
+             tracker3 =
+               tracker2\<lparr>rt_applied_cluster_state_version := version\<rparr>
+         in Some (if rt_primary_mode tracker3 \<and> removed then
+                    advance_global_checkpoint tracker3
+                  else tracker3)))"
+
+lemma update_from_master_allowed_during_handoff:
+  assumes "rt_handoff_in_progress tracker"
+    and "rt_primary_mode tracker"
+    and "master_in_sync_ids_locally_known in_sync_ids tracker"
+    and "version > rt_applied_cluster_state_version tracker"
+  shows "\<exists>tracker'.
+           update_from_master version in_sync_ids initializing_ids tracker =
+             Some tracker'"
+  using assms
+  by (simp add: update_from_master_def Let_def split: prod.splits)
+
+lemma update_from_master_refuses_fabricated_in_sync:
+  assumes "rt_primary_mode tracker"
+    and "\<not> master_in_sync_ids_locally_known in_sync_ids tracker"
+    and "version > rt_applied_cluster_state_version tracker"
+  shows "update_from_master version in_sync_ids initializing_ids tracker = None"
+  using assms by (simp add: update_from_master_def)
+
+lemma update_from_master_stale_version_noop:
+  assumes "version \<le> rt_applied_cluster_state_version tracker"
+  shows "update_from_master version in_sync_ids initializing_ids tracker =
+           Some tracker"
+  using assms by (simp add: update_from_master_def)
+
+lemma update_from_master_advances_applied_version:
+  assumes "version > rt_applied_cluster_state_version tracker"
+    and "\<not> rt_primary_mode tracker
+         \<or> master_in_sync_ids_locally_known in_sync_ids tracker"
+  shows "\<exists>tracker'.
+           update_from_master version in_sync_ids initializing_ids tracker =
+             Some tracker'
+           \<and> rt_applied_cluster_state_version tracker' = version"
+  using assms
+  by (simp add: update_from_master_def remove_unknown_allocations_def
+                add_initializing_ids_primary_def advance_global_checkpoint_def
+                Let_def split: prod.splits)
+
+lemma remove_unknown_clears_pending_for_removed:
+  assumes "allocation_id \<notin> keep"
+    and "allocation_id \<in> rt_pending_in_sync tracker"
+  shows "allocation_id \<notin>
+           rt_pending_in_sync (fst (remove_unknown_allocations keep tracker))"
+  using assms by (simp add: remove_unknown_allocations_def known_allocation_ids_def Let_def)
 
 end
