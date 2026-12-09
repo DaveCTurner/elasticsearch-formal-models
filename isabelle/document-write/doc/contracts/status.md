@@ -1,0 +1,48 @@
+# Contract / rely cut points
+
+Living index of shared-object and component relies. Updated from M2-C onward.
+Not a substitute for theory text.
+
+## Cluster_State (M2)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Successful RMW installs `new_state` when `modify_step current = Some new_state`. |
+| Guarantee | `Cluster_state_failed` / `Cluster_state_thrown` leave the register unchanged. |
+| Rely (callers) | May treat a successful outcome’s value as the global register contents. |
+| Out of scope | Election, publication, Zen — see `isabelle/cluster-coordination`. |
+
+## Lucene (M3)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | `lucene_refresh` advances reader generation by one. |
+| Guarantee | `lucene_flush` sets flushed generation to the current reader generation. |
+| Guarantee | `lucene_disk_copy` copies docs and flushed generation; reader starts at flushed. |
+| Rely (callers) | Visibility/durability claims go through these three ops only (no segment fidelity). |
+
+## Local_Checkpoint_Tracker (M4)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Well-formed ⇒ persisted ≤ processed ≤ max seqno. |
+| Guarantee | `lcp_mark_processed` / `lcp_mark_persisted` / generate preserve well-formedness and monotonicity of the relevant checkpoint. |
+| Rely | Contiguous processed prefix modelled by single checkpoint (+1 mark). |
+
+## Live_Version_Map (M5)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | At most one live entry per `document_id` after put-index / put-delete. |
+| Guarantee | Index clears tombstone; delete removes index entry and installs tombstone. |
+| Guarantee | Safe-access mode records index versions; unsafe skip marks the map unsafe. |
+| Rely | Callers hold per-id exclusion (Doc_Id_Lock / A5) around map mutations. |
+
+## Translog (M6)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Append returns a location that reads back the operation. |
+| Guarantee | Sync up to a present location covers that location (and prior synced ≤ it). |
+| Guarantee | Successive appends produce ordered locations (generation, then offset). |
+| Rely | Callers use `translog_location_le` for WAIT_UNTIL / durability frontiers. |

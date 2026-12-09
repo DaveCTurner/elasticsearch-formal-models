@@ -7,4 +7,21 @@ its brief. Write the next brief after reading the previous report.
 | --- | --- | --- | --- |
 | M0 | [M0.md](M0.md) | Pin, session, docs, inventory Java notes | done |
 | M0-R | [M0-R.md](M0-R.md) | Review M0 docs/notes | done ([M0-R-report.md](M0-R-report.md)) |
-| M1 | [M1.md](M1.md) | Foundations; freeze T1–T3 shapes | todo |
+| M1 | [M1.md](M1.md) | Foundations; freeze T1–T3 shapes | done ([M1-report.md](M1-report.md)) |
+| M1-R | [M1-R.md](M1-R.md) | Review foundations | done ([M1-R-report.md](M1-R-report.md)) |
+| M2 | [M2.md](M2.md) | Cluster_State RMW register | done ([M2-report.md](M2-report.md)) |
+| M2-R | [M2-R.md](M2-R.md) | Review Cluster_State | done ([M2-R-report.md](M2-R-report.md)) |
+| M2-C | [M2-C.md](M2-C.md) | Start contracts status | done ([M2-C-report.md](M2-C-report.md)) |
+| M3 | [M3.md](M3.md) | Abstract Lucene | done ([M3-report.md](M3-report.md)) |
+| M3-R | [M3-R.md](M3-R.md) | Review Lucene | done ([M3-R-report.md](M3-R-report.md)) |
+| M3-C | [M3-C.md](M3-C.md) | Lucene contracts | done ([M3-C-report.md](M3-C-report.md)) |
+| M4 | [M4.md](M4.md) | Local_Checkpoint_Tracker | done ([M4-report.md](M4-report.md)) |
+| M4-R | [M4-R.md](M4-R.md) | Review LCP | done ([M4-R-report.md](M4-R-report.md)) |
+| M4-C | [M4-C.md](M4-C.md) | LCP contracts | done ([M4-C-report.md](M4-C-report.md)) |
+| M5 | [M5.md](M5.md) | Live_Version_Map | done ([M5-report.md](M5-report.md)) |
+| M5-R | [M5-R.md](M5-R.md) | Review LVM | done ([M5-R-report.md](M5-R-report.md)) |
+| M5-C | [M5-C.md](M5-C.md) | LVM contracts | done ([M5-C-report.md](M5-C-report.md)) |
+| M6 | [M6.md](M6.md) | Translog | done ([M6-report.md](M6-report.md)) |
+| M6-R | [M6-R.md](M6-R.md) | Review Translog | done ([M6-R-report.md](M6-R-report.md)) |
+| M6-C | [M6-C.md](M6-C.md) | Translog contracts | done ([M6-C-report.md](M6-C-report.md)) |
+| M7 | — | Engine_Searcher | pending |
