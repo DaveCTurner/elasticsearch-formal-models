@@ -51,4 +51,7 @@ its brief. Write the next brief after reading the previous report.
 | M15 | [M15.md](M15.md) | Recovery | done ([M15-report.md](M15-report.md)) |
 | M15-R | [M15-R.md](M15-R.md) | Review Recovery | done ([M15-R-report.md](M15-R-report.md)) |
 | M15-C | [M15-C.md](M15-C.md) | Recovery contracts | done ([M15-C-report.md](M15-C-report.md)) |
-| M16 | — | Relocation | pending |
+| M16 | [M16.md](M16.md) | Relocation | done ([M16-report.md](M16-report.md)) |
+| M16-R | [M16-R.md](M16-R.md) | Review Relocation | done ([M16-R-report.md](M16-R-report.md)) |
+| M16-C | [M16-C.md](M16-C.md) | Relocation contracts | done ([M16-C-report.md](M16-C-report.md)) |
+| M17 | — | System composition | pending |

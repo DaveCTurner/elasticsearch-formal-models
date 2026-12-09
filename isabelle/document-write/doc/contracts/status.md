@@ -125,3 +125,11 @@ Not a substitute for theory text.
 | Guarantee | Order: copy → translog replay → post-recovery. |
 | Guarantee | Post-recovery enables refresh listeners. |
 | Rely | Lucene / Translog / Refresh_Listeners. Faults → M22. |
+
+## Relocation (M16)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Order: drain → force EXTERNAL refresh → handoff. |
+| Guarantee | Handoff clears primary mode. |
+| Rely | Engine_Searcher / Refresh_Listeners. Faults → M23. |

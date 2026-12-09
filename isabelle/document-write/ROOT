@@ -19,3 +19,4 @@ session Elasticsearch_Document_Write = HOL +
     "Refresh_Listeners"
     "Primary_Promotion"
     "Recovery"
+    "Relocation"
