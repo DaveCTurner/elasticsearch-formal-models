@@ -107,7 +107,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M35-R/C | done |
 | M36 | done (reassign + start peer-recovery) |
 | M36-R/C | done |
-| M37–M43 | pending (Phase G — see §8) |
+| M37 | done (A3 message bag) |
+| M37-R/C | done |
+| M38–M43 | pending (Phase G — see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

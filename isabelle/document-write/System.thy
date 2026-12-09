@@ -3,7 +3,7 @@ theory System
     Transition_System Doc_Id_Lock
     Primary_Write Replica_Apply Replication_Tracker Replication_Operation
     Realtime_Get Refresh_Listeners Primary_Promotion Recovery Relocation
-    Shard_Failure
+    Shard_Failure Message_Bag
 begin
 
 section \<open>System composition\<close>
@@ -27,6 +27,7 @@ record system_state =
   sys_relocation :: "relocation_state option"
   sys_held_doc_ids :: "document_id set"
   sys_routing :: shard_routing_view
+  sys_messages :: message_bag
 
 definition system_initial ::
   "nat \<Rightarrow> seq_no \<Rightarrow> primary_term \<Rightarrow> cluster_state \<Rightarrow> system_state"
@@ -43,7 +44,8 @@ definition system_initial ::
        sys_recovery      = None,
        sys_relocation    = None,
        sys_held_doc_ids  = {},
-       sys_routing       = shard_routing_initial initial_gcp initial_cs
+       sys_routing       = shard_routing_initial initial_gcp initial_cs,
+       sys_messages      = message_bag_empty
      \<rparr>"
 
 definition system_listeners_allowed_after_recovery :: "system_state \<Rightarrow> bool" where
@@ -269,6 +271,22 @@ lemma sys_replication_of_routing_update [simp]:
   "sys_replication (st\<lparr>sys_routing := r\<rparr>) = sys_replication st"
   by simp
 
+lemma sys_tracker_of_messages_update [simp]:
+  "sys_tracker (st\<lparr>sys_messages := b\<rparr>) = sys_tracker st"
+  by simp
+
+lemma sys_recovery_of_messages_update [simp]:
+  "sys_recovery (st\<lparr>sys_messages := b\<rparr>) = sys_recovery st"
+  by simp
+
+lemma sys_listeners_of_messages_update [simp]:
+  "sys_listeners (st\<lparr>sys_messages := b\<rparr>) = sys_listeners st"
+  by simp
+
+lemma sys_replication_of_messages_update [simp]:
+  "sys_replication (st\<lparr>sys_messages := b\<rparr>) = sys_replication st"
+  by simp
+
 lemma sys_replication_of_held_update [simp]:
   "sys_replication (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_replication st"
   by simp
@@ -297,7 +315,7 @@ text \<open>
   Skeleton alphabet (M26) plus Doc_Id_Lock (M27), fillSeqNoGaps (M28),
   PrimaryReplicaSyncer (M29), peer-recovery files/translog (M30–M31),
   deepened Relocation (M32), shard/node failure (M33–M34), unassign (M35),
-  and reassign starting peer-recovery (M36).
+  reassign starting peer-recovery (M36), and A3 message bag (M37).
 \<close>
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -492,6 +510,21 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
        (st\<lparr>sys_routing :=
              reassign_shard_copy aid cp modify_step outcome (sys_routing st),
            sys_recovery := Some (recovery_initial source_lucene tr)\<rparr>)"
+| sys_send_message:
+    "system_step st
+       (st\<lparr>sys_messages := send_message m (sys_messages st)\<rparr>)"
+| sys_deliver_message:
+    "bag_has (sys_messages st) m \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_messages := deliver_message m (sys_messages st)\<rparr>)"
+| sys_drop_message:
+    "bag_has (sys_messages st) m \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_messages := drop_message m (sys_messages st)\<rparr>)"
+| sys_duplicate_message:
+    "bag_has (sys_messages st) m \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_messages := duplicate_message m (sys_messages st)\<rparr>)"
 | sys_acquire_doc_lock:
     "\<not> holds_doc_id_lock (sys_held_doc_ids st) doc \<Longrightarrow>
      system_step st
@@ -767,6 +800,38 @@ next
     by (simp add: system_listeners_allowed_after_recovery_def
                   recovery_initial_def)
 next
+  case (sys_send_message m)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_deliver_message m)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_drop_message m)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_duplicate_message m)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
   case (sys_acquire_doc_lock doc)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -927,6 +992,22 @@ next
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next
+  case (sys_send_message m)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_deliver_message m)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_drop_message m)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_duplicate_message m)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
   case (sys_acquire_doc_lock doc)
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
@@ -939,6 +1020,16 @@ next
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 qed
+
+lemma message_steps_preserve_ack_state:
+  shows "system_ack_ok (st\<lparr>sys_messages := send_message m (sys_messages st)\<rparr>) =
+           system_ack_ok st"
+    and "system_ack_ok (st\<lparr>sys_messages := deliver_message m (sys_messages st)\<rparr>) =
+           system_ack_ok st"
+    and "rop_primary_applied
+           (sys_replication (st\<lparr>sys_messages := drop_message m (sys_messages st)\<rparr>)) =
+         rop_primary_applied (sys_replication st)"
+  by (simp_all add: system_ack_ok_def)
 
 lemma fail_shard_copy_not_serving:
   assumes "aid \<in> srv_assigned (sys_routing st)"

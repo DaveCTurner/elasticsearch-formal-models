@@ -152,6 +152,7 @@ Not a substitute for theory text.
 | Guarantee | Failed/thrown cluster-state RMW leaves routing unchanged. |
 | Guarantee | Node failure (M34): fold shard-fail over the node's allocation list. |
 | Guarantee | Unassign (M35): leaves assigned/serving/in-sync; does not mark failed. |
+| Guarantee | Reassign (M36): adds assigned/serving/in-sync on success. |
 | Rely | Cluster_State RMW; Replication_Tracker in-sync sets. |
 
 ## System (M17 / M24)
@@ -173,6 +174,8 @@ Not a substitute for theory text.
 | Guarantee | Assign / fail shard-copy routing steps (M33); no silent serve after fail. |
 | Guarantee | Fail-node-copies step (M34). |
 | Guarantee | Unassign shard-copy step (M35). |
+| Guarantee | Reassign + start peer-recovery step (M36). |
+| Guarantee | Message bag send/deliver/drop/duplicate (M37 / A3); bag steps do not grant ack. |
 | Out of scope | T1–T3 proved in Safety (M18–M20); full disruption alphabet in later G. |
 
 ## Safety / T3 (M18)
