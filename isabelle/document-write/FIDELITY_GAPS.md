@@ -62,19 +62,20 @@ actually mutates) unblocks most of the rest.
 - Still open (elsewhere): recovery still created only once via reassign;
   promotion/relocation not yet coupled to routing/primary handoff outcomes.
 
-### A5. No translog, Lucene write or replica apply in the System write path — **PARTIAL M75/M87/M88**
+### A5. No translog, Lucene write or replica apply in the System write path — **PARTIAL M75/M87–M89**
 - **Fixed (M75) primary path:** `pes_lucene` / `pes_translog` / last loc; accept
   does Lucene → translog append → map → mark processed; capture/crash use
   primary Lucene/translog.
 - **Fixed (M87) replica apply:** `sys_replica_apply` runs `replica_apply_step`;
   `Replica_success` only via `sys_replica_apply_success` (apply then record);
   failures via `sys_replication_record_failure` without inventing apply.
-- **Fixed (M88) permit effects:** `res_global_checkpoint`; 
+- **Fixed (M88) permit effects:** `res_global_checkpoint`;
   `sys_replica_permit_acquire` runs `acquire_replica_permit_with_effects`
   (term → GCP → MSU) before apply; apply/success require `op_active > 0`.
-- **Still open:** `post_write_refresh` / `lcp_mark_persisted` unwired;
-  after-write `loc` still free (A7); replica Lucene/translog still absent
-  (map+LCP only).
+- **Fixed (M89):** after-write sync marks primary LCP persisted; refresh finish
+  with a location runs `post_write_refresh` on listeners.
+- **Still open:** after-write `loc` still free (A7); replica Lucene/translog
+  still absent (map+LCP only).
 
 ### A6. Crash model is detached; durability claims untested
 - Model: `System.thy:831-841`, `Crash_Durability.thy:28-66`. `sys_crash` resets

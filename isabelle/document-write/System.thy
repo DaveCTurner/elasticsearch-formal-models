@@ -1096,12 +1096,24 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "sys_after_write st = Some awa \<Longrightarrow>
      awa_sync_pending awa \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_after_write := Some (sync_after_write awa)\<rparr>)"
+       (st\<lparr>
+          sys_after_write := Some (sync_after_write awa),
+          sys_primary := (sys_primary st)\<lparr>
+            pes_lcp :=
+              lcp_mark_persisted
+                (lcp_processed_checkpoint (pes_lcp (sys_primary st)))
+                (pes_lcp (sys_primary st))
+          \<rparr>
+        \<rparr>)"
 | sys_after_write_finish_refresh:
     "sys_after_write st = Some awa \<Longrightarrow>
      awa_refresh_pending awa \<Longrightarrow>
+     awa_location awa = Some loc \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_after_write := Some (after_write_finish_refresh awa)\<rparr>)"
+       (st\<lparr>
+          sys_after_write := Some (after_write_finish_refresh awa),
+          sys_listeners := post_write_refresh policy loc (sys_listeners st)
+        \<rparr>)"
 | sys_after_write_clear:
     "sys_after_write st = Some awa \<Longrightarrow>
      after_write_may_respond awa \<Longrightarrow>
@@ -1551,7 +1563,7 @@ proof -
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case (sys_after_write_finish_refresh awa)
+    case (sys_after_write_finish_refresh awa loc policy)
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
@@ -2092,13 +2104,15 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_after_write_finish_refresh awa)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  case (sys_after_write_finish_refresh awa loc policy)
+  then have "sys_recovery st' = sys_recovery st"
+    and "rls_allowed (sys_listeners st') = rls_allowed (sys_listeners st)"
+    by (simp_all add: post_write_refresh_def fire_covered_listeners_def
+                      add_refresh_listener_def engine_refresh_external_tracked_def
+                      engine_refresh_external_def lucene_refresh_def Let_def
+                 split: refresh_policy.splits)
+  with assms(1) show ?thesis
+    by (simp add: system_listeners_allowed_after_recovery_def split: option.splits)
 next
   case (sys_after_write_clear awa)
   then have eqs: "sys_recovery st' = sys_recovery st"
@@ -2541,7 +2555,7 @@ next
   then have "sys_replication st' = sys_replication st" by simp
   then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
-  case (sys_after_write_finish_refresh awa)
+  case (sys_after_write_finish_refresh awa loc policy)
   then have "sys_replication st' = sys_replication st" by simp
   then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
