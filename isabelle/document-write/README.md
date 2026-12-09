@@ -195,7 +195,7 @@ Define at M1: `acked`, `realtime_visible`, `search_visible`, `refreshed_for`,
 
 ```text
 theorem seqno_occ_correct:              (* T3 — M18 *)
-theorem acked_realtime_get_visible:     (* T2 — M19 *)
+theorem acked_realtime_get_visible_on_reachable: (* T2 — M19, restated M90 *)
 theorem acked_refreshed_search_visible: (* T1 — M20 *)
 ```
 

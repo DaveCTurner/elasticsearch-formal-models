@@ -59,13 +59,29 @@ actually mutates) unblocks most of the rest.
   engine ingredients; establishment lemmas
   `primary_write_establishes_acked_id_live` and
   `primary_index_then_refresh_establishes_t1` added.
-- Not met: `acked_realtime_get_visible_on_reachable` (`Safety.thy` ~520) still
-  *assumes* `system_acked_id_live st document_id v` (ack ∧ live ∧ synced) and
-  does not use `system_reachable`; `acked_refreshed_search_visible_on_reachable`
-  likewise assumes `system_acked_refreshed_indexed`. Required: an ack implies
-  the live entry, derived from reachability; T1/T2 = every ack ⟹ visible.
-- M90 (plan only, `steps/M90.md`): last-accepted-id + ack⟹live invariant;
-  theory edits were reverted uncommitted.
+- Before M90: `acked_realtime_get_visible_on_reachable` *assumed*
+  `system_acked_id_live st document_id v` (ack ∧ live ∧ synced) and did not use
+  `system_reachable`.
+- Attempted in M90 (T2 half): accepted primary writes record receipts
+  (`sys_accepted_writes`); `sys_mark_primary_applied` binds an accepted receipt
+  to the replication op; new step `sys_ack_write` records the bound receipt in
+  `sys_acked_writes` when `system_ack_ok`; crash clears receipts, binding and
+  acks. `system_realtime_get` follows Java's primary realtime get
+  (`InternalEngine.java:931-1083`, `getVersionForRead` 1189-1228). Reachable
+  invariant `system_write_receipts_ok` (induction over every step). T2 is now
+  `system_reachable st ∧ w ∈ sys_acked_writes st ⟹ realtime get of wr_id w =
+  result of w or of a later accepted write to the same id`;
+  `system_acked_id_live` and its lemmas are removed; `acked_write_reachable`
+  shows the premise is satisfiable. Limits: acks since the last crash only
+  (crash durability is A6); add-document writes rely on Java's
+  `assertDocDoesNotExist` (`InternalEngine.java:2234`, 2417-2435); the get
+  reads `pes_lucene` as the refreshed INTERNAL view.
+- Not met: T1. `acked_refreshed_search_visible_on_reachable` still assumes
+  `system_acked_refreshed_indexed` (EXTERNAL visibility is in the premise).
+  M91 groundwork is in the tree but no T1 theorem uses it yet: a
+  `sys_refreshed_writes` ghost set by every step that runs an EXTERNAL refresh
+  on `sys_listeners`, `sys_recovery_post_recovery` no longer replaces the
+  listeners (see A9), and a new `sys_primary_post_recovery` step.
 
 ### A2. T3 only restates the definition of the primary step — **OPEN**
 - Model: `Safety.thy:15-57` proves `accept ⟷ primary_occ_ok`, where
@@ -115,7 +131,10 @@ actually mutates) unblocks most of the rest.
   `sys_replication_reset` after ack; `rop_targets` sampled from `rt_in_sync` at
   mark-primary, fan-out/response/stale/fail gated on it, `allocation_id`
   replaces `replica_id` (M86); `Replica_success` recorded only together with a
-  replica apply (M87).
+  replica apply (M87). M90 (for A1) replaced the `pes_last_translog_loc ≠ None`
+  guard: `sys_mark_primary_applied` now needs an accepted write receipt and an
+  op not yet primary-applied, and binds that receipt; `sys_ack_write` acks only
+  the bound receipt; crash resets the replication op.
 - Not met: `system_ack_ok` is still a global flag, not an event tied to a
   write. `mark_primary_applied` completes the primary's pending action without
   acquiring one per target, so `replication_may_ack` holds right after
@@ -220,9 +239,14 @@ actually mutates) unblocks most of the rest.
 - Promotion (`pps_lcp`), Recovery (`rec_lcp`, `rec_version_map`, `rec_target_lucene`),
   Relocation (`rel_searcher`, `rel_listeners`, unused `rel_tracker`) are copies.
   Gap-fill, resync, recovery and handoff never touch `sys_primary`/`sys_replica`.
-  `sys_recovery_post_recovery` *overwrites* `sys_listeners` with
-  `rec_listeners` (the only way `rls_allowed` becomes true), erasing searcher
-  history. Two unrelated trackers: `sys_tracker` vs `srv_tracker` in `sys_routing`;
+  `sys_recovery_post_recovery` *overwrote* `sys_listeners` with
+  `rec_listeners` (the only way `rls_allowed` became true), erasing searcher
+  history. Since M90's snapshot it only enables the existing `sys_listeners`,
+  and `sys_primary_post_recovery` models the primary's own `postRecovery`
+  (`IndexShard.java:2182-2215`: refresh, then read-allowed). Still conflated: a
+  peer target's post-recovery enables the primary's listeners (in Java the
+  source primary is already started), and the target's own listeners stay a
+  private copy in `rec_listeners`. Two unrelated trackers: `sys_tracker` vs `srv_tracker` in `sys_routing`;
   `system_gcp_ok` is only about `sys_tracker`; `fail_shard_copy`/recovery do not
   feed it.
 - Why it matters: "no lost acked writes across failover/recovery/relocation" is

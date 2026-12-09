@@ -33,7 +33,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `system_guarantee_holds` / listeners after recovery | Composition of above | Record fields | LTS skeleton M26; Doc_Id_Lock steps M27 | `System` |
 | `sys_acquire_doc_lock` / `sys_primary_write_locked` | `InternalEngine` uid lock around index/delete | Held id set | One global held set; no timed wait | `System` |
 | `seqno_occ_correct` (T3) | Primary OCC path | Primary write step | Single-state until M41 | `Safety` |
-| `acked_realtime_get_visible` (T2) | Realtime get + ack | Composition wiring | Wiring assume until M42 | `Safety` |
+| `acked_realtime_get_visible_on_reachable` (T2) | `InternalEngine.get` realtime path + ack | Write receipts, `sys_ack_write`, reachable invariant `system_write_receipts_ok` (M90) | Acks since last crash (A6); add-document rely `assertDocDoesNotExist` | `Safety` / `System` |
 | `acked_refreshed_search_visible` (T1) | EXTERNAL after refresh + ack | Composition wiring | Assume visible until M43 | `Safety` |
 | `recovery_fail` / `relocation_fail` / bump fail-throw | Fault alphabets M21–M23 | No-op / failed phase | Component-level | Phase F |
 | `fail_shard_copy` / `shard_copy_may_serve` | Shard failure → routing / in-sync | CS RMW + set update | No silent serve after fail (M33) | `Shard_Failure` / `System` |
@@ -45,7 +45,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `sys_cs_view` / refresh / adversary RMW / rmw-from-view | Master failover as stale CS + failed-late RMW (A13) | Local view vs register | Stale success refused (M39) | `Stale_Cluster_State` / `System` |
 | `system_acked` / `system_refreshed_for` / `system_serving_*` / visibility | Predicate shapes over System reachable (M40) | System fields | No new headlines yet | `Predicates_System` |
 | `seqno_occ_correct_on_reachable` / crash clears OCC | T3 across disruption (M41) | Primary live map + crash restore | Stale ifSeqNo rejected after crash | `Safety` |
-| `acked_realtime_get_visible_on_reachable` | T2 across disruption (M42) | Ack + realtime map | Crash clears realtime premise; failed copies not serving | `Safety` |
+| `serving_realtime_required_for_correct_copy` | T2 across disruption (M42) | Routing | Failed copies not serving; crash clears receipts and acks | `Safety` |
 | `acked_refreshed_search_visible_on_reachable` | T1 across disruption (M43) | Ack + EXTERNAL listeners | Failed copies not search-serving | `Safety` |
 | `update_auto_id_timestamp` / `may_have_been_indexed_before` | `InternalEngine.updateAutoIdTimestamp` / `mayHaveBeenIndexedBefore` | maxSeen/maxUnsafe clocks | Append-only strategy M46 | `Auto_Id` |
 | `find_safe_commit_point` / `safe_commit_info` / `peer_recovery_starting_*` | `CombinedDeletionPolicy.findSafeCommitPoint` / `IndexShard.doLocalRecovery` | max_seq_no ≤ GCP; start LCP+1 / GCP+1 | Wired Recovery+System (M55) | `Safe_Commit` / `Recovery` |

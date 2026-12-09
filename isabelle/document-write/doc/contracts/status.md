@@ -345,7 +345,7 @@ Not a substitute for theory text.
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | `acked_realtime_get_visible` — acked live id ⇒ realtime from version map, no EXTERNAL. |
+| Guarantee | `acked_realtime_get_visible_on_reachable` (M90) — on reachable states, every write acked since the last crash: realtime get returns its result or that of a later accepted write to the same id. |
 
 ## Safety / T1 (M20)
 
