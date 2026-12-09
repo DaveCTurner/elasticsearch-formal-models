@@ -148,12 +148,14 @@ Not a substitute for theory text.
 | Guarantee | CS update (M65): allowed during handoff; primary refuses fabricated in-sync IDs; removes unknown aids from pending/checkpoints. |
 | Rely | Callers maintain in-sync checkpoint map completeness. |
 
-## Replication_Operation (M11)
+## Replication_Operation (M11 / M68)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | Ack requires primary applied. |
 | Guarantee | Ack requires replica success count ≥ required replicas. |
+| Guarantee | PendingActions (M68): ack requires finished ∧ ¬failed; no ack while pending. |
+| Guarantee | Last pending complete finishes; fail_pending blocks finish. |
 | Rely | Primary apply success from Primary_Write / Replica_Apply path. |
 
 ## Realtime_Get (M12)
