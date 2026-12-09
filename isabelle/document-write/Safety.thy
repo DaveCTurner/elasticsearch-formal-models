@@ -276,13 +276,14 @@ text \<open>
   write, whose realtime get returns its content.
 \<close>
 
-lemma acked_write_reachable:
+lemma acked_write_witness:
   fixes required :: nat and gcp :: seq_no and t :: primary_term
     and cs :: cluster_state and d :: document_id and c :: document_content
     and orig :: operation_origin
   shows "\<exists>st w. system_reachable st \<and> w \<in> sys_acked_writes st
-                \<and> wr_id w = d \<and> wr_kind w = Primary_index \<and> wr_content w = c
-                \<and> system_realtime_get st d = Realtime_from_internal c"
+                \<and> sys_accepted_writes st = {w}
+                \<and> \<not> rls_allowed (sys_listeners st)
+                \<and> wr_id w = d \<and> wr_kind w = Primary_index \<and> wr_content w = c"
 proof -
   define req where "req =
     \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
@@ -376,83 +377,118 @@ proof -
     by (simp add: s5_def)
   have acc5: "sys_accepted_writes s5 = {w}"
     by (simp add: s5_def s4_def acc3)
-  from acked_realtime_get_visible_on_reachable[OF r5 acked5] acc5
-  have "system_realtime_get s5 (wr_id w) = write_get_result w"
-    by auto
-  then have "system_realtime_get s5 d = Realtime_from_internal c"
-    by (simp add: w_def write_receipt_of_def write_get_result_def req_def)
+  have "\<not> rls_allowed (sys_listeners s5)"
+    by (simp add: s5_def s4_def s3_def system_apply_primary_write_preserves_allowed
+                  s2_def s1_def s0_def system_initial_def refresh_listeners_initial_def)
   moreover have "wr_id w = d" "wr_kind w = Primary_index" "wr_content w = c"
     by (simp_all add: w_def write_receipt_of_def req_def)
   ultimately show ?thesis
-    using r5 acked5 by blast
+    using r5 acked5 acc5 by blast
+qed
+
+lemma acked_write_reachable:
+  "\<exists>st w. system_reachable st \<and> w \<in> sys_acked_writes st
+          \<and> wr_id w = d \<and> wr_kind w = Primary_index \<and> wr_content w = c
+          \<and> system_realtime_get st d = Realtime_from_internal c"
+proof -
+  obtain st w where r: "system_reachable st" and acked: "w \<in> sys_acked_writes st"
+    and acc: "sys_accepted_writes st = {w}"
+    and w: "wr_id w = d" "wr_kind w = Primary_index" "wr_content w = c"
+    using acked_write_witness[of d c] by blast
+  from acked_realtime_get_visible_on_reachable[OF r acked] acc
+  have "system_realtime_get st (wr_id w) = write_get_result w"
+    by auto
+  then have "system_realtime_get st d = Realtime_from_internal c"
+    using w by (simp add: write_get_result_def)
+  then show ?thesis
+    using r acked w by blast
 qed
 
 subsection \<open>T1 — acked + refreshed \<Rightarrow> search-visible\<close>
 
 text \<open>
-  After an acked write that is indexed into the engine searcher history and an
-  EXTERNAL refresh (IMMEDIATE / completed WAIT_UNTIL), the id is EXTERNAL-visible.
+  M91 (FIDELITY_GAPS A1). A write is refreshed once a step runs an EXTERNAL
+  refresh of the primary's listener searcher after the write was accepted: the
+  refresh API or a scheduled refresh, an IMMEDIATE post-write refresh, a forced
+  refresh at the listener cap, or the post-recovery refresh. On every reachable
+  state each acked, refreshed write is returned by the EXTERNAL searcher with
+  its own result (content for an index, nothing for a delete), unless a later
+  write to the same id has been accepted. Scope: the primary's searcher only
+  (replica searchers, B18) and writes since the last crash (A6).
 \<close>
 
-definition system_acked_refreshed_indexed ::
-  "system_state \<Rightarrow> document_id \<Rightarrow> document_content \<Rightarrow> bool"
-  where
-  "system_acked_refreshed_indexed st document_id content \<longleftrightarrow>
-     system_ack_ok st
-     \<and> rls_allowed (sys_listeners st)
-     \<and> (\<exists>g. esh_last_change_gen (rls_searcher (sys_listeners st)) document_id = Some g
-          \<and> g < es_external_generation (esh_searcher (rls_searcher (sys_listeners st)))
-          \<and> lucene_docs (es_store (esh_searcher (rls_searcher (sys_listeners st))))
-                document_id = Some content)"
-
-theorem acked_refreshed_search_visible:
-  assumes "system_acked_refreshed_indexed st document_id content"
-  shows "engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external document_id =
-         Some content"
-  using assms
-  by (auto simp: system_acked_refreshed_indexed_def engine_visible_in_scope_def
-                 scope_generation_def lucene_visible_at_reader_def)
-
-lemma primary_index_then_refresh_establishes_t1:
-  assumes "primary_occ_ok (pes_version_map (sys_primary st)) req"
-    and "pwr_kind req = Primary_index"
-    and "rls_allowed (sys_listeners st)"
-    and "system_ack_ok
-           (st\<lparr>sys_primary := sys_primary (system_apply_primary_write req pt st),
-               sys_realtime := sys_realtime (system_apply_primary_write req pt st),
-               sys_listeners :=
-                 public_shard_refresh
-                   (sys_listeners (system_apply_primary_write req pt st))\<rparr>)"
-  shows "system_acked_refreshed_indexed
-           (st\<lparr>sys_primary := sys_primary (system_apply_primary_write req pt st),
-               sys_realtime := sys_realtime (system_apply_primary_write req pt st),
-               sys_listeners :=
-                 public_shard_refresh
-                   (sys_listeners (system_apply_primary_write req pt st))\<rparr>)
-           (pwr_id req) (pwr_content req)"
+theorem refreshed_search_visible_on_reachable:
+  assumes "system_reachable st"
+    and "w \<in> sys_refreshed_writes st"
+  shows "system_search_get st (wr_id w) = write_search_result w
+         \<or> receipt_superseded (sys_accepted_writes st) w"
 proof -
-  let ?st1 = "system_apply_primary_write req pt st"
-  let ?listeners = "public_shard_refresh (sys_listeners ?st1)"
-  let ?st2 = "st\<lparr>sys_primary := sys_primary ?st1,
-                 sys_realtime := sys_realtime ?st1,
-                 sys_listeners := ?listeners\<rparr>"
-  from assms(1-3) have
-    vis: "engine_visible_in_scope (rls_searcher ?listeners) Searcher_external (pwr_id req) =
-            Some (pwr_content req)"
-    by (rule system_index_write_then_refresh_external_visible)
-  from vis have
-    "\<exists>g. esh_last_change_gen (rls_searcher ?listeners) (pwr_id req) = Some g
-       \<and> g < es_external_generation (esh_searcher (rls_searcher ?listeners))
-       \<and> lucene_docs (es_store (esh_searcher (rls_searcher ?listeners))) (pwr_id req) =
-           Some (pwr_content req)"
-    by (auto simp: engine_visible_in_scope_def scope_generation_def
-                   lucene_visible_at_reader_def split: option.splits if_splits)
-  moreover from assms(3) have "rls_allowed ?listeners"
-    by (simp add: system_apply_primary_write_preserves_allowed
-                  public_shard_refresh_preserves_allowed)
-  ultimately show ?thesis
-    using assms(4)
-    by (simp add: system_acked_refreshed_indexed_def)
+  have "system_search_receipts_ok st"
+    using assms(1) by (rule system_reachable_search_receipts_ok)
+  then show ?thesis
+    using assms(2)
+    by (auto simp: system_search_receipts_ok_def search_receipts_ok_def
+                   system_search_get_def)
+qed
+
+theorem acked_refreshed_search_visible_on_reachable:
+  assumes "system_reachable st"
+    and "w \<in> sys_acked_writes st"
+    and "w \<in> sys_refreshed_writes st"
+  shows "system_search_get st (wr_id w) = write_search_result w
+         \<or> receipt_superseded (sys_accepted_writes st) w"
+  using assms(1,3) by (rule refreshed_search_visible_on_reachable)
+
+corollary acked_refreshed_index_search_visible_on_reachable:
+  assumes "system_reachable st"
+    and "w \<in> sys_acked_writes st"
+    and "w \<in> sys_refreshed_writes st"
+    and "wr_kind w = Primary_index"
+  shows "system_search_visible st (wr_id w) (wr_content w)
+         \<or> receipt_superseded (sys_accepted_writes st) w"
+proof -
+  have "rls_allowed (sys_listeners st)"
+    using system_reachable_refreshed_allowed[OF assms(1)] assms(3)
+    by (auto simp: system_refreshed_allowed_def)
+  then show ?thesis
+    using acked_refreshed_search_visible_on_reachable[OF assms(1-3)] assms(4)
+    by (auto simp: system_search_visible_def system_search_get_def
+                   write_search_result_def)
+qed
+
+text \<open>
+  Non-vacuity: after the acked write of \<open>acked_write_witness\<close>, the primary's
+  post-recovery refresh makes reads allowed and covers the write, which search
+  then returns.
+\<close>
+
+lemma acked_refreshed_write_reachable:
+  "\<exists>st w. system_reachable st \<and> w \<in> sys_acked_writes st \<and> w \<in> sys_refreshed_writes st
+          \<and> wr_id w = d \<and> wr_kind w = Primary_index \<and> wr_content w = c
+          \<and> system_search_visible st d c"
+proof -
+  obtain s w where r: "system_reachable s" and acked: "w \<in> sys_acked_writes s"
+    and acc: "sys_accepted_writes s = {w}"
+    and na: "\<not> rls_allowed (sys_listeners s)"
+    and w: "wr_id w = d" "wr_kind w = Primary_index" "wr_content w = c"
+    using acked_write_witness[of d c] by blast
+  define s' where "s' =
+    s\<lparr>sys_listeners := public_shard_refresh (enable_refresh_listeners (sys_listeners s)),
+      sys_refreshed_writes := sys_accepted_writes s\<rparr>"
+  have "system_step s s'"
+    unfolding s'_def by (rule sys_primary_post_recovery[OF na])
+  with r have r': "system_reachable s'"
+    by (rule document_write_system.reachable_step)
+  have acked': "w \<in> sys_acked_writes s'" and refr': "w \<in> sys_refreshed_writes s'"
+    and acc': "sys_accepted_writes s' = {w}"
+    using acked acc by (simp_all add: s'_def)
+  have "\<not> receipt_superseded (sys_accepted_writes s') w"
+    using acc' by (simp add: receipt_superseded_def)
+  then have "system_search_visible s' (wr_id w) (wr_content w)"
+    using acked_refreshed_index_search_visible_on_reachable[OF r' acked' refr' w(2)]
+    by blast
+  then show ?thesis
+    using r' acked' refr' w by blast
 qed
 
 lemma immediate_refresh_exposes_indexed_doc:
@@ -491,26 +527,6 @@ lemma system_primary_occ_ok_ignores_promotion:
   "system_primary_occ_ok (st\<lparr>sys_promotion := promotion\<rparr>) req =
      system_primary_occ_ok st req"
   by (simp add: system_primary_occ_ok_def)
-
-lemma system_acked_refreshed_stable_under_relocation_fail:
-  assumes "sys_relocation st = Some rel"
-    and "rel_phase rel \<noteq> Relocation_handed_off"
-    and "rel_phase rel \<noteq> Relocation_failed"
-  shows "system_acked_refreshed_indexed
-           (st\<lparr>sys_relocation := Some (relocation_fail rel)\<rparr>) document_id content =
-         system_acked_refreshed_indexed st document_id content"
-  using assms
-  by (simp add: system_acked_refreshed_indexed_def relocation_fail_def)
-
-lemma system_acked_refreshed_stable_under_recovery_fail:
-  assumes "sys_recovery st = Some rec"
-    and "rec_phase rec \<noteq> Recovery_post_recovery"
-    and "rec_phase rec \<noteq> Recovery_failed"
-  shows "system_acked_refreshed_indexed
-           (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>) document_id content =
-         system_acked_refreshed_indexed st document_id content"
-  using assms
-  by (simp add: system_acked_refreshed_indexed_def recovery_fail_def)
 
 subsection \<open>T3 across disruption (M41)\<close>
 
@@ -643,74 +659,9 @@ lemma serving_realtime_required_for_correct_copy:
 subsection \<open>T1 across disruption (M43)\<close>
 
 text \<open>
-  Acked + EXTERNAL-refreshed content remains search-visible on reachable states.
-  Disruption that leaves listeners/ack alone preserves T1; failed copies do not
-  serve search; search-visible implies refreshed_for.
+  T1 itself is stated on reachable states above. Failed copies do not serve
+  search, and search-visible implies refreshed_for.
 \<close>
-
-theorem acked_refreshed_search_visible_on_reachable:
-  assumes "system_reachable st"
-    and idx: "system_acked_refreshed_indexed st document_id content"
-  shows "engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external document_id =
-           Some content"
-    and "system_search_visible st document_id content"
-    and "system_refreshed_for st document_id"
-proof -
-  from idx show
-    "engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external document_id =
-       Some content"
-    by (rule acked_refreshed_search_visible)
-  from idx have vis:
-    "engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external document_id =
-       Some content"
-    by (rule acked_refreshed_search_visible)
-  from idx have allowed: "rls_allowed (sys_listeners st)"
-    by (simp add: system_acked_refreshed_indexed_def)
-  from allowed vis show "system_search_visible st document_id content"
-    by (simp add: system_search_visible_def)
-  from allowed vis show "system_refreshed_for st document_id"
-    by (simp add: system_refreshed_for_def)
-qed
-
-lemma system_acked_refreshed_implies_refined:
-  assumes "system_acked_refreshed_indexed st document_id content"
-  shows "system_acked st"
-    and "system_search_visible st document_id content"
-    and "system_refreshed_for st document_id"
-proof -
-  from assms show "system_acked st"
-    by (simp add: system_acked_refreshed_indexed_def system_acked_def)
-  from assms have vis:
-    "engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external document_id =
-       Some content"
-    by (rule acked_refreshed_search_visible)
-  from assms have allowed: "rls_allowed (sys_listeners st)"
-    by (simp add: system_acked_refreshed_indexed_def)
-  from allowed vis show "system_search_visible st document_id content"
-    by (simp add: system_search_visible_def)
-  from allowed vis show "system_refreshed_for st document_id"
-    by (simp add: system_refreshed_for_def)
-qed
-
-lemma system_acked_refreshed_stable_under_messages:
-  "system_acked_refreshed_indexed (st\<lparr>sys_messages := b\<rparr>) document_id content =
-     system_acked_refreshed_indexed st document_id content"
-  by (simp add: system_acked_refreshed_indexed_def)
-
-lemma system_acked_refreshed_stable_under_baseline:
-  "system_acked_refreshed_indexed (st\<lparr>sys_baseline := b\<rparr>) document_id content =
-     system_acked_refreshed_indexed st document_id content"
-  by (simp add: system_acked_refreshed_indexed_def)
-
-lemma system_acked_refreshed_stable_under_cs_observer_set:
-  "system_acked_refreshed_indexed (system_set_cs_observer st obs) document_id content =
-     system_acked_refreshed_indexed st document_id content"
-proof -
-  have "system_ack_ok (system_set_cs_observer st obs) = system_ack_ok st"
-    by simp
-  then show ?thesis
-    by (simp add: system_acked_refreshed_indexed_def system_set_cs_observer_def)
-qed
 
 lemma serving_search_requires_allowed_listeners:
   assumes "system_serving_search st aid"

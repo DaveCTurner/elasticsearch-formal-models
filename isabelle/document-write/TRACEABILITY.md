@@ -34,7 +34,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `sys_acquire_doc_lock` / `sys_primary_write_locked` | `InternalEngine` uid lock around index/delete | Held id set | One global held set; no timed wait | `System` |
 | `seqno_occ_correct` (T3) | Primary OCC path | Primary write step | Single-state until M41 | `Safety` |
 | `acked_realtime_get_visible_on_reachable` (T2) | `InternalEngine.get` realtime path + ack | Write receipts, `sys_ack_write`, reachable invariant `system_write_receipts_ok` (M90) | Acks since last crash (A6); add-document rely `assertDocDoesNotExist` | `Safety` / `System` |
-| `acked_refreshed_search_visible` (T1) | EXTERNAL after refresh + ack | Composition wiring | Assume visible until M43 | `Safety` |
+| `acked_refreshed_search_visible_on_reachable` (T1) | EXTERNAL search after `IndexShard.refresh` / IMMEDIATE / forced / post-recovery refresh + ack | Refresh-event ghost `sys_refreshed_writes`, reachable invariant `system_search_receipts_ok` (M91) | Primary searcher only (B18); since last crash (A6) | `Safety` / `System` |
 | `recovery_fail` / `relocation_fail` / bump fail-throw | Fault alphabets M21–M23 | No-op / failed phase | Component-level | Phase F |
 | `fail_shard_copy` / `shard_copy_may_serve` | Shard failure → routing / in-sync | CS RMW + set update | No silent serve after fail (M33) | `Shard_Failure` / `System` |
 | `fail_node_copies` | Node failure → all copies on node | Fold of shard fail | Allocation list = node contents (M34) | `Shard_Failure` / `System` |
@@ -46,7 +46,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `system_acked` / `system_refreshed_for` / `system_serving_*` / visibility | Predicate shapes over System reachable (M40) | System fields | No new headlines yet | `Predicates_System` |
 | `seqno_occ_correct_on_reachable` / crash clears OCC | T3 across disruption (M41) | Primary live map + crash restore | Stale ifSeqNo rejected after crash | `Safety` |
 | `serving_realtime_required_for_correct_copy` | T2 across disruption (M42) | Routing | Failed copies not serving; crash clears receipts and acks | `Safety` |
-| `acked_refreshed_search_visible_on_reachable` | T1 across disruption (M43) | Ack + EXTERNAL listeners | Failed copies not search-serving | `Safety` |
+| `failed_copy_not_search_serving` | T1 across disruption (M43) | Routing + listeners | Failed copies not search-serving; crash clears receipts and refresh events | `Safety` |
 | `update_auto_id_timestamp` / `may_have_been_indexed_before` | `InternalEngine.updateAutoIdTimestamp` / `mayHaveBeenIndexedBefore` | maxSeen/maxUnsafe clocks | Append-only strategy M46 | `Auto_Id` |
 | `find_safe_commit_point` / `safe_commit_info` / `peer_recovery_starting_*` | `CombinedDeletionPolicy.findSafeCommitPoint` / `IndexShard.doLocalRecovery` | max_seq_no ≤ GCP; start LCP+1 / GCP+1 | Wired Recovery+System (M55) | `Safe_Commit` / `Recovery` |
 | `advance_max_seq_no_of_updates` / `msu_allows_append_only` | `InternalEngine.maxSeqNoOfUpdatesOrDeletes` / `Engine#getMaxSeqNoOfUpdatesOrDeletes` | MSU ≤ processed ⇒ append-only candidate | Wired in M51 plan | `Max_Seq_No_Of_Updates` |

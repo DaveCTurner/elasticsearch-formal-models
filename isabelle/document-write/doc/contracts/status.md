@@ -351,7 +351,7 @@ Not a substitute for theory text.
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | `acked_refreshed_search_visible` — acked + EXTERNAL-visible content. |
+| Guarantee | `acked_refreshed_search_visible_on_reachable` (M91) — on reachable states, every write acked and covered by a later EXTERNAL refresh since the last crash: EXTERNAL search returns its result unless a later write to the same id was accepted. |
 | Guarantee | IMMEDIATE refresh after index exposes doc on EXTERNAL. |
 
 ## Safety / Phase-F independence (M24)

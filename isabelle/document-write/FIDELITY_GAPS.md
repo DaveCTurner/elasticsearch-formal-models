@@ -76,12 +76,28 @@ actually mutates) unblocks most of the rest.
   (crash durability is A6); add-document writes rely on Java's
   `assertDocDoesNotExist` (`InternalEngine.java:2234`, 2417-2435); the get
   reads `pes_lucene` as the refreshed INTERNAL view.
-- Not met: T1. `acked_refreshed_search_visible_on_reachable` still assumes
-  `system_acked_refreshed_indexed` (EXTERNAL visibility is in the premise).
-  M91 groundwork is in the tree but no T1 theorem uses it yet: a
-  `sys_refreshed_writes` ghost set by every step that runs an EXTERNAL refresh
-  on `sys_listeners`, `sys_recovery_post_recovery` no longer replaces the
-  listeners (see A9), and a new `sys_primary_post_recovery` step.
+- Attempted in M91 (T1 half): ghost `sys_refreshed_writes`, set to the
+  accepted writes by every step that runs an EXTERNAL refresh on the primary's
+  listeners (refresh API or scheduled, forced at the listener cap, IMMEDIATE
+  post-write, post-recovery) and cleared by crash; `sys_recovery_post_recovery`
+  no longer erases the searcher (A9); new `sys_primary_post_recovery`
+  (`IndexShard.java:2182-2215`). Reachable invariants `system_search_receipts_ok`
+  and `system_refreshed_allowed` (induction over every step). T1 is now
+  `system_reachable st ∧ w ∈ sys_acked_writes st ∧ w ∈ sys_refreshed_writes st
+  ⟹ EXTERNAL search of wr_id w = result of w, or a later write to the same id
+  was accepted`; for an index write the corollary gives `system_search_visible`
+  (search allowed and returns the content). `system_acked_refreshed_indexed`
+  and its lemmas are removed; `acked_refreshed_write_reachable` shows the
+  premises are satisfiable. Limits: the primary's searcher only (B18); for a
+  superseded write the search result is unconstrained (the searcher keeps only
+  the latest doc, not Java's point-in-time reader); whether an IMMEDIATE or
+  WAIT_UNTIL ack implies the refresh is A8.
+- Bar check after M91: (1) the premises of T1/T2 are reachability, the ack
+  event and (T1) the refresh event, with no visibility premise; (2) both follow
+  from reachable invariants proved over every step; (3) the ack ⟹ visible
+  criterion holds in every later state up to the next crash. Still OPEN: crash
+  clears acks, so "in every later state" does not hold across a crash; an acked
+  write surviving a crash needs translog replay (A6).
 
 ### A2. T3 only restates the definition of the primary step — **OPEN**
 - Model: `Safety.thy:15-57` proves `accept ⟷ primary_occ_ok`, where
@@ -205,6 +221,9 @@ actually mutates) unblocks most of the rest.
   `capture_baseline` copies *all* Lucene docs (unflushed ones count as durable);
   `lucene_flush` keeps all docs. `db_lcp_persisted` stays -1 (no `lcp_mark_persisted`).
   Version map restored to `lvm_initial`, no translog replay.
+  Since M90/M91 `sys_crash` also resets the replication op and clears write
+  receipts, acks and refresh events (so T1/T2 cover acks since the last
+  crash); the listener searcher is still kept.
 - Java: restart from last commit + translog replay; unsynced ASYNC ops are lost;
   in-flight ops/permits die with the node; crashed primary does not keep serving
   at the old term.

@@ -3523,6 +3523,492 @@ next
   then show ?case using system_step_preserves_write_receipts by blast
 qed
 
+subsection \<open>Refreshed writes and the EXTERNAL searcher (M91, FIDELITY_GAPS A1)\<close>
+
+text \<open>
+  An EXTERNAL refresh of the primary's listener searcher covers every write
+  accepted before it. Each refreshed write stays EXTERNAL-visible with its own
+  result until a later write to the same id is accepted. The searcher keeps
+  only the latest Lucene doc per id, so the stale version that Java's EXTERNAL
+  reader still shows between a superseding write and the next refresh is not
+  represented; for a superseded write nothing is claimed.
+\<close>
+
+definition write_search_result :: "write_receipt \<Rightarrow> document_content option" where
+  "write_search_result w =
+     (case wr_kind w of
+        Primary_index \<Rightarrow> Some (wr_content w)
+      | Primary_delete \<Rightarrow> None)"
+
+definition receipt_superseded :: "write_receipt set \<Rightarrow> write_receipt \<Rightarrow> bool" where
+  "receipt_superseded ws w \<longleftrightarrow>
+     (\<exists>w' \<in> ws. wr_id w' = wr_id w \<and> wr_seq_no w < wr_seq_no w')"
+
+definition system_search_get :: "system_state \<Rightarrow> document_id \<Rightarrow> document_content option" where
+  "system_search_get st d =
+     engine_visible_in_scope (rls_searcher (sys_listeners st)) Searcher_external d"
+
+definition search_receipts_ok ::
+  "engine_searcher_with_history \<Rightarrow> write_receipt set \<Rightarrow> write_receipt set \<Rightarrow> bool"
+  where
+  "search_receipts_ok esh accepted refreshed \<longleftrightarrow>
+     es_external_generation (esh_searcher esh)
+       \<le> lucene_reader_generation (es_store (esh_searcher esh))
+     \<and> (\<forall>w \<in> accepted.
+          receipt_superseded accepted w
+          \<or> (lucene_docs (es_store (esh_searcher esh)) (wr_id w) = write_search_result w
+             \<and> (\<exists>g. esh_last_change_gen esh (wr_id w) = Some g
+                    \<and> g \<le> lucene_reader_generation (es_store (esh_searcher esh)))))
+     \<and> refreshed \<subseteq> accepted
+     \<and> (\<forall>w \<in> refreshed.
+          receipt_superseded accepted w
+          \<or> engine_visible_in_scope esh Searcher_external (wr_id w) = write_search_result w)"
+
+definition system_search_receipts_ok :: "system_state \<Rightarrow> bool" where
+  "system_search_receipts_ok st \<longleftrightarrow>
+     search_receipts_ok (rls_searcher (sys_listeners st))
+       (sys_accepted_writes st) (sys_refreshed_writes st)"
+
+lemma receipt_superseded_insert:
+  "receipt_superseded ws w \<Longrightarrow> receipt_superseded (insert w' ws) w"
+  by (auto simp: receipt_superseded_def)
+
+lemma rls_searcher_public_shard_refresh:
+  "rls_searcher (public_shard_refresh l) =
+     (if rls_allowed l then engine_refresh_external_tracked (rls_searcher l)
+      else rls_searcher l)"
+  by (simp add: public_shard_refresh_def fire_covered_listeners_def)
+
+lemma rls_searcher_force_refresh_for_wait_until:
+  "rls_searcher (force_refresh_for_wait_until max_listeners l) =
+     (if rls_allowed l \<and> \<not> length (rls_listeners l) < max_listeners
+      then engine_refresh_external_tracked (rls_searcher l)
+      else rls_searcher l)"
+  by (simp add: force_refresh_for_wait_until_def refresh_with_source_def
+                rls_searcher_public_shard_refresh)
+
+lemma rls_searcher_post_write_refresh:
+  "rls_searcher (post_write_refresh policy loc l) =
+     (if rls_allowed l \<and> policy = Refresh_immediate
+      then engine_refresh_external_tracked (rls_searcher l)
+      else rls_searcher l)"
+  by (simp add: post_write_refresh_def fire_covered_listeners_def
+                add_refresh_listener_def
+           split: refresh_policy.splits)
+
+lemma rls_enable_refresh_listeners [simp]:
+  "rls_searcher (enable_refresh_listeners l) = rls_searcher l"
+  "rls_allowed (enable_refresh_listeners l)"
+  by (simp_all add: enable_refresh_listeners_def)
+
+lemma search_receipts_initial:
+  "search_receipts_ok engine_searcher_with_history_initial {} {}"
+  by (simp add: search_receipts_ok_def engine_searcher_with_history_initial_def
+                engine_searcher_initial_def lucene_initial_def)
+
+lemma search_receipts_refresh:
+  assumes inv: "search_receipts_ok esh accepted refreshed"
+  shows "search_receipts_ok (engine_refresh_external_tracked esh) accepted accepted"
+proof -
+  let ?es = "esh_searcher esh"
+  let ?r = "lucene_reader_generation (es_store ?es)"
+  let ?esh' = "engine_refresh_external_tracked esh"
+  have docs: "lucene_docs (es_store (esh_searcher ?esh')) = lucene_docs (es_store ?es)"
+    and gen: "lucene_reader_generation (es_store (esh_searcher ?esh')) = Suc ?r"
+    and ext: "es_external_generation (esh_searcher ?esh') = Suc ?r"
+    and hist: "esh_last_change_gen ?esh' = esh_last_change_gen esh"
+    by (simp_all add: engine_refresh_external_tracked_def engine_refresh_external_def
+                      lucene_refresh_def Let_def)
+  have acc: "\<forall>w \<in> accepted.
+               receipt_superseded accepted w
+               \<or> (lucene_docs (es_store ?es) (wr_id w) = write_search_result w
+                  \<and> (\<exists>g. esh_last_change_gen esh (wr_id w) = Some g \<and> g \<le> ?r))"
+    using inv by (simp add: search_receipts_ok_def)
+  have acc': "\<forall>w \<in> accepted.
+                receipt_superseded accepted w
+                \<or> (lucene_docs (es_store (esh_searcher ?esh')) (wr_id w) = write_search_result w
+                   \<and> (\<exists>g. esh_last_change_gen ?esh' (wr_id w) = Some g
+                          \<and> g \<le> lucene_reader_generation (es_store (esh_searcher ?esh'))))"
+  proof
+    fix w
+    assume "w \<in> accepted"
+    with acc have "receipt_superseded accepted w
+                   \<or> (lucene_docs (es_store ?es) (wr_id w) = write_search_result w
+                      \<and> (\<exists>g. esh_last_change_gen esh (wr_id w) = Some g \<and> g \<le> ?r))"
+      by blast
+    then show "receipt_superseded accepted w
+               \<or> (lucene_docs (es_store (esh_searcher ?esh')) (wr_id w) = write_search_result w
+                  \<and> (\<exists>g. esh_last_change_gen ?esh' (wr_id w) = Some g
+                         \<and> g \<le> lucene_reader_generation (es_store (esh_searcher ?esh'))))"
+      using docs gen hist le_SucI by auto
+  qed
+  have vis: "\<forall>w \<in> accepted.
+               receipt_superseded accepted w
+               \<or> engine_visible_in_scope ?esh' Searcher_external (wr_id w) = write_search_result w"
+  proof
+    fix w
+    assume "w \<in> accepted"
+    with acc have "receipt_superseded accepted w
+                   \<or> (lucene_docs (es_store ?es) (wr_id w) = write_search_result w
+                      \<and> (\<exists>g. esh_last_change_gen esh (wr_id w) = Some g \<and> g \<le> ?r))"
+      by blast
+    then show "receipt_superseded accepted w
+               \<or> engine_visible_in_scope ?esh' Searcher_external (wr_id w) = write_search_result w"
+    proof
+      assume "receipt_superseded accepted w"
+      then show ?thesis by blast
+    next
+      assume "lucene_docs (es_store ?es) (wr_id w) = write_search_result w
+              \<and> (\<exists>g. esh_last_change_gen esh (wr_id w) = Some g \<and> g \<le> ?r)"
+      then obtain g where d: "lucene_docs (es_store ?es) (wr_id w) = write_search_result w"
+        and g: "esh_last_change_gen esh (wr_id w) = Some g" "g \<le> ?r"
+        by blast
+      have "engine_visible_in_scope ?esh' Searcher_external (wr_id w) = write_search_result w"
+        using d g docs ext hist
+        by (simp add: engine_visible_in_scope_def scope_generation_def
+                      lucene_visible_at_reader_def)
+      then show ?thesis by blast
+    qed
+  qed
+  show ?thesis
+    using acc' vis gen ext by (simp add: search_receipts_ok_def)
+qed
+
+lemma search_receipts_write:
+  assumes inv: "search_receipts_ok esh accepted refreshed"
+    and fresh: "\<forall>w \<in> accepted. wr_seq_no w < wr_seq_no wn"
+    and docs_self: "lucene_docs (es_store (esh_searcher esh')) (wr_id wn) = write_search_result wn"
+    and docs_other: "\<And>d. d \<noteq> wr_id wn \<Longrightarrow>
+       lucene_docs (es_store (esh_searcher esh')) d = lucene_docs (es_store (esh_searcher esh)) d"
+    and hist: "esh_last_change_gen esh' =
+       (esh_last_change_gen esh)(wr_id wn \<mapsto> lucene_reader_generation (es_store (esh_searcher esh)))"
+    and gen: "lucene_reader_generation (es_store (esh_searcher esh')) =
+       lucene_reader_generation (es_store (esh_searcher esh))"
+    and ext: "es_external_generation (esh_searcher esh') = es_external_generation (esh_searcher esh)"
+  shows "search_receipts_ok esh' (insert wn accepted) refreshed"
+proof -
+  let ?r = "lucene_reader_generation (es_store (esh_searcher esh))"
+  have acc: "\<forall>w \<in> accepted.
+               receipt_superseded accepted w
+               \<or> (lucene_docs (es_store (esh_searcher esh)) (wr_id w) = write_search_result w
+                  \<and> (\<exists>g. esh_last_change_gen esh (wr_id w) = Some g \<and> g \<le> ?r))"
+    and wf: "es_external_generation (esh_searcher esh) \<le> ?r"
+    and sub: "refreshed \<subseteq> accepted"
+    and refr: "\<forall>w \<in> refreshed.
+                 receipt_superseded accepted w
+                 \<or> engine_visible_in_scope esh Searcher_external (wr_id w) = write_search_result w"
+    using inv by (simp_all add: search_receipts_ok_def)
+  have sup_new: "receipt_superseded (insert wn accepted) w"
+    if "w \<in> accepted" "wr_id w = wr_id wn" for w
+    using that fresh by (auto simp: receipt_superseded_def)
+  have vis_other: "engine_visible_in_scope esh' Searcher_external d =
+                     engine_visible_in_scope esh Searcher_external d"
+    if "d \<noteq> wr_id wn" for d
+    using that docs_other[OF that] hist ext
+    by (simp add: engine_visible_in_scope_def scope_generation_def
+                  lucene_visible_at_reader_def
+             split: option.splits)
+  have acc': "\<forall>w \<in> insert wn accepted.
+                receipt_superseded (insert wn accepted) w
+                \<or> (lucene_docs (es_store (esh_searcher esh')) (wr_id w) = write_search_result w
+                   \<and> (\<exists>g. esh_last_change_gen esh' (wr_id w) = Some g
+                          \<and> g \<le> lucene_reader_generation (es_store (esh_searcher esh'))))"
+  proof
+    fix w
+    assume "w \<in> insert wn accepted"
+    then consider (new) "w = wn" | (old) "w \<in> accepted" by blast
+    then show "receipt_superseded (insert wn accepted) w
+               \<or> (lucene_docs (es_store (esh_searcher esh')) (wr_id w) = write_search_result w
+                  \<and> (\<exists>g. esh_last_change_gen esh' (wr_id w) = Some g
+                         \<and> g \<le> lucene_reader_generation (es_store (esh_searcher esh'))))"
+    proof cases
+      case new
+      then show ?thesis using docs_self hist gen by simp
+    next
+      case old
+      show ?thesis
+      proof (cases "wr_id w = wr_id wn")
+        case True
+        then show ?thesis using sup_new[OF old] by blast
+      next
+        case False
+        from old acc have
+          "receipt_superseded accepted w
+           \<or> (lucene_docs (es_store (esh_searcher esh)) (wr_id w) = write_search_result w
+              \<and> (\<exists>g. esh_last_change_gen esh (wr_id w) = Some g \<and> g \<le> ?r))"
+          by blast
+        then show ?thesis
+          using False docs_other[OF False] hist gen receipt_superseded_insert
+          by auto
+      qed
+    qed
+  qed
+  have refr': "\<forall>w \<in> refreshed.
+                 receipt_superseded (insert wn accepted) w
+                 \<or> engine_visible_in_scope esh' Searcher_external (wr_id w) = write_search_result w"
+  proof
+    fix w
+    assume w: "w \<in> refreshed"
+    show "receipt_superseded (insert wn accepted) w
+          \<or> engine_visible_in_scope esh' Searcher_external (wr_id w) = write_search_result w"
+    proof (cases "wr_id w = wr_id wn")
+      case True
+      then show ?thesis using sup_new w sub by blast
+    next
+      case False
+      from w refr have
+        "receipt_superseded accepted w
+         \<or> engine_visible_in_scope esh Searcher_external (wr_id w) = write_search_result w"
+        by blast
+      then show ?thesis
+        using vis_other[OF False] receipt_superseded_insert by auto
+    qed
+  qed
+  show ?thesis
+    using acc' refr' wf sub gen ext by (auto simp: search_receipts_ok_def)
+qed
+
+lemma engine_index_tracked_fields:
+  "lucene_docs (es_store (esh_searcher (engine_index_tracked d c esh))) =
+     (lucene_docs (es_store (esh_searcher esh)))(d \<mapsto> c)"
+  "lucene_reader_generation (es_store (esh_searcher (engine_index_tracked d c esh))) =
+     lucene_reader_generation (es_store (esh_searcher esh))"
+  "es_external_generation (esh_searcher (engine_index_tracked d c esh)) =
+     es_external_generation (esh_searcher esh)"
+  "esh_last_change_gen (engine_index_tracked d c esh) =
+     (esh_last_change_gen esh)(d \<mapsto> lucene_reader_generation (es_store (esh_searcher esh)))"
+  by (simp_all add: engine_index_tracked_def engine_index_def lucene_index_def Let_def)
+
+lemma engine_delete_tracked_fields:
+  "lucene_docs (es_store (esh_searcher (engine_delete_tracked d esh))) =
+     (lucene_docs (es_store (esh_searcher esh)))(d := None)"
+  "lucene_reader_generation (es_store (esh_searcher (engine_delete_tracked d esh))) =
+     lucene_reader_generation (es_store (esh_searcher esh))"
+  "es_external_generation (esh_searcher (engine_delete_tracked d esh)) =
+     es_external_generation (esh_searcher esh)"
+  "esh_last_change_gen (engine_delete_tracked d esh) =
+     (esh_last_change_gen esh)(d \<mapsto> lucene_reader_generation (es_store (esh_searcher esh)))"
+  by (simp_all add: engine_delete_tracked_def lucene_delete_def Let_def)
+
+lemma system_search_receipts_initial:
+  "system_search_receipts_ok (system_initial required initial_gcp term initial_cs)"
+  using search_receipts_initial
+  by (simp add: system_search_receipts_ok_def system_initial_def
+                refresh_listeners_initial_def)
+
+lemma system_search_receipts_same:
+  assumes "system_search_receipts_ok st"
+    and "rls_searcher (sys_listeners st') = rls_searcher (sys_listeners st)"
+    and "sys_accepted_writes st' = sys_accepted_writes st"
+    and "sys_refreshed_writes st' = sys_refreshed_writes st"
+  shows "system_search_receipts_ok st'"
+  using assms by (simp add: system_search_receipts_ok_def)
+
+lemma system_search_receipts_refreshed:
+  assumes "system_search_receipts_ok st"
+    and "rls_searcher (sys_listeners st') =
+           engine_refresh_external_tracked (rls_searcher (sys_listeners st))"
+    and "sys_accepted_writes st' = sys_accepted_writes st"
+    and "sys_refreshed_writes st' = sys_accepted_writes st"
+  shows "system_search_receipts_ok st'"
+  using assms
+    search_receipts_refresh[of "rls_searcher (sys_listeners st)"
+      "sys_accepted_writes st" "sys_refreshed_writes st"]
+  by (simp add: system_search_receipts_ok_def)
+
+lemma system_apply_primary_write_preserves_search_receipts:
+  assumes inv: "system_search_receipts_ok st"
+    and wr: "system_write_receipts_ok st"
+  shows "system_search_receipts_ok (system_apply_primary_write req pt st)"
+proof (cases "primary_occ_ok (pes_version_map (sys_primary st)) req")
+  case False
+  then show ?thesis
+    using inv
+    by (simp add: system_search_receipts_ok_def system_apply_primary_write_reject
+                  system_apply_primary_write_preserves_receipt_fields)
+next
+  case True
+  let ?st' = "system_apply_primary_write req pt st"
+  let ?n = "lcp_max_seq_no (pes_lcp (sys_primary st)) + 1"
+  let ?wn = "write_receipt_of req ?n"
+  let ?esh = "rls_searcher (sys_listeners st)"
+  have acc: "sys_accepted_writes ?st' = insert ?wn (sys_accepted_writes st)"
+    and srch: "rls_searcher (sys_listeners ?st') =
+                 (case pwr_kind req of
+                    Primary_index \<Rightarrow> engine_index_tracked (pwr_id req) (pwr_content req) ?esh
+                  | Primary_delete \<Rightarrow> engine_delete_tracked (pwr_id req) ?esh)"
+    using True by (rule system_apply_primary_write_accept)+
+  have fresh: "\<forall>w \<in> sys_accepted_writes st. wr_seq_no w < wr_seq_no ?wn"
+    using wr by (auto simp: system_write_receipts_ok_def write_receipt_of_def)
+  have base: "search_receipts_ok ?esh (sys_accepted_writes st) (sys_refreshed_writes st)"
+    using inv by (simp add: system_search_receipts_ok_def)
+  have "search_receipts_ok (rls_searcher (sys_listeners ?st'))
+          (insert ?wn (sys_accepted_writes st)) (sys_refreshed_writes st)"
+  proof (cases "pwr_kind req")
+    case Primary_index
+    show ?thesis
+      unfolding srch Primary_index primary_write_kind.case
+      by (rule search_receipts_write[OF base fresh])
+         (simp_all add: engine_index_tracked_fields write_search_result_def
+                        write_receipt_of_def Primary_index)
+  next
+    case Primary_delete
+    show ?thesis
+      unfolding srch Primary_delete primary_write_kind.case
+      by (rule search_receipts_write[OF base fresh])
+         (simp_all add: engine_delete_tracked_fields write_search_result_def
+                        write_receipt_of_def Primary_delete)
+  qed
+  then show ?thesis
+    using acc
+    by (simp add: system_search_receipts_ok_def
+                  system_apply_primary_write_preserves_receipt_fields)
+qed
+
+lemma system_step_preserves_search_receipts:
+  assumes inv: "system_search_receipts_ok st"
+    and wr: "system_write_receipts_ok st"
+    and step: "system_step st st'"
+  shows "system_search_receipts_ok st'"
+  using step inv
+proof (cases rule: system_step.cases)
+  case sys_public_shard_refresh
+  show ?thesis
+  proof (cases "rls_allowed (sys_listeners st)")
+    case True
+    show ?thesis
+      by (rule system_search_receipts_refreshed[OF inv])
+         (use sys_public_shard_refresh True in
+            \<open>simp_all add: rls_searcher_public_shard_refresh\<close>)
+  next
+    case False
+    show ?thesis
+      by (rule system_search_receipts_same[OF inv])
+         (use sys_public_shard_refresh False in
+            \<open>auto simp: rls_searcher_public_shard_refresh\<close>)
+  qed
+next
+  case sys_primary_post_recovery
+  show ?thesis
+    by (rule system_search_receipts_refreshed[OF inv])
+       (use sys_primary_post_recovery in
+          \<open>simp_all add: rls_searcher_public_shard_refresh\<close>)
+next
+  case (sys_force_refresh_wait_until max_listeners)
+  show ?thesis
+  proof (cases "rls_allowed (sys_listeners st)
+                \<and> \<not> length (rls_listeners (sys_listeners st)) < max_listeners")
+    case True
+    show ?thesis
+      by (rule system_search_receipts_refreshed[OF inv])
+         (use sys_force_refresh_wait_until True in
+            \<open>simp_all add: rls_searcher_force_refresh_for_wait_until\<close>)
+  next
+    case False
+    show ?thesis
+      by (rule system_search_receipts_same[OF inv])
+         (use sys_force_refresh_wait_until False in
+            \<open>auto simp: rls_searcher_force_refresh_for_wait_until\<close>)
+  qed
+next
+  case (sys_after_write_finish_refresh awa loc policy)
+  show ?thesis
+  proof (cases "rls_allowed (sys_listeners st) \<and> policy = Refresh_immediate")
+    case True
+    show ?thesis
+      by (rule system_search_receipts_refreshed[OF inv])
+         (use sys_after_write_finish_refresh True in
+            \<open>simp_all add: rls_searcher_post_write_refresh\<close>)
+  next
+    case False
+    show ?thesis
+      by (rule system_search_receipts_same[OF inv])
+         (use sys_after_write_finish_refresh False in
+            \<open>auto simp: rls_searcher_post_write_refresh\<close>)
+  qed
+next
+  case (sys_primary_write_locked req pt)
+  then show ?thesis
+    using inv wr by (simp add: system_apply_primary_write_preserves_search_receipts)
+next
+  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  then show ?thesis
+    using inv
+    by (simp add: system_search_receipts_ok_def
+                  system_apply_replica_permit_preserves_receipts
+                  system_apply_replica_permit_preserves_listeners)
+next
+  case sys_crash
+  then show ?thesis
+    using inv by (simp add: system_search_receipts_ok_def search_receipts_ok_def)
+qed (simp_all add: system_search_receipts_ok_def system_set_cs_observer_def)
+
+lemma system_reachable_search_receipts_ok:
+  "system_reachable st \<Longrightarrow> system_search_receipts_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def by (auto simp: system_search_receipts_initial)
+next
+  case (reachable_step state state')
+  then show ?case
+    using system_step_preserves_search_receipts system_reachable_write_receipts_ok
+    by blast
+qed
+
+text \<open>
+  A refresh only runs on read-allowed listeners, and nothing disables them, so
+  once some write has been refreshed the primary's search is allowed.
+\<close>
+
+definition system_refreshed_allowed :: "system_state \<Rightarrow> bool" where
+  "system_refreshed_allowed st \<longleftrightarrow>
+     (sys_refreshed_writes st \<noteq> {} \<longrightarrow> rls_allowed (sys_listeners st))"
+
+lemma rls_allowed_post_write_refresh:
+  "rls_allowed (post_write_refresh policy loc l) = rls_allowed l"
+  by (simp add: post_write_refresh_def fire_covered_listeners_def
+                add_refresh_listener_def
+           split: refresh_policy.splits)
+
+lemma system_step_preserves_refreshed_allowed:
+  assumes inv: "system_refreshed_allowed st"
+    and step: "system_step st st'"
+  shows "system_refreshed_allowed st'"
+  using step inv
+proof (cases rule: system_step.cases)
+  case (sys_primary_write_locked req pt)
+  then show ?thesis
+    using inv
+    by (simp add: system_refreshed_allowed_def system_apply_primary_write_preserves_allowed
+                  system_apply_primary_write_preserves_receipt_fields)
+next
+  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  then show ?thesis
+    using inv
+    by (simp add: system_refreshed_allowed_def
+                  system_apply_replica_permit_preserves_receipts
+                  system_apply_replica_permit_preserves_listeners)
+qed (auto simp: system_refreshed_allowed_def system_set_cs_observer_def
+                public_shard_refresh_preserves_allowed force_refresh_preserves_allowed
+                rls_allowed_post_write_refresh)
+
+lemma system_reachable_refreshed_allowed:
+  "system_reachable st \<Longrightarrow> system_refreshed_allowed st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def
+    by (auto simp: system_refreshed_allowed_def system_initial_def)
+next
+  case (reachable_step state state')
+  then show ?case using system_step_preserves_refreshed_allowed by blast
+qed
+
 end
 
 
