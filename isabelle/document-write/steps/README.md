@@ -150,7 +150,9 @@ its brief. Write the next brief after reading the previous report.
 | M48 | [M48.md](M48.md) | Safe_Commit | done ([M48-report.md](M48-report.md)) |
 | M48-R | [M48-R.md](M48-R.md) | Review Safe_Commit | done ([M48-R-report.md](M48-R-report.md)) |
 | M48-C | [M48-C.md](M48-C.md) | Safe_Commit contracts | done ([M48-C-report.md](M48-C-report.md)) |
-| M49 | — | trimUnsafeCommits | pending |
+| M49 | [M49.md](M49.md) | trimUnsafeCommits | done ([M49-report.md](M49-report.md)) |
+| M49-R | [M49-R.md](M49-R.md) | Review trimUnsafeCommits | done ([M49-R-report.md](M49-R-report.md)) |
+| M49-C | [M49-C.md](M49-C.md) | trimUnsafeCommits contracts | done ([M49-C-report.md](M49-C-report.md)) |
 | M50 | — | Safe commit in recovery | pending |
 | M51 | — | Public Refresh API | pending |
 | M52 | — | Refresh sources / scheduled | pending |

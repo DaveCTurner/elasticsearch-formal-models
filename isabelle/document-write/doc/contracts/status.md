@@ -219,6 +219,14 @@ Not a substitute for theory text.
 | Guarantee | Nonempty list always yields Some (fallback oldest). |
 | Guarantee | recovery_starting_seq_no = localCheckpoint + 1. |
 
+## trimUnsafeCommits (M49)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | If tip already safe, trim is a no-op. |
+| Guarantee | If tip unsafe and safe ∈ commits, trimmed tip = safe. |
+| Guarantee | find_safe_index_commit returns only commits with max_seq_no ≤ GCP. |
+
 ## Safety / T3 (M18)
 
 | Role | Claim |

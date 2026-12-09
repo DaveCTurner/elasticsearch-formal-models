@@ -132,7 +132,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M47-R/C | done |
 | M48 | done (Safe_Commit) |
 | M48-R/C | done |
-| M49–M56 | pending (Phase H — Java fidelity; see §8) |
+| M49 | done (trimUnsafeCommits) |
+| M49-R/C | done |
+| M50–M56 | pending (Phase H — Java fidelity; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

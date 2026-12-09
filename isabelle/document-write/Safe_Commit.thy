@@ -106,4 +106,82 @@ lemma newest_preferred_when_both_safe:
   using assms
   by (simp add: find_safe_commit_point_def commit_is_safe_for_gcp_def)
 
+subsection \<open>trimUnsafeCommits (M49)\<close>
+
+text \<open>
+  Java \<^verbatim>\<open>Store.trimUnsafeCommits\<close>: find the safe commit for the last synced
+  GCP; if it is not already the newest commit, commit a new tip based on that
+  safe point so Lucene drops later (unsafe) commits. We model the resulting
+  commit list as the oldest-to-safe prefix (head remains a safe tip for GCP).
+\<close>
+
+fun prefix_through_commit ::
+  "index_commit_list \<Rightarrow> index_commit_info \<Rightarrow> index_commit_list"
+  where
+  "prefix_through_commit [] safe = []"
+| "prefix_through_commit (c # cs) safe =
+     (if c = safe then [c] else c # prefix_through_commit cs safe)"
+
+definition trim_unsafe_commits ::
+  "index_commit_list \<Rightarrow> seq_no \<Rightarrow> index_commit_list"
+  where
+  "trim_unsafe_commits commits gcp =
+     (case find_safe_commit_point commits gcp of
+        None \<Rightarrow> commits
+      | Some safe \<Rightarrow>
+          (if commits \<noteq> [] \<and> last commits = safe then commits
+           else prefix_through_commit commits safe))"
+
+definition find_safe_index_commit ::
+  "index_commit_list \<Rightarrow> seq_no \<Rightarrow> index_commit_info option"
+  where
+  "find_safe_index_commit commits gcp =
+     (case find_safe_commit_point commits gcp of
+        None \<Rightarrow> None
+      | Some c \<Rightarrow>
+          (if ic_max_seq_no c \<le> gcp then Some c else None))"
+
+lemma trim_empty_noop:
+  "trim_unsafe_commits [] gcp = []"
+  by (simp add: trim_unsafe_commits_def find_safe_commit_point_def)
+
+lemma trim_when_tip_already_safe:
+  assumes "commits \<noteq> []"
+    and "find_safe_commit_point commits gcp = Some (last commits)"
+  shows "trim_unsafe_commits commits gcp = commits"
+  using assms by (simp add: trim_unsafe_commits_def)
+
+lemma prefix_through_last_is_safe:
+  assumes "safe \<in> set commits"
+  shows "prefix_through_commit commits safe \<noteq> []"
+    and "last (prefix_through_commit commits safe) = safe"
+  using assms by (induction commits) auto
+
+lemma trim_prefix_ends_at_safe:
+  assumes "find_safe_commit_point commits gcp = Some safe"
+    and "commits \<noteq> []"
+    and "last commits \<noteq> safe"
+    and "safe \<in> set commits"
+  shows "last (trim_unsafe_commits commits gcp) = safe"
+  using assms prefix_through_last_is_safe
+  by (simp add: trim_unsafe_commits_def)
+
+lemma find_safe_index_commit_implies_max_le_gcp:
+  assumes "find_safe_index_commit commits gcp = Some c"
+  shows "ic_max_seq_no c \<le> gcp"
+proof -
+  from assms obtain a where
+    "find_safe_commit_point commits gcp = Some a"
+    and "ic_max_seq_no a \<le> gcp"
+    and "c = a"
+    by (auto simp: find_safe_index_commit_def split: option.splits if_splits)
+  then show ?thesis by simp
+qed
+
+lemma find_safe_index_commit_none_when_fallback_unsafe:
+  assumes "find_safe_commit_point commits gcp = Some c"
+    and "\<not> (ic_max_seq_no c \<le> gcp)"
+  shows "find_safe_index_commit commits gcp = None"
+  using assms by (simp add: find_safe_index_commit_def)
+
 end
