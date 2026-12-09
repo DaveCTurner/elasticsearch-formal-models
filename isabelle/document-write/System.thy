@@ -2,7 +2,7 @@ theory System
   imports
     Transition_System Doc_Id_Lock
     Primary_Write Replica_Apply Replication_Tracker Replication_Operation
-    Realtime_Get Refresh_Listeners Primary_Promotion Recovery Relocation
+    Realtime_Get Refresh_Listeners Refresh_API Primary_Promotion Recovery Relocation
     Shard_Failure Message_Bag Crash_Durability Stale_Cluster_State
 begin
 
@@ -413,6 +413,9 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
   sys_mark_primary_applied:
     "system_step st
        (st\<lparr>sys_replication := mark_primary_applied (sys_replication st)\<rparr>)"
+| sys_public_shard_refresh:
+    "system_step st
+       (st\<lparr>sys_listeners := public_shard_refresh (sys_listeners st)\<rparr>)"
 | sys_recovery_fail_step:
     "sys_recovery st = Some rec \<Longrightarrow>
      rec_phase rec \<noteq> Recovery_post_recovery \<Longrightarrow>
@@ -706,6 +709,16 @@ proof (cases)
                  system_listeners_allowed_after_recovery st"
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
+next
+  case sys_public_shard_refresh
+  then have rec_eq: "sys_recovery st' = sys_recovery st" by simp
+  from sys_public_shard_refresh
+  have allowed_eq:
+    "rls_allowed (sys_listeners st') = rls_allowed (sys_listeners st)"
+    by (simp add: public_shard_refresh_preserves_allowed)
+  show ?thesis
+    using assms(1) rec_eq allowed_eq
+    by (auto simp: system_listeners_allowed_after_recovery_def split: option.split)
 next
   case (sys_recovery_fail_step rec)
   then show ?thesis
@@ -1044,6 +1057,10 @@ proof (cases)
   case sys_mark_primary_applied
   then show ?thesis
     by (simp add: system_ack_ok_def mark_primary_applied_def replication_may_ack_def)
+next
+  case sys_public_shard_refresh
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next
   case (sys_recovery_fail_step rec)
   then have "sys_replication st' = sys_replication st" by simp

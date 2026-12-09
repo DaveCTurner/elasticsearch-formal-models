@@ -51,7 +51,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `lcp_processed_pending` / `advance_processed_checkpoint` | `LocalCheckpointTracker.processedSeqNo` / `updateCheckpoint` | Mark any seqno; advance while next set | Finite set + card fuel vs CountedBitSet maps (M52) | `Local_Checkpoint_Tracker` |
 | `operation_origin` / `treat_document_failure_as_tragic` | `Engine.Operation.Origin` / `treatDocumentFailureAsTragicError` | Origin on ops; tragic by origin (M53) | Throttle / isRecovery helpers | `Operation_Origin` |
 | `inner_noop` / `apply_noop_to_lucene` / `fill_seq_no_gaps_noops` | `InternalEngine.innerNoOp` / `applyNoOpToLucene` / `fillSeqNoGaps` | Lucene tombstone + translog + LCP (M54) | Tombstone set ghost; opaque translog payload | `Engine_NoOp` |
-| *(Phase H)* TransportShardRefresh / refresh(source) | Public refresh API | Pending M56–M57 | Only PostWriteRefresh | `Refresh_API` |
+| `public_shard_refresh` / `sys_public_shard_refresh` | `TransportShardRefreshAction` / `IndexShard.refresh` | Explicit EXTERNAL refresh (M56) | Sources/forceRefresh in M57 | `Refresh_API` / `System` |
 | *(Phase H)* tracker modes / pendingInSync wait / dual terms / permits | `ReplicationTracker` / `IndexShard.bumpPrimaryTerm` / permits | Pending M63–M69 | Coarse tracker / single term | TBD |
 
 Phase H (M50–M71) extends rows from the independent fidelity audit
