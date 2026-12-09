@@ -45,9 +45,13 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `acked_realtime_get_visible_on_reachable` | T2 across disruption (M42) | Ack + realtime map | Crash clears realtime premise; failed copies not serving | `Safety` |
 | `acked_refreshed_search_visible_on_reachable` | T1 across disruption (M43) | Ack + EXTERNAL listeners | Failed copies not search-serving | `Safety` |
 | `update_auto_id_timestamp` / `may_have_been_indexed_before` | `InternalEngine.updateAutoIdTimestamp` / `mayHaveBeenIndexedBefore` | maxSeen/maxUnsafe clocks | Append-only strategy M46 | `Auto_Id` |
-| `find_safe_commit_point` / `safe_commit_info` | `CombinedDeletionPolicy.findSafeCommitPoint` / `SafeCommitInfo` | max_seq_no ≤ GCP | trimUnsafe M49; recovery start M50 | `Safe_Commit` |
-| *(Phase H)* TransportShardRefresh / refresh(source) | Public refresh API | Pending M51–M52 | Only PostWriteRefresh | `Refresh_API` |
-| *(Phase H)* soft-deletes recovery auto_id=-1 | `LuceneChangesSnapshot` | Pending M53–M54 | Rare path | TBD |
+| `find_safe_commit_point` / `safe_commit_info` | `CombinedDeletionPolicy.findSafeCommitPoint` / `SafeCommitInfo` | max_seq_no ≤ GCP | trimUnsafe M49; recovery start M55 | `Safe_Commit` |
+| `advance_max_seq_no_of_updates` / `msu_allows_append_only` | `InternalEngine.maxSeqNoOfUpdatesOrDeletes` / `Engine#getMaxSeqNoOfUpdatesOrDeletes` | MSU ≤ processed ⇒ append-only candidate | Replica plan M51 | `Max_Seq_No_Of_Updates` |
+| *(Phase H)* replica OpVsLucene strategies | `plan*AsNonPrimary` | Pending M51 | Coarse skip/stale/apply | `Replica_Apply` |
+| *(Phase H)* LCP bitsets / Origins / NoOp | `LocalCheckpointTracker` / `Operation.Origin` / `innerNoOp` | Pending M52–M54 | Contiguous-only / LCP bump | TBD |
+| *(Phase H)* TransportShardRefresh / refresh(source) | Public refresh API | Pending M56–M57 | Only PostWriteRefresh | `Refresh_API` |
+| *(Phase H)* tracker modes / pendingInSync wait / dual terms / permits | `ReplicationTracker` / `IndexShard.bumpPrimaryTerm` / permits | Pending M63–M69 | Coarse tracker / single term | TBD |
 
-Phase G (M25–M43) will extend rows as syncer, peer-recovery, failure, and
-unassign/reassign rules land. Lucene segment/merge remains deliberately absent.
+Phase H (M50–M71) extends rows from the independent fidelity audit
+(engine gaps + shared-state interleavings). Lucene segment/merge remains
+deliberately absent.

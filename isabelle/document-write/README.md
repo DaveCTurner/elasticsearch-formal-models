@@ -134,7 +134,7 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M48-R/C | done |
 | M49 | done (trimUnsafeCommits) |
 | M49-R/C | done |
-| M50–M56 | pending (Phase H — Java fidelity; see §8) |
+| M50–M71 | pending (Phase H — audit fidelity + interleavings; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 
@@ -200,10 +200,12 @@ Subject: `Local_Checkpoint_Tracker` (M4), `Live_Version_Map` (M5), `Translog` (M
 Then System composition (M17), T3/T2/T1 (M18–M20), Phase F (M21–M24),
 Phase G (M25–M43): System LTS, syncer/peer-recovery fidelity, shard/node
 failure, unassign/reassign, A3/A4/A13, Predicates, T1–T3 across disruption.
-Phase H (M44–M56): raise fidelity to Java for bug hunting — auto-generated
-IDs; safe commits in recovery; explicit/public refresh API; obscure rare
-paths. Prefer faithfulness over thin abstractions. Lucene segments remain
-out of scope unless a rare path needs a minimal commit userData hook.
+Phase H (M44–M71): raise fidelity from independent Java vs model audit —
+engine/replica gaps; auto-ID / safe-commit / public refresh; fine-grained
+multi-thread shared-state interleavings (ReplicationTracker, dual primary
+terms, permits, pendingActions). Prefer faithfulness over thin abstractions.
+Lucene segments remain out of scope unless a rare path needs a minimal
+commit userData hook.
 
 Full table and characterizing theorems: store plan / [DESIGN.md](DESIGN.md);
 Java loci: [steps/M0-java-notes.md](steps/M0-java-notes.md).
@@ -248,16 +250,33 @@ one shared-object effect per step when interleaving matters. Session:
 | M47 | Auto_Id durable commit userData + restore/propagate |
 | M48 | Safe_Commit findSafeCommitPoint / SafeCommitInfo |
 | M49 | trimUnsafeCommits |
-| M50 | Safe commit → recovery starting seqno |
-| M51 | Public Refresh API (shard refresh step) |
-| M52 | Refresh sources / scheduled / post_recovery |
-| M53 | Rare: soft-deletes recovery ops without auto_id |
-| M54 | Rare misc: optimize-auto-id off; get-from-translog; unpromotable refresh |
-| M55 | System wire-up of H alphabet |
-| M56 | H characterizing invariants |
+| M50 | `maxSeqNoOfUpdatesOrDeletes` clock + advance |
+| M51 | Replica plan: skipLucene / staleOp / append-only / normal |
+| M52 | LCP processed bitset + out-of-order mark |
+| M53 | `Operation.Origin` + tragic failure by origin |
+| M54 | NoOp as first-class Lucene+translog+LCP op |
+| M55 | Safe commit → recovery starting seqno |
+| M56 | Public Refresh API (EXTERNAL shard refresh) |
+| M57 | Refresh sources + WAIT_UNTIL forceRefresh |
+| M58 | VersionType / MATCH_* primary OCC |
+| M59 | LiveVersionMap dual current/old |
+| M60 | Translog Durability REQUEST/ASYNC + syncAfterWrite |
+| M61 | Retention leases + SoftDeletesPolicy.minRetainedSeqNo |
+| M62 | Rare misc (auto_id=-1; optimize off; unpromotable refresh) |
+| M63 | Tracker mode bits (primaryMode / handoff / relocated) |
+| M64 | pendingInSync wait/notify alphabet |
+| M65 | updateFromMaster ‖ handoff interleaving |
+| M66 | Dual primary terms (pending vs operation) |
+| M67 | IndexShardOperationPermits vs in-flight writes |
+| M68 | ReplicationOperation pendingActions fan-out |
+| M69 | Replica permit side effects before apply |
+| M70 | System wire-up of H + concurrent steps |
+| M71 | H characterizing invariants (incl. interleaving safety) |
 
 Close each M≥1 with M\<n\>-R then M\<n\>-C; tag `m<n>`. Phase G/H keep Lucene
 segment/merge out of scope (except minimal commit userData hooks in H).
+Milestones from independent audit (engine + shared-state interleavings), not
+only named auto-ID / safe-commit / public-refresh examples.
 
 ## 9. Decisions recorded at M0
 
