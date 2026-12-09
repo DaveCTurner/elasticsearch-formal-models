@@ -1,0 +1,135 @@
+theory Shard_Failure
+  imports Cluster_State Replication_Tracker
+begin
+
+section \<open>Shard copy failure\<close>
+
+text \<open>
+  Fail one shard copy (M33): remove it from serving / in-sync sets and record
+  failure via cluster-state RMW. Characterizes that a failed copy does not keep
+  silently serving.
+\<close>
+
+record shard_routing_view =
+  srv_assigned :: "allocation_id set"
+  srv_serving :: "allocation_id set"
+  srv_failed :: "allocation_id set"
+  srv_primary :: "allocation_id option"
+  srv_tracker :: replication_tracker
+  srv_cluster :: cluster_state_register
+
+definition shard_routing_initial ::
+  "seq_no \<Rightarrow> cluster_state \<Rightarrow> shard_routing_view"
+  where
+  "shard_routing_initial initial_gcp initial_cs =
+     \<lparr>
+       srv_assigned = {},
+       srv_serving = {},
+       srv_failed  = {},
+       srv_primary = None,
+       srv_tracker = replication_tracker_initial initial_gcp,
+       srv_cluster = \<lparr>cluster_state_value = initial_cs\<rparr>
+     \<rparr>"
+
+definition remove_from_in_sync ::
+  "allocation_id \<Rightarrow> replication_tracker \<Rightarrow> replication_tracker"
+  where
+  "remove_from_in_sync aid tracker =
+     tracker\<lparr>
+       rt_in_sync           := rt_in_sync tracker - {aid},
+       rt_local_checkpoints := (rt_local_checkpoints tracker)(aid := None),
+       rt_pending_in_sync   := rt_pending_in_sync tracker - {aid}
+     \<rparr>"
+
+definition fail_shard_copy ::
+  "allocation_id \<Rightarrow> cluster_state_modify \<Rightarrow> cluster_state_outcome \<Rightarrow>
+     shard_routing_view \<Rightarrow> shard_routing_view"
+  where
+  "fail_shard_copy aid modify_step outcome st =
+     (if aid \<notin> srv_assigned st \<or> aid \<in> srv_failed st then st
+      else if \<not> cluster_state_rmw_allowed
+                  (cluster_state_value (srv_cluster st)) modify_step outcome
+           then st
+      else if outcome = Cluster_state_failed \<or> outcome = Cluster_state_thrown
+           then st
+      else
+        st\<lparr>
+          srv_serving := srv_serving st - {aid},
+          srv_failed  := insert aid (srv_failed st),
+          srv_primary :=
+            (if srv_primary st = Some aid then None else srv_primary st),
+          srv_tracker := remove_from_in_sync aid (srv_tracker st),
+          srv_cluster :=
+            srv_cluster st\<lparr>cluster_state_value :=
+              apply_cluster_state_rmw
+                (cluster_state_value (srv_cluster st)) modify_step outcome\<rparr>
+        \<rparr>)"
+
+definition shard_copy_may_serve ::
+  "shard_routing_view \<Rightarrow> allocation_id \<Rightarrow> bool"
+  where
+  "shard_copy_may_serve st aid \<longleftrightarrow>
+     aid \<in> srv_serving st \<and> aid \<notin> srv_failed st"
+
+lemma fail_removes_from_serving:
+  assumes "aid \<in> srv_assigned st"
+    and "aid \<notin> srv_failed st"
+    and "cluster_state_rmw_allowed
+           (cluster_state_value (srv_cluster st))
+           modify_step
+           (Cluster_state_success new_state)"
+  shows "aid \<notin> srv_serving
+           (fail_shard_copy aid modify_step (Cluster_state_success new_state) st)"
+    and "aid \<in> srv_failed
+           (fail_shard_copy aid modify_step (Cluster_state_success new_state) st)"
+  using assms by (simp_all add: fail_shard_copy_def)
+
+lemma fail_implies_not_serving:
+  assumes "aid \<in> srv_assigned st"
+    and "aid \<notin> srv_failed st"
+    and "cluster_state_rmw_allowed
+           (cluster_state_value (srv_cluster st))
+           modify_step
+           (Cluster_state_success new_state)"
+  shows "\<not> shard_copy_may_serve
+           (fail_shard_copy aid modify_step (Cluster_state_success new_state) st)
+           aid"
+  using assms
+  by (simp add: shard_copy_may_serve_def fail_shard_copy_def)
+
+lemma fail_clears_primary_if_same:
+  assumes "aid \<in> srv_assigned st"
+    and "aid \<notin> srv_failed st"
+    and "srv_primary st = Some aid"
+    and "cluster_state_rmw_allowed
+           (cluster_state_value (srv_cluster st))
+           modify_step
+           (Cluster_state_success new_state)"
+  shows "srv_primary
+           (fail_shard_copy aid modify_step (Cluster_state_success new_state) st) =
+         None"
+  using assms by (simp add: fail_shard_copy_def)
+
+lemma fail_removes_from_in_sync:
+  assumes "aid \<in> srv_assigned st"
+    and "aid \<notin> srv_failed st"
+    and "cluster_state_rmw_allowed
+           (cluster_state_value (srv_cluster st))
+           modify_step
+           (Cluster_state_success new_state)"
+  shows "aid \<notin> rt_in_sync
+           (srv_tracker
+              (fail_shard_copy aid modify_step
+                 (Cluster_state_success new_state) st))"
+  using assms by (simp add: fail_shard_copy_def remove_from_in_sync_def)
+
+lemma fail_failed_or_thrown_noop:
+  assumes "outcome = Cluster_state_failed \<or> outcome = Cluster_state_thrown"
+  shows "fail_shard_copy aid modify_step outcome st = st"
+  using assms by (auto simp: fail_shard_copy_def)
+
+lemma remove_from_in_sync_not_member:
+  "aid \<notin> rt_in_sync (remove_from_in_sync aid tracker)"
+  by (simp add: remove_from_in_sync_def)
+
+end

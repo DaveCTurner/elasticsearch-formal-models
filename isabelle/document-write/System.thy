@@ -3,6 +3,7 @@ theory System
     Transition_System Doc_Id_Lock
     Primary_Write Replica_Apply Replication_Tracker Replication_Operation
     Realtime_Get Refresh_Listeners Primary_Promotion Recovery Relocation
+    Shard_Failure
 begin
 
 section \<open>System composition\<close>
@@ -11,7 +12,7 @@ text \<open>
   Compose document-write components into a system state and discharge
   cross-component relies at the composition boundary. Headline theorems T1–T3
   are proved in \<^verbatim>\<open>Safety\<close> (M18–M20); Phase G strengthens them across
-  disruption. M26 adds a System LTS skeleton.
+  disruption. M26 adds a System LTS skeleton; M33 adds shard-failure routing.
 \<close>
 
 record system_state =
@@ -25,6 +26,7 @@ record system_state =
   sys_recovery :: "recovery_state option"
   sys_relocation :: "relocation_state option"
   sys_held_doc_ids :: "document_id set"
+  sys_routing :: shard_routing_view
 
 definition system_initial ::
   "nat \<Rightarrow> seq_no \<Rightarrow> primary_term \<Rightarrow> cluster_state \<Rightarrow> system_state"
@@ -40,7 +42,8 @@ definition system_initial ::
        sys_promotion     = None,
        sys_recovery      = None,
        sys_relocation    = None,
-       sys_held_doc_ids  = {}
+       sys_held_doc_ids  = {},
+       sys_routing       = shard_routing_initial initial_gcp initial_cs
      \<rparr>"
 
 definition system_listeners_allowed_after_recovery :: "system_state \<Rightarrow> bool" where
@@ -250,6 +253,22 @@ lemma sys_tracker_of_primary_update [simp]:
   "sys_tracker (st\<lparr>sys_primary := p\<rparr>) = sys_tracker st"
   by simp
 
+lemma sys_tracker_of_routing_update [simp]:
+  "sys_tracker (st\<lparr>sys_routing := r\<rparr>) = sys_tracker st"
+  by simp
+
+lemma sys_recovery_of_routing_update [simp]:
+  "sys_recovery (st\<lparr>sys_routing := r\<rparr>) = sys_recovery st"
+  by simp
+
+lemma sys_listeners_of_routing_update [simp]:
+  "sys_listeners (st\<lparr>sys_routing := r\<rparr>) = sys_listeners st"
+  by simp
+
+lemma sys_replication_of_routing_update [simp]:
+  "sys_replication (st\<lparr>sys_routing := r\<rparr>) = sys_replication st"
+  by simp
+
 lemma sys_replication_of_held_update [simp]:
   "sys_replication (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_replication st"
   by simp
@@ -276,8 +295,8 @@ lemma sys_recovery_of_primary_update [simp]:
 
 text \<open>
   Skeleton alphabet (M26) plus Doc_Id_Lock (M27), fillSeqNoGaps (M28),
-  PrimaryReplicaSyncer (M29), peer-recovery files/translog (M30–M31), and
-  deepened Relocation drain/handoff (M32).
+  PrimaryReplicaSyncer (M29), peer-recovery files/translog (M30–M31),
+  deepened Relocation (M32), and shard-copy failure (M33).
 \<close>
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -436,6 +455,26 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      rel_phase rel = Relocation_handoff_started \<Longrightarrow>
      system_step st
        (st\<lparr>sys_relocation := Some (relocation_abort_handoff rel)\<rparr>)"
+| sys_assign_shard_copy:
+    "aid \<notin> srv_failed (sys_routing st) \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_routing :=
+             (let r = sys_routing st
+              in r\<lparr>
+                   srv_assigned := insert aid (srv_assigned r),
+                   srv_serving  := insert aid (srv_serving r),
+                   srv_tracker  :=
+                     add_in_sync aid
+                       (update_local_checkpoint aid cp (srv_tracker r)),
+                   srv_primary :=
+                     (case srv_primary r of
+                        None \<Rightarrow> Some aid
+                      | Some _ \<Rightarrow> srv_primary r)
+                 \<rparr>)\<rparr>)"
+| sys_fail_shard_copy:
+    "system_step st
+       (st\<lparr>sys_routing :=
+             fail_shard_copy aid modify_step outcome (sys_routing st)\<rparr>)"
 | sys_acquire_doc_lock:
     "\<not> holds_doc_id_lock (sys_held_doc_ids st) doc \<Longrightarrow>
      system_step st
@@ -672,6 +711,22 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
+  case (sys_assign_shard_copy aid cp)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_fail_shard_copy aid modify_step outcome)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
   case (sys_acquire_doc_lock doc)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -811,6 +866,14 @@ next
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 next
+  case (sys_assign_shard_copy aid cp)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_fail_shard_copy aid modify_step outcome)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
   case (sys_acquire_doc_lock doc)
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
@@ -823,6 +886,21 @@ next
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 qed
+
+lemma fail_shard_copy_not_serving:
+  assumes "aid \<in> srv_assigned (sys_routing st)"
+    and "aid \<notin> srv_failed (sys_routing st)"
+    and "cluster_state_rmw_allowed
+           (cluster_state_value (srv_cluster (sys_routing st)))
+           modify_step
+           (Cluster_state_success new_state)"
+  shows "\<not> shard_copy_may_serve
+           (sys_routing
+              (st\<lparr>sys_routing :=
+                    fail_shard_copy aid modify_step
+                      (Cluster_state_success new_state) (sys_routing st)\<rparr>))
+           aid"
+  using assms by (simp add: fail_implies_not_serving)
 
 subsection \<open>Doc_Id_Lock discipline (M27)\<close>
 

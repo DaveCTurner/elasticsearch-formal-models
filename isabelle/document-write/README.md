@@ -99,7 +99,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M31-R/C | done |
 | M32 | done (deepen Relocation) |
 | M32-R/C | done |
-| M33–M43 | pending (Phase G — see §8) |
+| M33 | done (shard failure) |
+| M33-R/C | done |
+| M34–M43 | pending (Phase G — see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

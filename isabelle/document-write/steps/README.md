@@ -102,7 +102,9 @@ its brief. Write the next brief after reading the previous report.
 | M32 | [M32.md](M32.md) | Deepen Relocation | done ([M32-report.md](M32-report.md)) |
 | M32-R | [M32-R.md](M32-R.md) | Review Relocation deepen | done ([M32-R-report.md](M32-R-report.md)) |
 | M32-C | [M32-C.md](M32-C.md) | Relocation deepen contracts | done ([M32-C-report.md](M32-C-report.md)) |
-| M33 | — | Shard failure | pending |
+| M33 | [M33.md](M33.md) | Shard failure | done ([M33-report.md](M33-report.md)) |
+| M33-R | [M33-R.md](M33-R.md) | Review shard failure | done ([M33-R-report.md](M33-R-report.md)) |
+| M33-C | [M33-C.md](M33-C.md) | Shard failure contracts | done ([M33-C-report.md](M33-C-report.md)) |
 | M34 | — | Node failure | pending |
 | M35 | — | Unassign shard | pending |
 | M36 | — | Reassign shard | pending |
