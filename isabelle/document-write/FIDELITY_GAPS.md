@@ -148,15 +148,11 @@ actually mutates) unblocks most of the rest.
   not stated, let alone proved.
 - Fill: per-allocation-id engine map; one tracker; roles/data move between them.
 
-### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation
-- `sys_primary_write_locked` takes a free `pt`; no `pts_operation`, permit,
-  `rt_primary_mode`, `srv_primary` or relocation check (writes remain possible
-  after `relocation_complete_handoff`). Stored `lvv_primary_term` can go
-  backwards. Permits/terms (M66/M67/M69/M70) are proved on islands:
-  `sys_permits_*` don't constrain writes; `acquire_replica_permit_with_effects`
-  unused; relocation drain uses its own `rel_inflight`, not `sys_permits`.
-- Java: `TransportReplicationAction.java:526-545` (term equality + permit +
-  `isPrimaryMode`), `IndexShard.java:4337`.
+### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **PARTIAL M76**
+- **Fixed (M76):** write requires `op_active > 0` and `primary_op_term_bounded`.
+- **Still open:** `rt_primary_mode` / routing primary / relocation-complete
+  refuse; `lvv_primary_term` can still go backwards; replica permit effects
+  unused; relocation drain vs `sys_permits`.
 
 ### A11. Message_Bag / A3 is inert
 - `Message_Bag.thy:11` opaque payloads; `drop_message = deliver_message`; no step
@@ -303,10 +299,11 @@ actually mutates) unblocks most of the rest.
   in-sync entry); Java asserts become model refusals that silently shrink
   reachability, with no stated rely.
 
-### B15. Permits: `bump_terms_under_block` atomic and zeroes `op_active` (Medium)
-- Hides the `pending > operation` window with in-flight ops; discards held
-  permits; no timeout/`failShard("exception during primary term transition")`
-  path or out-of-order bump re-check (`IndexShard.java:4425-4482`).
+### B15. Permits: `bump_terms_under_block` atomic and zeroes `op_active` (Medium) — **PARTIAL M76**
+- **Fixed:** no longer zeroes `op_active`; `acquire_block_when_drained` needs
+  real drain.
+- **Still open:** bump remains one System step (collapses pending>operation
+  window); no timeout/`failShard` on term transition; out-of-order bump re-check.
 
 ### B16. Relocation handoff (Medium)
 - `relocation_abort_handoff` stays blocked and `relocation_fail` is terminal, so

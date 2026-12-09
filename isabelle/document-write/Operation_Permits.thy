@@ -78,6 +78,14 @@ definition release_block_operations ::
                    \<rparr>
          in Some st1))"
 
+text \<open>
+  Java \<^verbatim>\<open>blockOperations\<close> waits until in-flight permits drain
+  (\<^verbatim>\<open>IndexShardOperationPermits.acquireAll\<close>). Do \<^emph>\<open>not\<close> invent
+  \<open>op_active := 0\<close> (FIDELITY_GAPS B15). Callers step
+  \<^const>\<open>begin_block_operations\<close> then \<^const>\<open>acquire_block_when_drained\<close>
+  when \<open>op_active = 0\<close>, then apply the term and release.
+\<close>
+
 definition bump_terms_under_block ::
   "primary_term \<Rightarrow> primary_terms_state \<Rightarrow> operation_permits \<Rightarrow>
      (primary_terms_state \<times> operation_permits) option"
@@ -89,7 +97,7 @@ definition bump_terms_under_block ::
           (case begin_block_operations permits of
              None \<Rightarrow> None
            | Some permits1 \<Rightarrow>
-               (case acquire_block_when_drained (permits1\<lparr>op_active := 0\<rparr>) of
+               (case acquire_block_when_drained permits1 of
                   None \<Rightarrow> None
                 | Some permits2 \<Rightarrow>
                     (case apply_operation_primary_term terms1 of

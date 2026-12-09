@@ -864,6 +864,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
        (st\<lparr>sys_held_doc_ids := sys_held_doc_ids st - {doc}\<rparr>)"
 | sys_primary_write_locked:
     "holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req) \<Longrightarrow>
+     op_active (sys_permits st) > 0 \<Longrightarrow>
+     primary_op_term_bounded pt (sys_terms st) \<Longrightarrow>
      system_step st
        (st\<lparr>sys_primary :=
              snd (snd (primary_write_step req pt (sys_primary st)))\<rparr>)"
@@ -2438,6 +2440,8 @@ qed
 
 lemma primary_write_locked_intro:
   assumes "holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req)"
+    and "op_active (sys_permits st) > 0"
+    and "primary_op_term_bounded pt (sys_terms st)"
   shows "system_step st
            (st\<lparr>sys_primary :=
                  snd (snd (primary_write_step req pt (sys_primary st)))\<rparr>)"
