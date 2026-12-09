@@ -83,6 +83,7 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M24 | done (Phase F wrap-up) |
 | M24-R/C | done |
 | Further F | by bug yield only |
+| M25–M43 | pending (Phase G — see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 
@@ -142,9 +143,13 @@ Shared: Foundations (M1), `Cluster_State` (M2), `Lucene` (M3).
 Subject: `Local_Checkpoint_Tracker` (M4), `Live_Version_Map` (M5), `Translog` (M6),
 `Engine_Searcher` (M7), `Primary_Write` (M8), `Replica_Apply` (M9),
 `Replication_Tracker` (M10), `Replication_Operation` (M11), `Realtime_Get` (M12),
-`Refresh_Listeners` (M13), `Primary_Promotion` (M14/M21), `Recovery` (M15/M22),
-`Relocation` (M16/M23).  
-Then System composition (M17), T3/T2/T1 (M18–M20), further faults (M24+).
+`Refresh_Listeners` (M13), `Primary_Promotion` (M14/M21/M28),
+`PrimaryReplicaSyncer` (M29), peer `Recovery` (M15/M22/M30–M31),
+`Relocation` (M16/M23/M32).  
+Then System composition (M17), T3/T2/T1 (M18–M20), Phase F (M21–M24),
+Phase G (M25–M43): System LTS, syncer/peer-recovery fidelity, shard/node
+failure, unassign/reassign, A3/A4/A13, Predicates, T1–T3 across disruption.
+Lucene segments remain out of scope.
 
 Full table and characterizing theorems: store plan / [DESIGN.md](DESIGN.md);
 Java loci: [steps/M0-java-notes.md](steps/M0-java-notes.md).
@@ -165,9 +170,27 @@ one shared-object effect per step when interleaving matters. Session:
 | M17 | System composition — no T1–T3 |
 | M18–M20 | T3, T2, T1 |
 | M21–M23 | Expand promotion / recovery / relocation |
-| M24+ | Further faults |
+| M24 | Phase F wrap-up (further faults by bug yield) |
+| M25 | TRACEABILITY fill |
+| M26 | System LTS skeleton |
+| M27 | Doc_Id_Lock in System (A5) |
+| M28 | `fillSeqNoGaps` fidelity |
+| M29 | PrimaryReplicaSyncer (real resync stream) |
+| M30 | Peer-recovery file phase |
+| M31 | Peer-recovery translog / finalize / postRecovery |
+| M32 | Deepen Relocation (drain + tracker handoff) |
+| M33 | Shard failure |
+| M34 | Node failure |
+| M35 | Unassign shard |
+| M36 | Reassign shard (starts peer-recovery) |
+| M37 | A3 message bag |
+| M38 | A4 crash / durability |
+| M39 | A13 stale Cluster_State |
+| M40 | Refine Predicates over reachable |
+| M41–M43 | Strengthen T3 / T2 / T1 across disruption |
 
-Close each M≥1 with M\<n\>-R then M\<n\>-C; tag `m<n>`.
+Close each M≥1 with M\<n\>-R then M\<n\>-C; tag `m<n>`. Phase G keeps Lucene
+segment/merge out of scope.
 
 ## 9. Decisions recorded at M0
 

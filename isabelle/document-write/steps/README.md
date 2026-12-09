@@ -78,3 +78,25 @@ its brief. Write the next brief after reading the previous report.
 | M24 | [M24.md](M24.md) | Phase F wrap-up | done ([M24-report.md](M24-report.md)) |
 | M24-R | [M24-R.md](M24-R.md) | Review F wrap-up | done ([M24-R-report.md](M24-R-report.md)) |
 | M24-C | [M24-C.md](M24-C.md) | F wrap-up contracts | done ([M24-C-report.md](M24-C-report.md)) |
+| M25 | — | TRACEABILITY fill | pending |
+| M26 | — | System LTS skeleton | pending |
+| M27 | — | Doc_Id_Lock in System (A5) | pending |
+| M28 | — | fillSeqNoGaps fidelity | pending |
+| M29 | — | PrimaryReplicaSyncer | pending |
+| M30 | — | Peer-recovery file phase | pending |
+| M31 | — | Peer-recovery translog/finalize | pending |
+| M32 | — | Deepen Relocation | pending |
+| M33 | — | Shard failure | pending |
+| M34 | — | Node failure | pending |
+| M35 | — | Unassign shard | pending |
+| M36 | — | Reassign shard | pending |
+| M37 | — | A3 message bag | pending |
+| M38 | — | A4 crash/durability | pending |
+| M39 | — | A13 stale Cluster_State | pending |
+| M40 | — | Refine Predicates | pending |
+| M41 | — | T3 across disruption | pending |
+| M42 | — | T2 across disruption | pending |
+| M43 | — | T1 across disruption | pending |
+
+Phase G details: store `plans/document-write-formal-model.plan.md` and session
+[README.md](../README.md) §8. Lucene segments remain out of scope.

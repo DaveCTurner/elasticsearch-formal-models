@@ -54,3 +54,11 @@ No duplicated `seq_no` / id types across components.
 
 `63c8c5e8a0cca33bcdb3b60e6a422e8783327666` recorded in README and JAVA_ISSUES.
 Merge-base with `main` noted; inventory-path diffs vs base are minor.
+
+## D10 — Phase G gap closure (M25–M43)
+
+After F wrap-up, close modelling gaps for README T1–T3 across disruption:
+System LTS; **PrimaryReplicaSyncer** and **peer-recovery** as real alphabets
+(not abstract shells); shard failure; node failure; unassign; reassign; A3/A4/A13;
+refine Predicates; strengthen T1–T3. Lucene segment/merge/doc-values remain out
+of scope (D5). Store plan and README §8 list M25–M43.
