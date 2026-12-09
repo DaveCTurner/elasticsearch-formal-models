@@ -161,7 +161,8 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M66 | done (dual primary terms pending vs operation) |
 | M67 | done (IndexShardOperationPermits) |
 | M68 | done (ReplicationOperation pendingActions) |
-| M69–M71 | pending (Phase H — wire-up + invariants; see §8) |
+| M69 | done (replica permit side effects before apply) |
+| M70–M71 | pending (Phase H — System wire-up + invariants; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

@@ -66,6 +66,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `pts_pending` / `pts_operation` / bump | `IndexShard.pendingPrimaryTerm`; `ReplicationTracker.operationPrimaryTerm` | Pending set before operation after block | Permits drain M67 | `Primary_Terms` |
 | `try_acquire_permit` / `begin_block_operations` / drain | `IndexShardOperationPermits.acquire` / `blockOperations` | Delay while queued blocks; drain then hold | Fair semaphore/timeout abstract (M67) | `Operation_Permits` |
 | `acquire_pending_action` / `rop_finished` / ack gate | `ReplicationOperation` `RefCountingListener` pendingActions | Finish only at pending 0; fail blocks ack | Fan-out ‖ stale ‖ fail (M68) | `Replication_Operation` |
+| `acquire_replica_permit_with_effects` | `IndexShard.innerAcquireReplicaOperationPermit` | After permit: term check → GCP → MSU | Before engine apply (M69) | `Replica_Permit_Effects` |
 | *(Phase H)* tracker modes / pendingInSync wait / dual terms / permits | `ReplicationTracker` / `IndexShard.bumpPrimaryTerm` / permits | Pending M63–M69 | Coarse tracker / single term | TBD |
 
 Phase H (M50–M71) extends rows from the independent fidelity audit

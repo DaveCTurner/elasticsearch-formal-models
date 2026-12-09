@@ -90,6 +90,15 @@ Not a substitute for theory text.
 | Guarantee | Closed refuses acquire; `bump_terms_under_block` aligns terms when idle+drained. |
 | Rely | Callers compose with Primary_Terms / Relocation. |
 
+## Replica_Permit_Effects (M69)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | After immediate acquire: reject stale op_term without GCP/MSU updates. |
+| Guarantee | Accept path advances replica GCP (max) and MSU before engine apply. |
+| Guarantee | Queued block delays acquire with no GCP/MSU side effects yet. |
+| Rely | Operation_Permits / Primary_Terms / Max_Seq_No_Of_Updates. |
+
 ## Rare_Paths (M62)
 
 | Role | Claim |
