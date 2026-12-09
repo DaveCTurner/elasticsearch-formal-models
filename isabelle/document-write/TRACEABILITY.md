@@ -52,11 +52,11 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `operation_origin` / `treat_document_failure_as_tragic` | `Engine.Operation.Origin` / `treatDocumentFailureAsTragicError` | Origin on ops; tragic by origin (M53) | Throttle / isRecovery helpers | `Operation_Origin` |
 | `inner_noop` / `apply_noop_to_lucene` / `fill_seq_no_gaps_noops` | `InternalEngine.innerNoOp` / `applyNoOpToLucene` / `fillSeqNoGaps` | Lucene tombstone + translog + LCP (M54) | Tombstone set ghost; opaque translog payload | `Engine_NoOp` |
 | `public_shard_refresh` / `sys_public_shard_refresh` | `TransportShardRefreshAction` / `IndexShard.refresh` | Explicit EXTERNAL refresh (M56) | — | `Refresh_API` / `System` |
-| `refresh_with_source` / `force_refresh_for_wait_until` | `IndexShard.refresh(source)` / `RefreshListeners` forceRefresh | Tagged sources; cap → force EXTERNAL (M57) | System write-path wire M70 | `Refresh_API` |
+| `refresh_with_source` / `force_refresh_for_wait_until` / `sys_force_refresh_wait_until` | `IndexShard.refresh(source)` / `RefreshListeners` forceRefresh | Tagged sources; cap → force EXTERNAL (M57); System step (M70) | — | `Refresh_API` / `System` |
 | `is_version_conflict_for_writes` / `update_version` / `primary_version_ok` | `VersionType.isVersionConflictForWrites` / `updateVersion`; `planIndexingAsPrimaryWithVersion` | After ifSeqNo; before seqno assign | LVM stores uid `doc_version` (M58) | `Version_Type` / `Primary_Write` |
 | `lvm_before_refresh` / `lvm_after_refresh` / `lvm_get_for_write` | `LiveVersionMap.beforeRefresh` / `afterRefresh` / `getForWriteUnderLock` | Refresh handoff current→old→drop | Archive/stateless out of scope (M59) | `Live_Version_Map` |
 | `lvm_safe_generation_for_gets` / `lvm_note_unsafe_generation_for_gets` | `LiveVersionMap.safeGenerationForGets`; `InternalEngine.lastUnsafeSegmentGenerationForGets` | Get path when map unsafe | Committed gen abstracted as `int` (M59) | `Live_Version_Map` |
-| `needs_request_sync` / `sync_after_write` / `after_write_may_respond` | `Translog.Durability`; `AsyncAfterWriteAction`; `IndexShard.syncAfterWrite` | REQUEST sync pending before respond | ASYNC may ack unsynced (M60); System wire M70 | `Write_Durability` |
+| `needs_request_sync` / `sync_after_write` / `sys_after_write_*` | `Translog.Durability`; `AsyncAfterWriteAction`; `IndexShard.syncAfterWrite` | REQUEST sync pending before respond; System steps (M70) | ASYNC may ack unsynced (M60) | `Write_Durability` / `System` |
 | `get_min_retained_seq_no` / `add_retention_lease` / renew | `SoftDeletesPolicy.getMinRetainedSeqNo`; `RetentionLease` add/renew | Lock blocks advance; monotone min | Peer-recovery vs GCP-only (M61) | `Retention_Leases` |
 | `soft_deletes_recovery_auto_id_timestamp` / optimize setting | `LuceneChangesSnapshot` auto_id=-1; `index.optimize_auto_generated_id` | No append-only when unset or setting off | Deprecated setting still characterized (M62) | `Rare_Paths` |
 | `start_unpromotable_refresh` / flush complete | `PostWriteRefresh.refreshUnpromotables` | Wait flush gen then refresh | Transport fan-out stub (M62) | `Rare_Paths` |
@@ -67,7 +67,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `try_acquire_permit` / `begin_block_operations` / drain | `IndexShardOperationPermits.acquire` / `blockOperations` | Delay while queued blocks; drain then hold | Fair semaphore/timeout abstract (M67) | `Operation_Permits` |
 | `acquire_pending_action` / `rop_finished` / ack gate | `ReplicationOperation` `RefCountingListener` pendingActions | Finish only at pending 0; fail blocks ack | Fan-out ‖ stale ‖ fail (M68) | `Replication_Operation` |
 | `acquire_replica_permit_with_effects` | `IndexShard.innerAcquireReplicaOperationPermit` | After permit: term check → GCP → MSU | Before engine apply (M69) | `Replica_Permit_Effects` |
-| *(Phase H)* tracker modes / pendingInSync wait / dual terms / permits | `ReplicationTracker` / `IndexShard.bumpPrimaryTerm` / permits | Pending M63–M69 | Coarse tracker / single term | TBD |
+| `sys_tracker_*` / `sys_permits_*` / `sys_bump_terms_under_block` / `sys_replication_*` | `ReplicationTracker` / permits / pendingActions / dual terms | System fine-grain concurrent alphabet (M70) | H characterizing invariants M71 | `System` |
 
 Phase H (M50–M71) extends rows from the independent fidelity audit
 (engine gaps + shared-state interleavings). Lucene segment/merge remains
