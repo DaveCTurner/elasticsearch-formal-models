@@ -54,6 +54,12 @@ properties such as repository integrity and snapshot restorability.
 - [Model and plan](isabelle/snapshots/README.md)
 - [Suspected Java issues found while modelling](isabelle/snapshots/JAVA_ISSUES.md)
 
+### Document write
+
+An Isabelle/HOL model of the document-write path (ack, refresh, realtime get,
+seqno OCC), under construction. Session and plan:
+[isabelle/document-write/README.md](isabelle/document-write/README.md).
+
 ### Transport protocol
 
 An Isabelle/HOL model of [the Elasticsearch stream format and its read/write round trips](isabelle/transport-protocol/NOTES.md).

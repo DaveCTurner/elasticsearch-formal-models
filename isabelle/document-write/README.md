@@ -1,0 +1,135 @@
+# Document write in Isabelle/HOL: plan
+
+Isabelle/HOL model of Elasticsearch’s document-write path (ack, refresh,
+realtime get, seqno OCC), with machine-checked safety proofs. Rituals follow
+the snapshots model (`2026/11/27/snapshots-model`), with corrections: **no thin
+monolith**; **one component per milestone**; **no T1–T3 until after system
+composition**; plus [DESIGN.md](DESIGN.md) §2 modeling conventions.
+
+**Start here for process:** [steps/README.md](steps/README.md), [CONVENTIONS.md](CONVENTIONS.md).  
+**Design / composition:** [DESIGN.md](DESIGN.md).  
+**Traceability:** [TRACEABILITY.md](TRACEABILITY.md).  
+**Java issues:** [JAVA_ISSUES.md](JAVA_ISSUES.md).
+
+Coordinator-facing plan copy (keep in sync when milestones change): store
+`plans/document-write-formal-model.plan.md`.
+
+## Elasticsearch pin
+
+Compared against: `63c8c5e8a0cca33bcdb3b60e6a422e8783327666`
+(2026-12-09 14:55:45 +0000, Europe/London 14:55; message: *Avoid stale
+repository in create-snapshot retry*). Checkout branch at pin time:
+`2026/12/09/create-snapshot-retry-stale-repository`. Merge-base with `main`:
+`51aba69b57731330787e16b9ee7cf2415ef61596`. Diffs under inventory paths vs that
+base are minor (`BulkShardRequest`, recovery throttling) — treat the pin as
+usable for engine/seqno/get/refresh/replication modelling. Read with:
+
+```sh
+git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
+```
+
+## Status
+
+| Milestone | Status |
+| --- | --- |
+| M0 | done (this landing) — ready for M0-R |
+| M1+ | not started |
+
+## 1. Goals (T1–T3 — prove only after composition)
+
+1. **T1 — Acked + refreshed ⇒ search-visible.** EXTERNAL searcher presence after
+   completed `WAIT_UNTIL`/`IMMEDIATE`, across failover/recovery/relocation.  
+2. **T2 — Acked ⇒ realtime-get-visible.** Without EXTERNAL refresh, on a correct
+   serving copy (and across promotion when truly acked).  
+3. **T3 — Seqno OCC correct.** Primary `if_seq_no`/`if_primary_term` iff live
+   match; rejects unchanged; no stale-term accepts after disruption.
+
+**No T1–T3 proofs before M17.** Freeze shapes at M1. Through M16 prove only
+component- (or composition-) characterizing theorems.
+
+Non-goals: liveness; query DSL; mapping/ingest/multi-shard/CCR; Lucene
+segment/merge fidelity; re-proving consensus behind cluster state; `NONE` ⇒
+search-visible.
+
+## 2. Modeling conventions
+
+See [DESIGN.md](DESIGN.md) §2 (Cluster_State RMW; abstract Lucene;
+faithful subjects + ghosts; Java-close names; shared theories).
+
+## 3. Predicates
+
+Define at M1: `acked`, `realtime_visible`, `search_visible`, `refreshed_for`,
+`occ_match`. Ack ⇏ search unless refreshed; INTERNAL ≠ EXTERNAL.
+
+## 4. Headline sketches (freeze at M1; prove M18–M20)
+
+```text
+theorem seqno_occ_correct:              (* T3 — M18 *)
+theorem acked_realtime_get_visible:     (* T2 — M19 *)
+theorem acked_refreshed_search_visible: (* T1 — M20 *)
+```
+
+## 5. Assumptions (initial A\*)
+
+| Id | Assumption |
+| --- | --- |
+| A1 | Single logical shard for the subject model. |
+| A2 | Register contents obey sensible allocation/primary-term discipline; register **mechanics** are M2. |
+| A3 | Replication/recovery messages may be delayed, reordered, duplicated, or dropped. |
+| A4 | Crash loses only non-durable state per durability model; flush + synced translog = recovery baseline. |
+| A5 | Same-id primary mutates serialize under uid lock. |
+| A6 | Replica/recovery ops never carry `ifSeqNo`/`ifPrimaryTerm`. |
+| A7 | Primary seqno assign only after successful OCC plan. |
+| A8 | `RefreshPolicy.NONE` does not claim EXTERNAL visibility. |
+| A9 | EXTERNAL vs INTERNAL scopes distinct. |
+| A10 | Refresh listeners inert until post-recovery / reads allowed. |
+| A11 | GCP over in-sync only; `pendingInSync` blocks GCP. |
+| A12 | Promotion gap-fill before contiguous LCP needed. |
+| A13 | Master failover = failed/late `Cluster_State` RMW / stale views. |
+
+## 6. Inventory
+
+Shared: Foundations (M1), `Cluster_State` (M2), `Lucene` (M3).  
+Subject: `Local_Checkpoint_Tracker` (M4), `Live_Version_Map` (M5), `Translog` (M6),
+`Engine_Searcher` (M7), `Primary_Write` (M8), `Replica_Apply` (M9),
+`Replication_Tracker` (M10), `Replication_Operation` (M11), `Realtime_Get` (M12),
+`Refresh_Listeners` (M13), `Primary_Promotion` (M14/M21), `Recovery` (M15/M22),
+`Relocation` (M16/M23).  
+Then System composition (M17), T3/T2/T1 (M18–M20), further faults (M24+).
+
+Full table and characterizing theorems: store plan / [DESIGN.md](DESIGN.md);
+Java loci: [steps/M0-java-notes.md](steps/M0-java-notes.md).
+
+## 7. Modelling approach
+
+LTS + inductive invariants; Contract/Rely/Steps/Guarantees; HOL-Library;
+one shared-object effect per step when interleaving matters. Session:
+`Elasticsearch_Document_Write` ([ROOT](ROOT)).
+
+## 8. Milestones
+
+| M | Focus |
+| --- | --- |
+| M0 | Pin, docs, Java inventory notes |
+| M1 | Foundations; freeze T1–T3 shapes |
+| M2–M16 | One component / shared object each (see inventory) |
+| M17 | System composition — no T1–T3 |
+| M18–M20 | T3, T2, T1 |
+| M21–M23 | Expand promotion / recovery / relocation |
+| M24+ | Further faults |
+
+Close each M≥1 with M\<n\>-R then M\<n\>-C; tag `m<n>`.
+
+## 9. Decisions recorded at M0
+
+See [doc/decisions.md](doc/decisions.md) (D1–D8): no monolith; one component per
+milestone; headlines after composition; Cluster_State RMW; abstract Lucene;
+faithful subjects; Java-close names; shared theories.
+
+## 10. Layout
+
+```
+README.md DESIGN.md CONVENTIONS.md TRACEABILITY.md JAVA_ISSUES.md CLAUDE.md ROOT
+Identifiers.thy
+steps/  doc/
+```

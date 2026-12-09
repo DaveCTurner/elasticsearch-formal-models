@@ -1,0 +1,13 @@
+# Questions for the maintainer
+
+| Id | Question | Interim assumption | Settling milestone | Links |
+| --- | --- | --- | --- | --- |
+| *(none yet)* | | | | |
+
+## Template
+
+**Q-N.** …
+
+- **Interim:** …
+- **Settles at:** …
+- **Related:** A\* / JAVA-\* / theorems …
