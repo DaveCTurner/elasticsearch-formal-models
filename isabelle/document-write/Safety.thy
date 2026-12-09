@@ -198,6 +198,7 @@ lemma primary_write_locked_only_with_term_bound:
   assumes "holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req)"
     and "op_active (sys_permits st) > 0"
     and "primary_op_term_bounded pt (sys_terms st)"
+    and "primary_append_only_fresh req (sys_primary st)"
   shows "system_step st (system_apply_primary_write req pt st)"
   by (rule primary_write_locked_intro[OF assms])
 
@@ -211,57 +212,179 @@ lemma primary_write_locked_requires_term_bound_premise:
 subsection \<open>T2 — acked \<Rightarrow> realtime-get-visible\<close>
 
 text \<open>
-  On an acked write, if the realtime view carries the primary’s live version map
-  entry for that id (composition wiring), realtime get succeeds without EXTERNAL.
+  M90 (FIDELITY_GAPS A1). An ack names a write: \<open>sys_mark_primary_applied\<close>
+  binds an accepted write receipt to the replication operation, and
+  \<open>sys_ack_write\<close> records that receipt once \<open>system_ack_ok\<close> holds. On every
+  reachable state each acked write is visible to the primary's realtime get
+  (\<open>system_realtime_get\<close>: version map, then INTERNAL searcher; no EXTERNAL
+  refresh): the get returns that write's result, or the result of a later
+  accepted write to the same id. Acks from before a crash are not covered: the
+  model has no translog replay (FIDELITY_GAPS A6).
 \<close>
 
-definition system_acked_id_live ::
-  "system_state \<Rightarrow> document_id \<Rightarrow> live_version_value \<Rightarrow> bool"
-  where
-  "system_acked_id_live st document_id v \<longleftrightarrow>
-     system_ack_ok st
-     \<and> lvm_get (pes_version_map (sys_primary st)) document_id = Some v
-     \<and> rgs_version_map (sys_realtime st) = pes_version_map (sys_primary st)"
-
-theorem acked_realtime_get_visible:
-  assumes "system_acked_id_live st document_id v"
-  shows "realtime_get (sys_realtime st) document_id =
-           Realtime_from_version_map v"
-    and "realtime_visible_without_external (sys_realtime st) document_id"
+theorem acked_realtime_get_visible_on_reachable:
+  assumes "system_reachable st"
+    and "w \<in> sys_acked_writes st"
+  shows "\<exists>w' \<in> sys_accepted_writes st.
+           wr_id w' = wr_id w
+           \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+           \<and> system_realtime_get st (wr_id w) = write_get_result w'"
 proof -
-  from assms have
-    "lvm_get (rgs_version_map (sys_realtime st)) document_id = Some v"
-    by (simp add: system_acked_id_live_def)
-  then show
-    "realtime_get (sys_realtime st) document_id = Realtime_from_version_map v"
-    and "realtime_visible_without_external (sys_realtime st) document_id"
-    by (simp_all add: realtime_from_version_map version_map_hit_is_realtime_visible)
+  have inv: "system_write_receipts_ok st"
+    using assms(1) by (rule system_reachable_write_receipts_ok)
+  then have "w \<in> sys_accepted_writes st"
+    using assms(2) by (auto simp: system_write_receipts_ok_def)
+  with inv show ?thesis
+    unfolding system_write_receipts_ok_def by blast
 qed
 
-lemma acked_realtime_needs_no_external:
-  assumes "system_acked_id_live st document_id v"
-  shows "realtime_get (sys_realtime st) document_id \<noteq> Realtime_not_found"
-  using assms acked_realtime_get_visible by simp
+corollary acked_index_realtime_get_visible_on_reachable:
+  assumes "system_reachable st"
+    and "w \<in> sys_acked_writes st"
+    and "wr_kind w = Primary_index"
+  shows "system_realtime_get st (wr_id w) = Realtime_from_internal (wr_content w)
+         \<or> (\<exists>w' \<in> sys_accepted_writes st.
+              wr_id w' = wr_id w \<and> wr_seq_no w < wr_seq_no w'
+              \<and> system_realtime_get st (wr_id w) = write_get_result w')"
+  using acked_realtime_get_visible_on_reachable[OF assms(1,2)] assms(3)
+  by (auto simp: write_get_result_def)
 
-lemma primary_write_establishes_acked_id_live:
-  assumes "primary_occ_ok (pes_version_map (sys_primary st)) req"
-    and "pwr_kind req = Primary_delete
-         \<or> fst (primary_auto_id_step req (pes_auto_id (sys_primary st)))
-              \<noteq> Some Lucene_add_document"
-    and "system_ack_ok (system_apply_primary_write req pt st)"
-  shows "\<exists>v. system_acked_id_live
-               (system_apply_primary_write req pt st) (pwr_id req) v"
+theorem ack_ok_realtime_get_visible_on_reachable:
+  assumes "system_reachable st"
+    and "system_ack_ok st"
+  shows "\<exists>w. sys_op_write st = Some w
+             \<and> (\<exists>w' \<in> sys_accepted_writes st.
+                  wr_id w' = wr_id w
+                  \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+                  \<and> system_realtime_get st (wr_id w) = write_get_result w')"
 proof -
-  from assms(1,2) obtain v where
-    hit: "lvm_get (pes_version_map (sys_primary (system_apply_primary_write req pt st)))
-            (pwr_id req) = Some v"
-    by (blast dest: system_apply_primary_accept_live_entry)
-  moreover have
-    "rgs_version_map (sys_realtime (system_apply_primary_write req pt st)) =
-       pes_version_map (sys_primary (system_apply_primary_write req pt st))"
-    by (rule system_apply_primary_write_syncs_version_map)
+  have inv: "system_write_receipts_ok st"
+    using assms(1) by (rule system_reachable_write_receipts_ok)
+  have "rop_primary_applied (sys_replication st)"
+    using assms(2) by (simp add: system_ack_ok_def replication_may_ack_def)
+  with inv obtain w where op: "sys_op_write st = Some w"
+    by (auto simp: system_write_receipts_ok_def)
+  with inv have "w \<in> sys_accepted_writes st"
+    by (simp add: system_write_receipts_ok_def)
+  with inv op show ?thesis
+    unfolding system_write_receipts_ok_def by blast
+qed
+
+text \<open>
+  Non-vacuity: from any initial state, a doc lock, an operation permit, one
+  plain index write, mark-primary and the ack step reach a state with an acked
+  write, whose realtime get returns its content.
+\<close>
+
+lemma acked_write_reachable:
+  fixes required :: nat and gcp :: seq_no and t :: primary_term
+    and cs :: cluster_state and d :: document_id and c :: document_content
+    and orig :: operation_origin
+  shows "\<exists>st w. system_reachable st \<and> w \<in> sys_acked_writes st
+                \<and> wr_id w = d \<and> wr_kind w = Primary_index \<and> wr_content w = c
+                \<and> system_realtime_get st d = Realtime_from_internal c"
+proof -
+  define req where "req =
+    \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
+     pwr_if_primary_term = None,
+     pwr_auto_id_timestamp = unset_auto_generated_timestamp,
+     pwr_is_retry = False, pwr_origin = orig,
+     pwr_version_type = Version_internal, pwr_version = versions_match_any,
+     pwr_content = c\<rparr>"
+  define w where "w = write_receipt_of req 0"
+  define s0 where "s0 = system_initial required gcp t cs"
+  define s1 where "s1 = s0\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s0)\<rparr>"
+  define s2 where "s2 =
+    s1\<lparr>sys_permits := (sys_permits s1)\<lparr>op_active := op_active (sys_permits s1) + 1\<rparr>\<rparr>"
+  define s3 where "s3 = system_apply_primary_write req t s2"
+  define s4 where "s4 =
+    s3\<lparr>sys_replication :=
+          mark_primary_applied (rt_in_sync (sys_tracker s3)) (sys_replication s3),
+        sys_op_write := Some w\<rparr>"
+  define s5 where "s5 = s4\<lparr>sys_acked_writes := insert w (sys_acked_writes s4)\<rparr>"
+  have r0: "system_reachable s0"
+    unfolding s0_def
+    by (rule document_write_system.reachable_initial) (auto simp: system_is_initial_def)
+  have "system_step s0 s1"
+    unfolding s1_def
+    by (rule sys_acquire_doc_lock)
+       (simp add: s0_def system_initial_def holds_doc_id_lock_def)
+  with r0 have r1: "system_reachable s1"
+    by (rule document_write_system.reachable_step)
+  have "system_step s1 s2"
+    unfolding s2_def
+    by (rule sys_permits_try_acquire[where acquired = True])
+       (simp add: s1_def s0_def system_initial_def operation_permits_initial_def
+                  try_acquire_permit_def)
+  with r1 have r2: "system_reachable s2"
+    by (rule document_write_system.reachable_step)
+  have s2_simps:
+    "sys_held_doc_ids s2 = {d}" "op_active (sys_permits s2) = 1"
+    "sys_terms s2 = primary_terms_initial t" "sys_primary s2 = primary_engine_initial"
+    "sys_replication s2 = replication_operation_initial {}"
+    "sys_after_write s2 = None" "sys_durability s2 = Durability_async"
+    "sys_accepted_writes s2 = {}" "sys_acked_writes s2 = {}"
+    by (simp_all add: s2_def s1_def s0_def system_initial_def
+                      operation_permits_initial_def)
+  have "system_step s2 s3"
+    unfolding s3_def
+  proof (rule sys_primary_write_locked)
+    show "holds_doc_id_lock (sys_held_doc_ids s2) (pwr_id req)"
+      by (simp add: s2_simps req_def holds_doc_id_lock_def)
+    show "op_active (sys_permits s2) > 0"
+      by (simp add: s2_simps)
+    show "primary_op_term_bounded t (sys_terms s2)"
+      by (simp add: s2_simps primary_op_term_bounded_def primary_terms_initial_def)
+    show "primary_append_only_fresh req (sys_primary s2)"
+      by (simp add: primary_append_only_fresh_def req_def primary_auto_id_step_def
+                    plan_auto_id_index_mode_def can_optimize_add_document_def
+                    has_auto_generated_id_def)
+  qed
+  with r2 have r3: "system_reachable s3"
+    by (rule document_write_system.reachable_step)
+  have occ: "primary_occ_ok (pes_version_map (sys_primary s2)) req"
+    by (simp add: s2_simps req_def primary_occ_ok_def primary_if_seq_ok_def
+                  primary_version_ok_def is_version_conflict_for_writes_def)
+  have acc3: "sys_accepted_writes s3 = {w}"
+    using system_apply_primary_write_accept(2)[OF occ, of t]
+    by (simp add: s3_def w_def s2_simps primary_engine_initial_def lcp_initial_def
+                  no_ops_performed_def)
+  have s3_simps:
+    "sys_replication s3 = replication_operation_initial {}"
+    "sys_after_write s3 = None" "sys_durability s3 = Durability_async"
+    "sys_acked_writes s3 = {}"
+    by (simp_all add: s3_def s2_simps system_apply_primary_write_preserves_replication
+                      system_apply_primary_write_preserves_receipt_fields
+                      system_apply_primary_write_preserves_after_write
+                      system_apply_primary_write_preserves_durability)
+  have "system_step s3 s4"
+    unfolding s4_def
+    by (rule sys_mark_primary_applied)
+       (simp_all add: acc3 s3_simps replication_operation_initial_def)
+  with r3 have r4: "system_reachable s4"
+    by (rule document_write_system.reachable_step)
+  have ack4: "system_ack_ok s4"
+    by (simp add: s4_def s3_simps system_ack_ok_def replication_may_ack_def
+                  mark_primary_applied_def complete_pending_action_def
+                  replication_operation_initial_def Let_def)
+  have "system_step s4 s5"
+    unfolding s5_def
+    by (rule sys_ack_write[OF ack4]) (simp add: s4_def)
+  with r4 have r5: "system_reachable s5"
+    by (rule document_write_system.reachable_step)
+  have acked5: "w \<in> sys_acked_writes s5"
+    by (simp add: s5_def)
+  have acc5: "sys_accepted_writes s5 = {w}"
+    by (simp add: s5_def s4_def acc3)
+  from acked_realtime_get_visible_on_reachable[OF r5 acked5] acc5
+  have "system_realtime_get s5 (wr_id w) = write_get_result w"
+    by auto
+  then have "system_realtime_get s5 d = Realtime_from_internal c"
+    by (simp add: w_def write_receipt_of_def write_get_result_def req_def)
+  moreover have "wr_id w = d" "wr_kind w = Primary_index" "wr_content w = c"
+    by (simp_all add: w_def write_receipt_of_def req_def)
   ultimately show ?thesis
-    using assms(3) by (auto simp: system_acked_id_live_def)
+    using r5 acked5 by blast
 qed
 
 subsection \<open>T1 — acked + refreshed \<Rightarrow> search-visible\<close>
@@ -368,11 +491,6 @@ lemma system_primary_occ_ok_ignores_promotion:
   "system_primary_occ_ok (st\<lparr>sys_promotion := promotion\<rparr>) req =
      system_primary_occ_ok st req"
   by (simp add: system_primary_occ_ok_def)
-
-lemma system_acked_id_live_ignores_relocation:
-  "system_acked_id_live (st\<lparr>sys_relocation := relocation\<rparr>) document_id v =
-     system_acked_id_live st document_id v"
-  by (simp add: system_acked_id_live_def)
 
 lemma system_acked_refreshed_stable_under_relocation_fail:
   assumes "sys_relocation st = Some rel"
@@ -512,104 +630,15 @@ lemma crash_clears_held_doc_locks:
 subsection \<open>T2 across disruption (M42)\<close>
 
 text \<open>
-  Acked live ids remain realtime-visible on reachable states. Disruption that
-  leaves the realtime map and ack wiring alone preserves T2; crash clears
-  realtime state so the acked-live premise fails; failed copies do not serve.
+  T2 itself is stated on reachable states above. Failed copies do not serve
+  realtime gets.
 \<close>
-
-theorem acked_realtime_get_visible_on_reachable:
-  assumes "system_reachable st"
-    and live: "system_acked_id_live st document_id v"
-  shows "realtime_get (sys_realtime st) document_id =
-           Realtime_from_version_map v"
-    and "realtime_visible_without_external (sys_realtime st) document_id"
-    and "system_realtime_visible st document_id"
-proof -
-  from live show
-    "realtime_get (sys_realtime st) document_id = Realtime_from_version_map v"
-    and "realtime_visible_without_external (sys_realtime st) document_id"
-    by (rule acked_realtime_get_visible)+
-  from live show "system_realtime_visible st document_id"
-    by (simp add: system_realtime_visible_def system_acked_id_live_def
-                  version_map_hit_is_realtime_visible)
-qed
-
-lemma system_acked_id_live_implies_refined:
-  assumes "system_acked_id_live st document_id v"
-  shows "system_acked st"
-    and "system_realtime_visible st document_id"
-proof -
-  from assms show "system_acked st"
-    by (simp add: system_acked_id_live_def system_acked_def)
-  from assms show "system_realtime_visible st document_id"
-    by (simp add: system_acked_id_live_def system_realtime_visible_def
-                  version_map_hit_is_realtime_visible)
-qed
-
-lemma system_acked_id_live_stable_under_messages:
-  "system_acked_id_live (st\<lparr>sys_messages := b\<rparr>) document_id v =
-     system_acked_id_live st document_id v"
-  by (simp add: system_acked_id_live_def)
-
-lemma system_acked_id_live_stable_under_baseline:
-  "system_acked_id_live (st\<lparr>sys_baseline := b\<rparr>) document_id v =
-     system_acked_id_live st document_id v"
-  by (simp add: system_acked_id_live_def)
-
-lemma system_acked_id_live_stable_under_cs_observer_set:
-  "system_acked_id_live (system_set_cs_observer st obs) document_id v =
-     system_acked_id_live st document_id v"
-proof -
-  have "system_ack_ok (system_set_cs_observer st obs) = system_ack_ok st"
-    by simp
-  then show ?thesis
-    by (simp add: system_acked_id_live_def system_set_cs_observer_def)
-qed
-
-lemma system_acked_id_live_stable_under_routing_fail:
-  "system_acked_id_live (st\<lparr>sys_routing := r\<rparr>) document_id v =
-     system_acked_id_live st document_id v"
-  by (simp add: system_acked_id_live_def)
 
 lemma serving_realtime_required_for_correct_copy:
   assumes "system_serving_realtime st aid"
   shows "aid \<notin> srv_failed (sys_routing st)"
     and "aid \<in> srv_serving (sys_routing st)"
   using assms by (simp_all add: system_serving_realtime_def shard_copy_may_serve_def)
-
-lemma crash_breaks_acked_id_live:
-  "\<not> system_acked_id_live
-        (st\<lparr>sys_primary :=
-              \<lparr>pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
-                   pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-                   pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st)),
-                   pes_lucene = ve_lucene (restore_after_crash (sys_baseline st)),
-                   pes_translog = ve_translog (restore_after_crash (sys_baseline st)),
-                   pes_msu = msu_initial,
-                   pes_last_translog_loc = None\<rparr>,
-            sys_held_doc_ids := {},
-            sys_realtime := realtime_get_initial\<rparr>)
-        document_id v"
-proof
-  assume "system_acked_id_live
-            (st\<lparr>sys_primary :=
-                  \<lparr>pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
-                       pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-                       pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st)),
-                       pes_lucene = ve_lucene (restore_after_crash (sys_baseline st)),
-                       pes_translog = ve_translog (restore_after_crash (sys_baseline st)),
-                       pes_msu = msu_initial,
-                       pes_last_translog_loc = None\<rparr>,
-                sys_held_doc_ids := {},
-                sys_realtime := realtime_get_initial\<rparr>)
-            document_id v"
-  then have
-    "lvm_get (rgs_version_map realtime_get_initial) document_id = Some v"
-    by (simp add: system_acked_id_live_def)
-  then show False
-    by (simp add: realtime_get_initial_def lvm_get_def lvm_get_for_write_def
-                  lvm_initial_def version_lookup_empty_def)
-qed
 
 subsection \<open>T1 across disruption (M43)\<close>
 

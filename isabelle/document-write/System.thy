@@ -20,6 +20,26 @@ text \<open>
   forceRefresh, MSU) while preserving \<^emph>\<open>system_guarantee_holds\<close>.
 \<close>
 
+text \<open>
+  M90 (FIDELITY_GAPS A1): a write receipt names one accepted primary write.
+  Java acks a request, not a state: \<^verbatim>\<open>ReplicationOperation\<close> is created
+  per request and responds for that request's primary result.
+  \<open>sys_accepted_writes\<close> and \<open>sys_acked_writes\<close> are history since the last
+  crash; \<open>sys_op_write\<close> is the receipt the current replication operation
+  belongs to.
+\<close>
+
+record write_receipt =
+  wr_id :: document_id
+  wr_kind :: primary_write_kind
+  wr_seq_no :: seq_no
+  wr_content :: document_content
+
+definition write_receipt_of :: "primary_write_request \<Rightarrow> seq_no \<Rightarrow> write_receipt" where
+  "write_receipt_of req seq_no =
+     \<lparr>wr_id = pwr_id req, wr_kind = pwr_kind req, wr_seq_no = seq_no,
+      wr_content = pwr_content req\<rparr>"
+
 record system_state =
   sys_primary :: primary_engine_state
   sys_replica :: replica_engine_state
@@ -40,6 +60,10 @@ record system_state =
   sys_msu :: max_seq_no_of_updates
   sys_durability :: translog_durability
   sys_after_write :: "after_write_action option"
+  sys_accepted_writes :: "write_receipt set"
+  sys_op_write :: "write_receipt option"
+  sys_acked_writes :: "write_receipt set"
+  sys_refreshed_writes :: "write_receipt set"
 
 definition system_initial ::
   "nat \<Rightarrow> seq_no \<Rightarrow> primary_term \<Rightarrow> cluster_state \<Rightarrow> system_state"
@@ -69,7 +93,11 @@ definition system_initial ::
        sys_permits      = operation_permits_initial,
        sys_msu          = msu_initial,
        sys_durability   = Durability_async,
-       sys_after_write  = None
+       sys_after_write  = None,
+       sys_accepted_writes = {},
+       sys_op_write     = None,
+       sys_acked_writes = {},
+       sys_refreshed_writes = {}
      \<rparr>"
 
 definition system_cs_observer :: "system_state \<Rightarrow> cluster_state_observer" where
@@ -143,17 +171,23 @@ lemma system_guarantee_initial:
                 operation_permits_initial_def msu_initial_def)
 
 lemma enable_listeners_after_recovery_post:
-  assumes "sys_recovery st = Some rec"
-    and "rec_phase rec = Recovery_translog_replayed"
-    and "sys_listeners st = rec_listeners rec"
-  shows "rls_allowed
-           (sys_listeners
-              (st\<lparr>
-                sys_recovery  := Some (recovery_post_recovery rec),
-                sys_listeners := rec_listeners (recovery_post_recovery rec)
-              \<rparr>))"
-  using assms
-  by (simp add: recovery_post_recovery_def enable_refresh_listeners_def)
+  "rls_allowed
+     (sys_listeners
+        (st\<lparr>
+          sys_recovery  := Some (recovery_post_recovery rec),
+          sys_listeners := enable_refresh_listeners (sys_listeners st)
+        \<rparr>))"
+  by (simp add: enable_refresh_listeners_def)
+
+lemma recovery_post_keeps_listener_searcher:
+  "rls_searcher
+     (sys_listeners
+        (st\<lparr>
+          sys_recovery  := Some (recovery_post_recovery rec),
+          sys_listeners := enable_refresh_listeners (sys_listeners st)
+        \<rparr>)) =
+   rls_searcher (sys_listeners st)"
+  by (simp add: enable_refresh_listeners_def)
 
 text \<open>
   Composition discharges the Refresh_Listeners rely that listeners become
@@ -612,7 +646,7 @@ definition system_apply_primary_write ::
   "primary_write_request \<Rightarrow> primary_term \<Rightarrow> system_state \<Rightarrow> system_state"
   where
   "system_apply_primary_write req pt st =
-     (let (outcome, _, pes') = primary_write_step req pt (sys_primary st);
+     (let (outcome, seq_opt, pes') = primary_write_step req pt (sys_primary st);
           rt0 = (sys_realtime st)\<lparr>
                   rgs_version_map := pes_version_map pes',
                   rgs_translog    := pes_translog pes'
@@ -645,7 +679,12 @@ definition system_apply_primary_write ::
       in st\<lparr>
            sys_primary   := pes',
            sys_realtime  := rt',
-           sys_listeners := listeners'
+           sys_listeners := listeners',
+           sys_accepted_writes :=
+             (case seq_opt of
+                None \<Rightarrow> sys_accepted_writes st
+              | Some seq_no \<Rightarrow>
+                  insert (write_receipt_of req seq_no) (sys_accepted_writes st))
          \<rparr>)"
 
 lemma system_apply_primary_write_preserves_tracker:
@@ -725,6 +764,244 @@ lemma system_index_write_then_refresh_external_visible:
                 lucene_visible_at_reader_def Let_def split: prod.splits)
 
 text \<open>
+  M90 rely (Java \<^verbatim>\<open>assertDocDoesNotExist\<close>, \<^verbatim>\<open>InternalEngine\<close> ~2234,
+  ~2417–2435): an \<^verbatim>\<open>addDocument\<close> write (auto-generated id, not possibly
+  indexed before) finds no version-map entry, tombstones included, and no
+  Lucene doc for its id. Java gets this from unique auto-generated ids; retries
+  take the update path.
+\<close>
+
+definition primary_append_only_fresh ::
+  "primary_write_request \<Rightarrow> primary_engine_state \<Rightarrow> bool"
+  where
+  "primary_append_only_fresh req pes \<longleftrightarrow>
+     (fst (primary_auto_id_step req (pes_auto_id pes)) = Some Lucene_add_document \<longrightarrow>
+        lvm_get (pes_version_map pes) (pwr_id req) = None
+        \<and> lucene_docs (pes_lucene pes) (pwr_id req) = None)"
+
+text \<open>
+  M90 (FIDELITY_GAPS A1): realtime get on the primary engine
+  (\<^verbatim>\<open>InternalEngine.get\<close>, \<^verbatim>\<open>realtimeGetUnderLock\<close> ~931–1083,
+  \<^verbatim>\<open>getVersionForRead\<close> ~1189–1228). A version-map delete is
+  \<^verbatim>\<open>NOT_EXISTS\<close>; otherwise the doc is read from the INTERNAL searcher, which
+  the get first refreshes when the map is unsafe or the map entry is newer than
+  the reader. \<open>pes_lucene\<close> stands for that refreshed INTERNAL view.
+\<close>
+
+definition internal_searcher_get ::
+  "lucene_store \<Rightarrow> document_id \<Rightarrow> realtime_get_result"
+  where
+  "internal_searcher_get lucene document_id =
+     (case lucene_docs lucene document_id of
+        Some content \<Rightarrow> Realtime_from_internal content
+      | None \<Rightarrow> Realtime_not_found)"
+
+definition primary_realtime_get ::
+  "primary_engine_state \<Rightarrow> document_id \<Rightarrow> realtime_get_result"
+  where
+  "primary_realtime_get pes document_id =
+     (case lvm_get (pes_version_map pes) document_id of
+        Some v \<Rightarrow>
+          (if is_delete_version v then Realtime_not_found
+           else internal_searcher_get (pes_lucene pes) document_id)
+      | None \<Rightarrow> internal_searcher_get (pes_lucene pes) document_id)"
+
+definition system_realtime_get :: "system_state \<Rightarrow> document_id \<Rightarrow> realtime_get_result" where
+  "system_realtime_get st document_id = primary_realtime_get (sys_primary st) document_id"
+
+definition write_get_result :: "write_receipt \<Rightarrow> realtime_get_result" where
+  "write_get_result w =
+     (case wr_kind w of
+        Primary_index \<Rightarrow> Realtime_from_internal (wr_content w)
+      | Primary_delete \<Rightarrow> Realtime_not_found)"
+
+lemma primary_realtime_get_lcp_update [simp]:
+  "primary_realtime_get (pes\<lparr>pes_lcp := lcp\<rparr>) document_id =
+     primary_realtime_get pes document_id"
+  by (simp add: primary_realtime_get_def split: option.splits)
+
+lemma lcp_mark_processed_max_seq_no:
+  "lcp_max_seq_no (lcp_mark_processed seq_no tracker) =
+     max (lcp_max_seq_no tracker) seq_no"
+  by (simp add: lcp_mark_processed_def Let_def split: prod.splits)
+
+lemma lcp_mark_persisted_max_seq_no [simp]:
+  "lcp_max_seq_no (lcp_mark_persisted seq_no tracker) = lcp_max_seq_no tracker"
+  by (simp add: lcp_mark_persisted_def)
+
+lemma apply_primary_accept_seq_no:
+  "fst (apply_primary_accept req pt pes) = lcp_max_seq_no (pes_lcp pes) + 1"
+  by (simp add: apply_primary_accept_def lcp_generate_seq_no_def Let_def
+           split: prod.splits)
+
+lemma apply_primary_accept_max_seq_no:
+  "lcp_max_seq_no (pes_lcp (snd (apply_primary_accept req pt pes))) =
+     lcp_max_seq_no (pes_lcp pes) + 1"
+  by (simp add: apply_primary_accept_def lcp_generate_seq_no_def
+                lcp_mark_processed_max_seq_no Let_def split: prod.splits)
+
+lemma lvm_get_other_updates:
+  assumes "document_id \<noteq> document_id'"
+  shows "lvm_get (lvm_put_index document_id' v m) document_id = lvm_get m document_id"
+    and "lvm_get (lvm_put_delete document_id' v m) document_id = lvm_get m document_id"
+    and "lvm_get (lvm_maybe_put_index document_id' v m) document_id =
+           lvm_get m document_id"
+  using assms
+  by (simp_all add: lvm_get_def lvm_get_for_write_def lvm_put_index_def
+                    lvm_put_delete_def lvm_maybe_put_index_def split: option.splits)
+
+lemma lvm_get_put_same:
+  "lvm_get (lvm_put_index document_id v m) document_id = Some v"
+  "lvm_get (lvm_put_delete document_id v m) document_id = Some v"
+  by (simp_all add: lvm_get_def lvm_get_for_write_def lvm_put_index_def
+                    lvm_put_delete_def)
+
+lemma lvm_get_maybe_put_index_fresh:
+  assumes "lvm_get m document_id = None"
+  shows "lvm_get (lvm_maybe_put_index document_id v m) document_id =
+           (if lvm_is_safe_access_mode m then Some v else None)"
+  using assms
+  by (simp add: lvm_get_def lvm_get_for_write_def lvm_put_index_def
+                lvm_maybe_put_index_def split: option.splits)
+
+lemma lucene_docs_other_updates:
+  assumes "document_id \<noteq> document_id'"
+  shows "lucene_docs (lucene_index document_id' content l) document_id =
+           lucene_docs l document_id"
+    and "lucene_docs (lucene_delete document_id' l) document_id =
+           lucene_docs l document_id"
+  using assms by (simp_all add: lucene_index_def lucene_delete_def)
+
+lemma primary_realtime_get_cong:
+  assumes "lvm_get (pes_version_map pes') document_id =
+             lvm_get (pes_version_map pes) document_id"
+    and "lucene_docs (pes_lucene pes') document_id =
+           lucene_docs (pes_lucene pes) document_id"
+  shows "primary_realtime_get pes' document_id = primary_realtime_get pes document_id"
+  using assms
+  by (simp add: primary_realtime_get_def internal_searcher_get_def split: option.splits)
+
+lemma apply_primary_accept_other_doc:
+  assumes "document_id \<noteq> pwr_id req"
+  shows "lvm_get (pes_version_map (snd (apply_primary_accept req pt pes))) document_id =
+           lvm_get (pes_version_map pes) document_id"
+    and "lucene_docs (pes_lucene (snd (apply_primary_accept req pt pes))) document_id =
+           lucene_docs (pes_lucene pes) document_id"
+  using assms
+  by (simp_all add: apply_primary_accept_def lvm_get_other_updates
+                    lucene_docs_other_updates Let_def
+               split: prod.splits primary_write_kind.splits)
+
+lemma apply_primary_accept_realtime_get_other:
+  assumes "document_id \<noteq> pwr_id req"
+  shows "primary_realtime_get (snd (apply_primary_accept req pt pes)) document_id =
+         primary_realtime_get pes document_id"
+  by (rule primary_realtime_get_cong) (rule apply_primary_accept_other_doc[OF assms])+
+
+lemma apply_primary_accept_realtime_get_self:
+  assumes fresh: "primary_append_only_fresh req pes"
+  shows "primary_realtime_get (snd (apply_primary_accept req pt pes)) (pwr_id req) =
+         (case pwr_kind req of
+            Primary_index \<Rightarrow> Realtime_from_internal (pwr_content req)
+          | Primary_delete \<Rightarrow> Realtime_not_found)"
+proof (cases "pwr_kind req")
+  case Primary_delete
+  then show ?thesis
+    by (simp add: apply_primary_accept_def primary_realtime_get_def lvm_get_put_same
+                  is_delete_version_def Let_def split: prod.splits)
+next
+  case Primary_index
+  obtain mode aid' where step: "primary_auto_id_step req (pes_auto_id pes) = (mode, aid')"
+    by (cases "primary_auto_id_step req (pes_auto_id pes)") auto
+  show ?thesis
+  proof (cases "mode = Some Lucene_add_document")
+    case True
+    with fresh step have none: "lvm_get (pes_version_map pes) (pwr_id req) = None"
+      by (simp add: primary_append_only_fresh_def)
+    from True Primary_index step show ?thesis
+      by (simp add: apply_primary_accept_def primary_realtime_get_def
+                    internal_searcher_get_def lvm_get_maybe_put_index_fresh[OF none]
+                    lucene_index_def is_delete_version_def Let_def
+               split: prod.splits)
+  next
+    case False
+    with Primary_index step show ?thesis
+      by (simp add: apply_primary_accept_def primary_realtime_get_def
+                    internal_searcher_get_def lvm_get_put_same lucene_index_def
+                    is_delete_version_def Let_def
+               split: prod.splits)
+  qed
+qed
+
+lemma system_apply_primary_write_reject:
+  assumes "\<not> primary_occ_ok (pes_version_map (sys_primary st)) req"
+  shows "sys_primary (system_apply_primary_write req pt st) = sys_primary st"
+    and "sys_accepted_writes (system_apply_primary_write req pt st) =
+           sys_accepted_writes st"
+    and "sys_listeners (system_apply_primary_write req pt st) = sys_listeners st"
+  using assms
+  by (simp_all add: system_apply_primary_write_def primary_write_step_def
+                    plan_as_primary_def Let_def)
+
+lemma system_apply_primary_write_accept:
+  assumes "primary_occ_ok (pes_version_map (sys_primary st)) req"
+  shows "sys_primary (system_apply_primary_write req pt st) =
+           snd (apply_primary_accept req pt (sys_primary st))"
+    and "sys_accepted_writes (system_apply_primary_write req pt st) =
+           insert (write_receipt_of req (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1))
+             (sys_accepted_writes st)"
+    and "rls_searcher (sys_listeners (system_apply_primary_write req pt st)) =
+           (case pwr_kind req of
+              Primary_index \<Rightarrow>
+                engine_index_tracked (pwr_id req) (pwr_content req)
+                  (rls_searcher (sys_listeners st))
+            | Primary_delete \<Rightarrow>
+                engine_delete_tracked (pwr_id req) (rls_searcher (sys_listeners st)))"
+proof -
+  obtain s pes' where acc: "apply_primary_accept req pt (sys_primary st) = (s, pes')"
+    by (cases "apply_primary_accept req pt (sys_primary st)") auto
+  have s: "s = lcp_max_seq_no (pes_lcp (sys_primary st)) + 1"
+    using apply_primary_accept_seq_no[of req pt "sys_primary st"] acc by simp
+  have step: "primary_write_step req pt (sys_primary st) = (Primary_accept, Some s, pes')"
+    using assms acc by (simp add: primary_write_step_def plan_as_primary_def)
+  show "sys_primary (system_apply_primary_write req pt st) =
+          snd (apply_primary_accept req pt (sys_primary st))"
+    using step acc
+    by (simp add: system_apply_primary_write_def Let_def
+             split: prod.splits primary_write_kind.splits)
+  show "sys_accepted_writes (system_apply_primary_write req pt st) =
+          insert (write_receipt_of req (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1))
+            (sys_accepted_writes st)"
+    using step s
+    by (simp add: system_apply_primary_write_def Let_def
+             split: prod.splits primary_write_kind.splits)
+  show "rls_searcher (sys_listeners (system_apply_primary_write req pt st)) =
+          (case pwr_kind req of
+             Primary_index \<Rightarrow>
+               engine_index_tracked (pwr_id req) (pwr_content req)
+                 (rls_searcher (sys_listeners st))
+           | Primary_delete \<Rightarrow>
+               engine_delete_tracked (pwr_id req) (rls_searcher (sys_listeners st)))"
+    using step
+    by (simp add: system_apply_primary_write_def Let_def
+             split: prod.splits primary_write_kind.splits)
+qed
+
+lemma system_apply_primary_write_preserves_receipt_fields:
+  "sys_acked_writes (system_apply_primary_write req pt st) = sys_acked_writes st"
+  "sys_op_write (system_apply_primary_write req pt st) = sys_op_write st"
+  "sys_refreshed_writes (system_apply_primary_write req pt st) = sys_refreshed_writes st"
+  by (simp_all add: system_apply_primary_write_def Let_def split: prod.splits)
+
+lemma system_apply_primary_write_preserves_after_write:
+  "sys_after_write (system_apply_primary_write req pt st) = sys_after_write st"
+  by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
+
+lemma system_apply_primary_write_preserves_durability:
+  "sys_durability (system_apply_primary_write req pt st) = sys_durability st"
+  by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
+
+text \<open>
   M88 (FIDELITY_GAPS A5): replica permit acquire runs term check then GCP/MSU
   side effects before engine apply (\<^verbatim>\<open>innerAcquireReplicaOperationPermit\<close>).
 \<close>
@@ -780,16 +1057,34 @@ lemma system_apply_replica_permit_preserves_terms:
      sys_terms st"
   by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
 
+lemma system_apply_replica_permit_preserves_receipts:
+  "sys_primary (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+     sys_primary st"
+  "sys_accepted_writes (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+     sys_accepted_writes st"
+  "sys_acked_writes (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+     sys_acked_writes st"
+  "sys_op_write (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+     sys_op_write st"
+  "sys_refreshed_writes (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+     sys_refreshed_writes st"
+  by (simp_all add: system_apply_replica_permit_def Let_def split: prod.splits)
+
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
   sys_mark_primary_applied:
-    "pes_last_translog_loc (sys_primary st) \<noteq> None \<Longrightarrow>
+    "w \<in> sys_accepted_writes st \<Longrightarrow>
+     \<not> rop_primary_applied (sys_replication st) \<Longrightarrow>
      system_step st
        (st\<lparr>sys_replication :=
              mark_primary_applied (rt_in_sync (sys_tracker st))
-               (sys_replication st)\<rparr>)"
+               (sys_replication st),
+           sys_op_write := Some w\<rparr>)"
 | sys_public_shard_refresh:
     "system_step st
-       (st\<lparr>sys_listeners := public_shard_refresh (sys_listeners st)\<rparr>)"
+       (st\<lparr>sys_listeners := public_shard_refresh (sys_listeners st),
+           sys_refreshed_writes :=
+             (if rls_allowed (sys_listeners st) then sys_accepted_writes st
+              else sys_refreshed_writes st)\<rparr>)"
 | sys_recovery_fail_step:
     "sys_recovery st = Some rec \<Longrightarrow>
      rec_phase rec \<noteq> Recovery_post_recovery \<Longrightarrow>
@@ -850,7 +1145,15 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      system_step st
        (st\<lparr>
          sys_recovery  := Some (recovery_post_recovery rec),
-         sys_listeners := rec_listeners (recovery_post_recovery rec)
+         sys_listeners := enable_refresh_listeners (sys_listeners st)
+       \<rparr>)"
+| sys_primary_post_recovery:
+    "\<not> rls_allowed (sys_listeners st) \<Longrightarrow>
+     system_step st
+       (st\<lparr>
+         sys_listeners :=
+           public_shard_refresh (enable_refresh_listeners (sys_listeners st)),
+         sys_refreshed_writes := sys_accepted_writes st
        \<rparr>)"
 | sys_start_promotion:
     "sys_promotion st = None \<Longrightarrow>
@@ -1048,7 +1351,12 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
            pes_last_translog_loc = None
          \<rparr>,
          sys_held_doc_ids := {},
-         sys_realtime     := realtime_get_initial
+         sys_realtime     := realtime_get_initial,
+         sys_replication  := replication_operation_initial (rt_in_sync (sys_tracker st)),
+         sys_accepted_writes := {},
+         sys_op_write     := None,
+         sys_acked_writes := {},
+         sys_refreshed_writes := {}
        \<rparr>)"
 | sys_refresh_cs_view:
     "system_step st
@@ -1073,11 +1381,16 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req) \<Longrightarrow>
      op_active (sys_permits st) > 0 \<Longrightarrow>
      primary_op_term_bounded pt (sys_terms st) \<Longrightarrow>
+     primary_append_only_fresh req (sys_primary st) \<Longrightarrow>
      system_step st (system_apply_primary_write req pt st)"
 | sys_force_refresh_wait_until:
     "system_step st
        (st\<lparr>sys_listeners :=
-             force_refresh_for_wait_until max_listeners (sys_listeners st)\<rparr>)"
+             force_refresh_for_wait_until max_listeners (sys_listeners st),
+           sys_refreshed_writes :=
+             (if rls_allowed (sys_listeners st)
+                 \<and> \<not> length (rls_listeners (sys_listeners st)) < max_listeners
+              then sys_accepted_writes st else sys_refreshed_writes st)\<rparr>)"
 | sys_advance_msu:
     "system_step st
        (st\<lparr>sys_msu := advance_max_seq_no_of_updates seq_no (sys_msu st)\<rparr>)"
@@ -1112,7 +1425,10 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      system_step st
        (st\<lparr>
           sys_after_write := Some (after_write_finish_refresh awa),
-          sys_listeners := post_write_refresh policy loc (sys_listeners st)
+          sys_listeners := post_write_refresh policy loc (sys_listeners st),
+          sys_refreshed_writes :=
+            (if rls_allowed (sys_listeners st) \<and> policy = Refresh_immediate
+             then sys_accepted_writes st else sys_refreshed_writes st)
         \<rparr>)"
 | sys_after_write_clear:
     "sys_after_write st = Some awa \<Longrightarrow>
@@ -1122,7 +1438,12 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "replication_may_ack (sys_replication st) \<Longrightarrow>
      system_step st
        (st\<lparr>sys_replication :=
-             replication_operation_initial (rt_in_sync (sys_tracker st))\<rparr>)"
+             replication_operation_initial (rt_in_sync (sys_tracker st)),
+           sys_op_write := None\<rparr>)"
+| sys_ack_write:
+    "system_ack_ok st \<Longrightarrow>
+     sys_op_write st = Some w \<Longrightarrow>
+     system_step st (st\<lparr>sys_acked_writes := insert w (sys_acked_writes st)\<rparr>)"
 | sys_permits_try_acquire:
     "try_acquire_permit (sys_permits st) = Some (permits', acquired) \<Longrightarrow>
      system_step st (st\<lparr>sys_permits := permits'\<rparr>)"
@@ -1390,6 +1711,10 @@ proof -
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
+    case sys_primary_post_recovery
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
     case sys_start_promotion
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
@@ -1575,6 +1900,10 @@ proof -
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
+    case (sys_ack_write w)
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
     case (sys_permits_try_acquire permits' acquired)
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
@@ -1755,6 +2084,12 @@ next
   then show ?thesis
     by (simp add: system_listeners_allowed_after_recovery_def
                   recovery_post_recovery_def enable_refresh_listeners_def)
+next
+  case sys_primary_post_recovery
+  then show ?thesis
+    by (simp add: system_listeners_allowed_after_recovery_def
+                  public_shard_refresh_preserves_allowed enable_refresh_listeners_def
+             split: option.splits)
 next
   case sys_start_promotion
   then have eqs: "sys_recovery st' = sys_recovery st"
@@ -2130,6 +2465,14 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
+  case (sys_ack_write w)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
   case (sys_permits_try_acquire permits' acquired)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -2381,6 +2724,10 @@ next
   then have "sys_replication st' = sys_replication st" by simp
   then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
+  case sys_primary_post_recovery
+  then have "sys_replication st' = sys_replication st" by simp
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
+next
   case sys_start_promotion
   then have "sys_replication st' = sys_replication st" by simp
   then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
@@ -2503,8 +2850,9 @@ next
   then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case sys_crash
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
+  then show ?thesis
+    by (simp add: system_ack_ok_def replication_may_ack_def
+                  replication_operation_initial_def)
 next
   case sys_refresh_cs_view
   then have "sys_replication st' = sys_replication st" by simp
@@ -2568,6 +2916,10 @@ next
   then show ?thesis
     by (simp add: system_ack_ok_def replication_may_ack_def
                   replication_operation_initial_def)
+next
+  case (sys_ack_write w)
+  then have "sys_replication st' = sys_replication st" by simp
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_permits_try_acquire permits' acquired)
   then have "sys_replication st' = sys_replication st" by simp
@@ -2908,6 +3260,7 @@ lemma primary_write_locked_intro:
   assumes "holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req)"
     and "op_active (sys_permits st) > 0"
     and "primary_op_term_bounded pt (sys_terms st)"
+    and "primary_append_only_fresh req (sys_primary st)"
   shows "system_step st (system_apply_primary_write req pt st)"
   using assms by (rule sys_primary_write_locked)
 
@@ -2958,6 +3311,216 @@ proof (induction rule: document_write_system.reachable.induct)
 next
   case (reachable_step state state')
   then show ?case using system_step_preserves_guarantee by blast
+qed
+
+subsection \<open>Accepted and acked writes (M90, FIDELITY_GAPS A1)\<close>
+
+text \<open>
+  Every write accepted since the last crash is reflected by the primary's
+  realtime get: it returns that write's result, or the result of a later
+  accepted write to the same id. Acks only name accepted writes, and an
+  operation whose primary part is done is bound to an accepted write.
+\<close>
+
+definition system_write_receipts_ok :: "system_state \<Rightarrow> bool" where
+  "system_write_receipts_ok st \<longleftrightarrow>
+     (\<forall>w \<in> sys_accepted_writes st.
+        wr_seq_no w \<le> lcp_max_seq_no (pes_lcp (sys_primary st))
+        \<and> (\<exists>w' \<in> sys_accepted_writes st.
+             wr_id w' = wr_id w
+             \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+             \<and> system_realtime_get st (wr_id w) = write_get_result w'))
+     \<and> sys_acked_writes st \<subseteq> sys_accepted_writes st
+     \<and> (\<forall>w. sys_op_write st = Some w \<longrightarrow> w \<in> sys_accepted_writes st)
+     \<and> (rop_primary_applied (sys_replication st) \<longrightarrow> sys_op_write st \<noteq> None)"
+
+lemma replication_steps_preserve_primary_applied:
+  shows "start_replica_fanout aid op = Some op' \<Longrightarrow>
+           rop_primary_applied op' = rop_primary_applied op"
+    and "start_mark_stale aid op = Some op' \<Longrightarrow>
+           rop_primary_applied op' = rop_primary_applied op"
+    and "start_fail_shard aid op = Some op' \<Longrightarrow>
+           rop_primary_applied op' = rop_primary_applied op"
+    and "record_replica_response aid r op = Some op' \<Longrightarrow>
+           rop_primary_applied op' = rop_primary_applied op"
+    and "rop_primary_applied (fail_pending_action op) = rop_primary_applied op"
+    and "rop_primary_applied (complete_mark_stale aid op) = rop_primary_applied op"
+    and "rop_primary_applied (complete_fail_shard aid op) = rop_primary_applied op"
+    and "rop_primary_applied (replication_operation_initial targets) = False"
+  by (auto simp: start_replica_fanout_def start_mark_stale_def start_fail_shard_def
+                 record_replica_response_def acquire_pending_action_def
+                 complete_pending_action_def fail_pending_action_def
+                 complete_mark_stale_def complete_fail_shard_def
+                 replication_operation_initial_def Let_def
+           split: if_splits)
+
+lemma system_write_receipts_initial:
+  "system_write_receipts_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_write_receipts_ok_def system_initial_def
+                replication_operation_initial_def)
+
+lemma system_apply_primary_write_preserves_write_receipts:
+  assumes inv: "system_write_receipts_ok st"
+    and fresh: "primary_append_only_fresh req (sys_primary st)"
+  shows "system_write_receipts_ok (system_apply_primary_write req pt st)"
+proof (cases "primary_occ_ok (pes_version_map (sys_primary st)) req")
+  case False
+  then show ?thesis
+    using inv
+    by (simp add: system_write_receipts_ok_def system_realtime_get_def
+                  system_apply_primary_write_reject
+                  system_apply_primary_write_preserves_receipt_fields
+                  system_apply_primary_write_preserves_replication)
+next
+  case True
+  let ?st' = "system_apply_primary_write req pt st"
+  let ?n = "lcp_max_seq_no (pes_lcp (sys_primary st)) + 1"
+  let ?wn = "write_receipt_of req ?n"
+  have prim: "sys_primary ?st' = snd (apply_primary_accept req pt (sys_primary st))"
+    and acc: "sys_accepted_writes ?st' = insert ?wn (sys_accepted_writes st)"
+    using True by (rule system_apply_primary_write_accept)+
+  have max': "lcp_max_seq_no (pes_lcp (sys_primary ?st')) = ?n"
+    using prim apply_primary_accept_max_seq_no by simp
+  have get_self: "system_realtime_get ?st' (wr_id ?wn) = write_get_result ?wn"
+    using prim apply_primary_accept_realtime_get_self[OF fresh, of pt]
+    by (simp add: system_realtime_get_def write_get_result_def write_receipt_of_def
+             split: primary_write_kind.splits)
+  have get_other: "system_realtime_get ?st' d = system_realtime_get st d"
+    if "d \<noteq> pwr_id req" for d
+    using prim apply_primary_accept_realtime_get_other[OF that, of pt "sys_primary st"]
+    by (simp add: system_realtime_get_def)
+  have id_wn: "wr_id ?wn = pwr_id req" and seq_wn: "wr_seq_no ?wn = ?n"
+    by (simp_all add: write_receipt_of_def)
+  have old: "\<forall>w \<in> sys_accepted_writes st.
+               wr_seq_no w \<le> lcp_max_seq_no (pes_lcp (sys_primary st))
+               \<and> (\<exists>w' \<in> sys_accepted_writes st.
+                    wr_id w' = wr_id w
+                    \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+                    \<and> system_realtime_get st (wr_id w) = write_get_result w')"
+    using inv by (simp add: system_write_receipts_ok_def)
+  have accepted_ok:
+    "\<forall>w \<in> sys_accepted_writes ?st'.
+       wr_seq_no w \<le> lcp_max_seq_no (pes_lcp (sys_primary ?st'))
+       \<and> (\<exists>w' \<in> sys_accepted_writes ?st'.
+            wr_id w' = wr_id w
+            \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+            \<and> system_realtime_get ?st' (wr_id w) = write_get_result w')"
+  proof
+    fix w
+    assume "w \<in> sys_accepted_writes ?st'"
+    then have "w = ?wn \<or> w \<in> sys_accepted_writes st" using acc by simp
+    then show "wr_seq_no w \<le> lcp_max_seq_no (pes_lcp (sys_primary ?st'))
+               \<and> (\<exists>w' \<in> sys_accepted_writes ?st'.
+                    wr_id w' = wr_id w
+                    \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+                    \<and> system_realtime_get ?st' (wr_id w) = write_get_result w')"
+    proof
+      assume w: "w = ?wn"
+      have "?wn \<in> sys_accepted_writes ?st'" using acc by simp
+      with w get_self seq_wn max' show ?thesis by auto
+    next
+      assume w_in: "w \<in> sys_accepted_writes st"
+      with old have le: "wr_seq_no w \<le> lcp_max_seq_no (pes_lcp (sys_primary st))"
+        and ex: "\<exists>w' \<in> sys_accepted_writes st.
+                   wr_id w' = wr_id w
+                   \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+                   \<and> system_realtime_get st (wr_id w) = write_get_result w'"
+        by auto
+      have le': "wr_seq_no w \<le> lcp_max_seq_no (pes_lcp (sys_primary ?st'))"
+        using le max' by simp
+      show ?thesis
+      proof (cases "wr_id w = pwr_id req")
+        case True
+        have "?wn \<in> sys_accepted_writes ?st'" using acc by simp
+        moreover have "wr_seq_no w < wr_seq_no ?wn" using le seq_wn by simp
+        moreover have "system_realtime_get ?st' (wr_id w) = write_get_result ?wn"
+          using True id_wn get_self by simp
+        ultimately show ?thesis using le' True id_wn by auto
+      next
+        case False
+        from ex obtain w' where w': "w' \<in> sys_accepted_writes st"
+          "wr_id w' = wr_id w" "w' = w \<or> wr_seq_no w < wr_seq_no w'"
+          "system_realtime_get st (wr_id w) = write_get_result w'"
+          by blast
+        have "w' \<in> sys_accepted_writes ?st'" using acc w'(1) by simp
+        moreover have "system_realtime_get ?st' (wr_id w) = write_get_result w'"
+          using get_other[OF False] w'(4) by simp
+        ultimately show ?thesis using le' w'(2,3) by auto
+      qed
+    qed
+  qed
+  have rest: "sys_acked_writes st \<subseteq> sys_accepted_writes st"
+    "\<forall>w. sys_op_write st = Some w \<longrightarrow> w \<in> sys_accepted_writes st"
+    "rop_primary_applied (sys_replication st) \<longrightarrow> sys_op_write st \<noteq> None"
+    using inv by (simp_all add: system_write_receipts_ok_def)
+  show ?thesis
+    using accepted_ok rest acc
+    by (auto simp: system_write_receipts_ok_def
+                   system_apply_primary_write_preserves_receipt_fields
+                   system_apply_primary_write_preserves_replication)
+qed
+
+lemma system_step_preserves_write_receipts:
+  assumes inv: "system_write_receipts_ok st"
+    and step: "system_step st st'"
+  shows "system_write_receipts_ok st'"
+  using step inv
+proof (cases rule: system_step.cases)
+  case (sys_primary_write_locked req pt)
+  then show ?thesis
+    using inv by (simp add: system_apply_primary_write_preserves_write_receipts)
+next
+  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  then show ?thesis
+    using inv
+    by (simp add: system_write_receipts_ok_def system_realtime_get_def
+                  system_apply_replica_permit_preserves_receipts
+                  system_apply_replica_permit_preserves_replication)
+next
+  case (sys_replication_start_replica_fanout aid rop')
+  then show ?thesis
+    using inv replication_steps_preserve_primary_applied(1)[of aid "sys_replication st" rop']
+    by (simp add: system_write_receipts_ok_def system_realtime_get_def)
+next
+  case (sys_replication_start_mark_stale aid rop')
+  then show ?thesis
+    using inv replication_steps_preserve_primary_applied(2)[of aid "sys_replication st" rop']
+    by (simp add: system_write_receipts_ok_def system_realtime_get_def)
+next
+  case (sys_replication_start_fail_shard aid rop')
+  then show ?thesis
+    using inv replication_steps_preserve_primary_applied(3)[of aid "sys_replication st" rop']
+    by (simp add: system_write_receipts_ok_def system_realtime_get_def)
+next
+  case (sys_replica_apply_success aid rop' op)
+  then show ?thesis
+    using inv
+      replication_steps_preserve_primary_applied(4)[of aid Replica_success
+        "sys_replication st" rop']
+    by (simp add: system_write_receipts_ok_def system_realtime_get_def)
+next
+  case (sys_replication_record_failure aid rop')
+  then show ?thesis
+    using inv
+      replication_steps_preserve_primary_applied(4)[of aid Replica_failure
+        "sys_replication st" rop']
+    by (simp add: system_write_receipts_ok_def system_realtime_get_def)
+qed (simp_all add: system_write_receipts_ok_def system_realtime_get_def
+                   system_set_cs_observer_def mark_primary_applied_def
+                   complete_pending_action_def Let_def
+                   replication_steps_preserve_primary_applied(5-8))
+
+lemma system_reachable_write_receipts_ok:
+  "system_reachable st \<Longrightarrow> system_write_receipts_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def by (auto simp: system_write_receipts_initial)
+next
+  case (reachable_step state state')
+  then show ?case using system_step_preserves_write_receipts by blast
 qed
 
 end

@@ -29,7 +29,7 @@ definition system_serving_search :: "system_state \<Rightarrow> allocation_id \<
 
 definition system_realtime_visible :: "system_state \<Rightarrow> document_id \<Rightarrow> bool" where
   "system_realtime_visible st document_id \<longleftrightarrow>
-     realtime_visible_without_external (sys_realtime st) document_id"
+     system_realtime_get st document_id \<noteq> Realtime_not_found"
 
 definition system_search_visible ::
   "system_state \<Rightarrow> document_id \<Rightarrow> document_content \<Rightarrow> bool"
