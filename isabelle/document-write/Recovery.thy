@@ -151,7 +151,8 @@ definition recovery_index_translog_op :: "recovery_state \<Rightarrow> recovery_
              [] \<Rightarrow> st
            | op # rest \<Rightarrow>
                (let eng0 = \<lparr>res_version_map = rec_version_map st,
-                            res_lcp = rec_lcp st\<rparr>;
+                            res_lcp = rec_lcp st,
+                            res_msu = msu_initial\<rparr>;
                     eng1 = snd (replica_apply_step op eng0)
                 in st\<lparr>
                      rec_ops_remaining := rest,
@@ -231,7 +232,8 @@ lemma recovery_index_applies_replica_step:
            res_version_map
              (snd (replica_apply_step op
                      \<lparr>res_version_map = rec_version_map st,
-                      res_lcp = rec_lcp st\<rparr>))"
+                      res_lcp = rec_lcp st,
+                      res_msu = msu_initial\<rparr>))"
   using assms by (simp_all add: recovery_index_translog_op_def Let_def)
 
 lemma recovery_finalize_when_drained:

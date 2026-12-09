@@ -1,14 +1,16 @@
 theory Replica_Apply
-  imports Live_Version_Map Local_Checkpoint_Tracker
+  imports Live_Version_Map Local_Checkpoint_Tracker Max_Seq_No_Of_Updates
 begin
 
 section \<open>Replica / non-primary apply\<close>
 
 text \<open>
-  Abstract non-primary apply (pin \<^verbatim>\<open>plan*AsNonPrimary\<close>,
-  \<^verbatim>\<open>hasBeenProcessedBefore\<close>): if the seqno was already processed, skip; no
-  \<open>ifSeqNo\<close> OCC; marks advance the local checkpoint. Stale ops vs a newer live
-  version leave the newer live entry in place.
+  Non-primary apply faithful to \<^verbatim>\<open>planIndexingAsNonPrimary\<close> /
+  \<^verbatim>\<open>planDeletionAsNonPrimary\<close> (M51): \<^verbatim>\<open>hasBeenProcessedBefore\<close> ⇒
+  skip Lucene; else if \<open>MSU ≤ processed\<close> ⇒ optimized append-only; else
+  compare op to version map / Lucene on seqno ⇒ stale soft-delete vs
+  process normally. No \<open>ifSeqNo\<close> OCC (A6). Lucene seqno load is abstracted
+  via the live version map (same compare as \<^verbatim>\<open>compareOpToVersionMapOnSeqNo\<close>).
 \<close>
 
 datatype replica_op_kind = Replica_index | Replica_delete
@@ -19,6 +21,17 @@ record replica_operation =
   ro_seq_no :: seq_no
   ro_primary_term :: primary_term
 
+datatype op_vs_lucene_doc_status =
+    Op_newer
+  | Op_stale_or_equal
+  | Lucene_doc_not_found
+
+datatype replica_indexing_strategy =
+    RIS_skip_lucene
+  | RIS_append_only
+  | RIS_stale_op
+  | RIS_process_normally
+
 datatype replica_apply_outcome =
     Replica_skip_processed
   | Replica_stale
@@ -28,7 +41,7 @@ definition has_been_processed_before ::
   "local_checkpoint_tracker \<Rightarrow> seq_no \<Rightarrow> bool"
   where
   "has_been_processed_before tracker seq_no \<longleftrightarrow>
-     seq_no \<le> lcp_processed_checkpoint tracker"
+     seq_no ≤ lcp_processed_checkpoint tracker"
 
 definition live_is_newer :: "live_version_map \<Rightarrow> replica_operation \<Rightarrow> bool" where
   "live_is_newer m op \<longleftrightarrow>
@@ -36,23 +49,65 @@ definition live_is_newer :: "live_version_map \<Rightarrow> replica_operation \<
         None \<Rightarrow> False
       | Some v \<Rightarrow> lvv_seq_no v > ro_seq_no op)"
 
-definition plan_as_non_primary ::
-  "local_checkpoint_tracker \<Rightarrow> live_version_map \<Rightarrow> replica_operation \<Rightarrow>
-     replica_apply_outcome"
+definition compare_op_to_version_map_on_seq_no ::
+  "live_version_map \<Rightarrow> replica_operation \<Rightarrow> op_vs_lucene_doc_status"
   where
-  "plan_as_non_primary tracker m op =
-     (if has_been_processed_before tracker (ro_seq_no op)
-      then Replica_skip_processed
-      else if live_is_newer m op then Replica_stale
-      else Replica_apply)"
+  "compare_op_to_version_map_on_seq_no m op =
+     (case lvm_get m (ro_id op) of
+        None \<Rightarrow> Lucene_doc_not_found
+      | Some v \<Rightarrow>
+          if ro_seq_no op > lvv_seq_no v then Op_newer
+          else Op_stale_or_equal)"
+
+definition plan_indexing_as_non_primary ::
+  "max_seq_no_of_updates \<Rightarrow> local_checkpoint_tracker \<Rightarrow> live_version_map \<Rightarrow>
+     replica_operation \<Rightarrow> replica_indexing_strategy"
+  where
+  "plan_indexing_as_non_primary msu tracker m op =
+     (if has_been_processed_before tracker (ro_seq_no op) then
+        RIS_skip_lucene
+      else if msu_allows_append_only msu tracker then
+        RIS_append_only
+      else
+        (case compare_op_to_version_map_on_seq_no m op of
+           Op_stale_or_equal \<Rightarrow> RIS_stale_op
+         | _ \<Rightarrow> RIS_process_normally))"
+
+text \<open>
+  Coarse three-way outcome kept for existing System/Recovery wiring: skip /
+  stale / apply. Append-only and process-normally both apply to the live map.
+\<close>
+
+definition plan_as_non_primary ::
+  "max_seq_no_of_updates \<Rightarrow> local_checkpoint_tracker \<Rightarrow> live_version_map \<Rightarrow>
+     replica_operation \<Rightarrow> replica_apply_outcome"
+  where
+  "plan_as_non_primary msu tracker m op =
+     (case plan_indexing_as_non_primary msu tracker m op of
+        RIS_skip_lucene \<Rightarrow> Replica_skip_processed
+      | RIS_stale_op \<Rightarrow> Replica_stale
+      | RIS_append_only \<Rightarrow> Replica_apply
+      | RIS_process_normally \<Rightarrow> Replica_apply)"
 
 record replica_engine_state =
   res_version_map :: live_version_map
   res_lcp :: local_checkpoint_tracker
+  res_msu :: max_seq_no_of_updates
 
 definition replica_engine_initial :: replica_engine_state where
   "replica_engine_initial =
-     \<lparr>res_version_map = lvm_initial, res_lcp = lcp_initial\<rparr>"
+     \<lparr>res_version_map = lvm_initial,
+      res_lcp = lcp_initial,
+      res_msu = msu_initial\<rparr>"
+
+definition mark_replica_seq_processed ::
+  "seq_no \<Rightarrow> replica_engine_state \<Rightarrow> replica_engine_state"
+  where
+  "mark_replica_seq_processed seq_no st =
+     st\<lparr>res_lcp :=
+          (let advanced = res_lcp st\<lparr>lcp_max_seq_no :=
+                             max (lcp_max_seq_no (res_lcp st)) seq_no\<rparr>
+           in lcp_mark_processed seq_no advanced)\<rparr>"
 
 definition apply_replica_op ::
   "replica_operation \<Rightarrow> replica_engine_state \<Rightarrow> replica_engine_state"
@@ -63,25 +118,19 @@ definition apply_replica_op ::
                      | Replica_delete \<Rightarrow> Delete_version (ro_seq_no op) (ro_primary_term op));
           m' = (case ro_kind op of
                   Replica_index \<Rightarrow> lvm_put_index (ro_id op) version (res_version_map st)
-                | Replica_delete \<Rightarrow> lvm_put_delete (ro_id op) version (res_version_map st));
-          lcp' = (let advanced = res_lcp st\<lparr>lcp_max_seq_no :=
-                                    max (lcp_max_seq_no (res_lcp st)) (ro_seq_no op)\<rparr>
-                  in lcp_mark_processed (ro_seq_no op) advanced)
-      in \<lparr>res_version_map = m', res_lcp = lcp'\<rparr>)"
+                | Replica_delete \<Rightarrow> lvm_put_delete (ro_id op) version (res_version_map st))
+      in mark_replica_seq_processed (ro_seq_no op)
+           (st\<lparr>res_version_map := m'\<rparr>))"
 
 definition replica_apply_step ::
   "replica_operation \<Rightarrow> replica_engine_state \<Rightarrow>
      replica_apply_outcome \<times> replica_engine_state"
   where
   "replica_apply_step op st =
-     (case plan_as_non_primary (res_lcp st) (res_version_map st) op of
+     (case plan_as_non_primary (res_msu st) (res_lcp st) (res_version_map st) op of
         Replica_skip_processed \<Rightarrow> (Replica_skip_processed, st)
       | Replica_stale \<Rightarrow>
-          (Replica_stale,
-           st\<lparr>res_lcp :=
-                (let advanced = res_lcp st\<lparr>lcp_max_seq_no :=
-                                   max (lcp_max_seq_no (res_lcp st)) (ro_seq_no op)\<rparr>
-                 in lcp_mark_processed (ro_seq_no op) advanced)\<rparr>)
+          (Replica_stale, mark_replica_seq_processed (ro_seq_no op) st)
       | Replica_apply \<Rightarrow> (Replica_apply, apply_replica_op op st))"
 
 text \<open>
@@ -93,29 +142,79 @@ lemma replica_skip_if_processed:
   assumes "has_been_processed_before (res_lcp st) (ro_seq_no op)"
   shows "fst (replica_apply_step op st) = Replica_skip_processed"
     and "snd (replica_apply_step op st) = st"
-  using assms by (simp_all add: replica_apply_step_def plan_as_non_primary_def)
+  using assms
+  by (simp_all add: replica_apply_step_def plan_as_non_primary_def
+                    plan_indexing_as_non_primary_def)
 
 lemma replica_skip_preserves_version_map:
   assumes "has_been_processed_before (res_lcp st) (ro_seq_no op)"
   shows "res_version_map (snd (replica_apply_step op st)) = res_version_map st"
   using assms by (simp add: replica_skip_if_processed)
 
-lemma replica_stale_preserves_newer_live:
-  assumes "\<not> has_been_processed_before (res_lcp st) (ro_seq_no op)"
-    and "live_is_newer (res_version_map st) op"
-    and "lvm_get (res_version_map st) (ro_id op) = Some v"
-  shows "lvm_get (res_version_map (snd (replica_apply_step op st))) (ro_id op) = Some v"
+lemma plan_append_only_when_msu_allows:
+  assumes "¬ has_been_processed_before tracker (ro_seq_no op)"
+    and "msu_allows_append_only msu tracker"
+  shows "plan_indexing_as_non_primary msu tracker m op = RIS_append_only"
+  using assms by (simp add: plan_indexing_as_non_primary_def)
+
+lemma plan_stale_when_op_stale_or_equal:
+  assumes "¬ has_been_processed_before tracker (ro_seq_no op)"
+    and "¬ msu_allows_append_only msu tracker"
+    and "compare_op_to_version_map_on_seq_no m op = Op_stale_or_equal"
+  shows "plan_indexing_as_non_primary msu tracker m op = RIS_stale_op"
+  using assms by (simp add: plan_indexing_as_non_primary_def)
+
+lemma plan_normally_when_op_newer_or_missing:
+  assumes "¬ has_been_processed_before tracker (ro_seq_no op)"
+    and "¬ msu_allows_append_only msu tracker"
+    and "compare_op_to_version_map_on_seq_no m op ≠ Op_stale_or_equal"
+  shows "plan_indexing_as_non_primary msu tracker m op = RIS_process_normally"
   using assms
-  by (simp add: replica_apply_step_def plan_as_non_primary_def)
+  by (cases "compare_op_to_version_map_on_seq_no m op")
+     (simp_all add: plan_indexing_as_non_primary_def)
+
+lemma replica_stale_preserves_newer_live:
+  assumes "¬ has_been_processed_before (res_lcp st) (ro_seq_no op)"
+    and "¬ msu_allows_append_only (res_msu st) (res_lcp st)"
+    and "compare_op_to_version_map_on_seq_no (res_version_map st) op =
+           Op_stale_or_equal"
+    and "lvm_get (res_version_map st) (ro_id op) = Some v"
+  shows "lvm_get (res_version_map (snd (replica_apply_step op st))) (ro_id op) =
+           Some v"
+  using assms
+  by (simp add: replica_apply_step_def plan_as_non_primary_def
+                plan_indexing_as_non_primary_def mark_replica_seq_processed_def)
 
 lemma replica_apply_updates_live:
-  assumes "\<not> has_been_processed_before (res_lcp st) (ro_seq_no op)"
-    and "\<not> live_is_newer (res_version_map st) op"
+  assumes "¬ has_been_processed_before (res_lcp st) (ro_seq_no op)"
+    and "msu_allows_append_only (res_msu st) (res_lcp st)
+         ∨ compare_op_to_version_map_on_seq_no (res_version_map st) op
+             ≠ Op_stale_or_equal"
     and "ro_kind op = Replica_index"
   shows "lvm_get (res_version_map (snd (replica_apply_step op st))) (ro_id op) =
            Some (Index_version (ro_seq_no op) (ro_primary_term op))"
   using assms
-  by (simp add: replica_apply_step_def plan_as_non_primary_def apply_replica_op_def
-                lvm_put_index_def lvm_get_def Let_def)
+  by (auto simp: replica_apply_step_def plan_as_non_primary_def
+                 plan_indexing_as_non_primary_def apply_replica_op_def
+                 mark_replica_seq_processed_def lvm_put_index_def lvm_get_def
+                 Let_def
+           split: op_vs_lucene_doc_status.splits)
+
+lemma compare_missing_is_not_found:
+  assumes "lvm_get m (ro_id op) = None"
+  shows "compare_op_to_version_map_on_seq_no m op = Lucene_doc_not_found"
+  using assms by (simp add: compare_op_to_version_map_on_seq_no_def)
+
+lemma compare_newer_when_seq_gt:
+  assumes "lvm_get m (ro_id op) = Some v"
+    and "ro_seq_no op > lvv_seq_no v"
+  shows "compare_op_to_version_map_on_seq_no m op = Op_newer"
+  using assms by (simp add: compare_op_to_version_map_on_seq_no_def)
+
+lemma compare_stale_when_seq_le:
+  assumes "lvm_get m (ro_id op) = Some v"
+    and "ro_seq_no op ≤ lvv_seq_no v"
+  shows "compare_op_to_version_map_on_seq_no m op = Op_stale_or_equal"
+  using assms by (simp add: compare_op_to_version_map_on_seq_no_def)
 
 end

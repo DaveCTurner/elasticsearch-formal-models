@@ -17,7 +17,8 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `translog_append` / sync / location order | `Translog.add` / sync; `IndexShard.syncAfterWrite` | Append then location | Location = (gen, offset) | `Translog` |
 | `engine_refresh_external` / INTERNAL scope | `Engine.SearcherScope` EXTERNAL/INTERNAL; `InternalEngine` refresh | Refresh advances gens | Façade over Lucene | `Engine_Searcher` |
 | `plan_as_primary` / `primary_write_step` | `planIndexingAsPrimary` / `planDeletionAsPrimary` (`InternalEngine` ~2067+) | OCC before seqno | Reject unchanged | `Primary_Write` |
-| `replica_apply_step` / skip / stale | `plan*AsNonPrimary`; `hasBeenProcessedBefore` (~4111) | Skip if processed | No ifSeqNo (A6) | `Replica_Apply` |
+| `replica_apply_step` / skip / stale / apply | `plan*AsNonPrimary`; `hasBeenProcessedBefore` (~4111) | Skip if processed | No ifSeqNo (A6) | `Replica_Apply` |
+| `plan_indexing_as_non_primary` / OpVsLucene / MSU | `planIndexingAsNonPrimary` (~2172–2208); `OpVsLuceneDocStatus` | MSU ≤ LCP ⇒ append-only | Lucene load via LVM | `Replica_Apply` |
 | `rt_global_checkpoint` / `pendingInSync` | `ReplicationTracker` GCP / in-sync / pending | Tracker update | GCP ≤ min in-sync | `Replication_Tracker` |
 | `replication_may_ack` / replica success count | `ReplicationOperation.execute`; `WritePrimaryResult` | After required replicas | Ack ⇒ primary applied | `Replication_Operation` |
 | `realtime_get` / version-map hit | `InternalEngine.get` / `getFromTranslog`; `TransportGetAction` | Under lock | No EXTERNAL required | `Realtime_Get` |
@@ -46,8 +47,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `acked_refreshed_search_visible_on_reachable` | T1 across disruption (M43) | Ack + EXTERNAL listeners | Failed copies not search-serving | `Safety` |
 | `update_auto_id_timestamp` / `may_have_been_indexed_before` | `InternalEngine.updateAutoIdTimestamp` / `mayHaveBeenIndexedBefore` | maxSeen/maxUnsafe clocks | Append-only strategy M46 | `Auto_Id` |
 | `find_safe_commit_point` / `safe_commit_info` | `CombinedDeletionPolicy.findSafeCommitPoint` / `SafeCommitInfo` | max_seq_no ≤ GCP | trimUnsafe M49; recovery start M55 | `Safe_Commit` |
-| `advance_max_seq_no_of_updates` / `msu_allows_append_only` | `InternalEngine.maxSeqNoOfUpdatesOrDeletes` / `Engine#getMaxSeqNoOfUpdatesOrDeletes` | MSU ≤ processed ⇒ append-only candidate | Replica plan M51 | `Max_Seq_No_Of_Updates` |
-| *(Phase H)* replica OpVsLucene strategies | `plan*AsNonPrimary` | Pending M51 | Coarse skip/stale/apply | `Replica_Apply` |
+| `advance_max_seq_no_of_updates` / `msu_allows_append_only` | `InternalEngine.maxSeqNoOfUpdatesOrDeletes` / `Engine#getMaxSeqNoOfUpdatesOrDeletes` | MSU ≤ processed ⇒ append-only candidate | Wired in M51 plan | `Max_Seq_No_Of_Updates` |
 | *(Phase H)* LCP bitsets / Origins / NoOp | `LocalCheckpointTracker` / `Operation.Origin` / `innerNoOp` | Pending M52–M54 | Contiguous-only / LCP bump | TBD |
 | *(Phase H)* TransportShardRefresh / refresh(source) | Public refresh API | Pending M56–M57 | Only PostWriteRefresh | `Refresh_API` |
 | *(Phase H)* tracker modes / pendingInSync wait / dual terms / permits | `ReplicationTracker` / `IndexShard.bumpPrimaryTerm` / permits | Pending M63–M69 | Coarse tracker / single term | TBD |

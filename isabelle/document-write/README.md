@@ -134,7 +134,11 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M48-R/C | done |
 | M49 | done (trimUnsafeCommits) |
 | M49-R/C | done |
-| M50–M71 | pending (Phase H — audit fidelity + interleavings; see §8) |
+| M50 | done (maxSeqNoOfUpdatesOrDeletes) |
+| M50-R/C | done |
+| M51 | done (replica OpVsLucene / MSU plan) |
+| M51-R/C | done |
+| M52–M71 | pending (Phase H — audit fidelity + interleavings; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 
