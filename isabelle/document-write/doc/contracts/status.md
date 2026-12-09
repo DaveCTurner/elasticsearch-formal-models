@@ -55,3 +55,11 @@ Not a substitute for theory text.
 | Guarantee | EXTERNAL refresh advances both generations. |
 | Guarantee | EXTERNAL visibility requires change generation `<` EXTERNAL generation (ops in that refresh). |
 | Rely | Lucene refresh/index from M3; scopes are this façade, not Lucene itself. |
+
+## Primary_Write (M8)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | OCC fail ⇒ reject, no seqno, state unchanged. |
+| Guarantee | OCC ok ⇒ accept and assign `max_seq_no + 1`, then update live version map. |
+| Rely | Live_Version_Map get for OCC; LCP generate/mark; per-id lock (A5). |

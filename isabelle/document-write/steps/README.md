@@ -27,4 +27,7 @@ its brief. Write the next brief after reading the previous report.
 | M7 | [M7.md](M7.md) | Engine_Searcher | done ([M7-report.md](M7-report.md)) |
 | M7-R | [M7-R.md](M7-R.md) | Review Engine_Searcher | done ([M7-R-report.md](M7-R-report.md)) |
 | M7-C | [M7-C.md](M7-C.md) | Engine_Searcher contracts | done ([M7-C-report.md](M7-C-report.md)) |
-| M8 | — | Primary_Write | pending |
+| M8 | [M8.md](M8.md) | Primary_Write | done ([M8-report.md](M8-report.md)) |
+| M8-R | [M8-R.md](M8-R.md) | Review Primary_Write | done ([M8-R-report.md](M8-R-report.md)) |
+| M8-C | [M8-C.md](M8-C.md) | Primary_Write contracts | done ([M8-C-report.md](M8-C-report.md)) |
+| M9 | — | Replica_Apply | pending |

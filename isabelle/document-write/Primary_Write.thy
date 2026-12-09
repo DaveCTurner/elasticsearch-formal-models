@@ -1,0 +1,143 @@
+theory Primary_Write
+  imports Live_Version_Map Local_Checkpoint_Tracker
+begin
+
+section \<open>Primary write path\<close>
+
+text \<open>
+  Abstract primary index/delete planning (pin \<^verbatim>\<open>InternalEngine.planIndexingAsPrimary\<close>
+  / \<^verbatim>\<open>planDeletionAsPrimary\<close>): OCC against the live version map runs
+  \<^emph>\<open>before\<close> seqno assignment. Accept ⇒ generate seqno and update the map;
+  reject ⇒ no seqno and live content unchanged.
+\<close>
+
+datatype primary_write_kind = Primary_index | Primary_delete
+
+record primary_write_request =
+  pwr_id :: document_id
+  pwr_kind :: primary_write_kind
+  pwr_if_seq_no :: "seq_no option"
+  pwr_if_primary_term :: "primary_term option"
+
+datatype primary_plan_outcome =
+    Primary_accept
+  | Primary_reject_occ
+
+definition live_seq_no_of :: "live_version_map \<Rightarrow> document_id \<Rightarrow> seq_no option" where
+  "live_seq_no_of m document_id =
+     (case lvm_get m document_id of
+        None \<Rightarrow> None
+      | Some v \<Rightarrow> Some (lvv_seq_no v))"
+
+definition live_primary_term_of :: "live_version_map \<Rightarrow> document_id \<Rightarrow> primary_term option"
+  where
+  "live_primary_term_of m document_id =
+     (case lvm_get m document_id of
+        None \<Rightarrow> None
+      | Some v \<Rightarrow> Some (lvv_primary_term v))"
+
+definition primary_occ_ok :: "live_version_map \<Rightarrow> primary_write_request \<Rightarrow> bool" where
+  "primary_occ_ok m req \<longleftrightarrow>
+     (case (pwr_if_seq_no req, pwr_if_primary_term req) of
+        (None, None) \<Rightarrow> True
+      | (Some if_seq_no, Some if_primary_term) \<Rightarrow>
+          live_seq_no_of m (pwr_id req) = Some if_seq_no
+        \<and> live_primary_term_of m (pwr_id req) = Some if_primary_term
+      | _ \<Rightarrow> False)"
+
+definition plan_as_primary ::
+  "live_version_map \<Rightarrow> primary_write_request \<Rightarrow> primary_plan_outcome"
+  where
+  "plan_as_primary m req =
+     (if primary_occ_ok m req then Primary_accept else Primary_reject_occ)"
+
+record primary_engine_state =
+  pes_version_map :: live_version_map
+  pes_lcp :: local_checkpoint_tracker
+
+definition primary_engine_initial :: primary_engine_state where
+  "primary_engine_initial =
+     \<lparr>pes_version_map = lvm_initial, pes_lcp = lcp_initial\<rparr>"
+
+definition apply_primary_accept ::
+  "primary_write_request \<Rightarrow> primary_term \<Rightarrow> primary_engine_state \<Rightarrow>
+     seq_no \<times> primary_engine_state"
+  where
+  "apply_primary_accept req primary_term st =
+     (let (seq_no, lcp') = lcp_generate_seq_no (pes_lcp st);
+          version = (case pwr_kind req of
+                       Primary_index \<Rightarrow> Index_version seq_no primary_term
+                     | Primary_delete \<Rightarrow> Delete_version seq_no primary_term);
+          m' = (case pwr_kind req of
+                  Primary_index \<Rightarrow> lvm_put_index (pwr_id req) version (pes_version_map st)
+                | Primary_delete \<Rightarrow> lvm_put_delete (pwr_id req) version (pes_version_map st));
+          lcp'' = lcp_mark_processed seq_no lcp'
+      in (seq_no, \<lparr>pes_version_map = m', pes_lcp = lcp''\<rparr>))"
+
+definition primary_write_step ::
+  "primary_write_request \<Rightarrow> primary_term \<Rightarrow> primary_engine_state \<Rightarrow>
+     primary_plan_outcome \<times> seq_no option \<times> primary_engine_state"
+  where
+  "primary_write_step req primary_term st =
+     (case plan_as_primary (pes_version_map st) req of
+        Primary_reject_occ \<Rightarrow> (Primary_reject_occ, None, st)
+      | Primary_accept \<Rightarrow>
+          (let (seq_no, st') = apply_primary_accept req primary_term st
+           in (Primary_accept, Some seq_no, st')))"
+
+lemma plan_reject_when_occ_fails:
+  assumes "\<not> primary_occ_ok m req"
+  shows "plan_as_primary m req = Primary_reject_occ"
+  using assms by (simp add: plan_as_primary_def)
+
+lemma plan_accept_when_occ_ok:
+  assumes "primary_occ_ok m req"
+  shows "plan_as_primary m req = Primary_accept"
+  using assms by (simp add: plan_as_primary_def)
+
+lemma primary_reject_leaves_state:
+  assumes "plan_as_primary (pes_version_map st) req = Primary_reject_occ"
+  shows "primary_write_step req primary_term st = (Primary_reject_occ, None, st)"
+  using assms by (simp add: primary_write_step_def)
+
+lemma primary_reject_no_seq_no:
+  assumes "¬ primary_occ_ok (pes_version_map st) req"
+  shows "fst (snd (primary_write_step req primary_term st)) = None"
+    and "snd (snd (primary_write_step req primary_term st)) = st"
+  using assms
+  by (simp_all add: primary_write_step_def plan_as_primary_def)
+
+lemma primary_accept_outcome:
+  assumes "primary_occ_ok (pes_version_map st) req"
+  shows "fst (primary_write_step req primary_term st) = Primary_accept"
+  using assms
+  by (simp add: primary_write_step_def plan_as_primary_def split: prod.splits)
+
+lemma primary_accept_assigns_seq_no:
+  assumes "primary_occ_ok (pes_version_map st) req"
+  shows "fst (snd (primary_write_step req primary_term st)) =
+           Some (lcp_max_seq_no (pes_lcp st) + 1)"
+  using assms
+  by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
+                lcp_generate_seq_no_def Let_def split: prod.splits)
+
+lemma primary_accept_updates_live_version:
+  assumes "primary_occ_ok (pes_version_map st) req"
+    and "pwr_kind req = Primary_index"
+  shows "lvm_get (pes_version_map (snd (snd (primary_write_step req primary_term st))))
+           (pwr_id req)
+         = Some (Index_version (lcp_max_seq_no (pes_lcp st) + 1) primary_term)"
+  using assms
+  by (simp add: primary_write_step_def plan_as_primary_def apply_primary_accept_def
+                lcp_generate_seq_no_def lvm_put_index_def lvm_get_def Let_def
+           split: prod.splits)
+
+lemma primary_occ_match_shape:
+  assumes "pwr_if_seq_no req = Some if_seq_no"
+    and "pwr_if_primary_term req = Some if_primary_term"
+  shows "primary_occ_ok m req \<longleftrightarrow>
+           live_seq_no_of m (pwr_id req) = Some if_seq_no
+           \<and> live_primary_term_of m (pwr_id req) = Some if_primary_term"
+  using assms by (simp add: primary_occ_ok_def)
+
+end
