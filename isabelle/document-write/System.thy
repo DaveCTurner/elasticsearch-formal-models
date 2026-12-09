@@ -670,6 +670,31 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
          sys_recovery  := Some (recovery_post_recovery rec),
          sys_listeners := rec_listeners (recovery_post_recovery rec)
        \<rparr>)"
+| sys_start_promotion:
+    "sys_promotion st = None \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_promotion :=
+             Some (primary_promotion_initial
+                     (pts_operation (sys_terms st))
+                     (sys_cs_view st))\<rparr>)"
+| sys_start_relocation:
+    "sys_relocation st = None \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_relocation :=
+             Some (relocation_initial
+                     (rls_searcher (sys_listeners st))
+                     (sys_listeners st)
+                     (rt_global_checkpoint (sys_tracker st)))\<rparr>)"
+| sys_promotion_bump_term_step:
+    "sys_promotion st = Some pps \<Longrightarrow>
+     pps_phase pps = Promotion_idle \<Longrightarrow>
+     cluster_state_rmw_allowed
+       (cluster_state_value (pps_cluster pps)) modify_step
+       (Cluster_state_success new_state) \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_promotion :=
+             Some (bump_primary_term modify_step
+                     (Cluster_state_success new_state) pps)\<rparr>)"
 | sys_promotion_bump_failed_step:
     "sys_promotion st = Some pps \<Longrightarrow>
      system_step st
@@ -1133,6 +1158,18 @@ proof -
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
+    case sys_start_promotion
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
+    case sys_start_relocation
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
+    case (sys_promotion_bump_term_step pps modify_step new_state)
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
     case (sys_promotion_bump_failed_step pps modify_step)
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
@@ -1430,6 +1467,30 @@ next
   then show ?thesis
     by (simp add: system_listeners_allowed_after_recovery_def
                   recovery_post_recovery_def enable_refresh_listeners_def)
+next
+  case sys_start_promotion
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case sys_start_relocation
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_promotion_bump_term_step pps modify_step new_state)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
 next
   case (sys_promotion_bump_failed_step pps modify_step)
   then have eqs: "sys_recovery st' = sys_recovery st"
@@ -1964,6 +2025,18 @@ next
   then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next
   case (sys_recovery_post_recovery rec)
+  then have "sys_replication st' = sys_replication st" by simp
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
+next
+  case sys_start_promotion
+  then have "sys_replication st' = sys_replication st" by simp
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
+next
+  case sys_start_relocation
+  then have "sys_replication st' = sys_replication st" by simp
+  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
+next
+  case (sys_promotion_bump_term_step pps modify_step new_state)
   then have "sys_replication st' = sys_replication st" by simp
   then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 next

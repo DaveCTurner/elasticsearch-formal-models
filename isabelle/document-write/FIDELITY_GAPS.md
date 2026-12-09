@@ -77,18 +77,12 @@ actually mutates) unblocks most of the rest.
   replication state; success tied to replica apply; failure + mark-stale/fail-shard
   allowed and removes from in-sync; guard `mark_primary_applied` on a real write.
 
-### A4. Promotion and relocation are unreachable in System
-- Model: `sys_promotion`/`sys_relocation` start `None` (`System.thy:55-57`); every
-  promotion/resync/relocation step (`:675-769`) is guarded by `= Some _`; no step
-  sets either from `None` (re-verified by grep). There is not even a *successful*
-  term-bump step, only `sys_promotion_bump_failed_step`. Only
-  `sys_reassign_shard_start_recovery` creates `sys_recovery`, once per run
-  (`sys_recovery` never returns to `None`).
-- Why it matters: "T1–T3 across failover/relocation" covers none of failover,
-  resync or relocation. `system_step_preserves_guarantee` is over a smaller
-  alphabet than advertised.
-- Fill: steps that create `sys_promotion` (from routing/CS term bump) and
-  `sys_relocation` (from `sys_primary`/`sys_tracker`).
+### A4. Promotion and relocation are unreachable in System — **DONE M79**
+- **Fixed (M79):** `sys_start_promotion` / `sys_start_relocation` create from
+  `None` via component initials; `sys_promotion_bump_term_step` succeeds a CS
+  term bump from `Promotion_idle` (failed bump retained).
+- Still open (elsewhere): recovery still created only once via reassign;
+  promotion/relocation not yet coupled to routing/primary handoff outcomes.
 
 ### A5. No translog, Lucene write or replica apply in the System write path — **PARTIAL M75**
 - **Fixed (M75) primary path:** `pes_lucene` / `pes_translog` / last loc; accept
