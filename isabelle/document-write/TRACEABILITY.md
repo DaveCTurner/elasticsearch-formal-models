@@ -45,7 +45,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `acked_realtime_get_visible_on_reachable` | T2 across disruption (M42) | Ack + realtime map | Crash clears realtime premise; failed copies not serving | `Safety` |
 | `acked_refreshed_search_visible_on_reachable` | T1 across disruption (M43) | Ack + EXTERNAL listeners | Failed copies not search-serving | `Safety` |
 | `update_auto_id_timestamp` / `may_have_been_indexed_before` | `InternalEngine.updateAutoIdTimestamp` / `mayHaveBeenIndexedBefore` | maxSeen/maxUnsafe clocks | Append-only strategy M46 | `Auto_Id` |
-| *(Phase H)* findSafeCommitPoint / trimUnsafe | `CombinedDeletionPolicy` / `Store` | Pending M48–M50 | Was absent | `Safe_Commit` |
+| `find_safe_commit_point` / `safe_commit_info` | `CombinedDeletionPolicy.findSafeCommitPoint` / `SafeCommitInfo` | max_seq_no ≤ GCP | trimUnsafe M49; recovery start M50 | `Safe_Commit` |
 | *(Phase H)* TransportShardRefresh / refresh(source) | Public refresh API | Pending M51–M52 | Only PostWriteRefresh | `Refresh_API` |
 | *(Phase H)* soft-deletes recovery auto_id=-1 | `LuceneChangesSnapshot` | Pending M53–M54 | Rare path | TBD |
 

@@ -130,7 +130,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M46-R/C | done |
 | M47 | done (Auto_Id commit userData) |
 | M47-R/C | done |
-| M48–M56 | pending (Phase H — Java fidelity; see §8) |
+| M48 | done (Safe_Commit) |
+| M48-R/C | done |
+| M49–M56 | pending (Phase H — Java fidelity; see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

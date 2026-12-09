@@ -147,7 +147,9 @@ its brief. Write the next brief after reading the previous report.
 | M47 | [M47.md](M47.md) | Auto_Id commit userData | done ([M47-report.md](M47-report.md)) |
 | M47-R | [M47-R.md](M47-R.md) | Review Auto_Id commit userData | done ([M47-R-report.md](M47-R-report.md)) |
 | M47-C | [M47-C.md](M47-C.md) | Auto_Id commit userData contracts | done ([M47-C-report.md](M47-C-report.md)) |
-| M48 | — | Safe_Commit | pending |
+| M48 | [M48.md](M48.md) | Safe_Commit | done ([M48-report.md](M48-report.md)) |
+| M48-R | [M48-R.md](M48-R.md) | Review Safe_Commit | done ([M48-R-report.md](M48-R-report.md)) |
+| M48-C | [M48-C.md](M48-C.md) | Safe_Commit contracts | done ([M48-C-report.md](M48-C-report.md)) |
 | M49 | — | trimUnsafeCommits | pending |
 | M50 | — | Safe commit in recovery | pending |
 | M51 | — | Public Refresh API | pending |

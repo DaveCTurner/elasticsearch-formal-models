@@ -211,6 +211,14 @@ Not a substitute for theory text.
 | Guarantee | Capture then crash restores maxUnsafe when well-formed. |
 | Guarantee | Propagate-from-primary raises maxUnsafe/maxSeen via max. |
 
+## Safe_Commit (M48)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | Found safe commit (matching UUID) has max_seq_no ≤ GCP. |
+| Guarantee | Nonempty list always yields Some (fallback oldest). |
+| Guarantee | recovery_starting_seq_no = localCheckpoint + 1. |
+
 ## Safety / T3 (M18)
 
 | Role | Claim |
