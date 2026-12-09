@@ -26,6 +26,7 @@ session Elasticsearch_Document_Write = HOL +
     "Crash_Durability"
     "Stale_Cluster_State"
     "Safe_Commit"
+    "Max_Seq_No_Of_Updates"
     "System"
     "Predicates_System"
     "Safety"
