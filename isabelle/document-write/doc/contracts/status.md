@@ -149,6 +149,7 @@ Not a substitute for theory text.
 | Guarantee | Failed/thrown promotion bump is a no-op on `sys_promotion`. |
 | Guarantee | Relocation fail before handoff keeps primary mode. |
 | Guarantee | `system_reachable` ⇒ `system_guarantee_holds` (M26 LTS skeleton). |
+| Guarantee | Acquire only when `¬ holds_doc_id_lock`; locked primary write requires hold (M27 / A5). |
 | Out of scope | T1–T3 proved in Safety (M18–M20); full disruption alphabet in later G. |
 
 ## Safety / T3 (M18)

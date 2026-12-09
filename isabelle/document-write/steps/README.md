@@ -84,7 +84,9 @@ its brief. Write the next brief after reading the previous report.
 | M26 | [M26.md](M26.md) | System LTS skeleton | done ([M26-report.md](M26-report.md)) |
 | M26-R | [M26-R.md](M26-R.md) | Review System LTS | done ([M26-R-report.md](M26-R-report.md)) |
 | M26-C | [M26-C.md](M26-C.md) | System LTS contracts | done ([M26-C-report.md](M26-C-report.md)) |
-| M27 | — | Doc_Id_Lock in System (A5) | pending |
+| M27 | [M27.md](M27.md) | Doc_Id_Lock in System (A5) | done ([M27-report.md](M27-report.md)) |
+| M27-R | [M27-R.md](M27-R.md) | Review Doc_Id_Lock wiring | done ([M27-R-report.md](M27-R-report.md)) |
+| M27-C | [M27-C.md](M27-C.md) | Doc_Id_Lock contracts | done ([M27-C-report.md](M27-C-report.md)) |
 | M28 | — | fillSeqNoGaps fidelity | pending |
 | M29 | — | PrimaryReplicaSyncer | pending |
 | M30 | — | Peer-recovery file phase | pending |

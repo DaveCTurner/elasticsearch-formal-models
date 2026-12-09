@@ -9,7 +9,7 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 
 | Rule / definition | Java | Atomicity | Abstraction | Name notes |
 | --- | --- | --- | --- | --- |
-| `doc_id_locks_disjoint` / A5 | Engine uid lock / `InternalEngine` same-id serialize | Lock hold | Predicate only until M27 | `Doc_Id_Lock` |
+| `doc_id_locks_disjoint` / `holds_doc_id_lock` / A5 | Engine uid lock / `InternalEngine` same-id serialize | Lock hold | System acquire/release + locked `primary_write` (M27) | `Doc_Id_Lock` / `System` |
 | `cluster_state_rmw` / fail/throw | Shard routing / primary-term RMW consumers (`TransportReplicationAction`) | Register success or no-op | Linearizable RMW; no consensus | `Cluster_State` |
 | `lucene_refresh` / `lucene_flush` / `lucene_disk_copy` | `InternalEngine` refresh/flush; store directory copy in recovery | Per op | Flush/refresh/disk-copy only; no segments | `Lucene` |
 | `lcp_generate_seq_no` / mark processed/persisted | `LocalCheckpointTracker.generateSeqNo` / `markSeqNoAsProcessed` | After OCC accept | Contiguous processed prefix | `Local_Checkpoint_Tracker` |
@@ -25,7 +25,8 @@ Paths under `server/src/main/java/org/elasticsearch/`. Inventory detail:
 | `bump_primary_term` / `fill_seq_no_gaps` / sync done | Primary term via CS; `InternalEngine.fillSeqNoGaps` (~607); `PrimaryReplicaSyncer` | Phase machine | Shell until M28–M29 | `Primary_Promotion` |
 | `recovery_copy_files` / replay / `post_recovery` | `RecoverySourceHandler` / `RecoveryTarget` / `postRecovery` | Phase machine | Shell until M30–M31; disk-copy | `Recovery` |
 | `relocation_drain` / force refresh / handoff | `IndexShard.relocated`; `ReplicationTracker` handoff | Phase machine | Shell until M32 | `Relocation` |
-| `system_guarantee_holds` / listeners after recovery | Composition of above | Record fields | No full LTS until M26 | `System` |
+| `system_guarantee_holds` / listeners after recovery | Composition of above | Record fields | LTS skeleton M26; Doc_Id_Lock steps M27 | `System` |
+| `sys_acquire_doc_lock` / `sys_primary_write_locked` | `InternalEngine` uid lock around index/delete | Held id set | One global held set; no timed wait | `System` |
 | `seqno_occ_correct` (T3) | Primary OCC path | Primary write step | Single-state until M41 | `Safety` |
 | `acked_realtime_get_visible` (T2) | Realtime get + ack | Composition wiring | Wiring assume until M42 | `Safety` |
 | `acked_refreshed_search_visible` (T1) | EXTERNAL after refresh + ack | Composition wiring | Assume visible until M43 | `Safety` |

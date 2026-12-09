@@ -1,6 +1,6 @@
 theory System
   imports
-    Transition_System
+    Transition_System Doc_Id_Lock
     Primary_Write Replica_Apply Replication_Tracker Replication_Operation
     Realtime_Get Refresh_Listeners Primary_Promotion Recovery Relocation
 begin
@@ -24,21 +24,23 @@ record system_state =
   sys_promotion :: "primary_promotion_state option"
   sys_recovery :: "recovery_state option"
   sys_relocation :: "relocation_state option"
+  sys_held_doc_ids :: "document_id set"
 
 definition system_initial ::
   "nat \<Rightarrow> seq_no \<Rightarrow> primary_term \<Rightarrow> cluster_state \<Rightarrow> system_state"
   where
   "system_initial required_replicas initial_gcp term initial_cs =
      \<lparr>
-       sys_primary     = primary_engine_initial,
-       sys_replica     = replica_engine_initial,
-       sys_tracker     = replication_tracker_initial initial_gcp,
-       sys_replication = replication_operation_initial required_replicas,
-       sys_realtime    = realtime_get_initial,
-       sys_listeners   = refresh_listeners_initial,
-       sys_promotion   = None,
-       sys_recovery    = None,
-       sys_relocation  = None
+       sys_primary       = primary_engine_initial,
+       sys_replica       = replica_engine_initial,
+       sys_tracker       = replication_tracker_initial initial_gcp,
+       sys_replication   = replication_operation_initial required_replicas,
+       sys_realtime      = realtime_get_initial,
+       sys_listeners     = refresh_listeners_initial,
+       sys_promotion     = None,
+       sys_recovery      = None,
+       sys_relocation    = None,
+       sys_held_doc_ids  = {}
      \<rparr>"
 
 definition system_listeners_allowed_after_recovery :: "system_state \<Rightarrow> bool" where
@@ -240,11 +242,41 @@ lemma sys_recovery_of_relocation_update [simp]:
   "sys_recovery (st\<lparr>sys_relocation := r\<rparr>) = sys_recovery st"
   by simp
 
+lemma sys_tracker_of_held_update [simp]:
+  "sys_tracker (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_tracker st"
+  by simp
+
+lemma sys_tracker_of_primary_update [simp]:
+  "sys_tracker (st\<lparr>sys_primary := p\<rparr>) = sys_tracker st"
+  by simp
+
+lemma sys_replication_of_held_update [simp]:
+  "sys_replication (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_replication st"
+  by simp
+
+lemma sys_replication_of_primary_update [simp]:
+  "sys_replication (st\<lparr>sys_primary := p\<rparr>) = sys_replication st"
+  by simp
+
+lemma sys_listeners_of_held_update [simp]:
+  "sys_listeners (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_listeners st"
+  by simp
+
+lemma sys_listeners_of_primary_update [simp]:
+  "sys_listeners (st\<lparr>sys_primary := p\<rparr>) = sys_listeners st"
+  by simp
+
+lemma sys_recovery_of_held_update [simp]:
+  "sys_recovery (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_recovery st"
+  by simp
+
+lemma sys_recovery_of_primary_update [simp]:
+  "sys_recovery (st\<lparr>sys_primary := p\<rparr>) = sys_recovery st"
+  by simp
 
 text \<open>
-  Skeleton alphabet (M26): steps that preserve listeners/ack/tracker without
-  peer-recovery or syncer fidelity. Later Phase-G milestones extend the
-  relation in place.
+  Skeleton alphabet (M26) plus Doc_Id_Lock steps (M27). Peer-recovery/syncer
+  fidelity comes in later Phase-G milestones.
 \<close>
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -268,6 +300,18 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      rel_phase rel \<noteq> Relocation_failed \<Longrightarrow>
      system_step st
        (st\<lparr>sys_relocation := Some (relocation_fail rel)\<rparr>)"
+| sys_acquire_doc_lock:
+    "\<not> holds_doc_id_lock (sys_held_doc_ids st) doc \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_held_doc_ids := insert doc (sys_held_doc_ids st)\<rparr>)"
+| sys_release_doc_lock:
+    "system_step st
+       (st\<lparr>sys_held_doc_ids := sys_held_doc_ids st - {doc}\<rparr>)"
+| sys_primary_write_locked:
+    "holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req) \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_primary :=
+             snd (snd (primary_write_step req pt (sys_primary st)))\<rparr>)"
 
 definition system_is_initial :: "system_state \<Rightarrow> bool" where
   "system_is_initial st \<longleftrightarrow>
@@ -326,6 +370,30 @@ next
                  system_listeners_allowed_after_recovery st"
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
+next
+  case (sys_acquire_doc_lock doc)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_release_doc_lock doc)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_primary_write_locked req pt)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
 qed
 
 lemma system_step_preserves_ack_discharge:
@@ -349,7 +417,56 @@ next
   case (sys_relocation_fail_step rel)
   then have "sys_replication st' = sys_replication st" by simp
   from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_acquire_doc_lock doc)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_release_doc_lock doc)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
+next
+  case (sys_primary_write_locked req pt)
+  then have "sys_replication st' = sys_replication st" by simp
+  from this assms(1) show ?thesis by (simp add: system_ack_ok_def)
 qed
+
+subsection \<open>Doc_Id_Lock discipline (M27)\<close>
+
+lemma acquire_doc_lock_holds:
+  assumes "\<not> holds_doc_id_lock (sys_held_doc_ids st) doc"
+  shows "holds_doc_id_lock
+           (sys_held_doc_ids
+              (st\<lparr>sys_held_doc_ids := insert doc (sys_held_doc_ids st)\<rparr>))
+           doc"
+  using assms by (simp add: holds_doc_id_lock_def)
+
+lemma acquire_doc_lock_step_holds:
+  assumes "\<not> holds_doc_id_lock (sys_held_doc_ids st) doc"
+  shows "holds_doc_id_lock
+           (sys_held_doc_ids
+              (st\<lparr>sys_held_doc_ids := insert doc (sys_held_doc_ids st)\<rparr>))
+           doc"
+    and "system_step st
+           (st\<lparr>sys_held_doc_ids := insert doc (sys_held_doc_ids st)\<rparr>)"
+proof -
+  show "holds_doc_id_lock
+          (sys_held_doc_ids
+             (st\<lparr>sys_held_doc_ids := insert doc (sys_held_doc_ids st)\<rparr>))
+          doc"
+    using assms by (simp add: holds_doc_id_lock_def)
+  show "system_step st
+          (st\<lparr>sys_held_doc_ids := insert doc (sys_held_doc_ids st)\<rparr>)"
+    by (rule sys_acquire_doc_lock[OF assms])
+qed
+
+lemma primary_write_locked_intro:
+  assumes "holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req)"
+  shows "system_step st
+           (st\<lparr>sys_primary :=
+                 snd (snd (primary_write_step req pt (sys_primary st)))\<rparr>)"
+  using assms by (rule sys_primary_write_locked)
+
 
 
 

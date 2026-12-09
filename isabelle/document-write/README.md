@@ -87,7 +87,9 @@ git -C /Users/davidturner/src/elasticsearch-main show 63c8c5e8a0cc:<path>
 | M25-R/C | done |
 | M26 | done (System LTS skeleton) |
 | M26-R/C | done |
-| M27–M43 | pending (Phase G — see §8) |
+| M27 | done (Doc_Id_Lock in System / A5) |
+| M27-R/C | done |
+| M28–M43 | pending (Phase G — see §8) |
 
 ## 1. Goals (T1–T3 — prove only after composition)
 

@@ -7,8 +7,8 @@ section \<open>Document-id exclusion (scheduling skeleton)\<close>
 text \<open>
   On the primary, mutations for the same \<open>document_id\<close> are serialized under the
   engine uid lock (assumption A5). This theory states that exclusion as a
-  predicate on sets of in-flight ids; later components rely on it. It is not yet
-  wired into a global step relation.
+  predicate on sets of in-flight ids. System (M27) wires acquire/release and
+  locked primary-write steps.
 \<close>
 
 definition doc_id_locks_disjoint :: "document_id set \<Rightarrow> document_id set \<Rightarrow> bool" where
