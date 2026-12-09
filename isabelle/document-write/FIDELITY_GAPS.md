@@ -38,14 +38,14 @@ actually mutates) unblocks most of the rest.
   (append-only unsafe maybePut still excludes T2 live-entry, matching B4).
 - Stronger “every later reachable state” persistence left to ack-event modeling (A3).
 
-### A2. T3 only restates the definition of the primary step
-- Model: `Safety.thy:15-57` proves `accept ⟷ primary_occ_ok`, where
-  `plan_as_primary` is literally `if primary_occ_ok …`. `seqno_occ_correct_on_reachable`
-  assumes `system_reachable` and never uses it. The live map is the oracle.
-- Gap: README T3 promises "no stale-term accepts after disruption" and "iff live
-  match"; neither is proved (and see B1).
-- Fill: reachable-state invariant relating each accepted write to the last
-  accepted write for that id; seqno uniqueness; term monotonicity.
+### A2. T3 only restates the definition of the primary step — **DONE M82**
+- **Fixed (M82):** live-match characterization (`seqno_occ_iff_live_match`);
+  fresh seqno / LCP max increase; accept updates live seqno+term for index/delete;
+  System write enabled only with `primary_op_term_bounded` (stale op term cannot
+  satisfy the write-step premises). B1 already rejects ifSeqNo on deleted/missing.
+- `seqno_occ_correct_on_reachable` still delegates to the single-state theorem
+  (reachability unused); cross-history seqno uniqueness left implicit in LCP
+  generate.
 
 ### A3. Ack is a global flag, not an event tied to a write and a replication group
 - Model: `System.thy:97-101` (`system_ack_ok`), `sys_mark_primary_applied` (~606)

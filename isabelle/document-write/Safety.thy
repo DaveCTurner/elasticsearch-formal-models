@@ -97,6 +97,117 @@ lemma seqno_occ_rejects_stale_primary_term:
   by (auto simp: system_primary_occ_ok_def primary_occ_ok_def primary_if_seq_ok_def
                  primary_write_step_def plan_as_primary_def)
 
+text \<open>
+  M82 / FIDELITY_GAPS A2: T3 consequences beyond unfolding \<^verbatim>\<open>plan_as_primary\<close> —
+  live-match characterization, fresh seqno, last-write relation, and System
+  write fencing by operation primary term.
+\<close>
+
+lemma seqno_occ_iff_live_match:
+  assumes "pwr_if_seq_no req = Some if_seq_no"
+    and "pwr_if_primary_term req = Some if_primary_term"
+  shows "system_primary_occ_ok st req \<longleftrightarrow>
+           \<not> live_not_found_or_deleted (pes_version_map (sys_primary st)) (pwr_id req)
+           \<and> live_seq_no_of (pes_version_map (sys_primary st)) (pwr_id req) =
+                Some if_seq_no
+           \<and> live_primary_term_of (pes_version_map (sys_primary st)) (pwr_id req) =
+                Some if_primary_term
+           \<and> primary_version_ok (pes_version_map (sys_primary st)) req"
+  using assms by (rule seqno_occ_matches_live_version)
+
+lemma seqno_occ_accept_assigns_fresh_seq_no:
+  assumes "system_primary_occ_ok st req"
+  shows "fst (snd (primary_write_step req primary_term (sys_primary st))) =
+           Some (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1)"
+    and "lcp_max_seq_no (pes_lcp (sys_primary st))
+           < lcp_max_seq_no
+               (pes_lcp (snd (snd (primary_write_step req primary_term (sys_primary st)))))"
+proof -
+  from assms show
+    "fst (snd (primary_write_step req primary_term (sys_primary st))) =
+       Some (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1)"
+    by (simp add: system_primary_occ_ok_def primary_write_step_def plan_as_primary_def
+                  apply_primary_accept_def lcp_generate_seq_no_def Let_def
+           split: prod.splits)
+  from assms have
+    "lcp_max_seq_no
+       (pes_lcp (snd (snd (primary_write_step req primary_term (sys_primary st)))))
+     ≥ lcp_max_seq_no (pes_lcp (sys_primary st)) + 1"
+    by (simp add: system_primary_occ_ok_def primary_write_step_def plan_as_primary_def
+                  apply_primary_accept_def lcp_generate_seq_no_def
+                  lcp_mark_processed_def Let_def split: prod.splits)
+  then show
+    "lcp_max_seq_no (pes_lcp (sys_primary st))
+       < lcp_max_seq_no
+           (pes_lcp (snd (snd (primary_write_step req primary_term (sys_primary st)))))"
+    by simp
+qed
+
+lemma seqno_occ_accept_updates_live_index:
+  assumes "system_primary_occ_ok st req"
+    and "pwr_kind req = Primary_index"
+    and "fst (primary_auto_id_step req (pes_auto_id (sys_primary st)))
+           \<noteq> Some Lucene_add_document"
+  shows "live_seq_no_of
+           (pes_version_map
+              (snd (snd (primary_write_step req primary_term (sys_primary st)))))
+           (pwr_id req)
+         = Some (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1)"
+    and "live_primary_term_of
+           (pes_version_map
+              (snd (snd (primary_write_step req primary_term (sys_primary st)))))
+           (pwr_id req)
+         = Some primary_term"
+  using assms primary_accept_updates_live_version
+  by (auto simp: system_primary_occ_ok_def live_seq_no_of_def live_primary_term_of_def
+                 live_version_value.simps)
+
+lemma seqno_occ_accept_updates_live_delete:
+  assumes "system_primary_occ_ok st req"
+    and "pwr_kind req = Primary_delete"
+  shows "live_seq_no_of
+           (pes_version_map
+              (snd (snd (primary_write_step req primary_term (sys_primary st)))))
+           (pwr_id req)
+         = Some (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1)"
+    and "live_primary_term_of
+           (pes_version_map
+              (snd (snd (primary_write_step req primary_term (sys_primary st)))))
+           (pwr_id req)
+         = Some primary_term"
+  using assms
+  by (simp_all add: system_primary_occ_ok_def primary_write_step_def plan_as_primary_def
+                    apply_primary_accept_def lcp_generate_seq_no_def lvm_put_delete_def
+                    lvm_get_def lvm_get_for_write_def live_seq_no_of_def
+                    live_primary_term_of_def Let_def split: prod.splits)
+
+lemma stale_operation_term_not_bounded:
+  assumes "pts_operation (sys_terms st) < pt"
+  shows "\<not> primary_op_term_bounded pt (sys_terms st)"
+  using assms by (simp add: primary_op_term_bounded_def)
+
+text \<open>
+  The System write alphabet exposes accepts only through
+  \<^term>\<open>sys_primary_write_locked\<close>, whose premise requires
+  \<^term>\<open>primary_op_term_bounded\<close>. A term above the operation primary term
+  therefore cannot enable that step (M76 fence; README T3 “no stale-term
+  accepts after disruption” at the composition boundary).
+\<close>
+
+lemma primary_write_locked_only_with_term_bound:
+  assumes "holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req)"
+    and "op_active (sys_permits st) > 0"
+    and "primary_op_term_bounded pt (sys_terms st)"
+  shows "system_step st (system_apply_primary_write req pt st)"
+  by (rule primary_write_locked_intro[OF assms])
+
+lemma primary_write_locked_requires_term_bound_premise:
+  assumes "pts_operation (sys_terms st) < pt"
+  shows "\<not> (holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req)
+            \<and> op_active (sys_permits st) > 0
+            \<and> primary_op_term_bounded pt (sys_terms st))"
+  using assms stale_operation_term_not_bounded by blast
+
 subsection \<open>T2 — acked \<Rightarrow> realtime-get-visible\<close>
 
 text \<open>
