@@ -4,6 +4,14 @@ Index of modelling decisions. Newest first in the index; full text below.
 
 | Id | Title | Settled |
 | --- | --- | --- |
+| D17 | A2 closed after M92; cross-crash (seqno, term) reuse moves to A6 | after M92 |
+| D16 | Unattended mode: agent decides, logs here and in JAVA_ISSUES | after M92 |
+| D15 | Crash semantics required for A6 | after M91 |
+| D14 | A1 closed after M91; crash survival moves to A6 | after M91 |
+| D13 | Gap-closure bar for FIDELITY_GAPS | M90 |
+| D12 | Shared-state interleavings at Java grain | M44 |
+| D11 | Phase H Java fidelity raise (M44–M71) | M44 |
+| D10 | Phase G gap closure (M25–M43) | M25 |
 | D1 | No thin monolith (reject snapshots M1–M2 path) | M0 |
 | D2 | One named component (or shared object) per milestone | M0 |
 | D3 | No T1–T3 proofs until after system composition (M17) | M0 |
@@ -90,3 +98,46 @@ interleave (e.g. `updateFromMaster` during handoff; `markAllocationIdAsInSync`
 wait vs `updateLocalCheckpoint` notify; pending vs operation primary term
 during `bumpPrimaryTerm`). Prefer an alphabet of fine-grained steps that can
 interleave in the System LTS.
+
+## D13 — Gap-closure bar for FIDELITY_GAPS
+
+(David, 2026-12-09.) A gap in [FIDELITY_GAPS.md](../FIDELITY_GAPS.md) may be
+marked closed only after its key theorem statements are quoted and checked:
+
+1. no premise assumes the conclusion;
+2. `system_reachable` carries real inductive content where claimed;
+3. the ack / OCC criterion matches the gap's wording under reachability alone.
+
+Otherwise the gap stays open with the reason recorded. An *Attempted* note
+never closes a gap. Work the gaps strictly in document order (A1, A2, …, then
+B1, …). Isabelle checks request errors only; warnings are ignored.
+
+## D14 — A1 closed after M91; crash survival moves to A6
+
+(David, 2026-12-09.) T2 (`acked_realtime_get_visible_on_reachable`, M90) and
+T1 (`acked_refreshed_search_visible_on_reachable`, M91) meet A1 for acks since
+the last crash. An acked write surviving a crash is A6.
+
+## D15 — Crash semantics required for A6
+
+(David, 2026-12-09.) A crash resets all in-memory state on one node and leaves
+its durable state in place. It can happen at any time. Clients do not forget
+acks they observed, so the ack record must survive a crash and T1/T2 must be
+re-proved across crashes for the acks Java keeps.
+
+## D16 — Unattended mode
+
+(David, 2026-12-10.) The agent decides without pausing for approval and
+records each decision here. A fixable Java bug found while modelling is logged
+in [JAVA_ISSUES.md](../JAVA_ISSUES.md) and the model proceeds as if it were
+fixed ([CONVENTIONS.md](../CONVENTIONS.md) §4). Decisions worth a second look
+are also listed in [open-decisions.md](open-decisions.md).
+
+## D17 — A2 closed after M92; cross-crash (seqno, term) reuse moves to A6
+
+(David, 2026-12-10.) T3 (`seqno_occ_correct_on_reachable`, M92) meets A2 for
+writes accepted since the last crash. Because a crash keeps the operation term
+and restarts seqnos from the captured baseline, the same (seqno, term) can name
+two writes across a crash; Java avoids this by re-assigning the restarted copy
+as primary with a higher term. Fixing that, and re-proving T3 over a history a
+crash does not clear, is A6 (same pattern as D14).
