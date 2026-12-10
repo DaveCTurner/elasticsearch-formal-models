@@ -1595,6 +1595,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_primary_write_locked:
     "holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req) \<Longrightarrow>
      op_active (sys_permits st) > 0 \<Longrightarrow>
+     rt_primary_mode (sys_tracker st) \<Longrightarrow>
      pt = pts_operation (sys_terms st) \<Longrightarrow>
      primary_append_only_fresh req (sys_primary st) \<Longrightarrow>
      system_step st (system_apply_primary_write req pt st)"
@@ -1654,6 +1655,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      system_step st (st\<lparr>sys_acked_writes := insert w (sys_acked_writes st)\<rparr>)"
 | sys_permits_try_acquire:
     "try_acquire_permit (sys_permits st) = Some (permits', acquired) \<Longrightarrow>
+     (acquired \<longrightarrow> rt_primary_mode (sys_tracker st)) \<Longrightarrow>
      system_step st (st\<lparr>sys_permits := permits'\<rparr>)"
 | sys_permits_release:
     "release_permit (sys_permits st) = Some permits' \<Longrightarrow>
@@ -2220,6 +2222,7 @@ qed
 lemma primary_write_locked_intro:
   assumes "holds_doc_id_lock (sys_held_doc_ids st) (pwr_id req)"
     and "op_active (sys_permits st) > 0"
+    and "rt_primary_mode (sys_tracker st)"
     and "pt = pts_operation (sys_terms st)"
     and "primary_append_only_fresh req (sys_primary st)"
   shows "system_step st (system_apply_primary_write req pt st)"
@@ -5384,6 +5387,255 @@ next
     using new old by (simp add: system_apply_replica_permit_preserves_allocation_fields)
 qed (use new old in \<open>simp_all add: system_set_cs_observer_def
                                   system_apply_primary_write_preserves_allocation_fields\<close>)
+
+subsection \<open>Primary permits need primary mode (M98, FIDELITY_GAPS A4)\<close>
+
+text \<open>
+  A shard grants a primary operation permit only in primary mode
+  (\<^verbatim>\<open>IndexShard.wrapPrimaryOperationPermitListener\<close>,
+  \<^verbatim>\<open>IndexShard.java:4343-4352\<close>); otherwise the request fails with
+  \<^verbatim>\<open>ShardNotInPrimaryModeException\<close> and is retried
+  (\<^verbatim>\<open>TransportReplicationAction.java:537-547\<close>). The model checks the mode
+  when a permit is granted at once and again at the write, because the other
+  copies' replica permits share the counter (FIDELITY_GAPS A9, A10). A delayed
+  permit is granted when the last block ends: a relocation holds its block in
+  primary mode, and a promotion activates primary mode under its block.
+\<close>
+
+lemma try_acquire_permit_delayed:
+  assumes "try_acquire_permit p = Some (p', False)"
+  shows "op_active p' = op_active p"
+  using assms by (auto simp: try_acquire_permit_def split: if_splits)
+
+theorem primary_permits_need_primary_mode:
+  assumes reach: "system_reachable st"
+    and step: "system_step st st'"
+    and more: "op_active (sys_permits st) < op_active (sys_permits st')"
+  shows "rt_primary_mode (sys_tracker st')
+         \<or> (\<exists>aid op_term gcp msu_marker outcome.
+              system_apply_replica_permit aid op_term gcp msu_marker st = (outcome, st'))"
+proof -
+  have rel: "system_relocation_ok st" using reach by (rule system_reachable_relocation_ok)
+  have "op_active (sys_permits st') \<le> op_active (sys_permits st)
+        \<or> rt_primary_mode (sys_tracker st')
+        \<or> (\<exists>aid op_term gcp msu_marker outcome.
+              system_apply_replica_permit aid op_term gcp msu_marker st = (outcome, st'))"
+    using step
+  proof (cases rule: system_step.cases)
+    case (sys_permits_try_acquire permits' acquired)
+    then show ?thesis
+      using try_acquire_permit_delayed[of "sys_permits st" permits'] by (cases acquired) auto
+  next
+    case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+    then show ?thesis by blast
+  next
+    case (sys_permits_release permits')
+    then show ?thesis by (auto simp: release_permit_def split: if_splits)
+  next
+    case (sys_relocation_drain r permits')
+    then show ?thesis by (auto simp: acquire_block_when_drained_def split: if_splits)
+  next
+    case (sys_promotion_activate pps aid terms' permits' tracker1 tracker')
+    have "rt_primary_mode tracker1"
+      using activate_primary_sets_mode sys_promotion_activate by blast
+    moreover have "rt_primary_mode tracker' = rt_primary_mode tracker1"
+      using notify_keeps_flags(1) sys_promotion_activate by blast
+    ultimately show ?thesis using sys_promotion_activate by simp
+  next
+    case (sys_relocation_abort_handoff r tracker' permits')
+    then show ?thesis by (auto simp: abort_relocation_handoff_def split: if_splits)
+  next
+    case (sys_relocation_fail_blocked r permits')
+    then show ?thesis using rel by (simp add: system_relocation_ok_def)
+  next
+    case (sys_relocation_fail_drained r permits')
+    then show ?thesis using rel by (simp add: system_relocation_ok_def)
+  qed (simp_all add: system_set_cs_observer_def system_hand_over_primary_def
+                     system_complete_relocation_handoff_def system_recover_from_store_def
+                     operation_permits_initial_def system_apply_primary_write_preserves_permits
+                     begin_block_operations_def
+               split: if_splits)
+  with more show ?thesis by simp
+qed
+
+text \<open>
+  The shard leaves primary mode only at a hand-over or a store recovery, and
+  both give it fresh permits, so no permit granted in primary mode is held
+  outside it. For primary permits the write's check is therefore Java's.
+\<close>
+
+lemma system_step_leaves_primary_mode:
+  assumes step: "system_step st st'"
+    and mode: "rt_primary_mode (sys_tracker st)"
+    and left: "\<not> rt_primary_mode (sys_tracker st')"
+  shows "sys_permits st' = operation_permits_initial"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_recovery_initiate_tracking aid rr tracker')
+  then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using initiate_tracking_keeps(5) by blast
+  with sys_recovery_initiate_tracking mode left show ?thesis by simp
+next
+  case (sys_recovery_mark_in_sync aid rr tracker' waiting)
+  then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using begin_mark_keeps_flags(1) by blast
+  with sys_recovery_mark_in_sync mode left show ?thesis by simp
+next
+  case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
+  then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using notify_keeps_flags(1) by blast
+  with sys_tracker_lcp_may_notify mode left show ?thesis by simp
+next
+  case (sys_tracker_update_from_master version tracker')
+  then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using update_from_master_keeps_flags by blast
+  with sys_tracker_update_from_master mode left show ?thesis by simp
+next
+  case (sys_promotion_activate pps aid terms' permits' tracker1 tracker')
+  then show ?thesis using activate_primary_flags(1) mode by blast
+next
+  case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
+  then show ?thesis using activate_primary_flags(1) mode by blast
+next
+  case (sys_relocation_start_handoff rel source tracker')
+  then show ?thesis using left by (auto simp: start_relocation_handoff_def split: if_splits)
+next
+  case (sys_relocation_abort_handoff rel tracker' permits')
+  then show ?thesis using left by (auto simp: abort_relocation_handoff_def split: if_splits)
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  then show ?thesis
+    using mode left by (simp add: system_apply_replica_permit_preserves_tracker)
+qed (use mode left in \<open>simp_all add: system_set_cs_observer_def system_hand_over_primary_def
+                                    system_recover_from_store_def
+                                    system_complete_relocation_handoff_def
+                                    system_apply_primary_write_preserves_tracker
+                                    interrupt_keeps_flags remove_in_sync_def\<close>)
+
+text \<open>
+  Until a copy of the shard has started, the master's in-sync set is empty and
+  the node is not in primary mode: it activates primary mode only for a started
+  copy (\<^verbatim>\<open>IndexShard.java:682-688\<close>). So it accepts no write, and a store
+  recovery discards none.
+\<close>
+
+definition system_unstarted_ok :: "system_state \<Rightarrow> bool" where
+  "system_unstarted_ok st \<longleftrightarrow>
+     (rt_in_sync (srv_tracker (sys_routing st)) = {} \<longrightarrow>
+        \<not> rt_primary_mode (sys_tracker st)
+        \<and> sys_promotion st = None \<and> sys_relocation st = None
+        \<and> sys_replications st = Map.empty
+        \<and> sys_accepted_writes st = {} \<and> sys_acked_writes st = {})"
+
+lemma system_unstarted_ok_initial:
+  "system_unstarted_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_unstarted_ok_def system_initial_def replication_tracker_initial_def)
+
+lemma system_step_preserves_unstarted_ok:
+  assumes inv: "system_unstarted_ok st"
+    and serving: "system_serving_in_sync_ok st"
+    and step: "system_step st st'"
+  shows "system_unstarted_ok st'"
+proof (cases "rt_in_sync (srv_tracker (sys_routing st')) = {}")
+  case False
+  then show ?thesis by (simp add: system_unstarted_ok_def)
+next
+  case True
+  then have empty: "rt_in_sync (srv_tracker (sys_routing st)) = {}"
+    using system_step_master_in_sync_nonempty[OF step] by blast
+  with inv have mode: "\<not> rt_primary_mode (sys_tracker st)"
+    and none: "sys_promotion st = None" "sys_relocation st = None"
+    and writes: "sys_replications st = Map.empty"
+      "sys_accepted_writes st = {}" "sys_acked_writes st = {}"
+    by (simp_all add: system_unstarted_ok_def)
+  from serving empty have unserved: "srv_serving (sys_routing st) = {}"
+    by (auto simp: system_serving_in_sync_ok_def)
+  have "\<not> rt_primary_mode (sys_tracker st') \<and> sys_promotion st' = None
+        \<and> sys_relocation st' = None \<and> sys_replications st' = Map.empty
+        \<and> sys_accepted_writes st' = {} \<and> sys_acked_writes st' = {}"
+    using step
+  proof (cases rule: system_step.cases)
+    case (sys_recovery_initiate_tracking aid rr tracker')
+    then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+      using initiate_tracking_keeps(5) by blast
+    with sys_recovery_initiate_tracking mode none writes show ?thesis by simp
+  next
+    case (sys_recovery_mark_in_sync aid rr tracker' waiting)
+    then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+      using begin_mark_keeps_flags(1) by blast
+    with sys_recovery_mark_in_sync mode none writes show ?thesis by simp
+  next
+    case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
+    then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+      using notify_keeps_flags(1) by blast
+    with sys_tracker_lcp_may_notify mode none writes show ?thesis by simp
+  next
+    case (sys_tracker_update_from_master version tracker')
+    then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+      using update_from_master_keeps_flags by blast
+    with sys_tracker_update_from_master mode none writes show ?thesis by simp
+  next
+    case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+    then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+      by (metis snd_conv)
+    then show ?thesis
+      using mode none writes
+      by (simp add: system_apply_replica_permit_preserves_tracker
+                    system_apply_steps_preserve_routing_promotion
+                    system_apply_replica_permit_preserves_relocation
+                    system_apply_replica_permit_preserves_replication
+                    system_apply_replica_permit_preserves_receipts)
+  qed (use mode none writes unserved in
+         \<open>simp_all add: system_ack_ok_def system_set_cs_observer_def
+                       system_recover_from_store_def replication_tracker_initial_def
+                       interrupt_keeps_flags remove_in_sync_def\<close>)
+  with True show ?thesis by (simp add: system_unstarted_ok_def)
+qed
+
+lemma system_reachable_unstarted_ok:
+  "system_reachable st \<Longrightarrow> system_unstarted_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def using system_unstarted_ok_initial by auto
+next
+  case (reachable_step state state')
+  then show ?case
+    using system_step_preserves_unstarted_ok system_reachable_serving_in_sync by blast
+qed
+
+theorem unstarted_shard_has_no_writes:
+  assumes "system_reachable st"
+    and "rt_in_sync (srv_tracker (sys_routing st)) = {}"
+  shows "\<not> rt_primary_mode (sys_tracker st)"
+    and "sys_accepted_writes st = {}" and "sys_acked_writes st = {}"
+    and "sys_replications st = Map.empty"
+  using system_reachable_unstarted_ok[OF assms(1)] assms(2)
+  by (simp_all add: system_unstarted_ok_def)
+
+text \<open>
+  So when the node takes over as primary it keeps every accepted and acked
+  write, unless it hands over to a promoted copy, where the model restarts the
+  write history (\<open>system_hand_over_primary\<close>).
+\<close>
+
+corollary takeover_keeps_writes:
+  assumes reach: "system_reachable st"
+    and step: "system_step st st'"
+    and new: "sys_primary_aid st' = Some aid"
+    and old: "sys_primary_aid st \<noteq> Some aid"
+  shows "st' = system_hand_over_primary aid st
+         \<or> sys_accepted_writes st \<subseteq> sys_accepted_writes st'
+           \<and> sys_acked_writes st \<subseteq> sys_acked_writes st'"
+proof -
+  have "rt_in_sync (srv_tracker (sys_routing st)) = {} \<Longrightarrow>
+          sys_accepted_writes st = {} \<and> sys_acked_writes st = {}"
+    using unstarted_shard_has_no_writes(2,3)[OF reach] by blast
+  with system_step_new_acting_primary[OF step new old] show ?thesis
+    by (auto simp: system_complete_relocation_handoff_def)
+qed
 
 end
 

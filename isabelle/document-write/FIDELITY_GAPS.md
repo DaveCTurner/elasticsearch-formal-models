@@ -445,27 +445,42 @@ actually mutates) unblocks most of the rest.
   second copy, allocated from an empty store at t + 2, is taken over at that
   term); `a4_last_copy_failure_witness` (the only, started copy fails, keeps
   its id in-sync, and the in-sync set is never empty again).
-- Not met (after M97): (a) a store-recovered primary can accept and ack
-  writes before the master starts it, because primary permits do not need
-  primary mode (A10). If it then fails while initializing, the next
-  empty-store allocation's store recovery resets the write history, and
-  those acked writes are gone without any theorem noticing. Java refuses a
-  primary permit outside primary mode (`IndexShard.java:4345-4349`) and
-  activates primary mode only once the copy is started, so nothing is acked
-  before the first start. Planned as M98: the primary-mode refusal for
-  permits, and a theorem that a store recovery discards no accepted or acked
-  write (O14). (b) Allocation from an existing store (an in-sync copy
-  allocated as primary after the last active copy failed) needs a durable
-  store per copy, which is crash recovery (A6, D39, O16). (c) Recovery's own
-  limits are in B11 and B17: there is no file/operations split,
-  history-completeness check or retry for the same id, and the relocation
-  target's primary engine is still the source's at the handoff (D26, O6,
-  O10). A recovery may continue on the source after the master stops
-  listing its target, as in Java (D32; O13 resolved). (d) The master fails
-  an active primary and promotes a replica in two steps, and the term rises
-  at the promotion or allocation, where Java promotes in the same routing
-  change and raises the term at the failure (D25, D38). Under D46 this is
-  resolved toward Java in M99 (O5).
+- Before M98: a store-recovered primary could accept and ack writes before
+  the master started it, because primary permits did not need primary mode
+  (A10). If it then failed while initializing, the next empty-store
+  allocation's store recovery reset the write history, and those acks were
+  gone without any theorem noticing (O14).
+- Attempted (M98, primary mode): primary permits and writes need primary
+  mode (D47). `sys_permits_try_acquire` grants a permit at once only in
+  primary mode, and `sys_primary_write_locked` checks primary mode too,
+  because the other copies' replica permits share `sys_permits` (A9, A10)
+  (`IndexShard.wrapPrimaryOperationPermitListener:4343-4352`,
+  `TransportReplicationAction.java:537-547`). Theorems:
+  `primary_permits_need_primary_mode` (on reachable states, a step that
+  grants a permit ends in primary mode unless it is the replica permit path;
+  delayed permits are released by a relocation step, in primary mode, or by
+  the promotion's blocked step, which activates it);
+  `system_step_leaves_primary_mode` (a step that leaves primary mode gives
+  the shard fresh permits); `unstarted_shard_has_no_writes` (while the
+  master's in-sync set is empty the node is not in primary mode and has no
+  replication operation, accepted write or acked write; reachable
+  invariant `system_unstarted_ok`); `takeover_keeps_writes` (when the node
+  takes over as primary it keeps every accepted and acked write, unless it
+  hands over to a promoted copy, D23). `index_created_witness` now comes before
+  T2 and the T1–T3 non-vacuity witnesses start from it, so the T3 witnesses
+  need a positive term and T1's witness uses a public refresh.
+- Not met (after M98): (a) Allocation from an existing store (an in-sync
+  copy allocated as primary after the last active copy failed) needs a
+  durable store per copy, which is crash recovery (A6, D39, O16).
+  (b) Recovery's own limits are in B11 and B17: there is no file/operations
+  split, history-completeness check or retry for the same id, and the
+  relocation target's primary engine is still the source's at the handoff
+  (D26, O6, O10). A recovery may continue on the source after the master
+  stops listing its target, as in Java (D32; O13 resolved). (c) The master
+  fails an active primary and promotes a replica in two steps, and the term
+  rises at the promotion or allocation, where Java promotes in the same
+  routing change and raises the term at the failure (D25, D38). Under D46
+  this is resolved toward Java in M99 (O5).
 
 ### A5. No translog, Lucene write or replica apply in the System write path — **OPEN**
 - Model: `apply_primary_accept` (`Primary_Write.thy:111-135`) = LCP generate+mark,
@@ -656,9 +671,12 @@ actually mutates) unblocks most of the rest.
   stored term is the operation term at acceptance; accepted terms are monotone
   in seqno on reachable states (`system_occ_history_ok`, A2), so the stored term
   no longer goes backwards between crashes.
-- Not met: no `rt_primary_mode` / routing-primary refusal; the request term
+- Not met: the write does not check the node's routing entry or the
+  request's allocation id (`TransportReplicationAction.java:508-525`; the
+  model's client reaches the acting primary directly), and the request term
   is not checked against the pending term separately (the write and
-  `bump_terms_under_block` are atomic, B15).
+  `bump_terms_under_block` are atomic, B15). Primary mode is checked since
+  M98 (below).
 - Also (M93, A3): a write's replication operation holds no primary operation
   permit, so its steps can interleave with a term bump. Java holds the permit
   until the whole `ReplicationOperation` completes, so `blockOperations` waits
@@ -672,7 +690,10 @@ actually mutates) unblocks most of the rest.
   accepted on its engine at the old operation term (permits restart empty but
   can be acquired). Java refuses both (`ShardNotInPrimaryModeException`,
   `IndexShard.java:4345-4349`, and a request at the new term waits for the
-  bump); the primary-mode refusal this gap asks for removes both.
+  bump); the primary-mode refusal this gap asks for removes both. Since M98
+  both are gone: before any takeover, and after a hand-over until its
+  blocked step, the tracker is in replica mode, so no permit is granted at
+  once and no write runs.
 - Since M95 (A4): relocation blocks the shared `sys_permits`. While the block
   is queued new permits are delayed, and from the drain until the relocation
   ends no permit is active, so no write is accepted
@@ -684,12 +705,23 @@ actually mutates) unblocks most of the rest.
   This stands in for the permit a Java write holds until its
   `ReplicationOperation` and post-write actions finish (D28, O7); the general
   coupling (M93 note above) is still open.
-- Since M97 (A4): a copy recovered from an empty store accepts and acks
-  writes before the master starts it, since nothing checks primary mode; if
-  it fails while initializing, a second empty-store allocation's store
-  recovery resets the write history and loses them (A4, Not met (a)). Java
-  refuses the permit (`IndexShard.java:4345-4349`). M98 adds that refusal
-  to primary permits, ahead of the rest of this gap, because A4 needs it.
+- Since M97 (A4): a copy recovered from an empty store accepted and acked
+  writes before the master started it, since nothing checked primary mode;
+  if it failed while initializing, a second empty-store allocation's store
+  recovery reset the write history and lost them (O14). Java refuses the
+  permit (`IndexShard.java:4345-4349`).
+- Since M98 (A4, D47): primary permits and writes need primary mode, ahead
+  of the rest of this gap, because A4 needs it. `sys_permits_try_acquire`
+  grants a permit at once only in primary mode, and the write checks
+  primary mode as well, because the other copies' replica permits share
+  `sys_permits` (A9). `primary_permits_need_primary_mode`: every step that
+  grants a permit, other than the replica permit path, ends in primary
+  mode; `system_step_leaves_primary_mode`: leaving primary mode resets the
+  permits. Nothing is accepted or acked before a copy has started
+  (`unstarted_shard_has_no_writes`). Still open here: a write holds no
+  permit through its replication (M93 note above), and nothing links a
+  write to the permit it holds, so while the shard is in primary mode a
+  replica permit can stand in for a primary one.
 
 ### A11. Message_Bag / A3 is inert
 - `Message_Bag.thy:11` opaque payloads; `drop_message = deliver_message`; no step

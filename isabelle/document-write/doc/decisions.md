@@ -4,6 +4,7 @@ Index of modelling decisions. Newest first in the index; full text below.
 
 | Id | Title | Settled |
 | --- | --- | --- |
+| D47 | Primary permits and writes need primary mode | M98 (agent, D16) |
 | D46 | Prefer Java where the model diverges | during M97 (David) |
 | D45 | The shard's terms never exceed the routing term | M97 (agent, D16) |
 | D44 | The master keeps the last in-sync id | M97 (agent, D16) |
@@ -576,7 +577,8 @@ primary mode (`IndexShard.java:4345-4349`) and primary mode needs a started
 copy. The model's permits do not check primary mode yet (A10), so a
 store-recovered copy can ack before it is started, and a second empty-store
 allocation then drops those acks (A4, Not met (a); O14). M98 adds the
-check. `sys_crash` does not reset the listeners; A6 should revisit that
+check (D47): since then the write history is empty whenever a store
+recovery runs. `sys_crash` does not reset the listeners; A6 should revisit that
 together with the rest of crash recovery.
 
 ## D41 — The master starts a primary after the node's post-recovery
@@ -660,3 +662,36 @@ names the gap for each):
   to A10; O8 and O11 to B16; O9 and O10 to B17; O16 to A6.
 - O1 (formatting) and O2 (strength of A3's theorem) are not Java divergences
   and stay as they are.
+
+## D47 — Primary permits and writes need primary mode
+
+(Agent, M98, unattended.) Java hands a primary operation permit to its
+holder only in primary mode: `IndexShard.acquirePrimaryOperationPermit`
+(`:4310-4318`) passes the listener through
+`wrapPrimaryOperationPermitListener` (`:4343-4352`), which otherwise
+releases the permit and fails with `ShardNotInPrimaryModeException`, and
+`TransportReplicationAction.java:537-547` retries the request. The check
+runs when the permit reaches the listener, at once or when a block releases
+it. In the model `sys_permits_try_acquire` grants a permit at once only in
+primary mode, and `sys_primary_write_locked` needs primary mode too.
+
+The write's check is needed because the other copies' replica permits
+share `sys_permits` with the primary's (A9, A10), so the permit count does
+not show that a write holds a primary permit. For primary permits it is the
+same check as Java's. Every step that grants a permit, other than the
+replica permit path, ends in primary mode
+(`primary_permits_need_primary_mode`): the delayed permits are released
+when the last block ends, by a relocation step, which runs in primary mode
+(`system_relocation_ok`), or by the promotion's blocked step, which
+activates primary mode. And the shard leaves primary mode only at a
+hand-over or a store recovery, which both give it fresh permits
+(`system_step_leaves_primary_mode`), so no permit granted in primary mode
+is held outside it.
+
+Consequences: until a copy has started the node is not in primary mode, so
+nothing is accepted, replicated or acked (`unstarted_shard_has_no_writes`),
+and a store recovery discards no accepted or acked write
+(`takeover_keeps_writes`).
+This resolves O14. Every witness that writes starts by creating the index
+(`index_created_witness`), so the T3 witnesses need a positive term. The
+replica permit path itself is unchanged until A9 and A10.
