@@ -9,7 +9,7 @@ below) were re-checked by grep. Items marked *(single reviewer)* were not
 independently re-verified. Nothing was run in Isabelle.
 
 **Status: every gap below is OPEN except A1 (closed after M91), A2 (closed
-after M92) and A3 (closed after M93).** *Attempted*
+after M92), A3 (closed after M93) and A4 (closed after M99).** *Attempted*
 notes record model changes made after the review (M74 onward); an attempt does
 not close a gap. A gap may be marked closed only after its key theorem
 statements are quoted and checked: no premise assumes the conclusion,
@@ -271,7 +271,7 @@ actually mutates) unblocks most of the rest.
   to copies that join in-sync later belongs with recovery and in-sync entry
   (B11, B12), as crash survival does with A6.
 
-### A4. Promotion and relocation are unreachable in System — **OPEN**
+### A4. Promotion and relocation are unreachable in System — **CLOSED** (M94–M99; existing-store allocation is A6; recovery limits are B11/B17; acks across failover are A9/A6)
 - Model: `sys_promotion`/`sys_relocation` start `None` (`System.thy:55-57`); every
   promotion/resync/relocation step (`:675-769`) is guarded by `= Some _`; no step
   sets either from `None` (re-verified by grep). There is not even a *successful*
@@ -292,7 +292,8 @@ actually mutates) unblocks most of the rest.
   non-failed, non-retired copy that is in-sync in the master's view when the
   routing has no primary, and bumps the routing term (Java
   `RoutingNodes.failShard` → `unassignPrimaryAndPromoteActiveReplicaIfExists`
-  `:721-756`; `IndexMetadataUpdater.shardFailed` `:89-99`; D25).
+  `:721-756`; `IndexMetadataUpdater.shardFailed` `:89-99`; D25; merged into
+  the failure step in M99).
   `sys_start_promotion` (`IndexShard.updateShardState:682-795`) fires only
   when the routing primary is another copy with a term above the shard's
   pending term: that copy's replica engine becomes `sys_primary`,
@@ -469,18 +470,75 @@ actually mutates) unblocks most of the rest.
   hands over to a promoted copy, D23). `index_created_witness` now comes before
   T2 and the T1–T3 non-vacuity witnesses start from it, so the T3 witnesses
   need a positive term and T1's witness uses a public refresh.
-- Not met (after M98): (a) Allocation from an existing store (an in-sync
+- Before M99: the master failed an active primary in one step and promoted
+  a replica in another (`sys_master_promote_replica`), so a started replica
+  could exist with no primary, and the term rose at the promotion or at the
+  next allocation, not at the failure (D25, D38, O5).
+- Attempted (M99, failure with promotion): `sys_fail_shard_copy` applies
+  `fail_and_promote`. When the active primary fails, the same step promotes
+  a started, non-failed copy in the master's in-sync set, if there is one,
+  and raises the routing term either way; an initializing primary's failure
+  does not raise it (`RoutingNodes.failShard:623-719`, `:705-707`,
+  `:721-756`; `IndexMetadataUpdater.shardFailed:90-99`). The step names the
+  copy, which stands in for Java's choice by node version (`:410-427`).
+  `sys_fail_node_copies` fails a node's copies one at a time in one change
+  with the same promotion, and the term ends at most one higher
+  (`AllocationService.java:778-814`, `IndexMetadataUpdater.java:141-149`).
+  `sys_master_promote_replica` is gone, and `sys_unassign_shard_copy` takes
+  only a copy other than the routing's primary
+  (`IndexRoutingTable.removeReplica:692-720`; D48). Reachable invariants
+  `relocation_target_ok` (a relocation target is not started or failed, and
+  the primary is another copy) and `started_primary_ok` (started copies are
+  not failed; a started copy, or an initializing copy other than the
+  primary, exists only while the primary is started). Theorems:
+  `started_copy_has_started_primary` (no reachable state has a started copy
+  without a started primary, as Java's
+  `ReplicaAfterPrimaryActiveAllocationDecider:29-38` and atomic promotion
+  ensure); `failure_promotes_started_copy` (a copy promoted at a failure was
+  started and in-sync, is still started and not failed, and the term
+  rises); `system_step_routing_term_at_most_one` (no step raises the
+  routing term by more than one). `system_step_new_routing_primary` and
+  `new_primary_after_start` keep their statements. Witnesses: `a4_failover_witness` fails p and
+  promotes r in one step at term t + 1; `a4_reallocation_witness` fails an
+  initializing primary without a term rise; `a4_last_copy_failure_witness`
+  now also shows the term rising at the failure (t + 2).
+- Bar check after M99: (1) the witnesses assume only distinct ids and a
+  positive term. The theorems assume reachability and a step, a fail
+  step's routing, a started copy, a relocation past its block, or a peer
+  copy that some part of the system treats as in-sync. None assumes the
+  promotion, relocation or recovery fact it concludes. (2) Each theorem
+  rests on an inductive invariant proved over every step:
+  `system_terms_ok`, `system_serving_in_sync_ok`, `system_unstarted_ok`,
+  `system_used_ok` with `system_peer_recovery_ok`, `system_relocation_ok`,
+  `relocation_target_ok` and `started_primary_ok`. (3) Promotion, resync,
+  relocation and recovery are reachable only through Java's triggers. A
+  new routing primary is a started in-sync copy promoted when the active
+  primary failed, or a fresh copy allocated from an empty store, at a
+  higher term, or the relocation target at the same term
+  (`system_step_new_routing_primary`). The node takes over only by a
+  hand-over to the routing primary, a store recovery or a relocation
+  handoff (`system_step_new_acting_primary`). A copy is in-sync only after
+  its recovery asked for the mark (`peer_copy_in_sync_only_after_recovery`).
+  The witnesses reach each of these from index creation with an acked
+  write, which the new primary serves and then updates under CAS.
+- Limits after M99: (a) Allocation from an existing store (an in-sync
   copy allocated as primary after the last active copy failed) needs a
   durable store per copy, which is crash recovery (A6, D39, O16).
   (b) Recovery's own limits are in B11 and B17: there is no file/operations
-  split, history-completeness check or retry for the same id, and the
-  relocation target's primary engine is still the source's at the handoff
-  (D26, O6, O10). A recovery may continue on the source after the master
-  stops listing its target, as in Java (D32; O13 resolved). (c) The master
-  fails an active primary and promotes a replica in two steps, and the term
-  rises at the promotion or allocation, where Java promotes in the same
-  routing change and raises the term at the failure (D25, D38). Under D46
-  this is resolved toward Java in M99 (O5).
+  split, history-completeness check or retry for the same id, the
+  relocation target's primary engine is still the source's at the handoff,
+  and replicas are not reinitialized when a relocation completes (D26, O6,
+  O9, O10). A recovery may continue on the source after the master stops
+  listing its target, as in Java (D32; O13 resolved). (c) T1–T3 and A3
+  cover writes since the last primary change: a promoted copy's takeover
+  restarts the write history, so acks surviving a failover need a history
+  that spans engines (A9, A6; D23, O4). A relocation keeps the history, so
+  T1–T3 hold across it.
+- Closed after M99 (agent decision D49, unattended mode): the criterion
+  holds, and O5 and O14, which D46 assigned to A4, are resolved (D48,
+  D47). The limits belong to the gaps that add the missing parts, as crash
+  survival did for A1 and A2 (D14, D17) and later in-sync copies did for A3
+  (D21).
 
 ### A5. No translog, Lucene write or replica apply in the System write path — **OPEN**
 - Model: `apply_primary_accept` (`Primary_Write.thy:111-135`) = LCP generate+mark,
@@ -977,11 +1035,11 @@ actually mutates) unblocks most of the rest.
   set when it would become empty, or when the copy is the active primary
   and no other copy is active (`in_sync_after_removal`,
   `IndexMetadataUpdater.java:262-276`), so the set is never emptied
-  (`system_step_master_in_sync_nonempty`, Java's assert at `:270-271`). The
-  term rises when a primary initializes or a replica is promoted, not when
-  an active primary fails (D38). Still open: stale-term fail requests, and
-  copies on a departed node leave the in-sync set where Java keeps them
-  until marked stale (O15).
+  (`system_step_master_in_sync_nonempty`, Java's assert at `:270-271`).
+  Since M99 the term rises when a primary initializes or an active primary
+  fails, once per change, as in Java (D48). Still open: stale-term fail
+  requests, and copies on a departed node leave the in-sync set where Java
+  keeps them until marked stale (O15).
 
 ### B14. Tracker details (Medium)
 - `update_local_checkpoint` overwrites (can *decrease* LCP, creates entries for

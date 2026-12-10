@@ -1233,11 +1233,14 @@ proof -
   have s2_simps: "sys_routing s2 = sys_routing s1" "sys_primary_aid s2 = Some p"
     "sys_used_allocations s2 = {p}" "sys_retired_allocations s2 = {}"
     by (simp_all add: s2_def system_recover_from_store_def s1_simps)
-  text \<open>The master fails \<open>p\<close> before it is started; the in-sync set stays empty.\<close>
+  text \<open>
+    The master fails \<open>p\<close> before it is started: the in-sync set stays empty, and
+    the term stays, since \<open>p\<close> was not active.
+  \<close>
   define cv where "cv = cluster_state_value (srv_cluster (sys_routing s2))"
   define s3 where "s3 =
     s2\<lparr>sys_routing :=
-          fail_shard_copy p (\<lambda>x. Some x) (Cluster_state_success cv) (sys_routing s2)\<rparr>"
+          fail_and_promote p None (\<lambda>x. Some x) (Cluster_state_success cv) (sys_routing s2)\<rparr>"
   have "system_step s2 s3"
     unfolding s3_def by (rule sys_fail_shard_copy)
   with r2 have r3: "system_reachable s3"
@@ -1246,7 +1249,8 @@ proof -
     "srv_primary (sys_routing s3) = None" "srv_failed (sys_routing s3) = {p}"
     "rt_in_sync (srv_tracker (sys_routing s3)) = {}"
     "srv_primary_term (sys_routing s3) = Suc t"
-    by (simp_all add: s3_def cv_def fail_shard_copy_def s2_simps routing1
+    by (simp_all add: s3_def cv_def fail_and_promote_def active_primary_fails_def
+                      fail_shard_copy_def s2_simps routing1
                       cluster_state_rmw_allowed_def in_sync_after_removal_def
                       copies_failed_with_def)
   have s3_simps: "sys_primary_aid s3 = Some p" "sys_used_allocations s3 = {p}"
@@ -1286,8 +1290,8 @@ qed
 
 text \<open>
   A started primary that fails as the only copy keeps its id in the master's
-  in-sync set. No later state has an empty in-sync set, so no empty-store
-  allocation can happen again.
+  in-sync set, and the term rises at the failure (M99). No later state has an
+  empty in-sync set, so no empty-store allocation can happen again.
 \<close>
 
 lemma a4_last_copy_failure_witness:
@@ -1295,6 +1299,7 @@ lemma a4_last_copy_failure_witness:
   shows "\<exists>st. system_reachable st \<and> srv_primary (sys_routing st) = None
            \<and> srv_serving (sys_routing st) = {} \<and> p \<in> srv_failed (sys_routing st)
            \<and> rt_in_sync (srv_tracker (sys_routing st)) = {p}
+           \<and> srv_primary_term (sys_routing st) = Suc (Suc t)
            \<and> (\<forall>st'. system_step\<^sup>*\<^sup>* st st' \<longrightarrow> rt_in_sync (srv_tracker (sys_routing st')) \<noteq> {})"
 proof -
   obtain s where r: "system_reachable s" and oc: "one_copy_state p (Suc t) s"
@@ -1303,14 +1308,17 @@ proof -
   define cv where "cv = cluster_state_value (srv_cluster (sys_routing s))"
   define s' where "s' =
     s\<lparr>sys_routing :=
-         fail_shard_copy p (\<lambda>x. Some x) (Cluster_state_success cv) (sys_routing s)\<rparr>"
+         fail_and_promote p None (\<lambda>x. Some x) (Cluster_state_success cv) (sys_routing s)\<rparr>"
   have "system_step s s'"
     unfolding s'_def by (rule sys_fail_shard_copy)
   with r have r': "system_reachable s'"
     by (rule document_write_system.reachable_step)
   have routing': "srv_primary (sys_routing s') = None" "srv_serving (sys_routing s') = {}"
     "p \<in> srv_failed (sys_routing s')" "rt_in_sync (srv_tracker (sys_routing s')) = {p}"
-    by (simp_all add: s'_def cv_def fail_shard_copy_def s_facts cluster_state_rmw_allowed_def
+    "srv_primary_term (sys_routing s') = Suc (Suc t)"
+    by (simp_all add: s'_def cv_def fail_and_promote_def active_primary_fails_def
+                      copy_failure_applies_def promoted_copy_def promotion_candidates_def
+                      fail_shard_copy_def s_facts cluster_state_rmw_allowed_def
                       in_sync_after_removal_def copies_failed_with_def)
   have "\<forall>st'. system_step\<^sup>*\<^sup>* s' st' \<longrightarrow> rt_in_sync (srv_tracker (sys_routing st')) \<noteq> {}"
     using system_steps_master_in_sync_nonempty routing'(4) by auto
@@ -1924,11 +1932,12 @@ proof -
 qed
 
 text \<open>
-  Non-vacuity of the M94 failover (FIDELITY_GAPS A4, promotion half). For two
-  distinct copies \<open>p\<close> and \<open>r\<close>, \<open>p\<close> is activated as primary and indexes
-  document \<open>d\<close>; \<open>r\<close> applies the write and the write is acked. The master
-  then fails \<open>p\<close> and promotes \<open>r\<close>, which bumps the routing term to
-  \<open>t + 1\<close>. \<open>r\<close> applies that routing: its replica engine becomes the primary
+  Non-vacuity of the M94 failover (FIDELITY_GAPS A4, promotion half; one
+  routing change since M99). For two distinct copies \<open>p\<close> and \<open>r\<close>, \<open>p\<close> is
+  activated as primary and indexes document \<open>d\<close>; \<open>r\<close> applies the write and
+  the write is acked. The master then fails \<open>p\<close> and promotes \<open>r\<close> in the same
+  routing change, which raises the routing term to \<open>t + 1\<close>. \<open>r\<close> applies
+  that routing: its replica engine becomes the primary
   engine, and the blocked section bumps the operation term to \<open>t + 1\<close> and
   activates primary mode for \<open>r\<close>. The promoted engine serves the acked write
   by realtime get, and accepts a write conditional on that write's seqno and
@@ -2126,42 +2135,35 @@ proof -
     "sys_terms s10 = primary_terms_initial t" "sys_retired_allocations s10 = {}"
     "sys_promotion s10 = None" "sys_replicas s10 r = eng"
     by (simp_all add: s10_def s9_def s8_simps eng_def rw_op_def)
-  text \<open>The master fails \<open>p\<close> and promotes \<open>r\<close>, bumping the routing term.\<close>
+  text \<open>
+    The master fails \<open>p\<close> and promotes \<open>r\<close> in one routing change, which raises
+    the routing term.
+  \<close>
   define cv where "cv = cluster_state_value (srv_cluster (sys_routing s10))"
-  define s11 where "s11 =
+  define s12 where "s12 =
     s10\<lparr>sys_routing :=
-          fail_shard_copy p (\<lambda>x. Some x) (Cluster_state_success cv) (sys_routing s10)\<rparr>"
-  have st11: "system_step s10 s11"
-    unfolding s11_def by (rule sys_fail_shard_copy)
-  from r10 st11 have r11: "system_reachable s11"
+          fail_and_promote p (Some r) (\<lambda>x. Some x) (Cluster_state_success cv)
+            (sys_routing s10)\<rparr>"
+  have st12: "system_step s10 s12"
+    unfolding s12_def by (rule sys_fail_shard_copy)
+  from r10 st12 have r12: "system_reachable s12"
     by (rule document_write_system.reachable_step)
-  have routing11: "srv_primary (sys_routing s11) = None"
-    "p \<in> srv_failed (sys_routing s11)" "r \<in> srv_serving (sys_routing s11)"
-    "r \<notin> srv_failed (sys_routing s11)"
-    "r \<in> rt_in_sync (srv_tracker (sys_routing s11))"
-    "srv_primary_term (sys_routing s11) = t"
-    using pr
-    by (simp_all add: s11_def cv_def fail_shard_copy_def s10_simps s4_facts
-                      cluster_state_rmw_allowed_def in_sync_after_removal_def
-                      remove_from_in_sync_def copies_failed_with_def
-                      relocation_after_removal_def)
-  have s11_simps: "sys_primary_aid s11 = Some p" "sys_terms s11 = primary_terms_initial t"
-    "sys_retired_allocations s11 = {}" "sys_promotion s11 = None"
-    "sys_replicas s11 r = eng"
-    by (simp_all add: s11_def s10_simps)
-  define s12 where "s12 = s11\<lparr>sys_routing := promote_replica_to_primary r (sys_routing s11)\<rparr>"
-  have st12: "system_step s11 s12"
-    unfolding s12_def
-    by (rule sys_master_promote_replica) (simp_all add: routing11 s11_simps)
-  from r11 st12 have r12: "system_reachable s12"
-    by (rule document_write_system.reachable_step)
+  have cand: "r \<in> promotion_candidates p (sys_routing s10)"
+    using pr by (simp add: promotion_candidates_def s10_simps s4_facts)
+  have active: "active_primary_fails p (\<lambda>x. Some x) (Cluster_state_success cv) (sys_routing s10)"
+    by (simp add: active_primary_fails_def copy_failure_applies_def cv_def s10_simps s4_facts
+                  cluster_state_rmw_allowed_def)
   have routing12: "srv_primary (sys_routing s12) = Some r"
     "srv_primary_term (sys_routing s12) = Suc t" "p \<in> srv_failed (sys_routing s12)"
     "r \<in> srv_serving (sys_routing s12)"
-    using routing11 by (simp_all add: s12_def promote_replica_to_primary_def)
+    using pr promoted_copy_named[OF cand] active
+    by (simp_all add: s12_def cv_def fail_and_promote_def fail_shard_copy_def s10_simps
+                      s4_facts cluster_state_rmw_allowed_def in_sync_after_removal_def
+                      remove_from_in_sync_def copies_failed_with_def
+                      relocation_after_removal_def)
   have s12_simps: "sys_primary_aid s12 = Some p" "sys_terms s12 = primary_terms_initial t"
     "sys_retired_allocations s12 = {}" "sys_replicas s12 r = eng"
-    by (simp_all add: s12_def s11_simps)
+    by (simp_all add: s12_def s10_simps)
   text \<open>\<open>r\<close> applies the routing and takes over as primary.\<close>
   define s13 where "s13 = system_hand_over_primary r s12"
   have st13: "system_step s12 s13"
@@ -2262,8 +2264,7 @@ proof -
   qed
   from r13 st14 have r14: "system_reachable s14"
     by (rule document_write_system.reachable_step)
-  from st11 have "system_step\<^sup>*\<^sup>* s10 s11" by (rule r_into_rtranclp)
-  then have "system_step\<^sup>*\<^sup>* s10 s12" using st12 by (rule rtranclp.rtrancl_into_rtrancl)
+  from st12 have "system_step\<^sup>*\<^sup>* s10 s12" by (rule r_into_rtranclp)
   then have "system_step\<^sup>*\<^sup>* s10 s13" using st13 by (rule rtranclp.rtrancl_into_rtrancl)
   then have steps: "system_step\<^sup>*\<^sup>* s10 s14" using st14 by (rule rtranclp.rtrancl_into_rtrancl)
   show "\<exists>s_ack w st. system_reachable s_ack \<and> w \<in> sys_acked_writes s_ack

@@ -201,6 +201,7 @@ theorem acked_write_on_in_sync_copies: (* ack ⇒ sampled in-sync copies applied
 theorem peer_copy_in_sync_only_after_recovery: (* replica in-sync only via its recovery — M96 *)
 theorem in_sync_never_empty_after_start: (* no empty-store primary once a copy was active — M97 *)
 theorem unstarted_shard_has_no_writes: (* nothing accepted or acked before a copy started — M98 *)
+theorem started_copy_has_started_primary: (* fail and promote in one change: no started copy without a started primary — M99 *)
 ```
 
 ## 5. Assumptions (initial A\*)

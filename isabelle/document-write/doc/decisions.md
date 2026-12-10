@@ -4,6 +4,8 @@ Index of modelling decisions. Newest first in the index; full text below.
 
 | Id | Title | Settled |
 | --- | --- | --- |
+| D49 | A4 closed after M99; existing-store allocation moves to A6, recovery limits to B11/B17, acks across failover to A9/A6 | after M99 (agent, D16) |
+| D48 | The master fails and promotes in one routing change | M99 (agent, D16; replaces D25, D38) |
 | D47 | Primary permits and writes need primary mode | M98 (agent, D16) |
 | D46 | Prefer Java where the model diverges | during M97 (David) |
 | D45 | The shard's terms never exceed the routing term | M97 (agent, D16) |
@@ -13,7 +15,7 @@ Index of modelling decisions. Newest first in the index; full text below.
 | D41 | The master starts a primary after the node's post-recovery | M97 (agent, D16) |
 | D40 | What a store recovery resets | M97 (agent, D16) |
 | D39 | A store recovery's source is the empty store | M97 (agent, D16) |
-| D38 | The term rises when a primary initializes or a replica is promoted | M97 (agent, D16; to be replaced per D46) |
+| D38 | The term rises when a primary initializes or a replica is promoted | M97 (agent, D16; replaced by D48 in M99) |
 | D37 | A target's post-recovery leaves the primary's listeners alone | M96 (agent, D16) |
 | D36 | The mark needs a permit to start but holds none while it waits | M96 (agent, D16) |
 | D35 | The acting primary applies the master's current routing | M96 (agent, D16) |
@@ -26,7 +28,7 @@ Index of modelling decisions. Newest first in the index; full text below.
 | D28 | Relocation needs the target in-sync and every write finished | M95 (agent, D16) |
 | D27 | The master cancels a relocation by failing its target | M95 (agent, D16) |
 | D26 | Relocation hands the source's engine and history to the target | M95 (agent, D16) |
-| D25 | The master fails and promotes in two steps | M94 (agent, D16; to be replaced per D46) |
+| D25 | The master fails and promotes in two steps | M94 (agent, D16; replaced by D48 in M99) |
 | D24 | The acting primary is a copy; the group skips it | M94 (agent, D16) |
 | D23 | A primary change restarts the per-write history | M94 (agent, D16) |
 | D22 | A promoted copy's blocked section is one step | M94 (agent, D16) |
@@ -287,6 +289,8 @@ newer term fails the term check (B9, B13).
 
 ## D25 — The master fails and promotes in two steps
 
+Replaced by D48 in M99.
+
 (Agent, M94, unattended.) Java promotes in the same routing change that fails
 the primary: `RoutingNodes.failShard` → `unassignPrimaryAndPromoteActiveReplicaIfExists`
 (`RoutingNodes.java:721-756`) picks the active promotable replica with the
@@ -336,7 +340,8 @@ or fails the source's relocation and removes the target when the target
 fails (`:683-702`; `cancelRelocation`, `:793`). The model has one master fail
 step and one unassign step and gives them these effects: failing or
 unassigning the routing primary also fails or unassigns the target and clears
-`srv_relocation_target` (`relocation_peers`); failing or unassigning the
+`srv_relocation_target` (`relocation_peers`; since M99 the unassign step
+takes no routing primary, D48); failing or unassigning the
 target clears `srv_relocation_target` and leaves the source primary
 (`relocation_after_removal`). A cancellation is a fail of the target. Failed
 copies stay in `srv_assigned` with `srv_failed`, the existing convention,
@@ -533,6 +538,8 @@ modelled (B18).
 
 ## D38 — The term rises when a primary initializes or a replica is promoted
 
+Replaced by D48 in M99: the term now rises at an active primary's failure.
+
 (Agent, M97, unattended.) Java raises the term once per routing change in
 which a primary initializes (`IndexMetadataUpdater.shardInitialized:53-68`)
 or an active primary fails (`shardFailed:90-99`); `increasePrimaryTerm` sets
@@ -695,3 +702,77 @@ and a store recovery discards no accepted or acked write
 This resolves O14. Every witness that writes starts by creating the index
 (`index_created_witness`), so the T3 witnesses need a positive term. The
 replica permit path itself is unchanged until A9 and A10.
+
+## D48 — The master fails and promotes in one routing change
+
+(Agent, M99, unattended; replaces D25 and D38, resolves O5.) Java fails a
+copy and promotes a replica in the same routing change
+(`RoutingNodes.failShard:623-719`). When the failed copy is the active
+primary, `unassignPrimaryAndPromoteActiveReplicaIfExists` (`:705-707`,
+`:721-756`) promotes the active, promotable replica on the newest node
+(`activePromotableReplicaWithHighestVersion`, `:410-427`), if there is one.
+`IndexMetadataUpdater.shardFailed` raises the term when an active primary
+fails, whether or not a replica is promoted, and not when an initializing
+one does (`:90-99`). It sets a flag, so the term rises once per change
+(`:141-149`).
+
+`sys_fail_shard_copy` now applies `fail_and_promote`. When the active
+primary fails, the same step promotes one of the started, non-failed copies
+in the master's in-sync set, if there is one, and raises the routing term
+whether or not it promotes. Every started copy is in that set on reachable
+states (`system_serving_in_sync_ok`), so these are Java's active replicas.
+The model has no node versions, so the step names the copy to promote, and
+if that copy is not a candidate another one is promoted: a copy is promoted
+exactly when Java promotes one. `sys_fail_node_copies` fails a node's copies
+one at a time in one change (`AllocationService.disassociateDeadNodes:778-814`),
+with the same promotion for each, and the term ends at most one above its
+value before the change. No step raises the routing term by more than one
+(`system_step_routing_term_at_most_one`). `sys_master_promote_replica` is
+gone.
+`sys_unassign_shard_copy` takes only a copy other than the routing's
+primary: outside a failure Java removes only replicas
+(`IndexRoutingTable.removeReplica:692-720`, `:712`).
+
+Java also promotes when an initializing primary fails
+(`RoutingNodes.java:682-686`), but no copy is active then: a replica is
+allocated only once its primary is active
+(`ReplicaAfterPrimaryActiveAllocationDecider.java:29-38`), and initializing
+replicas fail with their primary. The model proves the same on reachable
+states: a started copy, or an initializing copy other than the primary,
+exists only while the routing's primary is started (`started_primary_ok`,
+theorem `started_copy_has_started_primary`), so no state lies between a
+primary's failure and a replica's promotion. A copy promoted at a failure
+was started and in-sync, is still started and not failed after the change,
+and the term rises in that change (`failure_promotes_started_copy`). A
+relocation target is never a candidate: it is not started until the
+relocation completes (`relocation_target_ok`). When no copy can be promoted,
+Java also fails the copies still assigned, which it asserts are unpromotable
+(`RoutingNodes.java:731-751`). The routing view has no unpromotable copies
+(M62's unpromotable refresh is a stub outside it), and by
+`started_primary_ok` no other copy is left assigned and not failed then.
+
+Consequences: when an active primary fails and no copy can be promoted, the
+term is Java's, not one lower as under D38. The M94 failover witness fails
+p and promotes r in one step, and in the last-copy-failure witness the term
+rises at the failure. When several copies of a departed node fail in one
+change, Java writes back the first failed active primary's id to the
+in-sync set if no active copy remains (`IndexMetadataUpdater.java:262-268`),
+while the model keeps the last one; that difference is part of O15 (B13).
+
+## D49 — A4 closed after M99; existing-store allocation moves to A6, recovery limits to B11/B17, acks across failover to A9/A6
+
+(Agent, M99, unattended, D16.) Promotion, resync, relocation and recovery
+are reachable in System, each only through Java's trigger: the master fails
+the active primary and promotes a started in-sync copy in the same change
+(D48), relocates a started primary, or allocates a copy that then recovers
+from the primary or from an empty store. The witnesses reach each of them
+from index creation with an acked write, which the new primary serves and
+then updates under CAS. O5 and O14, which D46 assigned to A4, are resolved
+(D48, D47). The other divergences A4 met need parts the model does not have
+yet, so under D46 they stay open in the gaps that add those parts:
+allocation from an existing store needs per-copy durable stores (A6, O16);
+recovery's file and operation phases, history check and retries, the
+target's own engine at the handoff and the reinitialization of replicas
+are recovery (B11, B17; O6, O9, O10); and acks surviving a failover need a
+write history that spans engines (A9, A6; D23, O4). This is the same
+pattern as D14, D17 and D21.

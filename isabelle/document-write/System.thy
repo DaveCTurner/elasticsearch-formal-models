@@ -1505,24 +1505,17 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      sys_primary_aid st = Some aid \<Longrightarrow>
      rls_allowed (sys_listeners st) \<Longrightarrow>
      system_step st (st\<lparr>sys_routing := start_replica aid (sys_routing st)\<rparr>)"
-| sys_master_promote_replica:
-    "srv_primary (sys_routing st) = None \<Longrightarrow>
-     aid \<in> srv_serving (sys_routing st) \<Longrightarrow>
-     aid \<notin> srv_failed (sys_routing st) \<Longrightarrow>
-     aid \<in> rt_in_sync (srv_tracker (sys_routing st)) \<Longrightarrow>
-     aid \<notin> sys_retired_allocations st \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_routing := promote_replica_to_primary aid (sys_routing st)\<rparr>)"
 | sys_fail_shard_copy:
     "system_step st
        (st\<lparr>sys_routing :=
-             fail_shard_copy aid modify_step outcome (sys_routing st)\<rparr>)"
+             fail_and_promote aid choice modify_step outcome (sys_routing st)\<rparr>)"
 | sys_fail_node_copies:
     "system_step st
        (st\<lparr>sys_routing :=
-             fail_node_copies aids modify_step outcome (sys_routing st)\<rparr>)"
+             fail_node_copies aids choice modify_step outcome (sys_routing st)\<rparr>)"
 | sys_unassign_shard_copy:
-    "system_step st
+    "srv_primary (sys_routing st) \<noteq> Some aid \<Longrightarrow>
+     system_step st
        (st\<lparr>sys_routing :=
              unassign_shard_copy aid modify_step outcome (sys_routing st)\<rparr>)"
 | sys_send_message:
@@ -2182,13 +2175,14 @@ lemma fail_shard_copy_not_serving:
   shows "\<not> shard_copy_may_serve
            (sys_routing
               (st\<lparr>sys_routing :=
-                    fail_shard_copy
+                    fail_and_promote
                         aid
+                        choice
                         modify_step
                         (Cluster_state_success new_state)
                         (sys_routing st)\<rparr>))
            aid"
-  using assms by (simp add: fail_implies_not_serving)
+  using assms by (simp add: shard_copy_may_serve_def fail_shard_copy_def)
 
 subsection \<open>Doc_Id_Lock discipline (M27)\<close>
 
@@ -3032,7 +3026,8 @@ proof (cases rule: system_step.cases)
 qed (simp_all add: system_set_cs_observer_def system_hand_over_primary_def
                    system_complete_relocation_handoff_def system_recover_from_store_def
                    system_apply_primary_write_preserves_receipt_fields
-                   promote_replica_sets_primary complete_primary_relocation_term)
+                   fail_and_promote_term(1) fail_node_copies_term(1)
+                   complete_primary_relocation_term)
 
 lemma system_terms_ok_mono_routing:
   assumes ok: "system_terms_ok st"
@@ -4964,25 +4959,16 @@ next
        (use sys_master_start_primary s p in
           \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
 next
-  case (sys_master_promote_replica aid)
-  note s = promote_replica_ids[of aid "sys_routing st"]
-  show ?thesis
-    by (rule system_peer_recovery_step_intro[OF used peer,
-          where N = "{}" and P = "{}" and M = "{}"])
-       (use sys_master_promote_replica s in
-          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def routing_ids_def
-                      routing_in_sync_ids_def\<close>)
-next
-  case (sys_fail_shard_copy aid modify_step outcome)
-  note s = fail_shard_copy_ids[of aid modify_step outcome "sys_routing st"]
+  case (sys_fail_shard_copy aid choice modify_step outcome)
+  note s = fail_and_promote_ids[of aid choice modify_step outcome "sys_routing st"]
   show ?thesis
     by (rule system_peer_recovery_step_intro[OF used peer,
           where N = "{}" and P = "{}" and M = "{}"])
        (use sys_fail_shard_copy s in
           \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
 next
-  case (sys_fail_node_copies aids modify_step outcome)
-  note s = fail_node_copies_ids[of aids modify_step outcome "sys_routing st"]
+  case (sys_fail_node_copies aids choice modify_step outcome)
+  note s = fail_node_copies_ids[of aids choice modify_step outcome "sys_routing st"]
   show ?thesis
     by (rule system_peer_recovery_step_intro[OF used peer,
           where N = "{}" and P = "{}" and M = "{}"])
@@ -5101,64 +5087,67 @@ lemma system_step_routing_cases:
   assumes "system_step st st'"
   obtains (same) "sys_routing st' = sys_routing st"
   | (cluster) "sys_routing st' = (sys_routing st)\<lparr>srv_cluster := srv_cluster (sys_routing st')\<rparr>"
-  | (initialize_replica) aid where
+  | (initialize_replica) aid p where
       "sys_routing st' = initialize_replica aid (sys_routing st)"
+      "srv_primary (sys_routing st) = Some p" "p \<in> srv_serving (sys_routing st)"
   | (initialize_primary) aid where
       "sys_routing st' = initialize_primary aid (sys_routing st)"
       "srv_primary (sys_routing st) = None" "srv_serving (sys_routing st) = {}"
       "rt_in_sync (srv_tracker (sys_routing st)) = {}" "aid \<notin> sys_used_allocations st"
   | (start) aid where "sys_routing st' = start_replica aid (sys_routing st)"
-  | (promote) aid where
-      "sys_routing st' = promote_replica_to_primary aid (sys_routing st)"
-      "srv_primary (sys_routing st) = None" "aid \<in> srv_serving (sys_routing st)"
-      "aid \<in> rt_in_sync (srv_tracker (sys_routing st))"
-  | (start_relocation) target where
+      "srv_relocation_target (sys_routing st) \<noteq> Some aid
+       \<or> srv_primary (sys_routing st) = Some aid"
+      "aid \<in> srv_assigned (sys_routing st)" "aid \<notin> srv_failed (sys_routing st)"
+  | (start_relocation) target source where
       "sys_routing st' = start_primary_relocation target (sys_routing st)"
+      "srv_primary (sys_routing st) = Some source" "source \<in> srv_serving (sys_routing st)"
+      "target \<notin> sys_used_allocations st" "target \<notin> srv_failed (sys_routing st)"
   | (complete_relocation) "sys_routing st' = complete_primary_relocation (sys_routing st)"
-  | (fail) aid modify_step outcome where
-      "sys_routing st' = fail_shard_copy aid modify_step outcome (sys_routing st)"
-  | (fail_node) aids modify_step outcome where
-      "sys_routing st' = fail_node_copies aids modify_step outcome (sys_routing st)"
+  | (fail) aid choice modify_step outcome where
+      "sys_routing st' = fail_and_promote aid choice modify_step outcome (sys_routing st)"
+  | (fail_node) aids choice modify_step outcome where
+      "sys_routing st' = fail_node_copies aids choice modify_step outcome (sys_routing st)"
   | (unassign) aid modify_step outcome where
       "sys_routing st' = unassign_shard_copy aid modify_step outcome (sys_routing st)"
+      "srv_primary (sys_routing st) \<noteq> Some aid"
   using assms
 proof (cases rule: system_step.cases)
   case (sys_master_initialize_replica p aid)
   show ?thesis
-    by (rule initialize_replica[of aid]) (use sys_master_initialize_replica in simp)
+    by (rule initialize_replica[of aid p]) (use sys_master_initialize_replica in simp_all)
 next
   case (sys_master_initialize_primary aid)
   show ?thesis
     by (rule initialize_primary[of aid]) (use sys_master_initialize_primary in simp_all)
 next
   case (sys_master_start_replica aid rr)
-  show ?thesis by (rule start[of aid]) (use sys_master_start_replica in simp)
+  show ?thesis
+    by (rule start[of aid])
+       (use sys_master_start_replica in \<open>simp_all add: system_initializing_copies_def\<close>)
 next
   case (sys_master_start_primary aid)
-  show ?thesis by (rule start[of aid]) (use sys_master_start_primary in simp)
-next
-  case (sys_master_promote_replica aid)
   show ?thesis
-    by (rule promote[of aid]) (use sys_master_promote_replica in simp_all)
+    by (rule start[of aid])
+       (use sys_master_start_primary in \<open>simp_all add: system_initializing_copies_def\<close>)
 next
   case (sys_master_start_relocation source target)
   show ?thesis
-    by (rule start_relocation[of target]) (use sys_master_start_relocation in simp)
+    by (rule start_relocation[of target source]) (use sys_master_start_relocation in simp_all)
 next
   case (sys_master_complete_relocation target rr)
   show ?thesis by (rule complete_relocation) (use sys_master_complete_relocation in simp)
 next
-  case (sys_fail_shard_copy aid modify_step outcome)
+  case (sys_fail_shard_copy aid choice modify_step outcome)
   show ?thesis
-    by (rule fail[of aid modify_step outcome]) (use sys_fail_shard_copy in simp)
+    by (rule fail[of aid choice modify_step outcome]) (use sys_fail_shard_copy in simp)
 next
-  case (sys_fail_node_copies aids modify_step outcome)
+  case (sys_fail_node_copies aids choice modify_step outcome)
   show ?thesis
-    by (rule fail_node[of aids modify_step outcome]) (use sys_fail_node_copies in simp)
+    by (rule fail_node[of aids choice modify_step outcome]) (use sys_fail_node_copies in simp)
 next
   case (sys_unassign_shard_copy aid modify_step outcome)
   show ?thesis
-    by (rule unassign[of aid modify_step outcome]) (use sys_unassign_shard_copy in simp)
+    by (rule unassign[of aid modify_step outcome]) (use sys_unassign_shard_copy in simp_all)
 next
   case sys_refresh_cs_view
   show ?thesis by (rule cluster) (use sys_refresh_cs_view in \<open>simp add: system_set_cs_observer_def\<close>)
@@ -5196,10 +5185,10 @@ lemma system_step_master_in_sync_nonempty:
   shows "rt_in_sync (srv_tracker (sys_routing st')) \<noteq> {}"
   using step
 proof (cases rule: system_step_routing_cases)
-  case (fail aid modify_step outcome)
-  then show ?thesis using ne fail_shard_copy_in_sync_nonempty by simp
+  case (fail aid choice modify_step outcome)
+  then show ?thesis using ne fail_and_promote_in_sync(1) by simp
 next
-  case (fail_node aids modify_step outcome)
+  case (fail_node aids choice modify_step outcome)
   then show ?thesis using ne fail_node_copies_in_sync(1) by simp
 next
   case (unassign aid modify_step outcome)
@@ -5212,7 +5201,7 @@ next
   have "srv_tracker (sys_routing st') = srv_tracker (sys_routing st)"
     by (subst cluster) simp
   then show ?thesis using ne by simp
-qed (use ne in \<open>simp_all add: start_primary_relocation_def promote_replica_to_primary_def\<close>)
+qed (use ne in \<open>simp_all add: start_primary_relocation_def\<close>)
 
 lemma system_step_preserves_serving_in_sync:
   assumes inv: "system_serving_in_sync_ok st"
@@ -5220,11 +5209,11 @@ lemma system_step_preserves_serving_in_sync:
   shows "system_serving_in_sync_ok st'"
   using step
 proof (cases rule: system_step_routing_cases)
-  case (fail aid modify_step outcome)
+  case (fail aid choice modify_step outcome)
   then show ?thesis
-    using inv fail_shard_copy_serving_in_sync by (simp add: system_serving_in_sync_ok_def)
+    using inv fail_and_promote_in_sync(2) by (simp add: system_serving_in_sync_ok_def)
 next
-  case (fail_node aids modify_step outcome)
+  case (fail_node aids choice modify_step outcome)
   then show ?thesis
     using inv fail_node_copies_in_sync(2) by (simp add: system_serving_in_sync_ok_def)
 next
@@ -5242,8 +5231,7 @@ next
   moreover have "srv_tracker (sys_routing st') = srv_tracker (sys_routing st)"
     by (subst cluster) simp
   ultimately show ?thesis using inv by (simp add: system_serving_in_sync_ok_def)
-qed (use inv in \<open>auto simp: system_serving_in_sync_ok_def start_primary_relocation_def
-                            promote_replica_to_primary_def\<close>)
+qed (use inv in \<open>auto simp: system_serving_in_sync_ok_def start_primary_relocation_def\<close>)
 
 lemma system_reachable_serving_in_sync:
   "system_reachable st \<Longrightarrow> system_serving_in_sync_ok st"
@@ -5271,10 +5259,12 @@ next
 qed
 
 text \<open>
-  A copy becomes the routing's primary only by the promotion of a started
-  in-sync copy or by an empty-store allocation of an unused id, both at a
-  higher primary term, or as the target of a primary relocation, at the same
-  term (\<^verbatim>\<open>IndexMetadataUpdater.java:53-56, 90-98\<close>; \<^verbatim>\<open>RoutingNodes.startShard\<close>).
+  A copy becomes the routing's primary only by its promotion, as a started
+  in-sync copy, in the change that fails the active primary, or by an
+  empty-store allocation of an unused id, both at a higher primary term, or as
+  the target of a primary relocation, at the same term
+  (\<^verbatim>\<open>IndexMetadataUpdater.java:53-56, 90-98\<close>; \<^verbatim>\<open>RoutingNodes.failShard\<close>,
+  \<^verbatim>\<open>RoutingNodes.startShard\<close>).
 \<close>
 
 lemma system_step_new_routing_primary:
@@ -5292,19 +5282,16 @@ proof (cases rule: system_step_routing_cases)
   case (initialize_primary a)
   then show ?thesis using new by simp
 next
-  case (promote a)
-  then show ?thesis using new by (simp add: promote_replica_sets_primary)
-next
   case complete_relocation
   then show ?thesis
     using new old
     by (auto simp: complete_primary_relocation_def split: option.splits)
 next
-  case (fail a modify_step outcome)
-  then show ?thesis using new old removal_keeps_primary(1) by metis
+  case (fail a choice modify_step outcome)
+  then show ?thesis using new old fail_and_promote_new_primary by fastforce
 next
-  case (fail_node aids modify_step outcome)
-  then show ?thesis using new old fail_node_copies_primary by metis
+  case (fail_node aids choice modify_step outcome)
+  then show ?thesis using new old fail_node_copies_new_primary by fastforce
 next
   case (unassign a modify_step outcome)
   then show ?thesis using new old removal_keeps_primary(2) by metis
@@ -5314,6 +5301,29 @@ next
     by (subst cluster) simp
   then show ?thesis using new old by simp
 qed (use new old in \<open>simp_all add: start_primary_relocation_def\<close>)
+
+text \<open>
+  M99: a step raises the routing's primary term at most once, as Java applies
+  \<^verbatim>\<open>increaseTerm\<close> once per change (\<^verbatim>\<open>IndexMetadataUpdater.java:141-149\<close>).
+\<close>
+
+lemma system_step_routing_term_at_most_one:
+  assumes "system_step st st'"
+  shows "srv_primary_term (sys_routing st') \<le> Suc (srv_primary_term (sys_routing st))"
+  using assms
+proof (cases rule: system_step_routing_cases)
+  case cluster
+  have "srv_primary_term (sys_routing st') = srv_primary_term (sys_routing st)"
+    by (subst cluster) simp
+  then show ?thesis by simp
+next
+  case (fail aid choice modify_step outcome)
+  then show ?thesis using fail_and_promote_term(2) by simp
+next
+  case (fail_node aids choice modify_step outcome)
+  then show ?thesis using fail_node_copies_term(2) by simp
+qed (simp_all add: complete_primary_relocation_term start_primary_relocation_def
+                   start_replica_def)
 
 text \<open>
   M97, under reachability alone: once a copy of the shard has started, the
@@ -5350,6 +5360,203 @@ proof -
   have "rt_in_sync (srv_tracker (sys_routing s1)) \<noteq> {}"
     using assms(1-3) by (rule in_sync_never_empty_after_start)
   with system_step_new_routing_primary[OF assms(4-6)] show ?thesis by blast
+qed
+
+lemma system_step_preserves_relocation_target_ok:
+  assumes used: "system_used_ok st"
+    and ok: "relocation_target_ok (sys_routing st)"
+    and step: "system_step st st'"
+  shows "relocation_target_ok (sys_routing st')"
+  using step
+proof (cases rule: system_step_routing_cases)
+  case same
+  then show ?thesis using ok by simp
+next
+  case cluster
+  have "srv_relocation_target (sys_routing st') = srv_relocation_target (sys_routing st)"
+    by (subst cluster) simp
+  moreover have "srv_serving (sys_routing st') = srv_serving (sys_routing st)"
+    by (subst cluster) simp
+  moreover have "srv_failed (sys_routing st') = srv_failed (sys_routing st)"
+    by (subst cluster) simp
+  moreover have "srv_primary (sys_routing st') = srv_primary (sys_routing st)"
+    by (subst cluster) simp
+  ultimately show ?thesis using ok by (simp add: relocation_target_ok_def)
+next
+  case (initialize_replica aid p)
+  then show ?thesis using ok by (simp add: relocation_target_ok_def)
+next
+  case (initialize_primary aid)
+  then show ?thesis using ok by (auto simp: relocation_target_ok_def)
+next
+  case (start aid)
+  then show ?thesis using ok by (auto simp: relocation_target_ok_def)
+next
+  case (start_relocation target source)
+  have "target \<notin> srv_serving (sys_routing st)"
+    using system_used_ok_fresh(1)[OF used start_relocation(4)]
+    by (auto simp: system_allocation_ids_def routing_ids_def)
+  with start_relocation show ?thesis
+    by (auto simp: relocation_target_ok_def start_primary_relocation_def)
+next
+  case complete_relocation
+  then show ?thesis
+    using ok by (auto simp: relocation_target_ok_def complete_primary_relocation_def
+                      split: option.splits)
+next
+  case (fail aid choice modify_step outcome)
+  then show ?thesis using ok fail_and_promote_relocation_target_ok by simp
+next
+  case (fail_node aids choice modify_step outcome)
+  then show ?thesis using ok fail_node_copies_relocation_target_ok by simp
+next
+  case (unassign aid modify_step outcome)
+  then show ?thesis
+    using ok by (auto simp: relocation_target_ok_def unassign_shard_copy_def
+                            relocation_after_removal_def split: if_splits)
+qed
+
+lemma system_reachable_relocation_target_ok:
+  "system_reachable st \<Longrightarrow> relocation_target_ok (sys_routing st)"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def
+    by (auto simp: relocation_target_ok_def system_initial_def shard_routing_initial_def)
+next
+  case (reachable_step state state')
+  then show ?case
+    using system_step_preserves_relocation_target_ok system_reachable_peer_recovery by blast
+qed
+
+lemma system_step_preserves_started_primary_ok:
+  assumes sp: "started_primary_ok (sys_routing st)"
+    and ok: "relocation_target_ok (sys_routing st)"
+    and si: "system_serving_in_sync_ok st"
+    and step: "system_step st st'"
+  shows "started_primary_ok (sys_routing st')"
+  using step
+proof (cases rule: system_step_routing_cases)
+  case same
+  then show ?thesis using sp by simp
+next
+  case cluster
+  have "srv_serving (sys_routing st') = srv_serving (sys_routing st)"
+    by (subst cluster) simp
+  moreover have "srv_failed (sys_routing st') = srv_failed (sys_routing st)"
+    by (subst cluster) simp
+  moreover have "srv_assigned (sys_routing st') = srv_assigned (sys_routing st)"
+    by (subst cluster) simp
+  moreover have "srv_primary (sys_routing st') = srv_primary (sys_routing st)"
+    by (subst cluster) simp
+  ultimately show ?thesis using sp by (simp add: started_primary_ok_def)
+next
+  case (initialize_replica aid p)
+  then show ?thesis using sp by (auto simp: started_primary_ok_def)
+next
+  case (initialize_primary aid)
+  then show ?thesis using sp by (auto simp: started_primary_ok_def)
+next
+  case (start aid)
+  show ?thesis
+  proof (cases "srv_primary (sys_routing st) = Some aid")
+    case True
+    with start sp show ?thesis by (auto simp: started_primary_ok_def)
+  next
+    case False
+    with start have "aid \<in> srv_assigned (sys_routing st) - srv_failed (sys_routing st)
+                             - set_option (srv_primary (sys_routing st))"
+      by auto
+    with sp obtain p where "srv_primary (sys_routing st) = Some p"
+        "p \<in> srv_serving (sys_routing st)"
+      by (auto simp: started_primary_ok_def)
+    with start sp show ?thesis by (auto simp: started_primary_ok_def)
+  qed
+next
+  case (start_relocation target source)
+  then show ?thesis using sp by (auto simp: started_primary_ok_def start_primary_relocation_def)
+next
+  case complete_relocation
+  then show ?thesis
+    using sp ok by (auto simp: started_primary_ok_def relocation_target_ok_def
+                               complete_primary_relocation_def split: option.splits)
+next
+  case (fail aid choice modify_step outcome)
+  then show ?thesis
+    using fail_and_promote_started_primary_ok[OF sp ok] si
+    by (simp add: system_serving_in_sync_ok_def)
+next
+  case (fail_node aids choice modify_step outcome)
+  then show ?thesis
+    using fail_node_copies_started_primary_ok[OF sp ok] si
+    by (simp add: system_serving_in_sync_ok_def)
+next
+  case (unassign aid modify_step outcome)
+  then show ?thesis using unassign_started_primary_ok[OF sp] by simp
+qed
+
+lemma system_reachable_started_primary_ok:
+  "system_reachable st \<Longrightarrow> started_primary_ok (sys_routing st)"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def
+    by (auto simp: started_primary_ok_def system_initial_def shard_routing_initial_def)
+next
+  case (reachable_step state state')
+  then show ?case
+    using system_step_preserves_started_primary_ok system_reachable_relocation_target_ok
+      system_reachable_serving_in_sync by blast
+qed
+
+text \<open>
+  M99, under reachability alone: whenever a copy of the shard is started, the
+  routing's primary is a started copy. Java allocates a replica only once its
+  primary is active (\<^verbatim>\<open>ReplicaAfterPrimaryActiveAllocationDecider.java:29-38\<close>)
+  and replaces a failing active primary in the same change, so no state has a
+  started copy but no started primary.
+\<close>
+
+theorem started_copy_has_started_primary:
+  assumes "system_reachable st" and "srv_serving (sys_routing st) \<noteq> {}"
+  shows "\<exists>p. srv_primary (sys_routing st) = Some p \<and> p \<in> srv_serving (sys_routing st)"
+  using system_reachable_started_primary_ok[OF assms(1)] assms(2)
+  by (auto simp: started_primary_ok_def)
+
+text \<open>
+  M99, under reachability alone: a copy promoted in the change that fails the
+  active primary, alone or with the other copies on a departed node, was
+  started and in-sync, is still started and not failed after the change, and
+  the term rises in that change (\<^verbatim>\<open>RoutingNodes.java:721-756\<close>,
+  \<^verbatim>\<open>IndexMetadataUpdater.java:90-99\<close>).
+\<close>
+
+theorem failure_promotes_started_copy:
+  assumes reach: "system_reachable st"
+    and fail: "sys_routing st' = fail_and_promote aid choice modify_step outcome (sys_routing st)
+               \<or> sys_routing st' = fail_node_copies aids choices modify_step outcome (sys_routing st)"
+    and new: "srv_primary (sys_routing st') = Some a"
+    and old: "srv_primary (sys_routing st) \<noteq> Some a"
+  shows "a \<in> srv_serving (sys_routing st) \<and> a \<in> rt_in_sync (srv_tracker (sys_routing st))
+         \<and> a \<in> srv_serving (sys_routing st') \<and> a \<notin> srv_failed (sys_routing st')
+         \<and> srv_primary_term (sys_routing st) < srv_primary_term (sys_routing st')"
+proof -
+  have ok: "relocation_target_ok (sys_routing st)"
+    using reach by (rule system_reachable_relocation_target_ok)
+  from fail show ?thesis
+  proof
+    assume r: "sys_routing st' = fail_and_promote aid choice modify_step outcome (sys_routing st)"
+    show ?thesis
+      using fail_and_promote_new_primary[OF new[unfolded r] old]
+        fail_and_promote_promoted_started[OF ok new[unfolded r] old] r
+      by simp
+  next
+    assume r: "sys_routing st' = fail_node_copies aids choices modify_step outcome (sys_routing st)"
+    show ?thesis
+      using fail_node_copies_new_primary[OF new[unfolded r] old]
+        fail_node_copies_promoted_started[OF ok new[unfolded r] old] r
+      by simp
+  qed
 qed
 
 text \<open>
