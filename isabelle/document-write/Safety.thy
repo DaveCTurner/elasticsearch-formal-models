@@ -5766,34 +5766,166 @@ proof -
   ultimately show ?thesis by simp
 qed
 
+text \<open>
+  While a copy is down its store does not change (\<open>crashed_copy_inert\<close>) and
+  it stays of its own line: only a live copy leaves that line.
+\<close>
+
+lemma crashed_keeps_own_store:
+  assumes ok: "system_crashed_ok st" and step: "system_step st st'"
+    and dead: "aid \<in> sys_crashed_copies st" and own: "aid \<in> sys_own_stores st"
+  shows "aid \<in> sys_own_stores st'"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_start_promotion a)
+  with dead own show ?thesis by (auto simp: system_hand_over_primary_def)
+next
+  case (sys_recover_from_store a)
+  have "sys_primary_aid st \<noteq> Some aid" using ok dead by (auto simp: system_crashed_ok_def)
+  with sys_recover_from_store own show ?thesis by (auto simp: system_recover_from_store_def)
+next
+  case (sys_relocation_complete_handoff rel source)
+  have "source \<noteq> aid"
+    using ok dead sys_relocation_complete_handoff by (auto simp: system_crashed_ok_def)
+  with sys_relocation_complete_handoff dead own show ?thesis
+    by (auto simp: system_complete_relocation_handoff_def)
+next
+  case (sys_recovery_initiate_tracking a rr tracker')
+  with dead own show ?thesis by auto
+next
+  case (sys_replica_permit_acquire a op_term gcp msu_marker outcome)
+  then have st': "st' = snd (system_apply_replica_permit a op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  with own show ?thesis
+    by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
+next
+  case (sys_primary_write_locked req pt)
+  with own show ?thesis by (simp add: system_apply_primary_write_preserves_crash_fields)
+qed (use own in \<open>simp_all add: system_set_cs_observer_def system_restart_from_store_def\<close>)
+
+text \<open>
+  The primary crashes, stays down for any number of steps, and restarts from
+  its store, which is of its own line: the restart keeps the write.
+\<close>
+
 corollary acked_request_write_kept_by_primary_restart:
   assumes r: "system_reachable st" and acked: "w \<in> sys_acked_writes st"
     and awa: "sys_primary_after_writes st w = Some awa"
     and req: "awa_durability awa = Durability_request"
     and p: "sys_primary_aid st = Some p" and own: "p \<in> sys_own_stores st"
     and step: "system_step st st'" and crash: "p \<in> sys_crashed_copies st'"
-    and step': "system_step st' st''" and revived: "p \<notin> sys_crashed_copies st''"
-  shows "w \<in> sys_kept_writes st''"
-    and "\<exists>w' \<in> sys_kept_writes st''. wr_id w' = wr_id w
+    and down: "(\<lambda>a b. system_step a b \<and> p \<in> sys_crashed_copies b)\<^sup>*\<^sup>* st' st''"
+    and step': "system_step st'' st'''" and revived: "p \<notin> sys_crashed_copies st'''"
+  shows "w \<in> sys_kept_writes st'''"
+    and "\<exists>w' \<in> sys_kept_writes st'''. wr_id w' = wr_id w
            \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
-           \<and> system_realtime_get st'' (wr_id w) = write_get_result w'"
+           \<and> system_realtime_get st''' (wr_id w) = write_get_result w'"
 proof -
   have r': "system_reachable st'" by (rule document_write_system.reachable_step[OF r step])
   have live: "p \<notin> sys_crashed_copies st"
     using system_reachable_crashed_ok[OF r] p by (simp add: system_crashed_ok_def)
   have own': "p \<in> sys_own_stores st'" by (rule crash_keeps_own_store[OF step live crash own])
-  have has: "store_has_op (sys_stores st' p) (receipt_translog_op w)"
+  have has': "store_has_op (sys_stores st' p) (receipt_translog_op w)"
     by (rule acked_request_write_survives_primary_crash[OF r acked awa req p step crash])
   have "w \<in> sys_ack_history st"
     using system_reachable_history_sets_ok[OF r] acked by (auto simp: system_history_sets_ok_def)
-  then have hist: "w \<in> sys_ack_history st'"
+  then have hist': "w \<in> sys_ack_history st'"
     using system_step_history_mono(2)[OF step] by blast
-  show "w \<in> sys_kept_writes st''"
-    by (rule restart_keeps_durable_acks(1)[OF r' step' crash revived own' hist has])
-  show "\<exists>w' \<in> sys_kept_writes st''. wr_id w' = wr_id w
+  have "system_reachable st'' \<and> p \<in> sys_crashed_copies st'' \<and> p \<in> sys_own_stores st''
+        \<and> sys_stores st'' p = sys_stores st' p \<and> w \<in> sys_ack_history st''"
+    using down
+  proof (induction rule: rtranclp_induct)
+    case base
+    show ?case using r' crash own' hist' by simp
+  next
+    case (step x y)
+    then have rx: "system_reachable x" and dx: "p \<in> sys_crashed_copies x"
+      and ox: "p \<in> sys_own_stores x" and sx: "sys_stores x p = sys_stores st' p"
+      and hx: "w \<in> sys_ack_history x" and xy: "system_step x y"
+      and dy: "p \<in> sys_crashed_copies y"
+      by blast+
+    have ry: "system_reachable y" by (rule document_write_system.reachable_step[OF rx xy])
+    have "system_durable_store y p = system_durable_store x p"
+      using crashed_copy_inert[OF rx xy dx] dy by (auto simp: system_restart_from_store_def)
+    with dx dy have "sys_stores y p = sys_stores x p" by (simp add: system_durable_store_def)
+    moreover have "p \<in> sys_own_stores y"
+      by (rule crashed_keeps_own_store[OF system_reachable_crashed_ok[OF rx] xy dx ox])
+    moreover have "w \<in> sys_ack_history y" using hx system_step_history_mono(2)[OF xy] by blast
+    ultimately show ?case using ry dy sx by simp
+  qed
+  then have r'': "system_reachable st''" and dead'': "p \<in> sys_crashed_copies st''"
+    and own'': "p \<in> sys_own_stores st''"
+    and has'': "store_has_op (sys_stores st'' p) (receipt_translog_op w)"
+    and hist'': "w \<in> sys_ack_history st''"
+    using has' by auto
+  show "w \<in> sys_kept_writes st'''"
+    by (rule restart_keeps_durable_acks(1)[OF r'' step' dead'' revived own'' hist'' has''])
+  show "\<exists>w' \<in> sys_kept_writes st'''. wr_id w' = wr_id w
           \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
-          \<and> system_realtime_get st'' (wr_id w) = write_get_result w'"
-    by (rule restart_keeps_durable_acks(2)[OF r' step' crash revived own' hist has])
+          \<and> system_realtime_get st''' (wr_id w) = write_get_result w'"
+    by (rule restart_keeps_durable_acks(2)[OF r'' step' dead'' revived own'' hist'' has''])
 qed
+
+text \<open>
+  A failed sync or refresh fails the write's response
+  (\<^verbatim>\<open>TransportWriteAction.java:442-457\<close>,
+  \<^verbatim>\<open>ReplicationOperation.java:216-229\<close>). The primary's action for the
+  write stays failed until the engine's writes are dropped, and a write whose
+  action failed is not acked.
+\<close>
+
+theorem failed_primary_after_write_not_acked:
+  assumes r: "system_reachable st"
+    and aw: "sys_primary_after_writes st w = Some awa"
+    and failed: "awa_sync_failed awa \<or> awa_refresh_failed awa"
+  shows "w \<notin> sys_acked_writes st"
+proof
+  assume acked: "w \<in> sys_acked_writes st"
+  have "after_write_may_respond awa"
+    by (rule system_primary_after_writes_okD(3)[OF system_reachable_primary_after_writes_ok[OF r]
+                                                   aw acked])
+  with failed show False by (auto simp: after_write_may_respond_def)
+qed
+
+lemma failed_primary_after_write_stays_failed:
+  assumes step: "system_step st st'"
+    and aw: "sys_primary_after_writes st w = Some awa"
+    and failed: "awa_sync_failed awa \<or> awa_refresh_failed awa"
+  shows "(\<exists>awa'. sys_primary_after_writes st' w = Some awa'
+            \<and> (awa_sync_failed awa' \<or> awa_refresh_failed awa'))
+         \<or> sys_primary_after_writes st' = Map.empty"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_after_write_start w' loc needs_refresh)
+  with aw failed show ?thesis by (cases "w' = w") auto
+next
+  case (sys_after_write_finish_core w' awa')
+  with aw failed show ?thesis by (cases "w' = w") (auto simp: after_write_finish_core_def)
+next
+  case (sys_after_write_sync w' awa' loc)
+  with aw failed show ?thesis
+    by (cases "w' = w") (auto simp: sync_after_write_def split: option.splits)
+next
+  case (sys_after_write_sync_fail w' awa')
+  with aw failed show ?thesis by (cases "w' = w") (auto simp: sync_after_write_fail_def)
+next
+  case (sys_after_write_finish_refresh w' awa' loc policy)
+  with aw failed show ?thesis by (cases "w' = w") (auto simp: after_write_finish_refresh_def)
+next
+  case (sys_after_write_refresh_fail w' awa')
+  with aw failed show ?thesis by (cases "w' = w") (auto simp: after_write_fail_refresh_def)
+next
+  case (sys_primary_write_locked req pt)
+  with aw failed show ?thesis by (simp add: system_apply_primary_write_preserves_after_write)
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have st': "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  have "sys_primary_after_writes st' = sys_primary_after_writes st"
+    by (simp add: st' system_apply_replica_permit_def Let_def split: prod.splits)
+  with aw failed show ?thesis by simp
+qed (use aw failed in \<open>simp_all add: system_set_cs_observer_def system_hand_over_primary_def
+                                    system_recover_from_store_def system_restart_from_store_def
+                                    system_complete_relocation_handoff_def\<close>)
 
 end

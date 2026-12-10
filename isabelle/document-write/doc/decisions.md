@@ -1146,3 +1146,61 @@ B10, B11; O19): there the model, not Java, is wrong. Acks across a failover
 need A9, B9 and B13 (O4). The restart's global checkpoint is B19 (O20); gap
 no-ops' translog entries are B8. This is the same pattern as D49 and D51;
 O22 records the closure for a second look.
+
+## D58 — M106 gives each primary write its own after-write action; A7 closed
+
+(Agent, M106, unattended, D16, D46.)
+
+- One action per write. `sys_after_write` (one global action) becomes
+  `sys_primary_after_writes`, keyed by the write receipt, as the replicas'
+  actions have been since M100 (D50). Java builds one
+  `AsyncAfterWriteAction` per request in
+  `WritePrimaryResult.runPostReplicationActions`
+  (`TransportWriteAction.java:304-322`).
+- When it starts. The start step needs the write accepted, its replication
+  operation present, the write not yet acked, no action yet for it, and a
+  permit held. Java builds the action right after it sends the replica
+  requests (`ReplicationOperation.java:194-203`) and the response waits
+  for it. The "not acked" guard keeps a write acked through the no-action
+  shortcut below from getting an action afterwards.
+- Location. The start takes a location that holds the write's own
+  operation in the primary's translog, where the primary's append put it.
+  Java passes the primary result's location. The model does not prove that
+  the operation has only one location; the guarantees need only that the
+  synced location holds it.
+- Durability. The action reads the index's durability when it starts and
+  keeps it, as Java fixes `sync` in the constructor
+  (`TransportWriteAction.java:433`). The REQUEST guarantee is about actions
+  built under REQUEST: an ack after a flip from ASYNC to REQUEST does not
+  sync, in Java as in the model.
+- No action. The ack of a write with no action needs ASYNC. Java's action
+  under ASYNC with no refresh finishes as soon as it runs (`:459-467`), so
+  a missing action stands for one built at the ack, after any flip of the
+  durability. Once A8 ties `needs_refresh` to the request's policy, this
+  shortcut must also need the policy NONE (O23).
+- Failures. Sync failure and refresh failure are steps of their own. They
+  leave the translog as it is and fail the action, which then never
+  responds, so the write is never acked by this engine (`maybeFinish`,
+  `:442-457`). Java also marks the engine failed at the next translog
+  append after an fsync failure (`ReplicationOperation.java:220-222`); the
+  model's crash and shard-failure steps, enabled at any time, stand for
+  that.
+- Engine changes. The hand-over, the store recovery, the restart and the
+  crash drop every primary action with the engine's accepted and acked
+  writes. The relocation handoff keeps them, because the target takes over
+  the source's engine (D26); the drain needs every started action to have
+  nothing pending. A write whose action has not started can pass the
+  drain, which O7 (A10) covers.
+- Fresh appends. A primary append must not overwrite a location an action
+  points to. M105's finiteness invariant becomes `system_translogs_bounded`
+  (every operation and the synced point lie before the next location), and
+  `system_translogs_finite` stays as its corollary.
+- Closure. A7's fill and the A6 residual (D57) hold on reachable states:
+  under REQUEST an acked write's location is synced
+  (`reachable_acked_request_primary_synced`), so the write is in the acting
+  primary's durable store (`acked_request_write_durable_on_primary`),
+  survives its crash, and is kept by a restart from a store of its own line
+  (`acked_request_write_kept_by_primary_restart`). What is left is A8's
+  (`needs_refresh`, the policy, O23), A10's (the write's permit, O7) and
+  B19's (the translog's tragic close). This is the pattern of D49, D51 and
+  D57; O24 records the closure for a second look.

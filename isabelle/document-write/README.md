@@ -213,6 +213,9 @@ theorem restart_keeps_durable_acks: (* a restart from the copy's own store keeps
 theorem kept_write_search_visible: (* T1 for the writes a restart kept, once reads are allowed — M104 *)
 theorem acked_request_write_durable_in_replica_stores: (* REQUEST: acked ⇒ on disk at every in-sync replica it targeted — M104 *)
 theorem crashed_copy_restart_keeps_acks: (* with no primary and no started copy, a crashed in-sync copy can restart and keep its durable acks — M105 *)
+theorem acked_request_write_durable_on_primary: (* primary action built under REQUEST: acked ⇒ the write's own location is synced, so it is on the acting primary's disk — M106 *)
+theorem acked_request_write_kept_by_primary_restart: (* the primary's crash and a restart from its own store keep that write — M106 *)
+theorem failed_primary_after_write_not_acked: (* a failed sync or refresh on the primary fails the write's response — M106 *)
 ```
 
 ## 5. Assumptions (initial A\*)
@@ -222,7 +225,7 @@ theorem crashed_copy_restart_keeps_acks: (* with no primary and no started copy,
 | A1 | Single logical shard for the subject model. |
 | A2 | Register contents obey sensible allocation/primary-term discipline; register **mechanics** are M2. |
 | A3 | Replication/recovery messages may be delayed, reordered, duplicated, or dropped. |
-| A4 | Crash loses only non-durable state per durability model; the last commit + synced translog = recovery baseline (per copy since M101); a crashed copy restarts from it (M102). Clients keep the acks they saw: the ack record is not node state (M103). A restart from the copy's own store keeps the acked writes whose operation it holds (M104), and is always possible once the master allocates the copy (M105). |
+| A4 | Crash loses only non-durable state per durability model; the last commit + synced translog = recovery baseline (per copy since M101); a crashed copy restarts from it (M102). Clients keep the acks they saw: the ack record is not node state (M103). A restart from the copy's own store keeps the acked writes whose operation it holds (M104), and is always possible once the master allocates the copy (M105). Under REQUEST each copy's after-write action, the primary's included, syncs the write's own location before the copy answers (M100, M106). |
 | A5 | Same-id primary mutates serialize under uid lock. |
 | A6 | Replica/recovery ops never carry `ifSeqNo`/`ifPrimaryTerm`. |
 | A7 | Primary seqno assign only after successful OCC plan. |

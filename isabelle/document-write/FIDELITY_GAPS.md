@@ -10,7 +10,7 @@ independently re-verified. Nothing was run in Isabelle.
 
 **Status: every gap below is OPEN except A1 (closed after M91), A2 (closed
 after M92), A3 (closed after M93), A4 (closed after M99), A5 (closed
-after M100) and A6 (closed after M105).** *Attempted*
+after M100), A6 (closed after M105) and A7 (closed after M106).** *Attempted*
 notes record model changes made after the review (M74 onward); an attempt does
 not close a gap. A gap may be marked closed only after its key theorem
 statements are quoted and checked: no premise assumes the conclusion,
@@ -959,7 +959,7 @@ actually mutates) unblocks most of the rest.
        across restarts for the acks a store of the copy's own line keeps
        (M104); after a crash writes use a higher term (M103).
 - Limits: (a) the primary's own REQUEST durability needs the after-write
-  location tied to the write (A7). (b) T1 and T2 across restarts of a
+  location tied to the write (A7; proved in M106, D58). (b) T1 and T2 across restarts of a
   promoted copy's, a relocation target's or a recovery target's store:
   there the model, not Java, is wrong, and the fix is the engine rollback,
   the translog trim and the recovery target's own translog (B9, B10, B11;
@@ -972,7 +972,7 @@ actually mutates) unblocks most of the rest.
   copy's own line; the limits above belong to the gaps named, as for A4
   (D49) and A5 (D51).
 
-### A7. After-write action is free-floating
+### A7. After-write action is free-floating — **CLOSED** (M106; the refresh policy and `needs_refresh` are A8's; the permit a write holds through its action is A10's)
 - Model: `System.thy:872-893`, `Write_Durability.thy:36-90`. `loc`, `needs_refresh`,
   policy chosen freely; `sync_after_write` clears `sync_pending` even if
   `translog_sync_up_to` was a no-op (loc not in log); no step resets
@@ -996,6 +996,92 @@ actually mutates) unblocks most of the rest.
   under REQUEST an acked write's operation is in the acting primary's
   durable store, so the primary's crash keeps it and
   `restart_keeps_durable_acks` applies to it.
+- Since M106 (D58):
+  - The primary keeps one after-write action per write
+    (`sys_primary_after_writes w`). It starts once
+    (`sys_after_write_start`): after the write is accepted and its
+    replication operation exists, before its ack, with a permit held, at a
+    location that holds the write's own operation in the primary's
+    translog, as `WritePrimaryResult.runPostReplicationActions` builds it
+    with the primary result's location (`TransportWriteAction.java:304-322`)
+    after the replica requests are sent (`ReplicationOperation.java:194-203`).
+    Its durability is read when it starts and stays fixed, as Java fixes
+    `sync` in the constructor (`TransportWriteAction.java:433`). The ack of
+    `w` reads `w`'s own action; with none it needs ASYNC, since Java's
+    action under ASYNC with no refresh finishes as soon as it runs
+    (`:459-467`). The global `sys_after_write` and its clear step are gone;
+    the hand-over, store recovery, restart and crash drop every action
+    with the engine's writes.
+  - The sync step syncs the primary's translog up to the action's location
+    and marks the processed checkpoint persisted, with a permit held
+    (`IndexShard.syncAfterWrite`, `IndexShard.java:4656-4660`). New steps
+    fail the sync or the refresh; a failed action fails the write's
+    response (`maybeFinish`, `TransportWriteAction.java:442-457`;
+    `ReplicationOperation.java:216-230`).
+  - Every reachable translog is bounded: its operations and its synced
+    point lie before its next location (`system_translogs_bounded`, which
+    replaces M105's invariant; `system_translogs_finite` follows from it).
+    So a primary append never lands on an existing location.
+  - Reachable invariant `system_primary_after_writes_ok`: an action's write
+    is accepted, its location holds the write's operation, a REQUEST
+    action whose sync finished without failure has its location synced,
+    and an acked write's action may respond.
+  - Safety: `acked_request_write_durable_on_primary`,
+    `acked_request_write_survives_primary_crash`,
+    `acked_request_write_kept_by_primary_restart` (a store of the primary's
+    own line, down for any number of steps), and
+    `failed_primary_after_write_not_acked` with
+    `failed_primary_after_write_stays_failed`.
+    `a5_replica_durability_witness` (2) now also has the primary's REQUEST
+    action for the acked write, and (3) is a reachable state where the
+    replica has answered but the primary's REQUEST sync is pending, so the
+    write cannot be acked.
+- Bar check after M106 (D13):
+  1. No premise assumes a conclusion. The durability theorems assume
+     reachability, an acked write, its primary action with durability
+     REQUEST and the acting primary; then a step that crashes it, and for
+     the restart a run that keeps it down and a step that revives it. The
+     failure theorems assume a failed action. None assumes a synced
+     location or a store holding the operation.
+  2. Reachability does the work. `system_primary_after_writes_ok` and
+     `system_translogs_bounded` are each proved by induction over every
+     step; the primary write case needs the bounded translog for a fresh
+     location. `a5_replica_durability_witness` (2) has every premise of
+     `acked_request_write_durable_on_primary` on one reachable state, and
+     (3) shows the primary's REQUEST sync blocking an ack the replicas
+     allow.
+  3. The criterion, item by item:
+     - "`loc` chosen freely": the start guard and the invariant tie the
+       location to the write's own operation.
+     - "`sync_after_write` clears `sync_pending` even if
+       `translog_sync_up_to` was a no-op": the location holds the
+       operation, so the sync covers it (`translog_sync_up_to_covers`).
+     - "No step resets `sys_after_write`": actions are per write and are
+       dropped with the engine's writes.
+     - "Failure branches have no System step": `sys_after_write_sync_fail`
+       and `sys_after_write_refresh_fail`; a failed action stays failed and
+       its write is not acked.
+     - "`sys_set_durability` can flip mid-write": the action's durability
+       is fixed when it starts.
+     - Fill, "require `synced_covers loc` for ack under REQUEST":
+       `reachable_acked_request_primary_synced`.
+     - From A6: the three durability theorems above.
+- Limits: (a) `needs_refresh` and the policy at the refresh step stay free,
+  and the ack with no action under ASYNC presumes no refresh is needed
+  (Java's `needsRefreshAction` is `policy != NONE`, `:426`); A8 ties both
+  to the request's policy (O23). (b) A write holds no permit of its own:
+  the start and the sync check that some permit is held, and a write whose
+  action has not started can pass the relocation drain (A10, O7). (c)
+  After an fsync failure Java fails the engine at the next translog append
+  (`ReplicationOperation.java:220-222`); the model fails only the response,
+  and its crash and shard-failure steps stand for the engine failure (the
+  translog's tragic close is B19's). (d) No one witness run chains a
+  REQUEST ack, the primary's crash and its restart: the REQUEST ack is
+  witnessed (`a5_replica_durability_witness`), and a one-copy crash and
+  restart under ASYNC with a sync (`a6_restart_witness`).
+- Closed after M106 (agent decision D58, unattended mode): the fill is in
+  place and the criterion holds on reachable states; the limits belong to
+  A8, A10 and B19.
 
 ### A8. Ack not coupled to refresh policy (T1's central obligation absent)
 - Model: WAIT_UNTIL/IMMEDIATE can be acked with `needs_refresh=False`, or after
