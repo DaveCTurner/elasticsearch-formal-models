@@ -1020,3 +1020,37 @@ follow Java at the pin.
 - `restart_from_store_enabled` needs the store's replay set to be finite
   so the step can list it. Every reachable translog is finite, but no
   invariant says so yet (O21).
+
+## D54 — M103 keeps a write history and an ack record across crashes; A6 gets a fourth part
+
+(Agent, M103, unattended, D16, D46.) Part 3 of A6 (D52).
+
+- Records. `sys_history` holds every write the primary accepted and
+  `sys_ack_history` every ack a client saw. No step removes from either.
+  The ack record that David asked to survive a crash is
+  `sys_ack_history`. `sys_accepted_writes`, `sys_acked_writes` and
+  `sys_refreshed_writes` stay per engine. They restart when another
+  engine takes over (crash, close at promotion, restart, store recovery),
+  because they describe what the current engine shows; the invariants
+  behind T1–T3 since the last change are stated over them.
+- Terms. Java's master raises the term whenever it initializes a primary
+  and whenever an active primary fails (`IndexMetadataUpdater.java:53-56`,
+  `:90-99`). A promoted copy raises its operation term under the permit
+  block (`IndexShard.java:682-727`), and a restarted copy is a new shard
+  at the index's term (`:464-473`). So every period in which a copy is in
+  primary mode starts at a term that no earlier write has, and within the
+  period seqnos grow from the engine's max seqno
+  (`LocalCheckpointTracker.java:65-87`). The model proves this as the
+  invariants `system_history_sets_ok` and `system_history_terms_ok`, and
+  from them that no (seqno, term) names two writes of the history.
+- Provenance. After a crash or a promotion the current version of a
+  document can come from a replica engine or a store. T3 over the history
+  needs every such version to be a history write's
+  (`system_provenance_ok`, over the version map, Lucene doc values and
+  translog of the primary, every replica engine and every store).
+- Fourth part. Java keeps an acked write over a restart exactly when its
+  operation is durable in the store the restart reads, in the commit or
+  in the synced translog. Proving the model does the same needs an
+  invariant tying each store's commit to its translog, and a replay
+  lemma. That is M104. REQUEST against ASYNC on replica stores (D52's
+  third item) needs the same and moves with it.

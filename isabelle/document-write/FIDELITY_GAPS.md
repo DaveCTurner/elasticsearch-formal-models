@@ -799,6 +799,52 @@ actually mutates) unblocks most of the rest.
     including that no (seqno, term) names two writes. The restart's global
     checkpoint is `NO_OPS_PERFORMED`, not the translog checkpoint's (O20).
     The gap no-ops write no translog entries (B8).
+- Since M103 (part 3; D54 splits A6 into four parts):
+  - Two ghost records span the whole run: `sys_history`, every write a
+    primary accepted, and `sys_ack_history`, every write a client saw
+    acked. No step removes from them (`history_keeps_writes`), so the ack
+    record survives every crash, restart and promotion. The engine's sets
+    (`sys_accepted_writes`, `sys_acked_writes`, `sys_refreshed_writes`)
+    still restart with each engine and lie inside the records
+    (`ack_record_in_history`; invariant `system_history_sets_ok`).
+  - No seqno and term name two writes of the history
+    (`history_seqno_term_unique`; invariant `system_history_terms_ok`). A
+    copy enters primary mode only at an operation term above every term in
+    the history (`primary_mode_entry_above_history`), because the master
+    raises the term when it initializes or promotes a primary
+    (`IndexMetadataUpdater.java:53-56, 90-97`), a restarted shard starts
+    at that term (`IndexShard.java:464-465`) and a promoted copy bumps to
+    it before it activates (`IndexShard.java:727-741`). So once a copy is
+    out of primary mode, every write that enters the history later has a
+    higher term than every write already in it
+    (`writes_after_primary_mode_ends_use_higher_term`); in particular after
+    the acting primary crashes or is closed
+    (`writes_after_crash_use_higher_term`).
+  - Every version a compare-and-set can be checked against comes from the
+    history: the version maps, Lucene doc values and translog operations of
+    the primary engine, every replica engine and every store
+    (`system_provenance_ok`). So the current version of a document is the
+    version of a history write (`system_current_version_in_history`).
+  - T3 over the history. A compare-and-set naming (s, t) is accepted only
+    if the history has an index of the request's id with seqno s and term t
+    whose version is the id's current one
+    (`seqno_occ_accept_names_history_write`). With internal versioning and
+    no expected version that is also enough (`seqno_occ_on_history`). For a
+    history write `w`, a compare-and-set naming `w`'s seqno and term is
+    accepted iff `w` indexes the request's id and is its current version
+    (`seqno_occ_names_history_write`). One naming no history write is
+    rejected (`seqno_occ_unknown_rejected`).
+  - `a6_history_witness` is the non-vacuity witness. A write acked under
+    ASYNC before any sync is lost from the crashed primary's store but
+    stays in the ack record. After the restart the shard gives seqno 0 to a
+    new write of the same document at a higher term, the history has both
+    writes, and a compare-and-set naming the lost write's seqno and term is
+    rejected.
+  - Still open (M104): T1 and T2 across restarts for the acks whose
+    operation is durable in the store the restart reads (O19), and REQUEST
+    against ASYNC on replica stores (D52, D54). The primary's own REQUEST
+    durability needs A7's location; acks across a failover need A9, B9 and
+    B13. O20, O21 and B8 are as after M102.
 
 ### A7. After-write action is free-floating
 - Model: `System.thy:872-893`, `Write_Durability.thy:36-90`. `loc`, `needs_refresh`,

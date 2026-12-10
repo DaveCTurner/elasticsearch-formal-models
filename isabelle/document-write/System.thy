@@ -32,6 +32,10 @@ text \<open>
   \<open>sys_restored_versions\<close> is the version each id resolved to right after the
   last crash (none initially).
 
+  M103: \<open>sys_history\<close> holds every write a primary accepted in the whole run
+  and \<open>sys_ack_history\<close> every write a client saw acked. No step removes from
+  either, so they span crashes, restarts and primary changes.
+
   Each shard copy has its own replica engine (\<open>sys_replicas\<close>, by allocation
   id). \<open>sys_retired_allocations\<close> are the copies the master failed or marked
   stale for a replication operation; allocation ids are never reused, so such a
@@ -40,8 +44,9 @@ text \<open>
   M94: \<open>sys_primary_aid\<close> is the copy acting as primary, whose engine is
   \<open>sys_primary\<close> and whose node state is \<open>sys_tracker\<close>, \<open>sys_terms\<close>,
   \<open>sys_permits\<close> and \<open>sys_promotion\<close>. When another copy is promoted its
-  replica engine becomes \<open>sys_primary\<close>; the write history above then restarts,
-  so it is history since the last crash or primary change.
+  replica engine becomes \<open>sys_primary\<close>; the accepted, acked and refreshed
+  writes above then restart, so they are history since the last crash or
+  primary change. \<open>sys_history\<close> and \<open>sys_ack_history\<close> do not restart.
 
   M96: \<open>sys_recoveries\<close> holds the peer recovery of each copy that has one;
   \<open>sys_used_allocations\<close> are the allocation ids the master has ever
@@ -53,6 +58,11 @@ text \<open>
   and the copy's node takes over by recovering it from its empty store
   (\<open>system_recover_from_store\<close>), so a primary that is not a promoted or
   relocated copy is always a new shard.
+
+  M103 (FIDELITY_GAPS A6): \<open>sys_history\<close> is every write the primary has
+  accepted and \<open>sys_ack_history\<close> every ack a client has seen. No step
+  removes from them, so they survive crashes, closes and restarts. The sets
+  above stay per engine: they restart when another engine takes over.
 \<close>
 
 record write_receipt =
@@ -100,6 +110,8 @@ record system_state =
   sys_used_allocations :: "allocation_id set"
   sys_peer_allocations :: "allocation_id set"
   sys_crashed_copies :: "allocation_id set"
+  sys_history :: "write_receipt set"
+  sys_ack_history :: "write_receipt set"
 
 definition system_initial ::
   "nat \<Rightarrow> seq_no \<Rightarrow> primary_term \<Rightarrow> cluster_state \<Rightarrow> system_state"
@@ -134,7 +146,9 @@ definition system_initial ::
        sys_retired_allocations = {},
        sys_used_allocations = {},
        sys_peer_allocations = {},
-       sys_crashed_copies = {}
+       sys_crashed_copies = {},
+       sys_history = {},
+       sys_ack_history = {}
      \<rparr>"
 
 definition system_cs_observer :: "system_state \<Rightarrow> cluster_state_observer" where
@@ -635,7 +649,15 @@ definition system_apply_primary_write ::
                   insert
                     (write_receipt_of req pt seq_no
                        (primary_assigned_version req (sys_primary st)))
-                    (sys_accepted_writes st))
+                    (sys_accepted_writes st)),
+           sys_history :=
+             (case seq_opt of
+                None \<Rightarrow> sys_history st
+              | Some seq_no \<Rightarrow>
+                  insert
+                    (write_receipt_of req pt seq_no
+                       (primary_assigned_version req (sys_primary st)))
+                    (sys_history st))
          \<rparr>)"
 
 lemma system_apply_primary_write_preserves_tracker:
@@ -956,6 +978,40 @@ lemma system_apply_primary_write_preserves_receipt_fields:
   "sys_routing (system_apply_primary_write req pt st) = sys_routing st"
   by (simp_all add: system_apply_primary_write_def Let_def split: prod.splits)
 
+lemma system_apply_primary_write_history:
+  "sys_ack_history (system_apply_primary_write req pt st) = sys_ack_history st"
+  "primary_write_ok (sys_primary st) req \<Longrightarrow>
+   sys_history (system_apply_primary_write req pt st) =
+     insert (write_receipt_of req pt (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1)
+               (primary_assigned_version req (sys_primary st)))
+       (sys_history st)"
+  "\<not> primary_write_ok (sys_primary st) req \<Longrightarrow>
+   sys_history (system_apply_primary_write req pt st) = sys_history st"
+proof -
+  show "sys_ack_history (system_apply_primary_write req pt st) = sys_ack_history st"
+    by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
+next
+  assume ok: "primary_write_ok (sys_primary st) req"
+  obtain s pes' where acc: "apply_primary_accept req pt (sys_primary st) = (s, pes')"
+    by (cases "apply_primary_accept req pt (sys_primary st)") auto
+  have s: "s = lcp_max_seq_no (pes_lcp (sys_primary st)) + 1"
+    using apply_primary_accept_seq_no[of req pt "sys_primary st"] acc by simp
+  have step: "primary_write_step req pt (sys_primary st) = (Primary_accept, Some s, pes')"
+    using primary_accept_step[OF ok, of pt] acc by simp
+  show "sys_history (system_apply_primary_write req pt st) =
+          insert (write_receipt_of req pt (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1)
+                    (primary_assigned_version req (sys_primary st)))
+            (sys_history st)"
+    using step s
+    by (simp add: system_apply_primary_write_def Let_def
+             split: prod.splits primary_write_kind.splits)
+next
+  assume "\<not> primary_write_ok (sys_primary st) req"
+  then show "sys_history (system_apply_primary_write req pt st) = sys_history st"
+    by (simp add: system_apply_primary_write_def primary_write_step_def
+                  plan_as_primary_def primary_write_ok_def Let_def)
+qed
+
 lemma system_apply_primary_write_preserves_after_write:
   "sys_after_write (system_apply_primary_write req pt st) = sys_after_write st"
   by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
@@ -1042,6 +1098,10 @@ lemma system_apply_replica_permit_preserves_receipts:
      sys_retired_allocations st"
   "sys_routing (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
      sys_routing st"
+  "sys_history (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_history st"
+  "sys_ack_history (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_ack_history st"
   by (simp_all add: system_apply_replica_permit_def Let_def split: prod.splits)
 
 lemma system_apply_replica_permit_keeps_replica_lcp:
@@ -1136,9 +1196,10 @@ text \<open>
   makes it primary with a newer term (\<^verbatim>\<open>IndexShard.updateShardState\<close>). Its
   replica engine becomes the primary engine and its tracker is its own
   replica-mode tracker. The old primary's operation permits, uid locks,
-  after-write action and relocation go with the old primary, and the write
-  history restarts: accepted, acked and refreshed writes and their
+  after-write action and relocation go with the old primary, and the engine's
+  write sets restart: accepted, acked and refreshed writes and their
   replication operations are history since the last crash or primary change.
+  The run's history and ack record carry over (M103).
   Which acked writes survive a failover is FIDELITY_GAPS A9. The shard's
   operation term rises only in the promoted copy's blocked section
   (\<open>sys_promotion_activate\<close>): Java asserts that a copy's term is only
@@ -1202,8 +1263,8 @@ text \<open>
   store the engine and the durable store are empty and the global checkpoint
   is \<^verbatim>\<open>NO_OPS_PERFORMED\<close> (\<^verbatim>\<open>StoreRecovery.internalRecoverFromStore\<close>,
   \<^verbatim>\<open>StoreRecovery.java:452-463\<close>). Reads stay off until the shard's
-  post-recovery (\<open>sys_primary_post_recovery\<close>). The write history restarts,
-  as at any primary change.
+  post-recovery (\<open>sys_primary_post_recovery\<close>). The engine's write sets
+  restart, as at any primary change.
 \<close>
 
 definition system_recover_from_store :: "allocation_id \<Rightarrow> system_state \<Rightarrow> system_state" where
@@ -1491,8 +1552,9 @@ text \<open>
   B8). The shard is new, as after the empty-store recovery: its terms are the
   index's, its tracker is in replica mode, it has fresh operation permits and
   no promotion or relocation, and reads wait for its post-recovery
-  (\<^verbatim>\<open>StoreRecovery.java:472\<close>). The copy is live again. The write history
-  restarts, as at any change of acting primary (O19).
+  (\<^verbatim>\<open>StoreRecovery.java:472\<close>). The copy is live again. The engine's write
+  sets restart, as at any change of acting primary; the run's history and ack
+  record carry over (M103).
 \<close>
 
 definition system_restart_from_store ::
@@ -1538,8 +1600,8 @@ text \<open>
   \<^item> A crashed primary stops acting. Its node's in-memory shard state goes:
     engine, tracker, operation permits, promotion, relocation, uid locks,
     realtime map, refresh listeners, max-seqno-of-updates and after-write
-    actions. The write history and replication operations are still cleared
-    with it, as before M101 (FIDELITY_GAPS A6).
+    actions. The engine's write sets and replication operations go with it;
+    since M103 the run's history and ack record do not (FIDELITY_GAPS A6).
   \<^item> A crashed replica's engine entry and after-write records stay as a
     record of what it did. No step reads or changes them.
   \<^item> \<^verbatim>\<open>IndexShard.sync()\<close> (\<^verbatim>\<open>IndexShard.java:4673-4676\<close>) syncs everything the
@@ -2015,7 +2077,9 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      system_step st (st\<lparr>sys_after_write := None\<rparr>)"
 | sys_ack_write:
     "system_ack_ok st w \<Longrightarrow>
-     system_step st (st\<lparr>sys_acked_writes := insert w (sys_acked_writes st)\<rparr>)"
+     system_step st
+       (st\<lparr>sys_acked_writes := insert w (sys_acked_writes st),
+           sys_ack_history := insert w (sys_ack_history st)\<rparr>)"
 | sys_permits_try_acquire:
     "try_acquire_permit (sys_permits st) = Some (permits', acquired) \<Longrightarrow>
      (acquired \<longrightarrow> rt_primary_mode (sys_tracker st)) \<Longrightarrow>
@@ -4924,7 +4988,8 @@ proof (cases rule: system_step.cases)
     by (auto simp: system_replication_ok_def)
 next
   case (sys_ack_write w)
-  then have st': "st' = st\<lparr>sys_acked_writes := insert w (sys_acked_writes st)\<rparr>"
+  then have st': "st' = st\<lparr>sys_acked_writes := insert w (sys_acked_writes st),
+                             sys_ack_history := insert w (sys_ack_history st)\<rparr>"
     and ack: "system_ack_ok st w" by simp_all
   from ack have "\<exists>rop. sys_replications st w = Some rop \<and> replication_may_ack rop"
     by (rule system_ack_ok_operation)
@@ -7195,8 +7260,8 @@ qed
 
 text \<open>
   So when the node takes over as primary it keeps every accepted and acked
-  write, unless it hands over to a promoted copy, where the model restarts the
-  write history (\<open>system_hand_over_primary\<close>).
+  write, unless it hands over to a promoted copy, where the engine's write sets
+  restart (\<open>system_hand_over_primary\<close>).
 \<close>
 
 corollary takeover_keeps_writes:
@@ -7516,6 +7581,1351 @@ lemma replay_fold_lucene_other:
          \<and> lucene_meta (res_lucene (replay_fold tr locs e)) d = lucene_meta (res_lucene e) d"
   using assms
   by (induction locs arbitrary: e) (auto simp: replay_translog_op_lucene_other split: option.splits)
+
+subsection \<open>The write history across crashes (M103, FIDELITY_GAPS A6)\<close>
+
+text \<open>
+  Every accepted write joins \<open>sys_history\<close> and every ack joins
+  \<open>sys_ack_history\<close>, and no step removes from either.
+\<close>
+
+definition system_history_sets_ok :: "system_state \<Rightarrow> bool" where
+  "system_history_sets_ok st \<longleftrightarrow>
+     sys_accepted_writes st \<subseteq> sys_history st
+     \<and> sys_acked_writes st \<subseteq> sys_ack_history st
+     \<and> sys_ack_history st \<subseteq> sys_history st"
+
+lemma system_history_sets_ok_initial:
+  "system_history_sets_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_history_sets_ok_def system_initial_def)
+
+lemma system_step_history_mono:
+  assumes "system_step st st'"
+  shows "sys_history st \<subseteq> sys_history st'" and "sys_ack_history st \<subseteq> sys_ack_history st'"
+proof -
+  have "sys_history st \<subseteq> sys_history st' \<and> sys_ack_history st \<subseteq> sys_ack_history st'"
+    using assms
+  proof (cases rule: system_step.cases)
+    case (sys_primary_write_locked req pt)
+    then show ?thesis
+      by (cases "primary_write_ok (sys_primary st) req")
+         (auto simp: system_apply_primary_write_history)
+  next
+    case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+    then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+      by (metis snd_conv)
+    then show ?thesis by (simp add: system_apply_replica_permit_preserves_receipts)
+  qed (auto simp: system_set_cs_observer_def system_hand_over_primary_def
+                  system_recover_from_store_def system_restart_from_store_def
+                  system_complete_relocation_handoff_def)
+  then show "sys_history st \<subseteq> sys_history st'" and "sys_ack_history st \<subseteq> sys_ack_history st'"
+    by simp_all
+qed
+
+lemma system_step_preserves_history_sets_ok:
+  assumes inv: "system_history_sets_ok st" and wr: "system_write_receipts_ok st"
+    and step: "system_step st st'"
+  shows "system_history_sets_ok st'"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_primary_write_locked req pt)
+  show ?thesis
+  proof (cases "primary_write_ok (sys_primary st) req")
+    case True
+    then show ?thesis
+      using sys_primary_write_locked inv
+      by (auto simp: system_history_sets_ok_def system_apply_primary_write_history
+                     system_apply_primary_write_accept
+                     system_apply_primary_write_preserves_receipt_fields)
+  next
+    case False
+    then show ?thesis
+      using sys_primary_write_locked inv
+      by (simp add: system_history_sets_ok_def system_apply_primary_write_history
+                    system_apply_primary_write_reject
+                    system_apply_primary_write_preserves_receipt_fields)
+  qed
+next
+  case (sys_ack_write w)
+  then obtain rop where "sys_replications st w = Some rop"
+    using system_ack_ok_operation by blast
+  then have "w \<in> sys_accepted_writes st"
+    using wr by (auto simp: system_write_receipts_ok_def)
+  then show ?thesis using sys_ack_write inv by (auto simp: system_history_sets_ok_def)
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  then show ?thesis
+    using inv by (simp add: system_history_sets_ok_def system_apply_replica_permit_preserves_receipts)
+qed (use inv in \<open>auto simp: system_history_sets_ok_def system_set_cs_observer_def
+                           system_hand_over_primary_def system_recover_from_store_def
+                           system_restart_from_store_def system_complete_relocation_handoff_def\<close>)
+
+lemma system_reachable_history_sets_ok:
+  "system_reachable st \<Longrightarrow> system_history_sets_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def using system_history_sets_ok_initial by auto
+next
+  case (reachable_step state state')
+  then show ?case
+    using system_step_preserves_history_sets_ok system_reachable_write_receipts_ok by blast
+qed
+
+text \<open>
+  The master raises the index's primary term when it initializes a primary
+  and when an active primary fails
+  (\<^verbatim>\<open>IndexMetadataUpdater.java:53-56, 90-97\<close>). A shard starts at the index's
+  term (\<^verbatim>\<open>IndexShard.java:464-465\<close>), and a promoted replica bumps to the new
+  term before it enters primary mode (\<^verbatim>\<open>IndexShard.java:727-741\<close>). So the
+  node enters primary mode only at a term above every term in the history,
+  and while it stays in primary mode each write takes the next seqno. No two
+  writes in the history share a seqno and a term.
+\<close>
+
+definition history_unique :: "write_receipt set \<Rightarrow> bool" where
+  "history_unique H \<longleftrightarrow>
+     (\<forall>w \<in> H. \<forall>w' \<in> H. wr_seq_no w = wr_seq_no w' \<longrightarrow> wr_term w = wr_term w' \<longrightarrow> w = w')"
+
+definition history_terms_below :: "write_receipt set \<Rightarrow> primary_term \<Rightarrow> bool" where
+  "history_terms_below H t \<longleftrightarrow> (\<forall>w \<in> H. wr_term w < t)"
+
+definition history_terms_at_most :: "write_receipt set \<Rightarrow> primary_term \<Rightarrow> bool" where
+  "history_terms_at_most H t \<longleftrightarrow> (\<forall>w \<in> H. wr_term w \<le> t)"
+
+definition history_seqs_at_term :: "write_receipt set \<Rightarrow> primary_term \<Rightarrow> seq_no \<Rightarrow> bool" where
+  "history_seqs_at_term H t m \<longleftrightarrow> (\<forall>w \<in> H. wr_term w = t \<longrightarrow> wr_seq_no w \<le> m)"
+
+lemma history_preds_empty [simp]:
+  "history_unique {}" "history_terms_below {} t" "history_terms_at_most {} t"
+  "history_seqs_at_term {} t m"
+  by (simp_all add: history_unique_def history_terms_below_def history_terms_at_most_def
+                    history_seqs_at_term_def)
+
+lemma history_preds_insert [simp]:
+  "history_terms_below (insert w H) t \<longleftrightarrow> wr_term w < t \<and> history_terms_below H t"
+  "history_terms_at_most (insert w H) t \<longleftrightarrow> wr_term w \<le> t \<and> history_terms_at_most H t"
+  "history_seqs_at_term (insert w H) t m \<longleftrightarrow>
+     (wr_term w = t \<longrightarrow> wr_seq_no w \<le> m) \<and> history_seqs_at_term H t m"
+  by (auto simp: history_terms_below_def history_terms_at_most_def history_seqs_at_term_def)
+
+lemma history_terms_at_most_mono:
+  "history_terms_at_most H t \<Longrightarrow> t \<le> t' \<Longrightarrow> history_terms_at_most H t'"
+  by (auto simp: history_terms_at_most_def)
+
+lemma history_terms_below_of_at_most:
+  "history_terms_at_most H t \<Longrightarrow> t < t' \<Longrightarrow> history_terms_below H t'"
+  by (auto simp: history_terms_at_most_def history_terms_below_def)
+
+lemma history_terms_at_most_of_below:
+  "history_terms_below H t \<Longrightarrow> history_terms_at_most H t"
+  by (auto simp: history_terms_at_most_def history_terms_below_def)
+
+lemma history_seqs_at_term_of_below:
+  "history_terms_below H t \<Longrightarrow> history_seqs_at_term H t m"
+  by (auto simp: history_terms_below_def history_seqs_at_term_def)
+
+lemma history_seqs_at_term_mono:
+  "history_seqs_at_term H t m \<Longrightarrow> m \<le> m' \<Longrightarrow> history_seqs_at_term H t m'"
+  by (auto simp: history_seqs_at_term_def)
+
+text \<open>
+  Besides those bounds the invariant records why each entry to primary mode
+  is at a fresh term: an idle promotion's term is above the history; an acting
+  copy out of primary mode with no promotion has an operation term above the
+  history; and while the master's primary is initializing, its term is above
+  the history, the node's operation term in primary mode, and the term of an
+  idle promotion.
+\<close>
+
+definition system_history_terms_ok :: "system_state \<Rightarrow> bool" where
+  "system_history_terms_ok st \<longleftrightarrow>
+     history_unique (sys_history st)
+     \<and> history_terms_at_most (sys_history st) (srv_primary_term (sys_routing st))
+     \<and> history_terms_at_most (sys_history st) (pts_operation (sys_terms st))
+     \<and> (rt_primary_mode (sys_tracker st) \<longrightarrow>
+          history_seqs_at_term (sys_history st) (pts_operation (sys_terms st))
+            (lcp_max_seq_no (pes_lcp (sys_primary st))))
+     \<and> (\<forall>pps. sys_promotion st = Some pps \<longrightarrow> pps_phase pps = Promotion_idle \<longrightarrow>
+          \<not> rt_primary_mode (sys_tracker st)
+          \<and> history_terms_below (sys_history st) (pps_primary_term pps))
+     \<and> (sys_primary_aid st \<noteq> None \<longrightarrow> \<not> rt_primary_mode (sys_tracker st) \<longrightarrow>
+          sys_promotion st = None \<longrightarrow>
+          history_terms_below (sys_history st) (pts_operation (sys_terms st)))
+     \<and> (\<forall>b. srv_primary (sys_routing st) = Some b \<longrightarrow> b \<in> system_initializing_copies st \<longrightarrow>
+          history_terms_below (sys_history st) (srv_primary_term (sys_routing st))
+          \<and> (rt_primary_mode (sys_tracker st) \<longrightarrow>
+               pts_operation (sys_terms st) < srv_primary_term (sys_routing st))
+          \<and> (\<forall>pps. sys_promotion st = Some pps \<longrightarrow> pps_phase pps = Promotion_idle \<longrightarrow>
+               pps_primary_term pps < srv_primary_term (sys_routing st)))
+     \<and> (rt_in_sync (srv_tracker (sys_routing st)) = {} \<longrightarrow> sys_history st = {})"
+
+lemma system_history_terms_ok_initial:
+  "system_history_terms_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_history_terms_ok_def system_initial_def replication_tracker_initial_def)
+
+abbreviation routing_initializing :: "shard_routing_view \<Rightarrow> allocation_id set" where
+  "routing_initializing R \<equiv> srv_assigned R - srv_serving R - srv_failed R"
+
+lemma fail_shard_copy_initializing:
+  "routing_initializing (fail_shard_copy aid modify_step outcome R) \<subseteq> routing_initializing R"
+  by (auto simp: fail_shard_copy_def)
+
+lemma fail_and_promote_initializing:
+  "routing_initializing (fail_and_promote aid choice modify_step outcome R)
+     \<subseteq> routing_initializing R"
+  using fail_shard_copy_initializing[of aid modify_step outcome R] by simp
+
+lemma fail_copies_in_turn_initializing:
+  "routing_initializing (fail_copies_in_turn aids choice modify_step outcome R)
+     \<subseteq> routing_initializing R"
+proof (induction aids arbitrary: R)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons a aids)
+  have "routing_initializing (fail_copies_in_turn aids choice modify_step outcome
+          (fail_and_promote a (choice a) modify_step outcome R))
+        \<subseteq> routing_initializing (fail_and_promote a (choice a) modify_step outcome R)"
+    by (rule Cons.IH)
+  then show ?case
+    using fail_and_promote_initializing[of a "choice a" modify_step outcome R] by auto
+qed
+
+lemma fail_node_copies_initializing:
+  "routing_initializing (fail_node_copies aids choice modify_step outcome R)
+     \<subseteq> routing_initializing R"
+  using fail_copies_in_turn_initializing[where aids = aids and choice = choice
+          and modify_step = modify_step and outcome = outcome and R = R]
+  by (simp add: fail_node_copies_def Let_def)
+
+lemma unassign_shard_copy_initializing:
+  "routing_initializing (unassign_shard_copy aid modify_step outcome R)
+     \<subseteq> routing_initializing R"
+  by (auto simp: unassign_shard_copy_def)
+
+text \<open>
+  The master makes a copy its initializing primary only by raising the term;
+  otherwise an initializing primary was already one, at the same term.
+\<close>
+
+lemma system_step_initializing_primary:
+  assumes step: "system_step st st'"
+    and prim: "srv_primary (sys_routing st') = Some b"
+    and init: "b \<in> system_initializing_copies st'"
+  shows "srv_primary_term (sys_routing st) < srv_primary_term (sys_routing st')
+         \<or> srv_primary (sys_routing st) = Some b \<and> b \<in> system_initializing_copies st
+           \<and> srv_primary_term (sys_routing st') = srv_primary_term (sys_routing st)"
+  using step
+proof (cases rule: system_step_routing_cases)
+  case same
+  then show ?thesis using prim init by (simp add: system_initializing_copies_def)
+next
+  case cluster
+  then obtain c where "sys_routing st' = (sys_routing st)\<lparr>srv_cluster := c\<rparr>" by blast
+  then show ?thesis using prim init by (simp add: system_initializing_copies_def)
+next
+  case (initialize_replica aid p)
+  then show ?thesis using prim init by (auto simp: system_initializing_copies_def)
+next
+  case (initialize_primary aid)
+  then show ?thesis by simp
+next
+  case (initialize_existing_primary aid)
+  then show ?thesis by simp
+next
+  case (start aid)
+  then show ?thesis using prim init by (auto simp: system_initializing_copies_def)
+next
+  case (start_relocation target source)
+  then show ?thesis
+    using prim init by (auto simp: system_initializing_copies_def start_primary_relocation_def)
+next
+  case complete_relocation
+  then show ?thesis
+    using prim init
+    by (auto simp: system_initializing_copies_def complete_primary_relocation_def
+             split: option.splits)
+next
+  case (fail aid choice modify_step outcome)
+  show ?thesis
+  proof (cases "srv_primary (sys_routing st) = Some b")
+    case True
+    have "b \<in> system_initializing_copies st"
+      using init fail
+        fail_and_promote_initializing[of aid choice modify_step outcome "sys_routing st"]
+      by (auto simp: system_initializing_copies_def)
+    moreover have "srv_primary_term (sys_routing st) \<le> srv_primary_term (sys_routing st')"
+      using fail fail_and_promote_term(1) by simp
+    ultimately show ?thesis
+      using True
+      by (cases "srv_primary_term (sys_routing st) = srv_primary_term (sys_routing st')") auto
+  next
+    case False
+    have "srv_primary (fail_and_promote aid choice modify_step outcome (sys_routing st)) = Some b"
+      using prim fail by simp
+    from fail_and_promote_new_primary[OF this False] fail show ?thesis by simp
+  qed
+next
+  case (fail_node aids choice modify_step outcome)
+  show ?thesis
+  proof (cases "srv_primary (sys_routing st) = Some b")
+    case True
+    have "b \<in> system_initializing_copies st"
+      using init fail_node
+        fail_node_copies_initializing[of aids choice modify_step outcome "sys_routing st"]
+      by (auto simp: system_initializing_copies_def)
+    moreover have "srv_primary_term (sys_routing st) \<le> srv_primary_term (sys_routing st')"
+      using fail_node fail_node_copies_term(1) by simp
+    ultimately show ?thesis
+      using True
+      by (cases "srv_primary_term (sys_routing st) = srv_primary_term (sys_routing st')") auto
+  next
+    case False
+    have "srv_primary (fail_node_copies aids choice modify_step outcome (sys_routing st)) = Some b"
+      using prim fail_node by simp
+    from fail_node_copies_new_primary[OF this False] fail_node show ?thesis by simp
+  qed
+next
+  case (unassign aid modify_step outcome)
+  have "srv_primary (unassign_shard_copy aid modify_step outcome (sys_routing st)) = Some b"
+    using prim unassign by simp
+  then have "srv_primary (sys_routing st) = Some b" by (rule removal_keeps_primary(2))
+  moreover have "b \<in> system_initializing_copies st"
+    using init unassign
+      unassign_shard_copy_initializing[of aid modify_step outcome "sys_routing st"]
+    by (auto simp: system_initializing_copies_def)
+  ultimately show ?thesis using unassign by simp
+qed
+
+text \<open>
+  A step that leaves the history, the node's terms, its primary mode, its max
+  seqno, the acting copy and any idle promotion alone keeps the invariant,
+  whatever it does to the routing.
+\<close>
+
+lemma system_history_terms_ok_frame:
+  assumes inv: "system_history_terms_ok st"
+    and terms: "system_terms_ok st" and g: "system_guarantee_holds st"
+    and step: "system_step st st'"
+    and same: "sys_history st' = sys_history st" "sys_terms st' = sys_terms st"
+      "rt_primary_mode (sys_tracker st') = rt_primary_mode (sys_tracker st)"
+      "lcp_max_seq_no (pes_lcp (sys_primary st')) = lcp_max_seq_no (pes_lcp (sys_primary st))"
+      "sys_primary_aid st' = sys_primary_aid st"
+    and prom: "(sys_promotion st' = None \<longrightarrow> sys_promotion st = None)
+      \<and> (\<forall>pps. sys_promotion st' = Some pps \<longrightarrow> pps_phase pps = Promotion_idle \<longrightarrow>
+           sys_promotion st = Some pps)"
+  shows "system_history_terms_ok st'"
+proof -
+  let ?H = "sys_history st"
+  let ?R = "srv_primary_term (sys_routing st)"
+  let ?R' = "srv_primary_term (sys_routing st')"
+  have mono: "?R \<le> ?R'" by (rule system_step_routing_term_mono[OF step])
+  have op_le: "pts_operation (sys_terms st) \<le> ?R"
+    using terms g
+    by (auto simp: system_terms_ok_def system_guarantee_holds_def primary_terms_well_formed_def)
+  have pps_le: "pps_primary_term pps \<le> ?R" if "sys_promotion st = Some pps" for pps
+    using terms that by (simp add: system_terms_ok_def)
+  have at_most: "history_terms_at_most ?H ?R" using inv by (simp add: system_history_terms_ok_def)
+  have c5: "history_terms_at_most ?H ?R'" using at_most mono by (rule history_terms_at_most_mono)
+  have c10: "history_terms_below ?H ?R'
+             \<and> (rt_primary_mode (sys_tracker st) \<longrightarrow> pts_operation (sys_terms st) < ?R')
+             \<and> (\<forall>pps. sys_promotion st' = Some pps \<longrightarrow> pps_phase pps = Promotion_idle \<longrightarrow>
+                  pps_primary_term pps < ?R')"
+    if prim: "srv_primary (sys_routing st') = Some b"
+      and init: "b \<in> system_initializing_copies st'" for b
+    using system_step_initializing_primary[OF step prim init]
+  proof
+    assume lt: "?R < ?R'"
+    have "pps_primary_term pps < ?R'"
+      if "sys_promotion st' = Some pps" "pps_phase pps = Promotion_idle" for pps
+    proof -
+      from prom that have "sys_promotion st = Some pps" by blast
+      from pps_le[OF this] lt show ?thesis by simp
+    qed
+    then show ?thesis using history_terms_below_of_at_most[OF at_most lt] op_le lt by auto
+  next
+    assume old: "srv_primary (sys_routing st) = Some b \<and> b \<in> system_initializing_copies st
+                 \<and> ?R' = ?R"
+    then show ?thesis using inv prom by (auto simp: system_history_terms_ok_def)
+  qed
+  have c11: "?H = {}" if "rt_in_sync (srv_tracker (sys_routing st')) = {}"
+    using system_step_master_in_sync_nonempty[OF step] that inv
+    by (auto simp: system_history_terms_ok_def)
+  have c8: "\<not> rt_primary_mode (sys_tracker st) \<and> history_terms_below ?H (pps_primary_term pps)"
+    if "sys_promotion st' = Some pps" "pps_phase pps = Promotion_idle" for pps
+  proof -
+    from prom that have "sys_promotion st = Some pps" by blast
+    with that(2) inv show ?thesis by (simp add: system_history_terms_ok_def)
+  qed
+  have c9: "history_terms_below ?H (pts_operation (sys_terms st))"
+    if "sys_primary_aid st \<noteq> None" "\<not> rt_primary_mode (sys_tracker st)"
+      "sys_promotion st' = None"
+  proof -
+    from prom that(3) have "sys_promotion st = None" by blast
+    with that(1,2) inv show ?thesis by (simp add: system_history_terms_ok_def)
+  qed
+  from inv have base: "history_unique ?H"
+    "history_terms_at_most ?H (pts_operation (sys_terms st))"
+    "rt_primary_mode (sys_tracker st) \<longrightarrow>
+       history_seqs_at_term ?H (pts_operation (sys_terms st))
+         (lcp_max_seq_no (pes_lcp (sys_primary st)))"
+    by (simp_all add: system_history_terms_ok_def)
+  show ?thesis
+    unfolding system_history_terms_ok_def same
+    apply (intro conjI)
+           apply (rule base(1))
+          apply (rule c5)
+         apply (rule base(2))
+        apply (rule base(3))
+       apply (use c8 in blast)
+      apply (use c9 in blast)
+     apply (use c10 in blast)
+    apply (use c11 in blast)
+    done
+qed
+
+lemma bump_terms_under_block_operation:
+  assumes "primary_terms_well_formed terms"
+    and "bump_terms_under_block new_term terms permits = Some (terms', permits')"
+  shows "pts_operation terms' = new_term"
+  using assms
+  by (auto simp: bump_terms_under_block_def begin_primary_term_bump_def
+                 apply_operation_primary_term_def primary_terms_well_formed_def
+           split: option.splits if_splits)
+
+lemma activate_primary_mode_mode:
+  assumes "activate_primary_mode aid lcp tracker = Some tracker'"
+  shows "\<not> rt_primary_mode tracker" and "rt_primary_mode tracker'"
+  using assms
+  by (auto simp: activate_primary_mode_def update_local_checkpoint_def add_in_sync_def
+                 clear_pending_in_sync_def advance_global_checkpoint_def Let_def
+           split: if_splits)
+
+lemma activate_with_primary_context_mode:
+  "rt_primary_mode (activate_with_primary_context tracker)"
+  by (simp add: activate_with_primary_context_def advance_global_checkpoint_def Let_def)
+
+lemma handoff_keeps_primary_mode:
+  "start_relocation_handoff tracker = Some tracker' \<Longrightarrow>
+   rt_primary_mode tracker' = rt_primary_mode tracker"
+  "abort_relocation_handoff tracker = Some tracker' \<Longrightarrow>
+   rt_primary_mode tracker' = rt_primary_mode tracker"
+  by (auto simp: start_relocation_handoff_def abort_relocation_handoff_def split: if_splits)
+
+lemma resync_steps_not_idle:
+  "pps_phase pps = Promotion_resyncing \<Longrightarrow> pps_phase (resync_send_one pps) \<noteq> Promotion_idle"
+  "pps_phase pps = Promotion_resyncing \<Longrightarrow> pps_phase (resync_ack_one sn pps) \<noteq> Promotion_idle"
+  "pps_phase pps = Promotion_resyncing \<Longrightarrow>
+   pps_phase (complete_primary_replica_sync pps) \<noteq> Promotion_idle"
+  by (auto simp: resync_send_one_def resync_ack_one_def complete_primary_replica_sync_def
+           split: list.splits)
+
+lemma system_apply_primary_write_preserves_promotion:
+  "sys_promotion (system_apply_primary_write req pt st) = sys_promotion st"
+  by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
+
+lemma system_step_preserves_history_terms_ok:
+  assumes inv: "system_history_terms_ok st"
+    and terms: "system_terms_ok st" and g: "system_guarantee_holds st"
+    and unstarted: "system_unstarted_ok st" and reloc: "system_relocation_ok st"
+    and step: "system_step st st'"
+  shows "system_history_terms_ok st'"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_start_promotion aid)
+  have f: "sys_history st' = sys_history st" "sys_routing st' = sys_routing st"
+    "sys_terms st' = sys_terms st" "\<not> rt_primary_mode (sys_tracker st')"
+    "sys_promotion st' = Some (primary_promotion_initial (srv_primary_term (sys_routing st)))"
+    "sys_primary_aid st' = Some aid"
+    using sys_start_promotion by (simp_all add: system_hand_over_primary_def)
+  have serving: "srv_primary (sys_routing st) = Some aid" "aid \<in> srv_serving (sys_routing st)"
+    using sys_start_promotion by simp_all
+  have "pts_operation (sys_terms st) < srv_primary_term (sys_routing st)"
+    using sys_start_promotion g
+    by (auto simp: system_guarantee_holds_def primary_terms_well_formed_def)
+  moreover have "history_terms_at_most (sys_history st) (pts_operation (sys_terms st))"
+    using inv by (simp add: system_history_terms_ok_def)
+  ultimately have below: "history_terms_below (sys_history st) (srv_primary_term (sys_routing st))"
+    using history_terms_below_of_at_most by blast
+  show ?thesis
+    using inv f serving below
+    by (auto simp: system_history_terms_ok_def system_initializing_copies_def
+                   primary_promotion_initial_def)
+next
+  case (sys_promotion_activate pps aid terms' permits' tracker1 tracker')
+  have wf: "primary_terms_well_formed (sys_terms st)"
+    using g by (simp add: system_guarantee_holds_def)
+  from sys_promotion_activate have bump:
+    "bump_terms_under_block (pps_primary_term pps) (sys_terms st) (sys_permits st) =
+       Some (terms', permits')"
+    and act: "activate_primary_mode aid (lcp_processed_checkpoint (pes_lcp (sys_primary st)))
+                (sys_tracker st) = Some tracker1"
+    and notif: "update_local_checkpoint_may_notify aid
+                  (lcp_processed_checkpoint (fill_seq_no_gaps_lcp (pes_lcp (sys_primary st))))
+                  tracker1 = Some tracker'"
+    and prom: "sys_promotion st = Some pps" "pps_phase pps = Promotion_idle"
+    by simp_all
+  have op': "pts_operation terms' = pps_primary_term pps"
+    by (rule bump_terms_under_block_operation[OF wf bump])
+  have pm': "rt_primary_mode tracker'"
+    using activate_primary_mode_mode(2)[OF act] notify_keeps_flags(1)[OF notif] by simp
+  have f: "sys_history st' = sys_history st" "sys_routing st' = sys_routing st"
+    "sys_terms st' = terms'" "sys_tracker st' = tracker'"
+    "lcp_max_seq_no (pes_lcp (sys_primary st')) = lcp_max_seq_no (pes_lcp (sys_primary st))"
+    "sys_promotion st' = Some (start_primary_replica_sync (rt_global_checkpoint tracker' + 1)
+                                 (lcp_max_seq_no (pes_lcp (sys_primary st))) pps)"
+    "sys_primary_aid st' = sys_primary_aid st"
+    using sys_promotion_activate by simp_all
+  have phase': "pps_phase (start_primary_replica_sync (rt_global_checkpoint tracker' + 1)
+                  (lcp_max_seq_no (pes_lcp (sys_primary st))) pps) = Promotion_resyncing"
+    by (rule start_resync_from_idle(1)[OF prom(2)])
+  have below: "history_terms_below (sys_history st) (pps_primary_term pps)"
+    using inv prom by (simp add: system_history_terms_ok_def)
+  show ?thesis
+    using inv f op' pm' phase' prom below
+      history_terms_at_most_of_below[OF below] history_seqs_at_term_of_below[OF below]
+    by (auto simp: system_history_terms_ok_def system_initializing_copies_def)
+next
+  case (sys_relocation_complete_handoff rel source)
+  have pm: "rt_primary_mode (sys_tracker st)"
+    using reloc sys_relocation_complete_handoff by (auto simp: system_relocation_ok_def)
+  have f: "sys_history st' = sys_history st" "sys_routing st' = sys_routing st"
+    "sys_terms st' = sys_terms st" "rt_primary_mode (sys_tracker st')"
+    "sys_primary st' = sys_primary st" "sys_promotion st' = None"
+    "sys_primary_aid st' = Some (rel_target rel)"
+    using sys_relocation_complete_handoff
+    by (simp_all add: system_complete_relocation_handoff_def activate_with_primary_context_mode)
+  show ?thesis
+    using inv f pm by (auto simp: system_history_terms_ok_def system_initializing_copies_def)
+next
+  case (sys_recover_from_store aid)
+  have "sys_history st = {}"
+    using inv sys_recover_from_store by (simp add: system_history_terms_ok_def)
+  then have f: "sys_history st' = {}" "\<not> rt_primary_mode (sys_tracker st')"
+    "sys_promotion st' = None"
+    using sys_recover_from_store
+    by (simp_all add: system_recover_from_store_def replication_tracker_initial_def)
+  then show ?thesis by (simp add: system_history_terms_ok_def)
+next
+  case (sys_restart_from_store aid locs)
+  have below: "history_terms_below (sys_history st) (srv_primary_term (sys_routing st))"
+    using inv sys_restart_from_store by (auto simp: system_history_terms_ok_def)
+  have f: "sys_history st' = sys_history st" "sys_routing st' = sys_routing st"
+    "pts_operation (sys_terms st') = srv_primary_term (sys_routing st)"
+    "\<not> rt_primary_mode (sys_tracker st')" "sys_promotion st' = None"
+    using sys_restart_from_store
+    by (simp_all add: system_restart_from_store_def replication_tracker_initial_def
+                      primary_terms_initial_def)
+  show ?thesis
+    using inv f below history_terms_at_most_of_below[OF below]
+    by (auto simp: system_history_terms_ok_def system_initializing_copies_def)
+next
+  case (sys_crash_primary p)
+  have f: "sys_history st' = sys_history st" "sys_routing st' = sys_routing st"
+    "sys_terms st' = sys_terms st" "\<not> rt_primary_mode (sys_tracker st')"
+    "sys_promotion st' = None" "sys_primary_aid st' = None"
+    using sys_crash_primary by (simp_all add: replication_tracker_initial_def)
+  show ?thesis
+    using inv f by (auto simp: system_history_terms_ok_def system_initializing_copies_def)
+next
+  case (sys_primary_write_locked req pt)
+  have pm: "rt_primary_mode (sys_tracker st)" and pt: "pt = pts_operation (sys_terms st)"
+    and st': "st' = system_apply_primary_write req pt st"
+    using sys_primary_write_locked by simp_all
+  show ?thesis
+  proof (cases "primary_write_ok (sys_primary st) req")
+    case False
+    show ?thesis
+      by (rule system_history_terms_ok_frame[OF inv terms g step])
+         (simp_all add: st' False system_apply_primary_write_history
+                        system_apply_primary_write_reject
+                        system_apply_primary_write_preserves_terms
+                        system_apply_primary_write_preserves_tracker
+                        system_apply_primary_write_preserves_promotion
+                        system_apply_primary_write_preserves_allocation_fields)
+  next
+    case True
+    let ?m = "lcp_max_seq_no (pes_lcp (sys_primary st))"
+    let ?w = "write_receipt_of req pt (?m + 1) (primary_assigned_version req (sys_primary st))"
+    have f: "sys_history st' = insert ?w (sys_history st)" "sys_routing st' = sys_routing st"
+      "sys_terms st' = sys_terms st" "sys_tracker st' = sys_tracker st"
+      "lcp_max_seq_no (pes_lcp (sys_primary st')) = ?m + 1"
+      "sys_promotion st' = sys_promotion st" "sys_primary_aid st' = sys_primary_aid st"
+      using True
+      by (simp_all add: st' system_apply_primary_write_history system_apply_primary_write_accept
+                        apply_primary_accept_max_seq_no
+                        system_apply_primary_write_preserves_terms
+                        system_apply_primary_write_preserves_tracker
+                        system_apply_primary_write_preserves_promotion
+                        system_apply_primary_write_preserves_allocation_fields)
+    have w: "wr_seq_no ?w = ?m + 1" "wr_term ?w = pts_operation (sys_terms st)"
+      using pt by (simp_all add: write_receipt_of_def)
+    have seqs: "history_seqs_at_term (sys_history st) (pts_operation (sys_terms st)) ?m"
+      using inv pm by (simp add: system_history_terms_ok_def)
+    then have seqs': "history_seqs_at_term (sys_history st) (pts_operation (sys_terms st)) (?m + 1)"
+      by (rule history_seqs_at_term_mono) simp
+    have unique: "history_unique (insert ?w (sys_history st))"
+      using inv seqs w
+      by (auto simp: system_history_terms_ok_def history_unique_def history_seqs_at_term_def)
+    have op_le: "pts_operation (sys_terms st) \<le> srv_primary_term (sys_routing st)"
+      using terms g
+      by (auto simp: system_terms_ok_def system_guarantee_holds_def primary_terms_well_formed_def)
+    have in_sync: "rt_in_sync (srv_tracker (sys_routing st)) \<noteq> {}"
+      using unstarted pm by (auto simp: system_unstarted_ok_def)
+    show ?thesis
+      using inv f pm w seqs' op_le unique in_sync
+      by (auto simp: system_history_terms_ok_def system_initializing_copies_def)
+  qed
+next
+  case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
+  then have act: "activate_primary_mode primary_aid local_checkpoint (sys_tracker st) =
+                    Some tracker'" by simp
+  have below: "history_terms_below (sys_history st) (pts_operation (sys_terms st))"
+    using inv sys_tracker_activate_primary activate_primary_mode_mode(1)[OF act]
+    by (simp add: system_history_terms_ok_def)
+  have f: "sys_history st' = sys_history st" "sys_routing st' = sys_routing st"
+    "sys_terms st' = sys_terms st" "sys_primary st' = sys_primary st"
+    "sys_promotion st' = None" "sys_primary_aid st' = Some primary_aid"
+    using sys_tracker_activate_primary by simp_all
+  have serving: "srv_primary (sys_routing st) = Some primary_aid"
+    "primary_aid \<in> srv_serving (sys_routing st)"
+    using sys_tracker_activate_primary by simp_all
+  show ?thesis
+    using inv f serving below history_seqs_at_term_of_below[OF below]
+    by (auto simp: system_history_terms_ok_def system_initializing_copies_def)
+next
+  case (sys_recovery_initiate_tracking aid rr tracker')
+  then have pm: "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using initiate_tracking_keeps(5) by blast
+  show ?thesis
+    by (rule system_history_terms_ok_frame[OF inv terms g step])
+       (use sys_recovery_initiate_tracking pm in simp_all)
+next
+  case (sys_recovery_mark_in_sync aid rr tracker' waiting)
+  then have pm: "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using begin_mark_keeps_flags(1) by blast
+  show ?thesis
+    by (rule system_history_terms_ok_frame[OF inv terms g step])
+       (use sys_recovery_mark_in_sync pm in simp_all)
+next
+  case (sys_relocation_start_handoff rel source tracker')
+  then have pm: "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using handoff_keeps_primary_mode(1) by blast
+  show ?thesis
+    by (rule system_history_terms_ok_frame[OF inv terms g step])
+       (use sys_relocation_start_handoff pm in simp_all)
+next
+  case (sys_relocation_abort_handoff rel tracker' permits')
+  then have pm: "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using handoff_keeps_primary_mode(2) by blast
+  show ?thesis
+    by (rule system_history_terms_ok_frame[OF inv terms g step])
+       (use sys_relocation_abort_handoff pm in simp_all)
+next
+  case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
+  then have pm: "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using notify_keeps_flags(1) by blast
+  show ?thesis
+    by (rule system_history_terms_ok_frame[OF inv terms g step])
+       (use sys_tracker_lcp_may_notify pm in simp_all)
+next
+  case (sys_tracker_update_from_master version tracker')
+  then have pm: "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using update_from_master_keeps_flags by blast
+  show ?thesis
+    by (rule system_history_terms_ok_frame[OF inv terms g step])
+       (use sys_tracker_update_from_master pm in simp_all)
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have st': "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  show ?thesis
+    by (rule system_history_terms_ok_frame[OF inv terms g step])
+       (simp_all add: st' system_apply_replica_permit_preserves_receipts
+                      system_apply_replica_permit_preserves_terms
+                      system_apply_replica_permit_preserves_tracker
+                      system_apply_steps_preserve_routing_promotion
+                      system_apply_replica_permit_preserves_allocation_fields)
+qed (rule system_history_terms_ok_frame[OF inv terms g step];
+     simp add: system_set_cs_observer_def interrupt_keeps_flags remove_in_sync_def
+               resync_steps_not_idle)+
+
+lemma system_reachable_history_terms_ok:
+  "system_reachable st \<Longrightarrow> system_history_terms_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def using system_history_terms_ok_initial by auto
+next
+  case (reachable_step state state')
+  then show ?case
+    using system_step_preserves_history_terms_ok system_reachable_terms_ok
+      system_reachable_guarantee system_reachable_unstarted_ok system_reachable_relocation_ok
+    by blast
+qed
+
+text \<open>
+  A copy starts taking writes when its tracker enters primary mode: a promoted
+  copy at the promotion's term, a restarted or recovered copy at its operation
+  term (\<^verbatim>\<open>IndexShard.java:727-741\<close>, \<^verbatim>\<open>:464-465\<close>).
+\<close>
+
+lemma system_step_enters_primary_mode:
+  assumes g: "system_guarantee_holds st" and reloc: "system_relocation_ok st"
+    and step: "system_step st st'"
+    and before: "\<not> rt_primary_mode (sys_tracker st)"
+    and after: "rt_primary_mode (sys_tracker st')"
+  shows "sys_history st' = sys_history st
+         \<and> ((\<exists>pps. sys_promotion st = Some pps \<and> pps_phase pps = Promotion_idle
+               \<and> pts_operation (sys_terms st') = pps_primary_term pps)
+            \<or> (sys_primary_aid st \<noteq> None \<and> sys_promotion st = None
+               \<and> sys_terms st' = sys_terms st))"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_promotion_activate pps aid terms' permits' tracker1 tracker')
+  have wf: "primary_terms_well_formed (sys_terms st)"
+    using g by (simp add: system_guarantee_holds_def)
+  have "pts_operation terms' = pps_primary_term pps"
+    using sys_promotion_activate by (simp add: bump_terms_under_block_operation[OF wf])
+  then show ?thesis using sys_promotion_activate by simp
+next
+  case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
+  then show ?thesis by simp
+next
+  case (sys_recovery_initiate_tracking aid rr tracker')
+  then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using initiate_tracking_keeps(5) by blast
+  with sys_recovery_initiate_tracking before after show ?thesis by simp
+next
+  case (sys_recovery_mark_in_sync aid rr tracker' waiting)
+  then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using begin_mark_keeps_flags(1) by blast
+  with sys_recovery_mark_in_sync before after show ?thesis by simp
+next
+  case (sys_relocation_start_handoff rel source tracker')
+  then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using handoff_keeps_primary_mode(1) by blast
+  with sys_relocation_start_handoff before after show ?thesis by simp
+next
+  case (sys_relocation_complete_handoff rel source)
+  then show ?thesis using before reloc by (auto simp: system_relocation_ok_def)
+next
+  case (sys_relocation_abort_handoff rel tracker' permits')
+  then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using handoff_keeps_primary_mode(2) by blast
+  with sys_relocation_abort_handoff before after show ?thesis by simp
+next
+  case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
+  then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using notify_keeps_flags(1) by blast
+  with sys_tracker_lcp_may_notify before after show ?thesis by simp
+next
+  case (sys_tracker_update_from_master version tracker')
+  then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    using update_from_master_keeps_flags by blast
+  with sys_tracker_update_from_master before after show ?thesis by simp
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  then show ?thesis
+    using before after by (simp add: system_apply_replica_permit_preserves_tracker)
+next
+  case (sys_primary_write_locked req pt)
+  then show ?thesis using before by simp
+qed (use before after in \<open>simp_all add: system_set_cs_observer_def interrupt_keeps_flags
+                                    remove_in_sync_def system_hand_over_primary_def
+                                    system_recover_from_store_def system_restart_from_store_def
+                                    replication_tracker_initial_def\<close>)
+
+subsection \<open>Every version a copy holds names a write in the history (M103)\<close>
+
+text \<open>
+  Each version in a version map, each Lucene doc value and each index or
+  delete operation in a translog, on the acting primary, on every replica
+  engine and in every store, is the version or the operation of a write in the
+  history. The primary writes them from the write's own receipt
+  (\<^verbatim>\<open>InternalEngine.index\<close>, \<^verbatim>\<open>delete\<close>), a replica applies a replicated
+  write's own operation, and a restart replays the operations of its store.
+  The other steps copy, sync, filter or reopen what a copy holds. A no-op
+  names no document.
+\<close>
+
+definition receipt_translog_op :: "write_receipt \<Rightarrow> translog_operation" where
+  "receipt_translog_op w = translog_op_of_replica_op (replica_op_of_receipt w)"
+
+definition version_in_history ::
+  "write_receipt set \<Rightarrow> document_id \<Rightarrow> live_version_value \<Rightarrow> bool"
+  where
+  "version_in_history H d v \<longleftrightarrow> (\<exists>w \<in> H. wr_id w = d \<and> receipt_version w = v)"
+
+definition versions_in_history ::
+  "write_receipt set \<Rightarrow> (document_id \<Rightarrow> live_version_value option) \<Rightarrow> bool"
+  where
+  "versions_in_history H f \<longleftrightarrow> (\<forall>d v. f d = Some v \<longrightarrow> version_in_history H d v)"
+
+definition translog_in_history :: "write_receipt set \<Rightarrow> translog \<Rightarrow> bool" where
+  "translog_in_history H tr \<longleftrightarrow>
+     (\<forall>loc tlop. tl_ops tr loc = Some tlop \<longrightarrow>
+        (\<exists>s t. tlop = Translog_no_op s t) \<or> (\<exists>w \<in> H. tlop = receipt_translog_op w))"
+
+definition lvm_in_history :: "write_receipt set \<Rightarrow> live_version_map \<Rightarrow> bool" where
+  "lvm_in_history H m \<longleftrightarrow>
+     versions_in_history H (vl_map (lvm_current m))
+     \<and> versions_in_history H (vl_map (lvm_old m))
+     \<and> versions_in_history H (lvm_tombstones m)"
+
+definition lucene_in_history :: "write_receipt set \<Rightarrow> lucene_store \<Rightarrow> bool" where
+  "lucene_in_history H s \<longleftrightarrow> versions_in_history H (lucene_version_of s)"
+
+definition replica_in_history :: "write_receipt set \<Rightarrow> replica_engine_state \<Rightarrow> bool" where
+  "replica_in_history H e \<longleftrightarrow>
+     lvm_in_history H (res_version_map e) \<and> lucene_in_history H (res_lucene e)
+     \<and> translog_in_history H (res_translog e)"
+
+definition engine_in_history :: "write_receipt set \<Rightarrow> primary_engine_state \<Rightarrow> bool" where
+  "engine_in_history H pes \<longleftrightarrow>
+     lvm_in_history H (pes_version_map pes) \<and> lucene_in_history H (pes_lucene pes)
+     \<and> translog_in_history H (pes_translog pes)"
+
+definition store_in_history :: "write_receipt set \<Rightarrow> durable_baseline \<Rightarrow> bool" where
+  "store_in_history H db \<longleftrightarrow>
+     lucene_in_history H (db_lucene db) \<and> translog_in_history H (db_translog db)"
+
+definition system_provenance_ok :: "system_state \<Rightarrow> bool" where
+  "system_provenance_ok st \<longleftrightarrow>
+     engine_in_history (sys_history st) (sys_primary st)
+     \<and> (\<forall>aid. replica_in_history (sys_history st) (sys_replicas st aid))
+     \<and> (\<forall>aid. store_in_history (sys_history st) (sys_stores st aid))"
+
+lemma in_history_mono:
+  assumes "H \<subseteq> H'"
+  shows "versions_in_history H f \<Longrightarrow> versions_in_history H' f"
+    and "translog_in_history H tr \<Longrightarrow> translog_in_history H' tr"
+    and "lvm_in_history H m \<Longrightarrow> lvm_in_history H' m"
+    and "lucene_in_history H s \<Longrightarrow> lucene_in_history H' s"
+    and "replica_in_history H e \<Longrightarrow> replica_in_history H' e"
+    and "engine_in_history H pes \<Longrightarrow> engine_in_history H' pes"
+    and "store_in_history H db \<Longrightarrow> store_in_history H' db"
+proof -
+  have v: "versions_in_history H g \<Longrightarrow> versions_in_history H' g" for g
+    using assms unfolding versions_in_history_def version_in_history_def by blast
+  have t: "translog_in_history H x \<Longrightarrow> translog_in_history H' x" for x
+    using assms unfolding translog_in_history_def by blast
+  show "versions_in_history H f \<Longrightarrow> versions_in_history H' f" by (rule v)
+  show "translog_in_history H tr \<Longrightarrow> translog_in_history H' tr" by (rule t)
+  show "lvm_in_history H m \<Longrightarrow> lvm_in_history H' m"
+    by (simp add: lvm_in_history_def v)
+  show "lucene_in_history H s \<Longrightarrow> lucene_in_history H' s"
+    by (simp add: lucene_in_history_def v)
+  show "replica_in_history H e \<Longrightarrow> replica_in_history H' e"
+    by (simp add: replica_in_history_def lvm_in_history_def lucene_in_history_def v t)
+  show "engine_in_history H pes \<Longrightarrow> engine_in_history H' pes"
+    by (simp add: engine_in_history_def lvm_in_history_def lucene_in_history_def v t)
+  show "store_in_history H db \<Longrightarrow> store_in_history H' db"
+    by (simp add: store_in_history_def lucene_in_history_def v t)
+qed
+
+lemma in_history_initial [simp]:
+  "translog_in_history H translog_initial"
+  "lvm_in_history H lvm_initial"
+  "lucene_in_history H lucene_initial"
+  "replica_in_history H replica_engine_initial"
+  "engine_in_history H primary_engine_initial"
+  "store_in_history H empty_store"
+  by (simp_all add: translog_in_history_def translog_initial_def lvm_in_history_def
+                    versions_in_history_def lvm_initial_def version_lookup_empty_def
+                    lucene_in_history_def lucene_version_of_def lucene_initial_def
+                    replica_in_history_def replica_engine_initial_def engine_in_history_def
+                    primary_engine_initial_def store_in_history_def empty_store_def)
+
+lemma translog_in_history_sync [simp]:
+  "translog_in_history H (translog_sync_up_to loc tr) = translog_in_history H tr"
+  by (simp add: translog_in_history_def translog_sync_up_to_def)
+
+lemma translog_in_history_reopen [simp]:
+  "translog_in_history H (translog_reopen tr) = translog_in_history H tr"
+  by (simp add: translog_in_history_def)
+
+lemma translog_in_history_durable:
+  "translog_in_history H tr \<Longrightarrow> translog_in_history H (translog_durable tr)"
+  by (auto simp: translog_in_history_def translog_durable_ops)
+
+lemma translog_in_history_append:
+  assumes "translog_in_history H tr"
+    and "(\<exists>s t. tlop = Translog_no_op s t) \<or> (\<exists>w \<in> H. tlop = receipt_translog_op w)"
+  shows "translog_in_history H (snd (translog_append tlop n tr))"
+  using assms by (auto simp: translog_in_history_def translog_append_def Let_def)
+
+lemma lucene_in_history_iff:
+  "lucene_in_history H s \<longleftrightarrow>
+     (\<forall>d m. lucene_meta s d = Some m \<longrightarrow>
+        version_in_history H d (Index_version (ldm_seq_no m) (ldm_primary_term m) (ldm_version m)))"
+proof
+  assume l: "lucene_in_history H s"
+  show "\<forall>d m. lucene_meta s d = Some m \<longrightarrow>
+          version_in_history H d (Index_version (ldm_seq_no m) (ldm_primary_term m) (ldm_version m))"
+  proof (intro allI impI)
+    fix d m
+    assume "lucene_meta s d = Some m"
+    then have "lucene_version_of s d =
+                 Some (Index_version (ldm_seq_no m) (ldm_primary_term m) (ldm_version m))"
+      by (simp add: lucene_version_of_def)
+    with l show "version_in_history H d
+                   (Index_version (ldm_seq_no m) (ldm_primary_term m) (ldm_version m))"
+      unfolding lucene_in_history_def versions_in_history_def by blast
+  qed
+next
+  assume r: "\<forall>d m. lucene_meta s d = Some m \<longrightarrow>
+               version_in_history H d
+                 (Index_version (ldm_seq_no m) (ldm_primary_term m) (ldm_version m))"
+  show "lucene_in_history H s"
+    unfolding lucene_in_history_def versions_in_history_def
+  proof (intro allI impI)
+    fix d v
+    assume "lucene_version_of s d = Some v"
+    then obtain m where "lucene_meta s d = Some m"
+      and "v = Index_version (ldm_seq_no m) (ldm_primary_term m) (ldm_version m)"
+      by (auto simp: lucene_version_of_def split: option.splits)
+    with r show "version_in_history H d v" by simp
+  qed
+qed
+
+lemma lucene_in_history_index_doc:
+  assumes "lucene_in_history H s"
+    and "version_in_history H d (Index_version (ldm_seq_no m) (ldm_primary_term m) (ldm_version m))"
+  shows "lucene_in_history H (lucene_index_doc d c m s)"
+  using assms by (auto simp: lucene_in_history_iff lucene_index_doc_def lucene_index_def)
+
+lemma lucene_in_history_delete:
+  "lucene_in_history H s \<Longrightarrow> lucene_in_history H (lucene_delete d s)"
+  by (auto simp: lucene_in_history_iff lucene_delete_def)
+
+lemma lucene_in_history_same_meta:
+  "lucene_meta s' = lucene_meta s \<Longrightarrow> lucene_in_history H s' = lucene_in_history H s"
+  by (simp add: lucene_in_history_iff)
+
+lemma lvm_in_history_put:
+  assumes "lvm_in_history H m" and "version_in_history H d v"
+  shows "lvm_in_history H (lvm_put_index d v m)"
+    and "lvm_in_history H (lvm_put_delete d v m)"
+    and "lvm_in_history H (lvm_maybe_put_index d v m)"
+  using assms
+  by (auto simp: lvm_in_history_def versions_in_history_def lvm_put_index_def
+                 lvm_put_delete_def lvm_maybe_put_index_def)
+
+lemma engine_in_history_fields [simp]:
+  "engine_in_history H (pes\<lparr>pes_lcp := l\<rparr>) = engine_in_history H pes"
+  "engine_in_history H (pes\<lparr>pes_auto_id := a\<rparr>) = engine_in_history H pes"
+  "engine_in_history H (pes\<lparr>pes_translog := tr\<rparr>) \<longleftrightarrow>
+     lvm_in_history H (pes_version_map pes) \<and> lucene_in_history H (pes_lucene pes)
+     \<and> translog_in_history H tr"
+  by (simp_all add: engine_in_history_def)
+
+lemma replica_in_history_fields [simp]:
+  "replica_in_history H (e\<lparr>res_msu := a, res_global_checkpoint := b\<rparr>) = replica_in_history H e"
+  "replica_in_history H (replica_sync_translog loc e) = replica_in_history H e"
+  by (simp_all add: replica_in_history_def)
+
+lemma replica_in_history_of_primary [simp]:
+  "replica_in_history H (replica_engine_of_primary pes gcp tr) \<longleftrightarrow>
+     lvm_in_history H (pes_version_map pes) \<and> lucene_in_history H (pes_lucene pes)
+     \<and> translog_in_history H tr"
+  by (simp add: replica_in_history_def replica_engine_of_primary_def)
+
+lemma engine_in_history_of_replica [simp]:
+  "engine_in_history H (engine_of_replica e) \<longleftrightarrow> replica_in_history H e"
+  by (simp add: engine_in_history_def replica_in_history_def engine_of_replica_def)
+
+lemma store_in_history_translog_update [simp]:
+  "store_in_history H (db\<lparr>db_translog := tr\<rparr>) \<longleftrightarrow>
+     lucene_in_history H (db_lucene db) \<and> translog_in_history H tr"
+  by (simp add: store_in_history_def)
+
+lemma store_in_history_commit:
+  assumes "engine_in_history H pes"
+  shows "lucene_in_history H (db_lucene (primary_commit pes))"
+    and "store_in_history H (primary_commit pes)"
+proof -
+  have meta: "lucene_meta (db_lucene (primary_commit pes)) = lucene_meta (pes_lucene pes)"
+    by (simp add: primary_commit_def capture_baseline_def lucene_flush_def Let_def)
+  have tr: "db_translog (primary_commit pes) = translog_durable (pes_translog pes)"
+    by (simp add: primary_commit_def capture_baseline_def)
+  show l: "lucene_in_history H (db_lucene (primary_commit pes))"
+    using assms lucene_in_history_same_meta[OF meta]
+    by (simp add: engine_in_history_def)
+  show "store_in_history H (primary_commit pes)"
+    using assms l translog_in_history_durable
+    by (simp add: store_in_history_def engine_in_history_def tr)
+qed
+
+lemma store_in_history_after_crash:
+  "store_in_history H db \<Longrightarrow> translog_in_history H tr \<Longrightarrow>
+   store_in_history H (store_after_crash db tr)"
+  by (simp add: store_in_history_def translog_in_history_durable)
+
+lemma replica_op_version_in_history:
+  assumes "w \<in> H" and "translog_op_of_replica_op op = receipt_translog_op w"
+  shows "version_in_history H (ro_id op)
+           (case ro_kind op of
+              Replica_index \<Rightarrow>
+                Index_version (ro_seq_no op) (ro_primary_term op) (ro_doc_version op)
+            | Replica_delete \<Rightarrow>
+                Delete_version (ro_seq_no op) (ro_primary_term op) (ro_doc_version op))"
+proof -
+  have "wr_id w = ro_id op \<and> receipt_version w =
+          (case ro_kind op of
+             Replica_index \<Rightarrow>
+               Index_version (ro_seq_no op) (ro_primary_term op) (ro_doc_version op)
+           | Replica_delete \<Rightarrow>
+               Delete_version (ro_seq_no op) (ro_primary_term op) (ro_doc_version op))"
+    using assms(2)
+    by (cases "ro_kind op"; cases "wr_kind w")
+       (simp_all add: translog_op_of_replica_op_def receipt_translog_op_def
+                      replica_op_of_receipt_def receipt_version_def)
+  with assms(1) show ?thesis by (auto simp: version_in_history_def)
+qed
+
+lemma replica_add_to_translog_in_history:
+  assumes "translog_in_history H (res_translog e)" and "w \<in> H"
+    and "translog_op_of_replica_op op = receipt_translog_op w"
+  shows "translog_in_history H (res_translog (replica_add_to_translog op e))"
+  using assms translog_in_history_append[OF assms(1), of "translog_op_of_replica_op op" 1]
+  by (auto simp: replica_add_to_translog_def)
+
+lemma apply_replica_op_in_history:
+  assumes e: "replica_in_history H e" and w: "w \<in> H"
+    and op: "translog_op_of_replica_op op = receipt_translog_op w"
+  shows "replica_in_history H (apply_replica_op op e)"
+proof -
+  have v: "version_in_history H (ro_id op)
+             (case ro_kind op of
+                Replica_index \<Rightarrow>
+                  Index_version (ro_seq_no op) (ro_primary_term op) (ro_doc_version op)
+              | Replica_delete \<Rightarrow>
+                  Delete_version (ro_seq_no op) (ro_primary_term op) (ro_doc_version op))"
+    by (rule replica_op_version_in_history[OF w op])
+  have tr: "translog_in_history H (res_translog (replica_add_to_translog op (e\<lparr>res_lucene := L\<rparr>)))"
+    for L
+    using replica_add_to_translog_in_history[of H "e\<lparr>res_lucene := L\<rparr>", OF _ w op] e
+    by (simp add: replica_in_history_def)
+  have m: "lvm_in_history H (res_version_map e)" and l: "lucene_in_history H (res_lucene e)"
+    using e by (simp_all add: replica_in_history_def)
+  show ?thesis
+  proof (cases "ro_kind op")
+    case Replica_index
+    then show ?thesis
+      using m l v tr
+      by (simp add: apply_replica_op_def Let_def replica_in_history_def lvm_in_history_put
+                    lucene_in_history_index_doc)
+  next
+    case Replica_delete
+    then show ?thesis
+      using m l v tr
+      by (simp add: apply_replica_op_def Let_def replica_in_history_def lvm_in_history_put
+                    lucene_in_history_delete)
+  qed
+qed
+
+lemma replica_apply_step_in_history:
+  assumes e: "replica_in_history H e" and w: "w \<in> H"
+    and op: "translog_op_of_replica_op op = receipt_translog_op w"
+  shows "replica_in_history H (snd (replica_apply_step op e))"
+proof -
+  have tr: "translog_in_history H (res_translog (replica_add_to_translog op e))"
+    using replica_add_to_translog_in_history[OF _ w op] e by (simp add: replica_in_history_def)
+  show ?thesis
+    using e tr apply_replica_op_in_history[OF e w op]
+    by (simp add: replica_apply_step_def replica_in_history_def
+             split: replica_apply_outcome.split)
+qed
+
+lemma replay_replica_op_in_history:
+  assumes e: "replica_in_history H e" and w: "w \<in> H"
+    and op: "translog_op_of_replica_op op = receipt_translog_op w"
+  shows "replica_in_history H (replay_replica_op op e)"
+proof -
+  have tr: "translog_in_history H (res_translog (replica_add_to_translog op e))"
+    using replica_add_to_translog_in_history[OF _ w op] e by (simp add: replica_in_history_def)
+  show ?thesis
+    using e tr apply_replica_op_in_history[OF e w op]
+    by (simp add: replay_replica_op_def replica_in_history_def
+             split: replica_apply_outcome.split)
+qed
+
+lemma replay_translog_op_in_history:
+  assumes e: "replica_in_history H e"
+    and tlop: "(\<exists>s t. tlop = Translog_no_op s t) \<or> (\<exists>w \<in> H. tlop = receipt_translog_op w)"
+  shows "replica_in_history H (replay_translog_op tlop e)"
+proof (cases tlop)
+  case (Translog_index d s t v c)
+  then obtain w where w: "w \<in> H" and eq: "receipt_translog_op w = Translog_index d s t v c"
+    using tlop by auto
+  have "translog_op_of_replica_op
+          \<lparr>ro_id = d, ro_kind = Replica_index, ro_seq_no = s, ro_primary_term = t,
+           ro_origin = Origin_local_translog_recovery, ro_doc_version = v,
+           ro_content = c\<rparr> = receipt_translog_op w"
+    using eq by (simp add: translog_op_of_replica_op_def)
+  from replay_replica_op_in_history[OF e w this] Translog_index show ?thesis
+    by (simp add: replay_translog_op_def)
+next
+  case (Translog_delete d s t v)
+  then obtain w where w: "w \<in> H" and eq: "receipt_translog_op w = Translog_delete d s t v"
+    using tlop by auto
+  have "translog_op_of_replica_op
+          \<lparr>ro_id = d, ro_kind = Replica_delete, ro_seq_no = s, ro_primary_term = t,
+           ro_origin = Origin_local_translog_recovery, ro_doc_version = v,
+           ro_content = Doc_deleted\<rparr> = receipt_translog_op w"
+    using eq by (simp add: translog_op_of_replica_op_def)
+  from replay_replica_op_in_history[OF e w this] Translog_delete show ?thesis
+    by (simp add: replay_translog_op_def)
+next
+  case (Translog_no_op s t)
+  then show ?thesis using e by (simp add: replay_translog_op_def replica_in_history_def)
+qed
+
+lemma replay_fold_in_history:
+  assumes tr: "translog_in_history H tr"
+  shows "replica_in_history H e \<Longrightarrow> replica_in_history H (replay_fold tr locs e)"
+proof (induction locs arbitrary: e)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons loc locs)
+  have "replica_in_history H
+          (case tl_ops tr loc of None \<Rightarrow> e | Some tlop \<Rightarrow> replay_translog_op tlop e)"
+  proof (cases "tl_ops tr loc")
+    case None
+    then show ?thesis using Cons.prems by simp
+  next
+    case (Some tlop)
+    then have "(\<exists>s t. tlop = Translog_no_op s t) \<or> (\<exists>w \<in> H. tlop = receipt_translog_op w)"
+      using tr unfolding translog_in_history_def by blast
+    from replay_translog_op_in_history[OF Cons.prems this] Some show ?thesis by simp
+  qed
+  then show ?case using Cons.IH by simp
+qed
+
+lemma restart_engine_in_history:
+  assumes "store_in_history H db"
+  shows "replica_in_history H (restart_engine db locs)"
+proof -
+  have "replica_in_history H (store_engine db locs)"
+    using assms by (simp add: store_in_history_def replica_in_history_def store_engine_def)
+  then show ?thesis
+    using replay_fold_in_history[of H "db_translog db"] assms
+    by (simp add: restart_engine_replay_fold store_in_history_def)
+qed
+
+lemma restarted_primary_in_history:
+  "store_in_history H db \<Longrightarrow> engine_in_history H (restarted_primary db locs)"
+  by (simp add: restarted_primary_def restart_engine_in_history)
+
+lemma engine_in_history_accept:
+  assumes inv: "engine_in_history H pes"
+  shows "engine_in_history
+           (insert (write_receipt_of req pt (lcp_max_seq_no (pes_lcp pes) + 1)
+                      (primary_assigned_version req pes)) H)
+           (snd (apply_primary_accept req pt pes))"
+proof -
+  let ?n = "lcp_max_seq_no (pes_lcp pes) + 1"
+  let ?ver = "primary_assigned_version req pes"
+  let ?w = "write_receipt_of req pt ?n ?ver"
+  let ?H = "insert ?w H"
+  have old: "engine_in_history ?H pes"
+    by (rule in_history_mono(6)[OF _ inv]) auto
+  have m: "lvm_in_history ?H (pes_version_map pes)" and l: "lucene_in_history ?H (pes_lucene pes)"
+    and t: "translog_in_history ?H (pes_translog pes)"
+    using old by (simp_all add: engine_in_history_def)
+  have v: "version_in_history ?H (pwr_id req) (receipt_version ?w)"
+    unfolding version_in_history_def by (rule bexI[of _ ?w]) (simp_all add: write_receipt_of_def)
+  have vm: "lvm_in_history ?H (pes_version_map (snd (apply_primary_accept req pt pes)))"
+    using m v
+    by (cases "pwr_kind req")
+       (auto simp: apply_primary_accept_def Let_def lcp_generate_seq_no_def receipt_version_def
+                   write_receipt_of_def lvm_in_history_put split: prod.splits)
+  have lu: "lucene_in_history ?H (pes_lucene (snd (apply_primary_accept req pt pes)))"
+    using l v
+    by (cases "pwr_kind req")
+       (auto simp: apply_primary_accept_def Let_def lcp_generate_seq_no_def receipt_version_def
+                   write_receipt_of_def lucene_in_history_index_doc lucene_in_history_delete
+             split: prod.splits)
+  have op: "(case pwr_kind req of
+               Primary_index \<Rightarrow> Translog_index (pwr_id req) ?n pt ?ver (pwr_content req)
+             | Primary_delete \<Rightarrow> Translog_delete (pwr_id req) ?n pt ?ver) = receipt_translog_op ?w"
+    by (cases "pwr_kind req")
+       (simp_all add: receipt_translog_op_def translog_op_of_replica_op_def
+                      replica_op_of_receipt_def write_receipt_of_def)
+  have tl: "translog_in_history ?H (pes_translog (snd (apply_primary_accept req pt pes)))"
+    unfolding apply_primary_accept_translog op
+    by (rule translog_in_history_append[OF t]) blast
+  show ?thesis
+    using vm lu tl by (simp add: engine_in_history_def)
+qed
+
+lemma engine_in_history_current_version:
+  assumes "engine_in_history H pes" and "primary_current_version pes d = Some v"
+  shows "version_in_history H d v"
+  using assms
+  by (auto simp: engine_in_history_def lvm_in_history_def versions_in_history_def
+                 lucene_in_history_def primary_current_version_def resolve_doc_version_def
+                 lvm_get_def lvm_get_for_write_def split: option.splits)
+
+lemma system_provenance_ok_initial:
+  "system_provenance_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_provenance_ok_def system_initial_def)
+
+lemma system_step_preserves_provenance_ok:
+  assumes inv: "system_provenance_ok st"
+    and sets: "system_history_sets_ok st" and wr: "system_write_receipts_ok st"
+    and step: "system_step st st'"
+  shows "system_provenance_ok st'"
+proof -
+  have eng: "engine_in_history (sys_history st) (sys_primary st)"
+    and rep: "\<And>aid. replica_in_history (sys_history st) (sys_replicas st aid)"
+    and sto: "\<And>aid. store_in_history (sys_history st) (sys_stores st aid)"
+    using inv by (simp_all add: system_provenance_ok_def)
+  have rep_tl: "\<And>aid. translog_in_history (sys_history st) (res_translog (sys_replicas st aid))"
+    and eng_tl: "translog_in_history (sys_history st) (pes_translog (sys_primary st))"
+    and eng_vm: "lvm_in_history (sys_history st) (pes_version_map (sys_primary st))"
+    and eng_lu: "lucene_in_history (sys_history st) (pes_lucene (sys_primary st))"
+    using rep eng by (simp_all add: replica_in_history_def engine_in_history_def)
+  show ?thesis
+    using step
+  proof (cases rule: system_step.cases)
+    case (sys_recovery_initiate_tracking aid rr tracker')
+    then show ?thesis
+      using eng eng_vm eng_lu rep rep_tl sto store_in_history_commit(1)[OF eng]
+      by (simp add: system_provenance_ok_def translog_in_history_durable)
+  next
+    case (sys_start_promotion aid)
+    have "store_in_history (sys_history st) (closed_primary_stores st q)" for q
+      using sto eng_tl
+      by (auto simp: closed_primary_stores_def store_in_history_after_crash split: option.split)
+    then show ?thesis
+      using sys_start_promotion rep
+      by (simp add: system_provenance_ok_def system_hand_over_primary_def)
+  next
+    case (sys_relocation_complete_handoff rel source)
+    then show ?thesis
+      using eng eng_vm eng_lu rep rep_tl sto
+      by (simp add: system_provenance_ok_def system_complete_relocation_handoff_def)
+  next
+    case (sys_recover_from_store aid)
+    then show ?thesis
+      using rep sto by (simp add: system_provenance_ok_def system_recover_from_store_def)
+  next
+    case (sys_restart_from_store aid locs)
+    have e: "engine_in_history (sys_history st) (restarted_primary (sys_stores st aid) locs)"
+      by (rule restarted_primary_in_history[OF sto])
+    then show ?thesis
+      using sys_restart_from_store rep sto store_in_history_commit(2)[OF e]
+      by (simp add: system_provenance_ok_def system_restart_from_store_def)
+  next
+    case (sys_primary_flush p loc)
+    have "engine_in_history (sys_history st)
+            ((sys_primary st)\<lparr>pes_translog := translog_sync_up_to loc (pes_translog (sys_primary st))\<rparr>)"
+      using eng_vm eng_lu eng_tl by simp
+    from store_in_history_commit(2)[OF this] show ?thesis
+      using sys_primary_flush eng_vm eng_lu eng_tl rep sto
+      by (simp add: system_provenance_ok_def)
+  next
+    case (sys_primary_translog_sync loc)
+    then show ?thesis
+      using eng_vm eng_lu eng_tl rep sto by (simp add: system_provenance_ok_def)
+  next
+    case (sys_after_write_sync awa)
+    then show ?thesis
+      using eng_vm eng_lu eng_tl rep sto
+      by (simp add: system_provenance_ok_def split: option.split)
+  next
+    case (sys_crash_primary p)
+    then show ?thesis
+      using rep sto eng_tl by (simp add: system_provenance_ok_def store_in_history_after_crash)
+  next
+    case (sys_crash_replica r)
+    then show ?thesis
+      using eng rep sto rep_tl by (simp add: system_provenance_ok_def store_in_history_after_crash)
+  next
+    case (sys_primary_write_locked req pt)
+    then have st': "st' = system_apply_primary_write req pt st" by simp
+    show ?thesis
+    proof (cases "primary_write_ok (sys_primary st) req")
+      case False
+      then show ?thesis
+        using inv
+        by (simp add: st' system_provenance_ok_def system_apply_primary_write_reject
+                      system_apply_primary_write_history
+                      system_apply_primary_write_preserves_crash_fields)
+    next
+      case True
+      let ?w = "write_receipt_of req pt (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1)
+                  (primary_assigned_version req (sys_primary st))"
+      have H': "sys_history st' = insert ?w (sys_history st)"
+        using True by (simp add: st' system_apply_primary_write_history)
+      have sub: "sys_history st \<subseteq> sys_history st'"
+        using H' by auto
+      have "engine_in_history (sys_history st') (sys_primary st')"
+        using engine_in_history_accept[OF eng, of req pt] True H'
+        by (simp add: st' system_apply_primary_write_accept)
+      moreover have "replica_in_history (sys_history st') (sys_replicas st' aid)" for aid
+        using in_history_mono(5)[OF sub rep]
+        by (simp add: st' system_apply_primary_write_preserves_crash_fields)
+      moreover have "store_in_history (sys_history st') (sys_stores st' aid)" for aid
+        using in_history_mono(7)[OF sub sto]
+        by (simp add: st' system_apply_primary_write_preserves_crash_fields)
+      ultimately show ?thesis by (simp add: system_provenance_ok_def)
+    qed
+  next
+    case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+    then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+      by (metis snd_conv)
+    then show ?thesis
+      using eng rep sto
+      by (simp add: system_provenance_ok_def system_apply_replica_permit_def Let_def
+               split: prod.splits)
+  next
+    case (sys_replica_write w rop aid needs_refresh)
+    have hw: "w \<in> sys_history st"
+      using sys_replica_write sets wr
+      by (auto simp: system_history_sets_ok_def system_write_receipts_ok_def)
+    have "replica_in_history (sys_history st)
+            (snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas st aid)))"
+      by (rule replica_apply_step_in_history[OF rep hw]) (simp add: receipt_translog_op_def)
+    then show ?thesis
+      using sys_replica_write eng rep sto by (simp add: system_provenance_ok_def)
+  next
+    case (sys_replica_translog_sync aid loc)
+    then show ?thesis using eng rep sto by (simp add: system_provenance_ok_def)
+  next
+    case (sys_replica_after_write_sync aid w awa loc)
+    then show ?thesis using eng rep sto by (simp add: system_provenance_ok_def)
+  qed (use eng rep sto in \<open>simp_all add: system_provenance_ok_def system_set_cs_observer_def\<close>)
+qed
+
+lemma system_reachable_provenance_ok:
+  "system_reachable st \<Longrightarrow> system_provenance_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def using system_provenance_ok_initial by auto
+next
+  case (reachable_step state state')
+  then show ?case
+    using system_step_preserves_provenance_ok system_reachable_history_sets_ok
+      system_reachable_write_receipts_ok
+    by blast
+qed
+
+lemma system_current_version_in_history:
+  assumes "system_reachable st" and "system_current_version st d = Some v"
+  shows "\<exists>w \<in> sys_history st. wr_id w = d \<and> receipt_version w = v"
+  using engine_in_history_current_version[of "sys_history st" "sys_primary st" d v]
+    system_reachable_provenance_ok[OF assms(1)] assms(2)
+  by (simp add: system_provenance_ok_def system_current_version_def version_in_history_def)
 
 end
 

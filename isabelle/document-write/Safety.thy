@@ -15,7 +15,9 @@ text \<open>
   The primary plans OCC on the resolved current version of the id: the version
   map, else the Lucene doc values (M92). The single-step characterization
   below is the plan itself; the reachable statement relating it to the
-  accepted-write history is \<open>seqno_occ_correct_on_reachable\<close>.
+  accepted-write history is \<open>seqno_occ_correct_on_reachable\<close>. Over the whole
+  run's history, across crashes and restarts, it is \<open>seqno_occ_on_history\<close>
+  (M103).
 \<close>
 
 definition system_primary_occ_ok ::
@@ -586,7 +588,8 @@ proof -
           (sys_replications s3)(w \<mapsto>
             mark_primary_applied (system_replication_targets s3)
               (system_unavailable_in_sync s3) replication_operation_initial)\<rparr>"
-  define s5 where "s5 = s4\<lparr>sys_acked_writes := insert w (sys_acked_writes s4)\<rparr>"
+  define s5 where "s5 = s4\<lparr>sys_acked_writes := insert w (sys_acked_writes s4),
+                              sys_ack_history := insert w (sys_ack_history s4)\<rparr>"
   have "system_step s0 s1"
     unfolding s1_def
     by (rule sys_acquire_doc_lock) (simp add: facts holds_doc_id_lock_def)
@@ -1199,7 +1202,8 @@ proof -
           (sys_replications s3)(w \<mapsto>
             mark_primary_applied (system_replication_targets s3)
               (system_unavailable_in_sync s3) replication_operation_initial)\<rparr>"
-  define s5 where "s5 = s4\<lparr>sys_acked_writes := insert w (sys_acked_writes s4)\<rparr>"
+  define s5 where "s5 = s4\<lparr>sys_acked_writes := insert w (sys_acked_writes s4),
+                              sys_ack_history := insert w (sys_ack_history s4)\<rparr>"
   have "system_step s0 s1"
     unfolding s1_def
     by (rule sys_acquire_doc_lock) (simp add: facts holds_doc_id_lock_def)
@@ -1485,19 +1489,22 @@ proof -
 qed
 
 text \<open>
-  The run of the durability witness above, up to the sync: \<open>p\<close> acks a write
-  of \<open>d\<close> at term \<open>Suc t\<close> and syncs its translog.
+  The run of the durability witness above, up to the ack: \<open>p\<close> acks a write
+  of \<open>d\<close> at term \<open>Suc t\<close> under ASYNC before any translog sync.
 \<close>
 
-lemma a6_synced_ack_state:
+lemma a6_ack_state:
   fixes p :: allocation_id and t :: primary_term and d :: document_id
     and c :: document_content
   obtains st w where "system_reachable st" "w \<in> sys_acked_writes st"
+    "w \<in> sys_ack_history st"
     "wr_id w = d" "wr_kind w = Primary_index" "wr_seq_no w = 0" "wr_term w = Suc t"
     "wr_content w = c"
     "sys_primary_aid st = Some p" "sys_crashed_copies st = {}" "sys_stores st p = empty_store"
-    "tl_ops (translog_durable (pes_translog (sys_primary st))) =
+    "sys_durability st = Durability_async"
+    "tl_ops (pes_translog (sys_primary st)) =
        [Translog_location 1 0 1 \<mapsto> translog_op_of_replica_op (replica_op_of_receipt w)]"
+    "tl_synced (pes_translog (sys_primary st)) = None"
     "srv_assigned (sys_routing st) = {p}" "srv_serving (sys_routing st) = {p}"
     "srv_primary (sys_routing st) = Some p" "srv_failed (sys_routing st) = {}"
     "rt_in_sync (srv_tracker (sys_routing st)) = {p}"
@@ -1526,7 +1533,8 @@ proof -
           (sys_replications s3)(w \<mapsto>
             mark_primary_applied (system_replication_targets s3)
               (system_unavailable_in_sync s3) replication_operation_initial)\<rparr>"
-  define s5 where "s5 = s4\<lparr>sys_acked_writes := insert w (sys_acked_writes s4)\<rparr>"
+  define s5 where "s5 = s4\<lparr>sys_acked_writes := insert w (sys_acked_writes s4),
+                              sys_ack_history := insert w (sys_ack_history s4)\<rparr>"
   have "system_step s0 s1"
     unfolding s1_def
     by (rule sys_acquire_doc_lock) (simp add: facts holds_doc_id_lock_def)
@@ -1615,12 +1623,68 @@ proof -
     by (rule sys_ack_write[OF ack4])
   with r4 have r5: "system_reachable s5"
     by (rule document_write_system.reachable_step)
-  have s5_simps: "w \<in> sys_acked_writes s5"
+  have s5_simps: "w \<in> sys_acked_writes s5" "w \<in> sys_ack_history s5"
     "sys_primary_aid s5 = Some p" "sys_crashed_copies s5 = {}"
-    "sys_stores s5 p = empty_store" "pes_translog (sys_primary s5) = tr3"
+    "sys_stores s5 p = empty_store" "sys_durability s5 = Durability_async"
+    "pes_translog (sys_primary s5) = tr3"
     by (simp_all add: s5_def s4_def s3_simps tr3_def)
-  have last: "translog_last_location tr3 loc1"
-    by (simp add: translog_last_location_def tr3_fields translog_location_le_refl)
+  have routing: "sys_routing s5 = sys_routing s0"
+    "sys_used_allocations s5 = sys_used_allocations s0"
+    "sys_retired_allocations s5 = sys_retired_allocations s0"
+    by (simp_all add: s5_def s4_def s3_def s2_def s1_def
+                      system_apply_primary_write_preserves_allocation_fields
+                      system_apply_primary_write_preserves_receipt_fields)
+  have w_fields: "wr_id w = d" "wr_kind w = Primary_index" "wr_seq_no w = 0"
+    "wr_term w = Suc t" "wr_content w = c"
+    by (simp_all add: w_def write_receipt_of_def req_def)
+  show ?thesis
+  proof (rule that[of s5 w])
+    show "tl_ops (pes_translog (sys_primary s5)) =
+       [Translog_location 1 0 1 \<mapsto> translog_op_of_replica_op (replica_op_of_receipt w)]"
+      using tr3_fields(1) by (simp add: s5_simps op_w loc1_def)
+  qed (simp_all add: r5 s5_simps routing facts w_fields tr3_fields)
+qed
+
+text \<open>
+  The same run, up to the sync: \<open>p\<close> acks a write of \<open>d\<close> at term \<open>Suc t\<close> and
+  syncs its translog.
+\<close>
+
+lemma a6_synced_ack_state:
+  fixes p :: allocation_id and t :: primary_term and d :: document_id
+    and c :: document_content
+  obtains st w where "system_reachable st" "w \<in> sys_acked_writes st"
+    "wr_id w = d" "wr_kind w = Primary_index" "wr_seq_no w = 0" "wr_term w = Suc t"
+    "wr_content w = c"
+    "sys_primary_aid st = Some p" "sys_crashed_copies st = {}" "sys_stores st p = empty_store"
+    "tl_ops (translog_durable (pes_translog (sys_primary st))) =
+       [Translog_location 1 0 1 \<mapsto> translog_op_of_replica_op (replica_op_of_receipt w)]"
+    "srv_assigned (sys_routing st) = {p}" "srv_serving (sys_routing st) = {p}"
+    "srv_primary (sys_routing st) = Some p" "srv_failed (sys_routing st) = {}"
+    "rt_in_sync (srv_tracker (sys_routing st)) = {p}"
+    "srv_primary_term (sys_routing st) = Suc t"
+    "srv_relocation_target (sys_routing st) = None"
+    "sys_used_allocations st = {p}" "sys_retired_allocations st = {}"
+proof -
+  obtain s5 w where r5: "system_reachable s5" and acked: "w \<in> sys_acked_writes s5"
+    and ackh: "w \<in> sys_ack_history s5"
+    and w_fields: "wr_id w = d" "wr_kind w = Primary_index" "wr_seq_no w = 0"
+      "wr_term w = Suc t" "wr_content w = c"
+    and s5: "sys_primary_aid s5 = Some p" "sys_crashed_copies s5 = {}"
+      "sys_stores s5 p = empty_store" "sys_durability s5 = Durability_async"
+    and tl5: "tl_ops (pes_translog (sys_primary s5)) =
+       [Translog_location 1 0 1 \<mapsto> translog_op_of_replica_op (replica_op_of_receipt w)]"
+      "tl_synced (pes_translog (sys_primary s5)) = None"
+    and routing: "srv_assigned (sys_routing s5) = {p}" "srv_serving (sys_routing s5) = {p}"
+      "srv_primary (sys_routing s5) = Some p" "srv_failed (sys_routing s5) = {}"
+      "rt_in_sync (srv_tracker (sys_routing s5)) = {p}"
+      "srv_primary_term (sys_routing s5) = Suc t"
+      "srv_relocation_target (sys_routing s5) = None"
+    and alloc: "sys_used_allocations s5 = {p}" "sys_retired_allocations s5 = {}"
+    by (rule a6_ack_state)
+  define loc1 where "loc1 = Translog_location 1 0 1"
+  have last: "translog_last_location (pes_translog (sys_primary s5)) loc1"
+    by (simp add: translog_last_location_def tl5(1) loc1_def translog_location_le_refl)
   define s5y where "s5y =
     s5\<lparr>
       sys_primary := (sys_primary s5)\<lparr>
@@ -1631,32 +1695,24 @@ proof -
     \<rparr>"
   have "system_step s5 s5y"
     unfolding s5y_def
-    by (rule sys_primary_translog_sync) (simp_all add: s5_simps last)
+    by (rule sys_primary_translog_sync) (simp_all add: s5 last)
   with r5 have r5y: "system_reachable s5y"
     by (rule document_write_system.reachable_step)
   have s5y_simps: "w \<in> sys_acked_writes s5y"
     "sys_primary_aid s5y = Some p" "sys_crashed_copies s5y = {}"
-    "sys_stores s5y p = empty_store"
-    "pes_translog (sys_primary s5y) = translog_sync_up_to loc1 tr3"
-    by (simp_all add: s5y_def s5_simps)
-  have routing: "sys_routing s5y = sys_routing s0"
-    "sys_used_allocations s5y = sys_used_allocations s0"
-    "sys_retired_allocations s5y = sys_retired_allocations s0"
-    by (simp_all add: s5y_def s5_def s4_def s3_def s2_def s1_def
-                      system_apply_primary_write_preserves_allocation_fields
-                      system_apply_primary_write_preserves_receipt_fields)
+    "sys_stores s5y p = empty_store" "sys_routing s5y = sys_routing s5"
+    "sys_used_allocations s5y = sys_used_allocations s5"
+    "sys_retired_allocations s5y = sys_retired_allocations s5"
+    by (simp_all add: s5y_def acked s5)
   have tl: "tl_ops (translog_durable (pes_translog (sys_primary s5y))) =
-              [loc1 \<mapsto> translog_op_of_replica_op (replica_op_of_receipt w)]"
-    using translog_durable_sync_last[OF last] tr3_fields(1) by (simp add: s5y_simps op_w)
-  have w_fields: "wr_id w = d" "wr_kind w = Primary_index" "wr_seq_no w = 0"
-    "wr_term w = Suc t" "wr_content w = c"
-    by (simp_all add: w_def write_receipt_of_def req_def)
+              [Translog_location 1 0 1 \<mapsto> translog_op_of_replica_op (replica_op_of_receipt w)]"
+    using translog_durable_sync_last[OF last] tl5(1) by (simp add: s5y_def)
   show ?thesis
   proof (rule that[of s5y w])
     show "tl_ops (translog_durable (pes_translog (sys_primary s5y))) =
        [Translog_location 1 0 1 \<mapsto> translog_op_of_replica_op (replica_op_of_receipt w)]"
-      using tl by (simp only: loc1_def)
-  qed (simp_all add: r5y s5y_simps routing facts w_fields)
+      by (rule tl)
+  qed (simp_all add: r5y s5y_simps w_fields routing alloc)
 qed
 
 text \<open>
@@ -1913,6 +1969,571 @@ proof -
     using s4_simps(10) by simp
   show ?thesis
     using r0 acked s0(1) st1 s1_simps run1 s4_simps(2) live4 get4 run2 acc10 term2 by blast
+qed
+
+subsection \<open>The write history across crashes (M103, FIDELITY_GAPS A6)\<close>
+
+text \<open>
+  \<open>sys_history\<close> records every write a primary accepted and
+  \<open>sys_ack_history\<close> every write a client saw acked. They are not a node's
+  state: no crash, restart, recovery or change of primary clears them, while
+  \<open>sys_accepted_writes\<close> and \<open>sys_acked_writes\<close> keep only the writes of the
+  acting primary's engine. A copy takes writes only in primary mode, at its
+  operation term, and it enters primary mode only at a term above every write
+  in the history: the master raises the index's term whenever it initializes a
+  primary or promotes one (\<^verbatim>\<open>IndexMetadataUpdater.java:53-56\<close>,
+  \<^verbatim>\<open>:90-97\<close>), a primary that recovers from its store starts at that term
+  (\<^verbatim>\<open>IndexShard.java:464-465\<close>), and a promoted replica bumps to it before
+  it activates (\<^verbatim>\<open>IndexShard.java:727-741\<close>). So no seqno and term name two
+  writes in the history, also when a crash lost writes and the restarted
+  primary hands out their seqnos again.
+\<close>
+
+theorem history_keeps_writes:
+  assumes "system_step\<^sup>*\<^sup>* st st'"
+  shows "sys_history st \<subseteq> sys_history st' \<and> sys_ack_history st \<subseteq> sys_ack_history st'"
+  using assms
+proof (induction rule: rtranclp_induct)
+  case base
+  show ?case by simp
+next
+  case (step y z)
+  show ?case
+    using step(3) system_step_history_mono[OF step(2)] by blast
+qed
+
+theorem ack_record_in_history:
+  assumes "system_reachable st"
+  shows "sys_accepted_writes st \<subseteq> sys_history st"
+    and "sys_acked_writes st \<subseteq> sys_ack_history st"
+    and "sys_ack_history st \<subseteq> sys_history st"
+  using system_reachable_history_sets_ok[OF assms]
+  by (simp_all add: system_history_sets_ok_def)
+
+theorem history_seqno_term_unique:
+  assumes "system_reachable st" and "w \<in> sys_history st" and "w' \<in> sys_history st"
+    and "wr_seq_no w = wr_seq_no w'" and "wr_term w = wr_term w'"
+  shows "w = w'"
+  using system_reachable_history_terms_ok[OF assms(1)] assms(2-5)
+  by (simp add: system_history_terms_ok_def history_unique_def)
+
+theorem primary_mode_entry_above_history:
+  assumes r: "system_reachable st" and step: "system_step st st'"
+    and before: "\<not> rt_primary_mode (sys_tracker st)"
+    and after: "rt_primary_mode (sys_tracker st')"
+  shows "\<forall>w \<in> sys_history st'. wr_term w < pts_operation (sys_terms st')"
+proof -
+  have inv: "system_history_terms_ok st"
+    by (rule system_reachable_history_terms_ok[OF r])
+  have entry: "sys_history st' = sys_history st
+      \<and> ((\<exists>pps. sys_promotion st = Some pps \<and> pps_phase pps = Promotion_idle
+            \<and> pts_operation (sys_terms st') = pps_primary_term pps)
+         \<or> (sys_primary_aid st \<noteq> None \<and> sys_promotion st = None
+            \<and> sys_terms st' = sys_terms st))"
+    by (rule system_step_enters_primary_mode[OF system_reachable_guarantee[OF r]
+               system_reachable_relocation_ok[OF r] step before after])
+  then have h: "sys_history st' = sys_history st" by blast
+  from entry show ?thesis
+  proof (elim conjE disjE exE)
+    fix pps
+    assume pps: "sys_promotion st = Some pps" "pps_phase pps = Promotion_idle"
+      and op: "pts_operation (sys_terms st') = pps_primary_term pps"
+    have "history_terms_below (sys_history st) (pps_primary_term pps)"
+      using inv pps by (simp add: system_history_terms_ok_def)
+    with h op show ?thesis by (simp add: history_terms_below_def)
+  next
+    assume a: "sys_primary_aid st \<noteq> None" "sys_promotion st = None"
+      "sys_terms st' = sys_terms st"
+    have "history_terms_below (sys_history st) (pts_operation (sys_terms st))"
+      using inv before a by (simp add: system_history_terms_ok_def)
+    with h a(3) show ?thesis by (simp add: history_terms_below_def)
+  qed
+qed
+
+lemma system_step_history_new:
+  assumes step: "system_step st st'" and new: "w \<in> sys_history st'" "w \<notin> sys_history st"
+  shows "rt_primary_mode (sys_tracker st) \<and> wr_term w = pts_operation (sys_terms st)"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_primary_write_locked req pt)
+  then show ?thesis
+    using new
+    by (cases "primary_write_ok (sys_primary st) req")
+       (auto simp: system_apply_primary_write_history write_receipt_of_def)
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  then show ?thesis
+    using new by (simp add: system_apply_replica_permit_preserves_receipts)
+qed (use new in \<open>auto simp: system_set_cs_observer_def system_hand_over_primary_def
+                            system_recover_from_store_def system_restart_from_store_def
+                            system_complete_relocation_handoff_def\<close>)
+
+theorem writes_after_primary_mode_ends_use_higher_term:
+  assumes r: "system_reachable st" and out: "\<not> rt_primary_mode (sys_tracker st)"
+    and run: "system_step\<^sup>*\<^sup>* st st'"
+    and w: "w \<in> sys_history st" and w': "w' \<in> sys_history st'" "w' \<notin> sys_history st"
+  shows "wr_term w < wr_term w'"
+proof -
+  have "system_reachable st'
+        \<and> (\<forall>v' \<in> sys_history st'. v' \<notin> sys_history st \<longrightarrow>
+             (\<forall>v \<in> sys_history st. wr_term v < wr_term v'))
+        \<and> (rt_primary_mode (sys_tracker st') \<longrightarrow>
+             (\<forall>v \<in> sys_history st. wr_term v < pts_operation (sys_terms st')))"
+    using run
+  proof (induction rule: rtranclp_induct)
+    case base
+    show ?case using r out by simp
+  next
+    case (step y z)
+    have ry: "system_reachable y"
+      and new_y: "\<forall>v' \<in> sys_history y. v' \<notin> sys_history st \<longrightarrow>
+                    (\<forall>v \<in> sys_history st. wr_term v < wr_term v')"
+      and pm_y: "rt_primary_mode (sys_tracker y) \<longrightarrow>
+                   (\<forall>v \<in> sys_history st. wr_term v < pts_operation (sys_terms y))"
+      using step(3) by blast+
+    have rz: "system_reachable z"
+      using ry step(2) by (rule document_write_system.reachable_step)
+    have sub_y: "sys_history st \<subseteq> sys_history y"
+      using history_keeps_writes[OF step(1)] by blast
+    have mono: "sys_history y \<subseteq> sys_history z"
+      by (rule system_step_history_mono(1)[OF step(2)])
+    have op_mono: "pts_operation (sys_terms y) \<le> pts_operation (sys_terms z)"
+      by (rule system_reachable_operation_term_monotone[OF ry step(2)])
+    have new_z: "\<forall>v' \<in> sys_history z. v' \<notin> sys_history st \<longrightarrow>
+                   (\<forall>v \<in> sys_history st. wr_term v < wr_term v')"
+    proof (intro ballI impI)
+      fix v' v
+      assume v': "v' \<in> sys_history z" "v' \<notin> sys_history st" and v: "v \<in> sys_history st"
+      show "wr_term v < wr_term v'"
+      proof (cases "v' \<in> sys_history y")
+        case True
+        then show ?thesis using new_y v'(2) v by blast
+      next
+        case False
+        then have "rt_primary_mode (sys_tracker y) \<and> wr_term v' = pts_operation (sys_terms y)"
+          using system_step_history_new[OF step(2) v'(1)] by blast
+        then show ?thesis using pm_y v by auto
+      qed
+    qed
+    have pm_z: "rt_primary_mode (sys_tracker z) \<longrightarrow>
+                  (\<forall>v \<in> sys_history st. wr_term v < pts_operation (sys_terms z))"
+    proof
+      assume pz: "rt_primary_mode (sys_tracker z)"
+      show "\<forall>v \<in> sys_history st. wr_term v < pts_operation (sys_terms z)"
+      proof (cases "rt_primary_mode (sys_tracker y)")
+        case True
+        then show ?thesis using pm_y op_mono by (auto intro: less_le_trans)
+      next
+        case False
+        have "\<forall>v \<in> sys_history z. wr_term v < pts_operation (sys_terms z)"
+          by (rule primary_mode_entry_above_history[OF ry step(2) False pz])
+        then show ?thesis using sub_y mono by blast
+      qed
+    qed
+    show ?case using rz new_z pm_z by blast
+  qed
+  then show ?thesis using w w' by blast
+qed
+
+corollary writes_after_crash_use_higher_term:
+  assumes r: "system_reachable st" and step: "system_step st st1"
+    and p: "sys_primary_aid st = Some p" "p \<notin> sys_crashed_copies st"
+      "p \<in> sys_crashed_copies st1"
+    and run: "system_step\<^sup>*\<^sup>* st1 st2"
+    and w: "w \<in> sys_history st" and w2: "w2 \<in> sys_history st2" "w2 \<notin> sys_history st1"
+  shows "wr_term w < wr_term w2"
+proof -
+  have out: "\<not> rt_primary_mode (sys_tracker st1)"
+    using crash_resets_primary_node[OF step p]
+    by (auto simp: replication_tracker_initial_def system_hand_over_primary_def)
+  have w1: "w \<in> sys_history st1"
+    using w system_step_history_mono(1)[OF step] by blast
+  show ?thesis
+    by (rule writes_after_primary_mode_ends_use_higher_term[OF
+               document_write_system.reachable_step[OF r step] out run w1 w2])
+qed
+
+text \<open>
+  T3 over the write history. The current version of a document is the version
+  of a write in the history (\<open>system_current_version_in_history\<close>), so a
+  compare-and-set write is accepted only when its seqno and term name a write
+  in the history: an index of the same document whose version is the
+  document's current one. Under the internal version type with no expected
+  version, that is also enough. The history covers the whole run, so the
+  criterion holds across every crash and restart, and by
+  \<open>history_seqno_term_unique\<close> the write a seqno and term name is unique.
+\<close>
+
+theorem seqno_occ_accept_names_history_write:
+  assumes r: "system_reachable st"
+    and cas: "pwr_if_seq_no req = Some if_seq_no"
+      "pwr_if_primary_term req = Some if_primary_term"
+    and acc: "fst (primary_write_step req pt (sys_primary st)) = Primary_accept"
+  shows "\<exists>w \<in> sys_history st. wr_id w = pwr_id req \<and> wr_kind w = Primary_index
+           \<and> wr_seq_no w = if_seq_no \<and> wr_term w = if_primary_term
+           \<and> system_current_version st (pwr_id req) = Some (receipt_version w)"
+proof -
+  have "system_primary_occ_ok st req"
+    using acc by (simp add: system_primary_occ_ok_def primary_write_step_outcome)
+  then obtain v where cur: "system_current_version st (pwr_id req) = Some v"
+    and nd: "\<not> is_delete_version v" and sv: "lvv_seq_no v = if_seq_no"
+    and tv: "lvv_primary_term v = if_primary_term"
+    using seqno_occ_matches_current_version[OF cas]
+    by (auto simp: current_not_found_or_deleted_def current_seq_no_def
+                   current_primary_term_def
+             split: option.splits)
+  obtain w where w: "w \<in> sys_history st" "wr_id w = pwr_id req" "receipt_version w = v"
+    using system_current_version_in_history[OF r cur] by blast
+  have "wr_kind w = Primary_index \<and> wr_seq_no w = if_seq_no \<and> wr_term w = if_primary_term"
+    using w(3) nd sv tv
+    by (cases "wr_kind w") (auto simp: receipt_version_def is_delete_version_def)
+  with w cur show ?thesis by blast
+qed
+
+theorem seqno_occ_on_history:
+  assumes r: "system_reachable st"
+    and cas: "pwr_if_seq_no req = Some if_seq_no"
+      "pwr_if_primary_term req = Some if_primary_term"
+      "pwr_version_type req = Version_internal" "pwr_version req = versions_match_any"
+  shows "fst (primary_write_step req pt (sys_primary st)) = Primary_accept
+         \<longleftrightarrow> (\<exists>w \<in> sys_history st. wr_id w = pwr_id req \<and> wr_kind w = Primary_index
+                \<and> wr_seq_no w = if_seq_no \<and> wr_term w = if_primary_term
+                \<and> system_current_version st (pwr_id req) = Some (receipt_version w))"
+proof (rule iffI)
+  assume "fst (primary_write_step req pt (sys_primary st)) = Primary_accept"
+  then show "\<exists>w \<in> sys_history st. wr_id w = pwr_id req \<and> wr_kind w = Primary_index
+               \<and> wr_seq_no w = if_seq_no \<and> wr_term w = if_primary_term
+               \<and> system_current_version st (pwr_id req) = Some (receipt_version w)"
+    by (rule seqno_occ_accept_names_history_write[OF r cas(1,2)])
+next
+  assume "\<exists>w \<in> sys_history st. wr_id w = pwr_id req \<and> wr_kind w = Primary_index
+            \<and> wr_seq_no w = if_seq_no \<and> wr_term w = if_primary_term
+            \<and> system_current_version st (pwr_id req) = Some (receipt_version w)"
+  then obtain w where k: "wr_kind w = Primary_index" and s: "wr_seq_no w = if_seq_no"
+    and t: "wr_term w = if_primary_term"
+    and cur: "system_current_version st (pwr_id req) = Some (receipt_version w)"
+    by blast
+  have "primary_occ_ok (primary_current_version (sys_primary st) (pwr_id req)) req"
+    unfolding primary_cas_ok_iff[OF cas]
+    using cur k s t by (simp add: system_current_version_def receipt_version_def
+                                  is_delete_version_def)
+  then show "fst (primary_write_step req pt (sys_primary st)) = Primary_accept"
+    by (simp add: primary_write_step_outcome primary_write_ok_def)
+qed
+
+corollary seqno_occ_names_history_write:
+  assumes r: "system_reachable st" and w: "w \<in> sys_history st"
+    and cas: "pwr_if_seq_no req = Some (wr_seq_no w)"
+      "pwr_if_primary_term req = Some (wr_term w)"
+      "pwr_version_type req = Version_internal" "pwr_version req = versions_match_any"
+  shows "fst (primary_write_step req pt (sys_primary st)) = Primary_accept
+         \<longleftrightarrow> wr_id w = pwr_id req \<and> wr_kind w = Primary_index
+             \<and> system_current_version st (pwr_id req) = Some (receipt_version w)"
+proof -
+  have u: "w' = w"
+    if "w' \<in> sys_history st" "wr_seq_no w' = wr_seq_no w" "wr_term w' = wr_term w" for w'
+    using history_seqno_term_unique[OF r that(1) w that(2,3)] .
+  show ?thesis
+    using seqno_occ_on_history[OF r cas, of pt] w u by blast
+qed
+
+corollary seqno_occ_unknown_rejected:
+  assumes r: "system_reachable st"
+    and cas: "pwr_if_seq_no req = Some if_seq_no"
+      "pwr_if_primary_term req = Some if_primary_term"
+    and none: "\<forall>w \<in> sys_history st. wr_seq_no w = if_seq_no \<longrightarrow> wr_term w \<noteq> if_primary_term"
+  shows "fst (primary_write_step req pt (sys_primary st)) \<noteq> Primary_accept"
+  using seqno_occ_accept_names_history_write[OF r cas, of pt] none by blast
+
+text \<open>
+  Non-vacuity of the write history (FIDELITY_GAPS A6). Under ASYNC, \<open>p\<close> acks
+  a write \<open>w\<close> of \<open>d\<close> with seqno 0 before any translog sync, and its node
+  crashes, so \<open>p\<close>'s store has lost \<open>w\<close>. The master fails \<open>p\<close> and
+  allocates it again from its store at a higher term; \<open>p\<close> restarts with
+  nothing to replay and accepts a new write \<open>w2\<close> of \<open>d\<close>, which gets seqno 0
+  again, at the higher term. The ack record still has \<open>w\<close>, the history has
+  both writes, and a compare-and-set naming \<open>w\<close>'s seqno and term is
+  rejected: the document's current version is \<open>w2\<close>'s.
+\<close>
+
+lemma a6_history_witness:
+  fixes p :: allocation_id and t :: primary_term and d :: document_id
+    and c c2 :: document_content
+  shows "\<exists>st0 st1 st2 w w2.
+           system_reachable st0 \<and> sys_durability st0 = Durability_async
+           \<and> w \<in> sys_acked_writes st0 \<and> sys_primary_aid st0 = Some p
+           \<and> system_step st0 st1 \<and> p \<in> sys_crashed_copies st1
+           \<and> \<not> store_has_op (system_durable_store st1 p)
+                 (translog_op_of_replica_op (replica_op_of_receipt w))
+           \<and> system_step\<^sup>*\<^sup>* st1 st2 \<and> sys_primary_aid st2 = Some p
+           \<and> w \<in> sys_ack_history st2 \<and> w \<in> sys_history st2
+           \<and> w2 \<in> sys_accepted_writes st2 \<and> w2 \<in> sys_history st2
+           \<and> wr_id w2 = wr_id w \<and> wr_seq_no w2 = wr_seq_no w \<and> wr_term w < wr_term w2
+           \<and> system_current_version st2 (wr_id w) = Some (receipt_version w2)
+           \<and> (\<forall>req pt. pwr_id req = wr_id w \<longrightarrow> pwr_if_seq_no req = Some (wr_seq_no w)
+                \<longrightarrow> pwr_if_primary_term req = Some (wr_term w)
+                \<longrightarrow> fst (primary_write_step req pt (sys_primary st2)) \<noteq> Primary_accept)"
+proof -
+  obtain s0 w where r0: "system_reachable s0" and acked: "w \<in> sys_acked_writes s0"
+    and ackh: "w \<in> sys_ack_history s0"
+    and w: "wr_id w = d" "wr_kind w = Primary_index" "wr_seq_no w = 0" "wr_term w = Suc t"
+      "wr_content w = c"
+    and s0: "sys_primary_aid s0 = Some p" "sys_crashed_copies s0 = {}"
+      "sys_stores s0 p = empty_store" "sys_durability s0 = Durability_async"
+    and tl0: "tl_ops (pes_translog (sys_primary s0)) =
+       [Translog_location 1 0 1 \<mapsto> translog_op_of_replica_op (replica_op_of_receipt w)]"
+      "tl_synced (pes_translog (sys_primary s0)) = None"
+    and routing0: "srv_assigned (sys_routing s0) = {p}" "srv_serving (sys_routing s0) = {p}"
+      "srv_primary (sys_routing s0) = Some p" "srv_failed (sys_routing s0) = {}"
+      "rt_in_sync (srv_tracker (sys_routing s0)) = {p}"
+      "srv_primary_term (sys_routing s0) = Suc t"
+      "srv_relocation_target (sys_routing s0) = None"
+    and alloc0: "sys_used_allocations s0 = {p}" "sys_retired_allocations s0 = {}"
+    by (rule a6_ack_state)
+  text \<open>\<open>p\<close>'s node crashes before any sync.\<close>
+  define s1 where "s1 =
+    s0\<lparr>
+      sys_stores := (sys_stores s0)(p :=
+        store_after_crash (sys_stores s0 p) (pes_translog (sys_primary s0))),
+      sys_crashed_copies := insert p (sys_crashed_copies s0),
+      sys_primary := primary_engine_initial,
+      sys_primary_aid := None,
+      sys_tracker := replication_tracker_initial no_ops_performed,
+      sys_permits := operation_permits_initial,
+      sys_promotion := None,
+      sys_relocation := None,
+      sys_held_doc_ids := {},
+      sys_realtime := realtime_get_initial,
+      sys_listeners := refresh_listeners_initial,
+      sys_msu := msu_initial,
+      sys_after_write := None,
+      sys_replica_after_writes := (\<lambda>_. Map.empty),
+      sys_replications := Map.empty,
+      sys_accepted_writes := {},
+      sys_acked_writes := {},
+      sys_refreshed_writes := {},
+      sys_restored_versions := Map.empty
+    \<rparr>"
+  have st1: "system_step s0 s1"
+    unfolding s1_def by (rule sys_crash_primary[OF s0(1)])
+  have dead1: "p \<in> sys_crashed_copies s1"
+    by (simp add: s1_def)
+  have lost: "\<not> store_has_op (system_durable_store s1 p)
+                 (translog_op_of_replica_op (replica_op_of_receipt w))"
+    using translog_durable_unsynced[OF tl0(2)]
+    by (simp add: s1_def system_durable_store_def store_has_op_def)
+  text \<open>The master fails \<open>p\<close>; as the last active copy it stays in-sync.\<close>
+  define cv where "cv = cluster_state_value (srv_cluster (sys_routing s1))"
+  define s2 where "s2 =
+    s1\<lparr>sys_routing :=
+          fail_and_promote p None (\<lambda>x. Some x) (Cluster_state_success cv) (sys_routing s1)\<rparr>"
+  have st2: "system_step s1 s2"
+    unfolding s2_def by (rule sys_fail_shard_copy)
+  have routing2: "srv_primary (sys_routing s2) = None" "srv_serving (sys_routing s2) = {}"
+    "srv_failed (sys_routing s2) = {p}" "srv_assigned (sys_routing s2) = {p}"
+    "rt_in_sync (srv_tracker (sys_routing s2)) = {p}"
+    "srv_primary_term (sys_routing s2) = Suc (Suc t)"
+    by (simp_all add: s2_def s1_def cv_def fail_and_promote_def active_primary_fails_def
+                      copy_failure_applies_def promoted_copy_def promotion_candidates_def
+                      fail_shard_copy_def routing0 cluster_state_rmw_allowed_def
+                      in_sync_after_removal_def copies_failed_with_def)
+  text \<open>The master allocates \<open>p\<close> from its store at the next term.\<close>
+  define s3 where "s3 = s2\<lparr>sys_routing := initialize_existing_primary p (sys_routing s2)\<rparr>"
+  have st3: "system_step s2 s3"
+    unfolding s3_def by (rule sys_master_initialize_existing_primary) (simp_all add: routing2)
+  have routing3: "srv_primary (sys_routing s3) = Some p" "srv_serving (sys_routing s3) = {}"
+    "srv_failed (sys_routing s3) = {}" "srv_assigned (sys_routing s3) = {p}"
+    "rt_in_sync (srv_tracker (sys_routing s3)) = {p}"
+    "srv_primary_term (sys_routing s3) = Suc (Suc (Suc t))"
+    "p \<in> system_initializing_copies s3"
+    by (simp_all add: s3_def routing2 system_initializing_copies_def)
+  define db where "db = sys_stores s3 p"
+  have s3_simps: "sys_primary_aid s3 = None" "p \<in> sys_crashed_copies s3"
+    "sys_stores s3 p = db" "sys_crashed_copies s3 = {p}" "sys_retired_allocations s3 = {}"
+    by (simp_all add: s3_def s2_def s1_def s0 alloc0 db_def)
+  have db: "db = store_after_crash empty_store (pes_translog (sys_primary s0))"
+    by (simp add: db_def s3_def s2_def s1_def s0)
+  have db_fields: "tl_ops (db_translog db) = Map.empty"
+    "db_local_checkpoint db = no_ops_performed" "db_max_seq_no db = no_ops_performed"
+    by (simp_all add: db translog_durable_unsynced[OF tl0(2)] empty_store_def)
+  have replay_locs: "store_replay_locations db = {}"
+    by (simp add: store_replay_locations_def db_fields)
+  text \<open>\<open>p\<close> restarts from its store, which has nothing to replay.\<close>
+  define s4 where "s4 = system_restart_from_store p [] s3"
+  have st4: "system_step s3 s4"
+    unfolding s4_def
+    by (rule sys_restart_from_store) (simp_all add: routing3 s3_simps replay_locs)
+  have fill_mono: "lcp_processed_checkpoint X \<le> lcp_processed_checkpoint (fill_seq_no_gaps_lcp X)"
+    for X
+    by (simp add: fill_seq_no_gaps_lcp_def lcp_apply_gap_noops_def
+                  lcp_set_processed_checkpoint_def Let_def)
+  have lcp4: "lcp_max_seq_no (pes_lcp (sys_primary s4)) = no_ops_performed"
+    "no_ops_performed \<le> lcp_processed_checkpoint (pes_lcp (sys_primary s4))"
+    using fill_mono[of "store_lcp db"]
+    by (simp_all add: s4_def system_restart_from_store_def s3_simps restarted_primary_def
+                      engine_of_replica_def restart_engine_def store_engine_def store_lcp_def
+                      db_fields)
+  have vm4: "pes_version_map (sys_primary s4) = lvm_initial"
+    by (simp add: s4_def system_restart_from_store_def s3_simps restarted_primary_def
+                  engine_of_replica_def restart_engine_def store_engine_def)
+  have s4_simps: "sys_routing s4 = sys_routing s3" "sys_primary_aid s4 = Some p"
+    "sys_terms s4 = primary_terms_initial (Suc (Suc (Suc t)))"
+    "sys_tracker s4 = replication_tracker_initial no_ops_performed"
+    "sys_promotion s4 = None" "sys_retired_allocations s4 = {}"
+    "sys_listeners s4 = refresh_listeners_initial" "sys_held_doc_ids s4 = {}"
+    "sys_permits s4 = operation_permits_initial" "sys_crashed_copies s4 = {}"
+    by (simp_all add: s4_def system_restart_from_store_def routing3 s3_simps)
+  text \<open>\<open>p\<close> finishes its recovery, the master starts it and it activates.\<close>
+  define s5 where "s5 =
+    s4\<lparr>sys_listeners := public_shard_refresh (enable_refresh_listeners (sys_listeners s4)),
+        sys_refreshed_writes := sys_accepted_writes s4\<rparr>"
+  have st5: "system_step s4 s5"
+    unfolding s5_def
+    by (rule sys_primary_post_recovery) (simp add: s4_simps refresh_listeners_initial_def)
+  define s6 where "s6 = s5\<lparr>sys_routing := start_replica p (sys_routing s5)\<rparr>"
+  have st6: "system_step s5 s6"
+    unfolding s6_def
+    by (rule sys_master_start_primary)
+       (simp_all add: s5_def s4_simps routing3 system_initializing_copies_def
+                      primary_terms_initial_def public_shard_refresh_preserves_allowed
+                      enable_refresh_listeners_def)
+  define lc where "lc = lcp_processed_checkpoint (pes_lcp (sys_primary s6))"
+  have lc: "no_ops_performed \<le> lc"
+    using lcp4(2) by (simp add: lc_def s6_def s5_def)
+  have "\<exists>T. activate_primary_mode p lc (sys_tracker s6) = Some T"
+    using lc
+    by (simp add: activate_primary_mode_def s6_def s5_def s4_simps
+                  replication_tracker_initial_def no_ops_performed_def)
+  then obtain T where T: "activate_primary_mode p lc (sys_tracker s6) = Some T"
+    by blast
+  have modeT: "rt_primary_mode T"
+    using T
+    by (auto simp: activate_primary_mode_def advance_global_checkpoint_def
+                   update_local_checkpoint_def add_in_sync_def clear_pending_in_sync_def
+             split: if_splits)
+  define s7 where "s7 = s6\<lparr>sys_tracker := T\<rparr>"
+  have st7: "system_step s6 s7"
+    unfolding s7_def
+    by (rule sys_tracker_activate_primary[OF T])
+       (simp_all add: lc_def s6_def s5_def s4_simps routing3 primary_terms_initial_def)
+  text \<open>\<open>p\<close> takes the uid lock and a permit, and accepts a new write of \<open>d\<close>.\<close>
+  define req2 where "req2 =
+    \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
+     pwr_if_primary_term = None,
+     pwr_auto_id_timestamp = unset_auto_generated_timestamp,
+     pwr_is_retry = False, pwr_origin = Origin_primary,
+     pwr_version_type = Version_internal, pwr_version = versions_match_any,
+     pwr_content = c2\<rparr>"
+  have req2_fields: "pwr_id req2 = d" "pwr_kind req2 = Primary_index"
+    by (simp_all add: req2_def)
+  define s8 where "s8 = s7\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s7)\<rparr>"
+  have st8: "system_step s7 s8"
+    unfolding s8_def
+    by (rule sys_acquire_doc_lock)
+       (simp add: s7_def s6_def s5_def s4_simps holds_doc_id_lock_def)
+  define s9 where "s9 =
+    s8\<lparr>sys_permits := (sys_permits s8)\<lparr>op_active := op_active (sys_permits s8) + 1\<rparr>\<rparr>"
+  have st9: "system_step s8 s9"
+    unfolding s9_def
+    by (rule sys_permits_try_acquire[where acquired = True])
+       (simp_all add: s8_def s7_def s6_def s5_def s4_simps modeT operation_permits_initial_def
+                      try_acquire_permit_def)
+  have s9_simps: "sys_held_doc_ids s9 = {d}" "op_active (sys_permits s9) = 1"
+    "rt_primary_mode (sys_tracker s9)"
+    "sys_terms s9 = primary_terms_initial (Suc (Suc (Suc t)))"
+    "sys_primary s9 = sys_primary s4" "sys_primary_aid s9 = Some p"
+    by (simp_all add: s9_def s8_def s7_def s6_def s5_def s4_simps modeT
+                      operation_permits_initial_def)
+  define s10 where "s10 = system_apply_primary_write req2 (Suc (Suc (Suc t))) s9"
+  have st10: "system_step s9 s10"
+    unfolding s10_def
+  proof (rule sys_primary_write_locked)
+    show "holds_doc_id_lock (sys_held_doc_ids s9) (pwr_id req2)"
+      by (simp add: s9_simps req2_def holds_doc_id_lock_def)
+    show "op_active (sys_permits s9) > 0"
+      by (simp add: s9_simps)
+    show "rt_primary_mode (sys_tracker s9)"
+      by (simp add: s9_simps)
+    show "Suc (Suc (Suc t)) = pts_operation (sys_terms s9)"
+      by (simp add: s9_simps primary_terms_initial_def)
+    show "primary_append_only_fresh req2 (sys_primary s9)"
+      by (simp add: primary_append_only_fresh_def req2_def primary_auto_id_step_def
+                    plan_auto_id_index_mode_def can_optimize_add_document_def
+                    has_auto_generated_id_def)
+  qed
+  have occ2: "primary_write_ok (sys_primary s9) req2"
+    by (simp add: req2_def primary_write_ok_def primary_occ_ok_def primary_if_seq_ok_def
+                  primary_version_ok_def is_version_conflict_for_writes_def)
+  define w2 where "w2 =
+    write_receipt_of req2 (Suc (Suc (Suc t))) (lcp_max_seq_no (pes_lcp (sys_primary s9)) + 1)
+      (primary_assigned_version req2 (sys_primary s9))"
+  have acc10: "w2 \<in> sys_accepted_writes s10"
+    using system_apply_primary_write_accept(2)[OF occ2, of "Suc (Suc (Suc t))"]
+    by (simp add: s10_def w2_def)
+  have wh2: "w2 \<in> sys_history s10"
+    using system_apply_primary_write_history(2)[OF occ2, of "Suc (Suc (Suc t))"]
+    by (simp add: s10_def w2_def)
+  have w2_fields: "wr_id w2 = wr_id w" "wr_seq_no w2 = wr_seq_no w" "wr_term w < wr_term w2"
+    using lcp4(1)
+    by (simp_all add: w2_def write_receipt_of_def req2_fields w s9_simps no_ops_performed_def)
+  have fresh2: "fst (primary_auto_id_step req2 (pes_auto_id (sys_primary s9))) =
+                  Some Lucene_add_document
+                \<longrightarrow> lvm_get (pes_version_map (sys_primary s9)) (pwr_id req2) = None"
+    using vm4
+    by (simp add: s9_simps lvm_get_def lvm_get_for_write_def lvm_initial_def
+                  version_lookup_empty_def)
+  have cur10: "system_current_version s10 (wr_id w) = Some (receipt_version w2)"
+    using primary_accept_current_version[OF fresh2, of "Suc (Suc (Suc t))"]
+      system_apply_primary_write_accept(1)[OF occ2, of "Suc (Suc (Suc t))"]
+    by (simp add: system_current_version_def s10_def receipt_version_def w2_def
+                  write_receipt_of_def req2_fields w)
+  have rej: "fst (primary_write_step req pt (sys_primary s10)) \<noteq> Primary_accept"
+    if "pwr_id req = wr_id w" "pwr_if_seq_no req = Some (wr_seq_no w)"
+      "pwr_if_primary_term req = Some (wr_term w)" for req pt
+  proof -
+    have cur: "current_primary_term (system_current_version s10 (pwr_id req)) =
+                 Some (Suc (Suc (Suc t)))"
+      using cur10 that(1)
+      by (simp add: current_primary_term_def receipt_version_def w2_def
+                    write_receipt_of_def req2_fields)
+    have ne: "Suc (Suc (Suc t)) \<noteq> wr_term w"
+      using w(4) by simp
+    show ?thesis
+      using seqno_occ_rejects_other_primary_term(2)[OF that(2,3) cur ne] by simp
+  qed
+  have aid10: "sys_primary_aid s10 = Some p"
+    by (simp add: s10_def s9_simps system_apply_primary_write_preserves_allocation_fields)
+  have run1: "system_step\<^sup>*\<^sup>* s1 s4"
+    using st2 st3 st4 by (meson converse_rtranclp_into_rtranclp r_into_rtranclp)
+  have run2: "system_step\<^sup>*\<^sup>* s4 s10"
+    using st5 st6 st7 st8 st9 st10
+    by (meson converse_rtranclp_into_rtranclp r_into_rtranclp)
+  have run: "system_step\<^sup>*\<^sup>* s1 s10"
+    using run1 run2 by (rule rtranclp_trans)
+  have keep: "sys_history s0 \<subseteq> sys_history s10 \<and> sys_ack_history s0 \<subseteq> sys_ack_history s10"
+    by (rule history_keeps_writes[OF converse_rtranclp_into_rtranclp[OF st1 run]])
+  have wh0: "w \<in> sys_history s0"
+    using ack_record_in_history(3)[OF r0] ackh by blast
+  have facts10: "w \<in> sys_ack_history s10" "w \<in> sys_history s10"
+    using keep ackh wh0 by blast+
+  have "system_reachable s0 \<and> sys_durability s0 = Durability_async
+           \<and> w \<in> sys_acked_writes s0 \<and> sys_primary_aid s0 = Some p
+           \<and> system_step s0 s1 \<and> p \<in> sys_crashed_copies s1
+           \<and> \<not> store_has_op (system_durable_store s1 p)
+                 (translog_op_of_replica_op (replica_op_of_receipt w))
+           \<and> system_step\<^sup>*\<^sup>* s1 s10 \<and> sys_primary_aid s10 = Some p
+           \<and> w \<in> sys_ack_history s10 \<and> w \<in> sys_history s10
+           \<and> w2 \<in> sys_accepted_writes s10 \<and> w2 \<in> sys_history s10
+           \<and> wr_id w2 = wr_id w \<and> wr_seq_no w2 = wr_seq_no w \<and> wr_term w < wr_term w2
+           \<and> system_current_version s10 (wr_id w) = Some (receipt_version w2)
+           \<and> (\<forall>req pt. pwr_id req = wr_id w \<longrightarrow> pwr_if_seq_no req = Some (wr_seq_no w)
+                \<longrightarrow> pwr_if_primary_term req = Some (wr_term w)
+                \<longrightarrow> fst (primary_write_step req pt (sys_primary s10)) \<noteq> Primary_accept)"
+    using r0 s0(4) acked s0(1) st1 dead1 lost run aid10 facts10 acc10 wh2 w2_fields cur10 rej
+    by blast
+  then show ?thesis by blast
 qed
 
 subsection \<open>T2 across disruption (M42)\<close>
@@ -2791,7 +3412,8 @@ proof -
     using op8_fields(5,6) op9_copies
     by (simp add: system_ack_ok_def s9_def s8w_simps replication_may_ack_iff op9_def
                   copy_action_pending_def)
-  define s10 where "s10 = s9\<lparr>sys_acked_writes := insert w (sys_acked_writes s9)\<rparr>"
+  define s10 where "s10 = s9\<lparr>sys_acked_writes := insert w (sys_acked_writes s9),
+                                sys_ack_history := insert w (sys_ack_history s9)\<rparr>"
   have "system_step s9 s10"
     unfolding s10_def by (rule sys_ack_write[OF ack9])
   with r9 have r10: "system_reachable s10"
@@ -2847,7 +3469,8 @@ proof -
     using op8_fields(5,6) op10'_copies
     by (simp add: system_ack_ok_def s10'_def s9'_def s8_simps replication_may_ack_iff
                   op10'_def op9'_def copy_action_pending_def)
-  define s11' where "s11' = s10'\<lparr>sys_acked_writes := insert w (sys_acked_writes s10')\<rparr>"
+  define s11' where "s11' = s10'\<lparr>sys_acked_writes := insert w (sys_acked_writes s10'),
+                                    sys_ack_history := insert w (sys_ack_history s10')\<rparr>"
   have "system_step s10' s11'"
     unfolding s11'_def by (rule sys_ack_write[OF ack10'])
   with r10' have r11': "system_reachable s11'"
@@ -3068,7 +3691,8 @@ proof -
     using op8_fields(5,6) op9_copies
     by (simp add: system_ack_ok_def s9_def s8w_simps replication_may_ack_iff op9_def
                   copy_action_pending_def)
-  define s10 where "s10 = s9\<lparr>sys_acked_writes := insert w (sys_acked_writes s9)\<rparr>"
+  define s10 where "s10 = s9\<lparr>sys_acked_writes := insert w (sys_acked_writes s9),
+                                sys_ack_history := insert w (sys_ack_history s9)\<rparr>"
   have "system_step s9 s10"
     unfolding s10_def by (rule sys_ack_write[OF ack9])
   with r9 have r10: "system_reachable s10"
@@ -3576,7 +4200,8 @@ proof -
     by (simp_all add: s6_def s5_simps acc5 prim5)
   have ack6: "system_ack_ok s6 w"
     using ack_op6 by (simp add: system_ack_ok_def op6_s6 s6_simps)
-  define s7 where "s7 = s6\<lparr>sys_acked_writes := insert w (sys_acked_writes s6)\<rparr>"
+  define s7 where "s7 = s6\<lparr>sys_acked_writes := insert w (sys_acked_writes s6),
+                              sys_ack_history := insert w (sys_ack_history s6)\<rparr>"
   have "system_step s6 s7"
     unfolding s7_def by (rule sys_ack_write[OF ack6])
   with r6 have r7: "system_reachable s7"
@@ -4344,7 +4969,8 @@ proof -
     using op8_fields(5,6) op9_copies may_p
     by (simp add: system_ack_ok_def s10c_def s10b_def s10a_def s9_def s8y_simps
                   replication_may_ack_iff op9_def copy_action_pending_def)
-  define s11 where "s11 = s10c\<lparr>sys_acked_writes := insert w (sys_acked_writes s10c)\<rparr>"
+  define s11 where "s11 = s10c\<lparr>sys_acked_writes := insert w (sys_acked_writes s10c),
+                                  sys_ack_history := insert w (sys_ack_history s10c)\<rparr>"
   have "system_step s10c s11"
     unfolding s11_def by (rule sys_ack_write[OF ack10])
   with r10c have r11: "system_reachable s11"
