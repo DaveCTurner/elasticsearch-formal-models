@@ -496,4 +496,251 @@ next
     by blast
 qed
 
+subsection \<open>What a copy of the line shows\<close>
+
+definition copy_version :: "replica_engine_state \<Rightarrow> document_id \<Rightarrow> live_version_value option" where
+  "copy_version e = resolve_doc_version (res_version_map e) (res_lucene e)"
+
+definition engine_shows :: "replica_engine_state \<Rightarrow> write_receipt \<Rightarrow> bool" where
+  "engine_shows e w \<longleftrightarrow>
+     primary_realtime_get (engine_of_replica e) (wr_id w) = write_get_result w
+     \<and> lucene_docs (res_lucene e) (wr_id w) = write_search_result w"
+
+definition latest_processed :: "system_state \<Rightarrow> allocation_id \<Rightarrow> write_receipt \<Rightarrow> bool" where
+  "latest_processed st aid w \<longleftrightarrow>
+     w \<in> sys_accepted_writes st \<and> copy_has_processed st aid w
+     \<and> (\<forall>w' \<in> sys_accepted_writes st. wr_id w' = wr_id w \<longrightarrow> copy_has_processed st aid w' \<longrightarrow>
+          wr_seq_no w' \<le> wr_seq_no w)"
+
+text \<open>
+  A copy of the line processed no seqno above the primary's max. For each
+  document on which it processed a write of the line it resolves the latest
+  such write's version, and its realtime get and Lucene show that write. For
+  each other document it resolves the version the line started from and
+  covers the writes the line kept. Its max seqno of updates covers the
+  earlier writes of each write it processed.
+\<close>
+
+definition line_copy_ok :: "system_state \<Rightarrow> allocation_id \<Rightarrow> bool" where
+  "line_copy_ok st aid \<longleftrightarrow>
+     (\<forall>s. lcp_has_processed (res_lcp (sys_replicas st aid)) s \<longrightarrow>
+        s \<le> lcp_max_seq_no (pes_lcp (sys_primary st)))
+     \<and> (\<forall>w. latest_processed st aid w \<longrightarrow>
+          wr_seq_no w \<le> lcp_max_seq_no (res_lcp (sys_replicas st aid))
+          \<and> copy_version (sys_replicas st aid) (wr_id w) = Some (receipt_version w)
+          \<and> engine_shows (sys_replicas st aid) w)
+     \<and> (\<forall>d. (\<forall>w \<in> sys_accepted_writes st. wr_id w = d \<longrightarrow> \<not> copy_has_processed st aid w) \<longrightarrow>
+          copy_version (sys_replicas st aid) d = sys_restored_versions st d
+          \<and> (\<forall>k \<in> sys_kept_writes st. wr_id k = d \<longrightarrow>
+               engine_covers_write (sys_history st) (sys_replicas st aid) k))
+     \<and> (\<forall>w \<in> sys_accepted_writes st. copy_has_processed st aid w \<longrightarrow>
+          (\<forall>w' \<in> earlier_writes (sys_accepted_writes st) w.
+             wr_seq_no w' \<le> res_msu (sys_replicas st aid)))"
+
+definition system_line_copies_ok :: "system_state \<Rightarrow> bool" where
+  "system_line_copies_ok st \<longleftrightarrow> (\<forall>aid \<in> sys_line_copies st. line_copy_ok st aid)"
+
+lemma receipt_version_seq_no [simp]: "lvv_seq_no (receipt_version w) = wr_seq_no w"
+  by (cases "wr_kind w") (simp_all add: receipt_version_def)
+
+lemma engine_shows_cong:
+  assumes "lvm_get (res_version_map e') (wr_id w) = lvm_get (res_version_map e) (wr_id w)"
+    and "lucene_docs (res_lucene e') (wr_id w) = lucene_docs (res_lucene e) (wr_id w)"
+  shows "engine_shows e' w = engine_shows e w"
+proof -
+  have "primary_realtime_get (engine_of_replica e') (wr_id w) =
+          primary_realtime_get (engine_of_replica e) (wr_id w)"
+    by (rule primary_realtime_get_cong) (simp_all add: engine_of_replica_def assms)
+  then show ?thesis using assms(2) by (simp add: engine_shows_def)
+qed
+
+lemma copy_version_cong:
+  assumes "lvm_get (res_version_map e') d = lvm_get (res_version_map e) d"
+    and "lucene_meta (res_lucene e') d = lucene_meta (res_lucene e) d"
+  shows "copy_version e' d = copy_version e d"
+  using assms
+  by (simp add: copy_version_def resolve_doc_version_def lucene_version_of_def split: option.split)
+
+lemma engine_covers_write_mono:
+  assumes cov: "engine_covers_write ws e k" and ws: "ws \<subseteq> ws'"
+    and vm: "lvm_get (res_version_map e') (wr_id k) = lvm_get (res_version_map e) (wr_id k)"
+    and docs: "lucene_docs (res_lucene e') (wr_id k) = lucene_docs (res_lucene e) (wr_id k)"
+    and mx: "lcp_max_seq_no (res_lcp e) \<le> lcp_max_seq_no (res_lcp e')"
+  shows "engine_covers_write ws' e' k"
+proof -
+  have "primary_realtime_get (engine_of_replica e') (wr_id k) =
+          primary_realtime_get (engine_of_replica e) (wr_id k)"
+    by (rule primary_realtime_get_cong) (simp_all add: engine_of_replica_def vm docs)
+  then show ?thesis using cov ws docs mx by (fastforce simp: engine_covers_write_def)
+qed
+
+lemma engine_shows_covers:
+  assumes "wl \<in> ws" "wr_id wl = wr_id w" "wl = w \<or> wr_seq_no w < wr_seq_no wl"
+    and "wr_seq_no wl \<le> lcp_max_seq_no (res_lcp e)" and "engine_shows e wl"
+  shows "engine_covers_write ws e w"
+  unfolding engine_covers_write_def
+  using assms by (intro bexI[of _ wl]) (auto simp: engine_shows_def)
+
+lemma realtime_get_lucene_docs:
+  assumes ok: "pes_parts_ok p" and get: "primary_realtime_get p d = write_get_result w"
+  shows "lucene_docs (pes_lucene p) d = write_search_result w"
+proof (cases "lvm_get (pes_version_map p) d")
+  case None
+  then show ?thesis
+    using get
+    by (cases "wr_kind w"; cases "lucene_docs (pes_lucene p) d")
+       (simp_all add: primary_realtime_get_def internal_searcher_get_def write_get_result_def
+                      write_search_result_def)
+next
+  case (Some v)
+  show ?thesis
+  proof (cases "is_delete_version v")
+    case True
+    then have "lucene_docs (pes_lucene p) d = None"
+      using ok Some by (auto simp: engine_parts_ok_def)
+    moreover have "wr_kind w = Primary_delete"
+      using get Some True
+      by (cases "wr_kind w") (simp_all add: primary_realtime_get_def write_get_result_def)
+    ultimately show ?thesis by (simp add: write_search_result_def)
+  next
+    case False
+    then show ?thesis
+      using get Some
+      by (cases "wr_kind w"; cases "lucene_docs (pes_lucene p) d")
+         (simp_all add: primary_realtime_get_def internal_searcher_get_def write_get_result_def
+                        write_search_result_def)
+  qed
+qed
+
+lemma latest_processed_exists:
+  assumes fin: "finite (sys_accepted_writes st)" and w: "w \<in> sys_accepted_writes st"
+    and p: "copy_has_processed st aid w"
+  shows "\<exists>wl. latest_processed st aid wl \<and> wr_id wl = wr_id w \<and> wr_seq_no w \<le> wr_seq_no wl"
+proof -
+  let ?S = "{w' \<in> sys_accepted_writes st. wr_id w' = wr_id w \<and> copy_has_processed st aid w'}"
+  have fs: "finite (wr_seq_no ` ?S)" by (rule finite_imageI) (use fin in auto)
+  have ne: "wr_seq_no ` ?S \<noteq> {}" using w p by auto
+  obtain wl where wl: "wl \<in> ?S" "wr_seq_no wl = Max (wr_seq_no ` ?S)"
+    using Max_in[OF fs ne] by auto
+  have ge: "wr_seq_no w' \<le> wr_seq_no wl" if "w' \<in> ?S" for w'
+    using wl(2) Max_ge[OF fs] that by auto
+  have "latest_processed st aid wl" using wl ge by (auto simp: latest_processed_def)
+  moreover have "wr_seq_no w \<le> wr_seq_no wl" using ge w p by auto
+  ultimately show ?thesis using wl(1) by auto
+qed
+
+lemma primary_current_version_initial:
+  "primary_current_version primary_engine_initial = Map.empty"
+  by (simp add: fun_eq_iff primary_current_version_def resolve_doc_version_def
+                lucene_version_of_def primary_engine_initial_def lucene_initial_def)
+
+lemma primary_current_version_lcp [simp]:
+  "primary_current_version (p\<lparr>pes_lcp := l\<rparr>) = primary_current_version p"
+  by (simp add: primary_current_version_def)
+
+text \<open>At a line start a copy that agrees with the new engine is a copy of the line.\<close>
+
+lemma line_copy_ok_at_line_start:
+  assumes start: "line_start_ok p ks (sys_history st) (sys_replicas st aid)"
+    and A': "sys_accepted_writes st' = {}" and K': "sys_kept_writes st' = ks"
+    and R': "sys_restored_versions st' = primary_current_version p"
+    and H': "sys_history st' = sys_history st" and rep': "sys_replicas st' = sys_replicas st"
+    and P': "lcp_max_seq_no (pes_lcp (sys_primary st')) = lcp_max_seq_no (pes_lcp p)"
+  shows "line_copy_ok st' aid"
+  using start
+  by (simp add: line_copy_ok_def line_start_ok_def latest_processed_def A' K' R' H' rep' P'
+                copy_version_def)
+
+text \<open>A copy given the primary's engine is a copy of the line.\<close>
+
+lemma line_copy_ok_of_primary:
+  assumes eng: "system_engines_ok st" and base: "system_line_base_ok st"
+    and wr: "system_write_receipts_ok st" and occ: "system_occ_history_ok st"
+    and msu: "system_msu_ok st" and pp: "system_primary_processed_ok st"
+    and kept: "system_kept_writes_ok st" and bounds: "system_seq_no_bounds_ok st"
+    and rep': "sys_replicas st' aid = replica_engine_of_primary (sys_primary st) gcp tr"
+    and A': "sys_accepted_writes st' = sys_accepted_writes st"
+    and K': "sys_kept_writes st' = sys_kept_writes st"
+    and R': "sys_restored_versions st' = sys_restored_versions st"
+    and H': "sys_history st' = sys_history st"
+    and P': "sys_primary st' = sys_primary st"
+  shows "line_copy_ok st' aid"
+proof -
+  let ?p = "sys_primary st"
+  let ?A = "sys_accepted_writes st"
+  let ?e = "replica_engine_of_primary ?p gcp tr"
+  have pok: "pes_parts_ok ?p" using eng by (simp add: system_engines_ok_def)
+  have proc: "copy_has_processed st' aid w \<longleftrightarrow> lcp_has_processed (pes_lcp ?p) (wr_seq_no w)" for w
+    by (simp add: copy_has_processed_def rep' replica_engine_of_primary_def)
+  have allp: "copy_has_processed st' aid w" if "w \<in> ?A" for w
+    using pp that proc by (simp add: system_primary_processed_ok_def)
+  have get: "primary_realtime_get (engine_of_replica ?e) d = system_realtime_get st d" for d
+    unfolding system_realtime_get_def
+    by (rule primary_realtime_get_cong)
+       (simp_all add: engine_of_replica_def replica_engine_of_primary_def)
+  have docs: "lucene_docs (res_lucene ?e) d = lucene_docs (pes_lucene ?p) d" for d
+    by (simp add: replica_engine_of_primary_def)
+  have cv: "copy_version ?e d = system_current_version st d" for d
+    by (simp add: copy_version_def system_current_version_def primary_current_version_def
+                  replica_engine_of_primary_def)
+  have mx: "lcp_max_seq_no (res_lcp ?e) = lcp_max_seq_no (pes_lcp ?p)"
+    by (simp add: replica_engine_of_primary_def)
+  have shows_of: "engine_shows ?e w'" if "system_realtime_get st (wr_id w') = write_get_result w'"
+    for w'
+    using that realtime_get_lucene_docs[OF pok, of "wr_id w'" w'] get docs
+    by (simp add: engine_shows_def system_realtime_get_def)
+  have c1: "\<forall>s. lcp_has_processed (res_lcp (sys_replicas st' aid)) s \<longrightarrow>
+              s \<le> lcp_max_seq_no (pes_lcp (sys_primary st'))"
+    using pok
+    by (auto simp: rep' P' replica_engine_of_primary_def engine_parts_ok_def lcp_bounded_processed)
+  have c2: "wr_seq_no w \<le> lcp_max_seq_no (res_lcp (sys_replicas st' aid))
+            \<and> copy_version (sys_replicas st' aid) (wr_id w) = Some (receipt_version w)
+            \<and> engine_shows (sys_replicas st' aid) w"
+    if lp: "latest_processed st' aid w" for w
+  proof -
+    have wA: "w \<in> ?A" using lp by (simp add: latest_processed_def A')
+    have last: "last_accepted_write ?A w"
+      using lp allp by (auto simp: latest_processed_def last_accepted_write_def A')
+    have le: "wr_seq_no w \<le> lcp_max_seq_no (pes_lcp ?p)"
+      using wr wA by (simp add: system_write_receipts_ok_def)
+    have cur: "system_current_version st (wr_id w) = Some (receipt_version w)"
+      using occ last by (simp add: system_occ_history_ok_def)
+    obtain w' where w': "w' \<in> ?A" "wr_id w' = wr_id w" "w' = w \<or> wr_seq_no w < wr_seq_no w'"
+        "system_realtime_get st (wr_id w) = write_get_result w'"
+      using wr wA by (auto simp: system_write_receipts_ok_def)
+    have "w' = w" using w' last by (auto simp: last_accepted_write_def)
+    then have "engine_shows ?e w" using shows_of w'(4) by simp
+    then show ?thesis using le cur cv mx by (simp add: rep')
+  qed
+  have c3: "copy_version (sys_replicas st' aid) d = sys_restored_versions st' d
+            \<and> (\<forall>k \<in> sys_kept_writes st'. wr_id k = d \<longrightarrow>
+                 engine_covers_write (sys_history st') (sys_replicas st' aid) k)"
+    if none: "\<forall>w \<in> sys_accepted_writes st'. wr_id w = d \<longrightarrow> \<not> copy_has_processed st' aid w" for d
+  proof -
+    have noA: "\<forall>w \<in> ?A. wr_id w \<noteq> d" using none allp A' by auto
+    have "copy_version ?e d = sys_restored_versions st d"
+      using occ noA cv by (simp add: system_occ_history_ok_def)
+    moreover have "engine_covers_write (sys_history st) ?e k"
+      if k: "k \<in> sys_kept_writes st" "wr_id k = d" for k
+    proof -
+      obtain w' where w': "w' \<in> sys_kept_writes st \<union> ?A" "wr_id w' = wr_id k"
+          "w' = k \<or> wr_seq_no k < wr_seq_no w'"
+          "system_realtime_get st (wr_id k) = write_get_result w'"
+        using kept k(1) by (auto simp: system_kept_writes_ok_def)
+      have w'K: "w' \<in> sys_kept_writes st" using w'(1,2) noA k(2) by auto
+      have "w' \<in> sys_history st" using base w'K by (auto simp: system_line_base_ok_def)
+      moreover have "wr_seq_no w' \<le> lcp_max_seq_no (res_lcp ?e)"
+        using kept w'K mx by (simp add: system_kept_writes_ok_def)
+      moreover have "engine_shows ?e w'" using shows_of w'(2,4) by simp
+      ultimately show ?thesis using w'(2,3) by (intro engine_shows_covers) auto
+    qed
+    ultimately show ?thesis by (simp add: rep' K' R' H')
+  qed
+  have c4: "\<forall>w \<in> sys_accepted_writes st'. copy_has_processed st' aid w \<longrightarrow>
+              (\<forall>w' \<in> earlier_writes (sys_accepted_writes st') w.
+                 wr_seq_no w' \<le> res_msu (sys_replicas st' aid))"
+    using msu by (auto simp: system_msu_ok_def A' rep' replica_engine_of_primary_def)
+  show ?thesis using c1 c2 c3 c4 by (simp add: line_copy_ok_def)
+qed
+
 end
