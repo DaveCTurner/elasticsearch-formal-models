@@ -2095,24 +2095,15 @@ next
       using sys_primary_translog_sync by simp
   qed (use sys_primary_translog_sync in simp_all)
 next
-  case (sys_after_write_sync awa)
+  case (sys_after_write_sync w awa loc)
   show ?thesis
   proof (rule system_own_stores_ok_frame[OF inv])
     fix x
     assume "x \<in> sys_own_stores st'" and ok: "engine_store_ok (sys_primary st) (sys_stores st x)"
     let ?pes = "sys_primary st"
-    let ?tr = "case awa_location awa of
-                 None \<Rightarrow> pes_translog ?pes
-               | Some loc \<Rightarrow> translog_sync_up_to loc (pes_translog ?pes)"
-    let ?s = "?pes\<lparr>pes_translog := ?tr\<rparr>"
+    let ?s = "?pes\<lparr>pes_translog := translog_sync_up_to loc (pes_translog ?pes)\<rparr>"
     have "engine_store_ok ?s (sys_stores st x)"
-    proof (cases "awa_location awa")
-      case None
-      then show ?thesis using ok by (simp add: engine_store_ok_def)
-    next
-      case (Some loc)
-      then show ?thesis using engine_store_ok_sync[OF ok, of loc] by simp
-    qed
+      using engine_store_ok_sync[OF ok, of loc] by simp
     then have "engine_store_ok
                  (?s\<lparr>pes_lcp := lcp_mark_persisted (lcp_processed_checkpoint (pes_lcp ?pes))
                                   (pes_lcp ?s)\<rparr>) (sys_stores st x)"
@@ -2703,7 +2694,7 @@ next
             \<open>auto simp: rls_searcher_force_refresh_for_wait_until force_refresh_preserves_allowed\<close>)
   qed
 next
-  case (sys_after_write_finish_refresh awa loc policy)
+  case (sys_after_write_finish_refresh w awa loc policy)
   show ?thesis
   proof (cases "rls_allowed (sys_listeners st) \<and> policy = Refresh_immediate")
     case True
@@ -2797,6 +2788,9 @@ text \<open>
   operation per append (\<^verbatim>\<open>TranslogWriter.add\<close>). A step appends at most one
   operation; the others copy, sync, filter or reopen a translog. So the
   operations a restart replays form a finite set on every reachable state.
+  M106: each of these translogs is bounded (\<open>translog_bounded\<close>): its
+  operations and its synced location lie below its next location, so an
+  append never lands on a location that holds an operation.
 \<close>
 
 definition translog_finite :: "translog \<Rightarrow> bool" where
@@ -2808,22 +2802,16 @@ definition system_translogs_finite :: "system_state \<Rightarrow> bool" where
      \<and> (\<forall>aid. translog_finite (res_translog (sys_replicas st aid)))
      \<and> (\<forall>aid. translog_finite (db_translog (sys_stores st aid)))"
 
-lemma translog_finite_simps [simp]:
-  "translog_finite translog_initial"
-  "translog_finite (translog_sync_up_to loc tr) = translog_finite tr"
-  "translog_finite (translog_reopen tr) = translog_finite tr"
-  "translog_finite (snd (translog_append op n tr)) = translog_finite tr"
-  by (simp_all add: translog_finite_def translog_initial_def translog_sync_up_to_def
-                    translog_append_ops)
+definition system_translogs_bounded :: "system_state \<Rightarrow> bool" where
+  "system_translogs_bounded st \<longleftrightarrow>
+     translog_bounded (pes_translog (sys_primary st))
+     \<and> (\<forall>aid. translog_bounded (res_translog (sys_replicas st aid)))
+     \<and> (\<forall>aid. translog_bounded (db_translog (sys_stores st aid)))"
 
-lemma translog_finite_durable:
-  assumes "translog_finite tr"
-  shows "translog_finite (translog_durable tr)"
-proof -
-  have "dom (tl_ops (translog_durable tr)) \<subseteq> dom (tl_ops tr)"
-    by (auto simp: translog_durable_def split: if_splits)
-  then show ?thesis using assms finite_subset unfolding translog_finite_def by blast
-qed
+lemma system_translogs_bounded_finite:
+  "system_translogs_bounded st \<Longrightarrow> system_translogs_finite st"
+  by (simp add: system_translogs_bounded_def system_translogs_finite_def translog_bounded_def
+                translog_finite_def)
 
 lemma translog_finite_fields:
   "pes_translog primary_engine_initial = translog_initial"
@@ -2836,79 +2824,81 @@ lemma translog_finite_fields:
                     engine_of_replica_def replica_engine_of_primary_def primary_commit_def
                     capture_baseline_def)
 
-lemma translog_finite_replica:
-  "translog_finite (res_translog (replica_add_to_translog op e)) = translog_finite (res_translog e)"
-  "translog_finite (res_translog (snd (replica_apply_step op e))) =
-     translog_finite (res_translog e)"
-  "translog_finite (res_translog (replica_sync_translog loc e)) = translog_finite (res_translog e)"
+lemma translog_bounded_replica:
+  assumes "translog_bounded (res_translog e)"
+  shows "translog_bounded (res_translog (replica_add_to_translog op e))"
+    and "translog_bounded (res_translog (snd (replica_apply_step op e)))"
+    and "translog_bounded (res_translog (replica_sync_translog loc e))"
+  using assms
   by (simp_all add: replica_add_to_translog_def replica_apply_step_translog
-                    replica_sync_translog_def)
+                    replica_sync_translog_def translog_bounded_append translog_bounded_sync)
 
-lemma system_translogs_finite_initial:
-  "system_translogs_finite (system_initial required initial_gcp term initial_cs)"
-  by (simp add: system_translogs_finite_def system_initial_def translog_finite_fields)
+lemma system_translogs_bounded_initial:
+  "system_translogs_bounded (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_translogs_bounded_def system_initial_def translog_finite_fields
+                translog_bounded_initial)
 
-lemma system_step_preserves_translogs_finite:
-  assumes inv: "system_translogs_finite st" and step: "system_step st st'"
-  shows "system_translogs_finite st'"
+lemma system_step_preserves_translogs_bounded:
+  assumes inv: "system_translogs_bounded st" and step: "system_step st st'"
+  shows "system_translogs_bounded st'"
 proof -
-  have eng: "translog_finite (pes_translog (sys_primary st))"
-    and rep: "\<And>aid. translog_finite (res_translog (sys_replicas st aid))"
-    and sto: "\<And>aid. translog_finite (db_translog (sys_stores st aid))"
-    using inv by (simp_all add: system_translogs_finite_def)
-  note f = translog_finite_fields translog_finite_replica translog_finite_durable
+  have eng: "translog_bounded (pes_translog (sys_primary st))"
+    and rep: "\<And>aid. translog_bounded (res_translog (sys_replicas st aid))"
+    and sto: "\<And>aid. translog_bounded (db_translog (sys_stores st aid))"
+    using inv by (simp_all add: system_translogs_bounded_def)
+  note f = translog_finite_fields translog_bounded_replica translog_bounded_durable
+    translog_bounded_sync translog_bounded_reopen translog_bounded_initial
   show ?thesis
     using step
   proof (cases rule: system_step.cases)
     case (sys_recovery_initiate_tracking aid rr tracker')
-    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def f)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_bounded_def f)
   next
     case (sys_start_promotion aid)
-    have "translog_finite (db_translog (closed_primary_stores st q))" for q
-      using sto eng translog_finite_durable
+    have "translog_bounded (db_translog (closed_primary_stores st q))" for q
+      using sto eng translog_bounded_durable
       by (auto simp: closed_primary_stores_def split: option.split)
     then show ?thesis
       using sys_start_promotion rep
-      by (simp add: system_translogs_finite_def system_hand_over_primary_def f)
+      by (simp add: system_translogs_bounded_def system_hand_over_primary_def f)
   next
     case (sys_relocation_complete_handoff rel source)
     then show ?thesis
       using eng rep sto
-      by (simp add: system_translogs_finite_def system_complete_relocation_handoff_def f)
+      by (simp add: system_translogs_bounded_def system_complete_relocation_handoff_def f)
   next
     case (sys_recover_from_store aid)
     then show ?thesis
-      using rep sto by (simp add: system_translogs_finite_def system_recover_from_store_def f)
+      using rep sto by (simp add: system_translogs_bounded_def system_recover_from_store_def f)
   next
     case (sys_restart_from_store aid locs)
     then show ?thesis
       using rep sto
-      by (simp add: system_translogs_finite_def system_restart_from_store_def f
+      by (simp add: system_translogs_bounded_def system_restart_from_store_def f
                     restarted_primary_fields)
   next
     case (sys_primary_flush p loc)
-    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def f)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_bounded_def f)
   next
     case (sys_primary_translog_sync loc)
-    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_bounded_def f)
   next
-    case (sys_after_write_sync awa)
-    then show ?thesis
-      using eng rep sto by (simp add: system_translogs_finite_def split: option.split)
+    case (sys_after_write_sync w awa loc)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_bounded_def f)
   next
     case (sys_crash_primary p)
-    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def f)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_bounded_def f)
   next
     case (sys_crash_replica r)
-    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def f)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_bounded_def f)
   next
     case (sys_primary_write_locked req pt)
     then have st': "st' = system_apply_primary_write req pt st" by simp
-    have "translog_finite (pes_translog (sys_primary st'))"
+    have "translog_bounded (pes_translog (sys_primary st'))"
     proof (cases "primary_write_ok (sys_primary st) req")
       case True
       then show ?thesis
-        using eng
+        using translog_bounded_append[OF eng]
         by (simp add: st' system_apply_primary_write_accept apply_primary_accept_translog)
     next
       case False
@@ -2916,7 +2906,7 @@ proof -
     qed
     then show ?thesis
       using rep sto
-      by (simp add: st' system_translogs_finite_def
+      by (simp add: st' system_translogs_bounded_def
                     system_apply_primary_write_preserves_crash_fields)
   next
     case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
@@ -2924,31 +2914,35 @@ proof -
       by (metis snd_conv)
     then show ?thesis
       using eng rep sto
-      by (simp add: system_translogs_finite_def system_apply_replica_permit_def Let_def
+      by (simp add: system_translogs_bounded_def system_apply_replica_permit_def Let_def
                split: prod.splits)
   next
     case (sys_replica_write w rop aid needs_refresh)
-    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def f)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_bounded_def f)
   next
     case (sys_replica_translog_sync aid loc)
-    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def f)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_bounded_def f)
   next
     case (sys_replica_after_write_sync aid w awa loc)
-    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def f)
-  qed (use eng rep sto in \<open>simp_all add: system_translogs_finite_def system_set_cs_observer_def
+    then show ?thesis using eng rep sto by (simp add: system_translogs_bounded_def f)
+  qed (use eng rep sto in \<open>simp_all add: system_translogs_bounded_def system_set_cs_observer_def
                                         f\<close>)
+qed
+
+lemma system_reachable_translogs_bounded:
+  "system_reachable st \<Longrightarrow> system_translogs_bounded st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def using system_translogs_bounded_initial by auto
+next
+  case (reachable_step state state')
+  then show ?case using system_step_preserves_translogs_bounded by blast
 qed
 
 lemma system_reachable_translogs_finite:
   "system_reachable st \<Longrightarrow> system_translogs_finite st"
-proof (induction rule: document_write_system.reachable.induct)
-  case (reachable_initial state)
-  then show ?case
-    unfolding system_is_initial_def using system_translogs_finite_initial by auto
-next
-  case (reachable_step state state')
-  then show ?case using system_step_preserves_translogs_finite by blast
-qed
+  by (rule system_translogs_bounded_finite[OF system_reachable_translogs_bounded])
 
 lemma reachable_store_replay_finite:
   assumes "system_reachable st"
@@ -2961,6 +2955,342 @@ proof -
                    dom (tl_ops (db_translog (sys_stores st aid)))"
     by (auto simp: store_replay_locations_def)
   ultimately show ?thesis using finite_subset by blast
+qed
+
+subsection \<open>The primary's after-write actions (M106, FIDELITY_GAPS A7)\<close>
+
+text \<open>
+  An after-write action of the primary belongs to an accepted write. Its
+  location holds the write's operation in the primary's translog, and once a
+  REQUEST action's sync has finished without failure that location is synced.
+  An acked write's action has finished: the response waits for it
+  (\<^verbatim>\<open>TransportWriteAction.java:442-457\<close>).
+\<close>
+
+definition primary_write_logged ::
+  "primary_engine_state \<Rightarrow> write_receipt \<Rightarrow> after_write_action \<Rightarrow> bool"
+  where
+  "primary_write_logged pes w awa \<longleftrightarrow>
+     (\<exists>loc. awa_location awa = Some loc
+        \<and> tl_ops (pes_translog pes) loc = Some (receipt_translog_op w)
+        \<and> (awa_durability awa = Durability_request \<and> \<not> awa_sync_pending awa
+             \<and> \<not> awa_sync_failed awa
+           \<longrightarrow> translog_synced_covers (pes_translog pes) loc))"
+
+definition system_primary_after_writes_ok :: "system_state \<Rightarrow> bool" where
+  "system_primary_after_writes_ok st \<longleftrightarrow>
+     (\<forall>w awa. sys_primary_after_writes st w = Some awa \<longrightarrow>
+        w \<in> sys_accepted_writes st
+        \<and> primary_write_logged (sys_primary st) w awa
+        \<and> (w \<in> sys_acked_writes st \<longrightarrow> after_write_may_respond awa))"
+
+lemma system_primary_after_writes_okD:
+  assumes "system_primary_after_writes_ok st" and "sys_primary_after_writes st w = Some awa"
+  shows "w \<in> sys_accepted_writes st"
+    and "primary_write_logged (sys_primary st) w awa"
+    and "w \<in> sys_acked_writes st \<Longrightarrow> after_write_may_respond awa"
+  using assms by (auto simp: system_primary_after_writes_ok_def)
+
+lemma primary_write_logged_mono:
+  assumes "primary_write_logged pes w awa"
+    and "\<And>l op. tl_ops (pes_translog pes) l = Some op \<Longrightarrow> tl_ops (pes_translog pes') l = Some op"
+    and "\<And>l. translog_synced_covers (pes_translog pes) l \<Longrightarrow>
+             translog_synced_covers (pes_translog pes') l"
+  shows "primary_write_logged pes' w awa"
+  using assms unfolding primary_write_logged_def by blast
+
+lemma system_primary_after_writes_ok_frame:
+  assumes inv: "system_primary_after_writes_ok st"
+    and aw: "sys_primary_after_writes st' = sys_primary_after_writes st"
+    and acc: "sys_accepted_writes st \<subseteq> sys_accepted_writes st'"
+    and ack: "sys_acked_writes st' = sys_acked_writes st"
+    and ops: "\<And>l op. tl_ops (pes_translog (sys_primary st)) l = Some op \<Longrightarrow>
+                tl_ops (pes_translog (sys_primary st')) l = Some op"
+    and cov: "\<And>l. translog_synced_covers (pes_translog (sys_primary st)) l \<Longrightarrow>
+                translog_synced_covers (pes_translog (sys_primary st')) l"
+  shows "system_primary_after_writes_ok st'"
+  unfolding system_primary_after_writes_ok_def
+proof (intro allI impI)
+  fix w awa
+  assume "sys_primary_after_writes st' w = Some awa"
+  then have a: "sys_primary_after_writes st w = Some awa" using aw by simp
+  have d: "w \<in> sys_accepted_writes st" "primary_write_logged (sys_primary st) w awa"
+    "w \<in> sys_acked_writes st \<Longrightarrow> after_write_may_respond awa"
+    using system_primary_after_writes_okD[OF inv a] by blast+
+  show "w \<in> sys_accepted_writes st' \<and> primary_write_logged (sys_primary st') w awa
+        \<and> (w \<in> sys_acked_writes st' \<longrightarrow> after_write_may_respond awa)"
+    using d acc ack primary_write_logged_mono[OF d(2) ops cov] by auto
+qed
+
+text \<open>A step that changes one write's action, and may sync the primary's translog.\<close>
+
+lemma system_primary_after_writes_ok_update:
+  assumes inv: "system_primary_after_writes_ok st"
+    and aw': "sys_primary_after_writes st' = (sys_primary_after_writes st)(w \<mapsto> awa')"
+    and aw: "sys_primary_after_writes st w = Some awa"
+    and acc: "sys_accepted_writes st' = sys_accepted_writes st"
+    and ack: "sys_acked_writes st' = sys_acked_writes st"
+    and ops: "\<And>l op. tl_ops (pes_translog (sys_primary st)) l = Some op \<Longrightarrow>
+                tl_ops (pes_translog (sys_primary st')) l = Some op"
+    and cov: "\<And>l. translog_synced_covers (pes_translog (sys_primary st)) l \<Longrightarrow>
+                translog_synced_covers (pes_translog (sys_primary st')) l"
+    and logged: "primary_write_logged (sys_primary st) w awa \<Longrightarrow>
+                   primary_write_logged (sys_primary st') w awa'"
+    and resp: "w \<in> sys_acked_writes st \<Longrightarrow> after_write_may_respond awa \<Longrightarrow>
+                 after_write_may_respond awa'"
+  shows "system_primary_after_writes_ok st'"
+  unfolding system_primary_after_writes_ok_def
+proof (intro allI impI)
+  fix w' b
+  assume a: "sys_primary_after_writes st' w' = Some b"
+  show "w' \<in> sys_accepted_writes st' \<and> primary_write_logged (sys_primary st') w' b
+        \<and> (w' \<in> sys_acked_writes st' \<longrightarrow> after_write_may_respond b)"
+  proof (cases "w' = w")
+    case True
+    then have b: "b = awa'" using a aw' by simp
+    have d: "w \<in> sys_accepted_writes st" "primary_write_logged (sys_primary st) w awa"
+      "w \<in> sys_acked_writes st \<Longrightarrow> after_write_may_respond awa"
+      using system_primary_after_writes_okD[OF inv aw] by blast+
+    show ?thesis using True b d acc ack logged resp by auto
+  next
+    case False
+    then have b: "sys_primary_after_writes st w' = Some b" using a aw' by simp
+    have d: "w' \<in> sys_accepted_writes st" "primary_write_logged (sys_primary st) w' b"
+      "w' \<in> sys_acked_writes st \<Longrightarrow> after_write_may_respond b"
+      using system_primary_after_writes_okD[OF inv b] by blast+
+    show ?thesis using d acc ack primary_write_logged_mono[OF d(2) ops cov] by auto
+  qed
+qed
+
+lemma after_write_may_respond_flags:
+  assumes "after_write_may_respond awa"
+  shows "\<not> awa_sync_pending awa" and "\<not> awa_refresh_pending awa"
+    and "\<not> awa_sync_failed awa"
+  using assms
+  by (auto simp: after_write_may_respond_def after_write_pending_count_def split: if_splits)
+
+lemma system_primary_after_writes_ok_initial:
+  "system_primary_after_writes_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_primary_after_writes_ok_def system_initial_def)
+
+lemma system_step_preserves_primary_after_writes_ok:
+  assumes inv: "system_primary_after_writes_ok st"
+    and bnd: "system_translogs_bounded st"
+    and step: "system_step st st'"
+  shows "system_primary_after_writes_ok st'"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_after_write_start w loc needs_refresh)
+  let ?awa = "after_write_initial (sys_durability st) (Some loc) needs_refresh
+                (pes_translog (sys_primary st))"
+  have logged: "primary_write_logged (sys_primary st) w ?awa"
+    using sys_after_write_start
+    by (cases "sys_durability st")
+       (simp_all add: primary_write_logged_def after_write_initial_def needs_request_sync_def)
+  show ?thesis
+    unfolding system_primary_after_writes_ok_def
+  proof (intro allI impI)
+    fix w' b
+    assume a: "sys_primary_after_writes st' w' = Some b"
+    show "w' \<in> sys_accepted_writes st' \<and> primary_write_logged (sys_primary st') w' b
+          \<and> (w' \<in> sys_acked_writes st' \<longrightarrow> after_write_may_respond b)"
+    proof (cases "w' = w")
+      case True
+      with a sys_after_write_start have "b = ?awa" by simp
+      with True logged sys_after_write_start show ?thesis by simp
+    next
+      case False
+      with a sys_after_write_start have b: "sys_primary_after_writes st w' = Some b" by simp
+      have d: "w' \<in> sys_accepted_writes st" "primary_write_logged (sys_primary st) w' b"
+        "w' \<in> sys_acked_writes st \<Longrightarrow> after_write_may_respond b"
+        using system_primary_after_writes_okD[OF inv b] by blast+
+      with sys_after_write_start show ?thesis by auto
+    qed
+  qed
+next
+  case (sys_after_write_finish_core w awa)
+  show ?thesis
+  proof (rule system_primary_after_writes_ok_update[OF inv _ sys_after_write_finish_core(2)])
+    show "primary_write_logged (sys_primary st') w (after_write_finish_core awa)"
+      if "primary_write_logged (sys_primary st) w awa"
+      using that sys_after_write_finish_core
+      by (simp add: primary_write_logged_def after_write_finish_core_def)
+    show "after_write_may_respond (after_write_finish_core awa)"
+      if "after_write_may_respond awa"
+      using that
+      by (simp add: after_write_may_respond_def after_write_pending_count_def
+                    after_write_finish_core_def)
+  qed (use sys_after_write_finish_core in simp_all)
+next
+  case (sys_after_write_sync w awa loc)
+  let ?tr = "pes_translog (sys_primary st)"
+  show ?thesis
+  proof (rule system_primary_after_writes_ok_update[OF inv _ sys_after_write_sync(3)])
+    show "primary_write_logged (sys_primary st') w (sync_after_write awa)"
+      if "primary_write_logged (sys_primary st) w awa"
+    proof -
+      from that sys_after_write_sync have op: "tl_ops ?tr loc = Some (receipt_translog_op w)"
+        by (auto simp: primary_write_logged_def)
+      have "translog_synced_covers (translog_sync_up_to loc ?tr) loc"
+        using op by (rule translog_sync_up_to_covers)
+      with op sys_after_write_sync show ?thesis
+        by (simp add: primary_write_logged_def sync_after_write_def)
+    qed
+    show "after_write_may_respond (sync_after_write awa)"
+      if "w \<in> sys_acked_writes st" and "after_write_may_respond awa"
+      using after_write_may_respond_flags(1)[OF that(2)] sys_after_write_sync by simp
+  qed (use sys_after_write_sync translog_sync_keeps_covers in simp_all)
+next
+  case (sys_after_write_sync_fail w awa)
+  show ?thesis
+  proof (rule system_primary_after_writes_ok_update[OF inv _ sys_after_write_sync_fail(2)])
+    show "primary_write_logged (sys_primary st') w (sync_after_write_fail awa)"
+      if "primary_write_logged (sys_primary st) w awa"
+      using that sys_after_write_sync_fail
+      by (auto simp: primary_write_logged_def sync_after_write_fail_def)
+    show "after_write_may_respond (sync_after_write_fail awa)"
+      if "w \<in> sys_acked_writes st" and "after_write_may_respond awa"
+      using after_write_may_respond_flags(1)[OF that(2)] sys_after_write_sync_fail by simp
+  qed (use sys_after_write_sync_fail in simp_all)
+next
+  case (sys_after_write_finish_refresh w awa loc policy)
+  show ?thesis
+  proof (rule system_primary_after_writes_ok_update[OF inv _ sys_after_write_finish_refresh(2)])
+    show "primary_write_logged (sys_primary st') w (after_write_finish_refresh awa)"
+      if "primary_write_logged (sys_primary st) w awa"
+      using that sys_after_write_finish_refresh
+      by (simp add: primary_write_logged_def after_write_finish_refresh_def)
+    show "after_write_may_respond (after_write_finish_refresh awa)"
+      if "w \<in> sys_acked_writes st" and "after_write_may_respond awa"
+      using after_write_may_respond_flags(2)[OF that(2)] sys_after_write_finish_refresh by simp
+  qed (use sys_after_write_finish_refresh in simp_all)
+next
+  case (sys_after_write_refresh_fail w awa)
+  show ?thesis
+  proof (rule system_primary_after_writes_ok_update[OF inv _ sys_after_write_refresh_fail(2)])
+    show "primary_write_logged (sys_primary st') w (after_write_fail_refresh awa)"
+      if "primary_write_logged (sys_primary st) w awa"
+      using that sys_after_write_refresh_fail
+      by (simp add: primary_write_logged_def after_write_fail_refresh_def)
+    show "after_write_may_respond (after_write_fail_refresh awa)"
+      if "w \<in> sys_acked_writes st" and "after_write_may_respond awa"
+      using after_write_may_respond_flags(2)[OF that(2)] sys_after_write_refresh_fail by simp
+  qed (use sys_after_write_refresh_fail in simp_all)
+next
+  case (sys_ack_write w)
+  show ?thesis
+    unfolding system_primary_after_writes_ok_def
+  proof (intro allI impI)
+    fix w' b
+    assume a: "sys_primary_after_writes st' w' = Some b"
+    then have b: "sys_primary_after_writes st w' = Some b" using sys_ack_write by simp
+    have d: "w' \<in> sys_accepted_writes st" "primary_write_logged (sys_primary st) w' b"
+      "w' \<in> sys_acked_writes st \<Longrightarrow> after_write_may_respond b"
+      using system_primary_after_writes_okD[OF inv b] by blast+
+    have "after_write_may_respond b" if "w' = w"
+      using sys_ack_write b that by (auto simp: system_ack_ok_def split: option.splits)
+    with d sys_ack_write show "w' \<in> sys_accepted_writes st' \<and> primary_write_logged (sys_primary st') w' b
+          \<and> (w' \<in> sys_acked_writes st' \<longrightarrow> after_write_may_respond b)"
+      by auto
+  qed
+next
+  case (sys_primary_write_locked req pt)
+  then have st': "st' = system_apply_primary_write req pt st" by simp
+  let ?tr = "pes_translog (sys_primary st)"
+  have eng: "translog_bounded ?tr" using bnd by (simp add: system_translogs_bounded_def)
+  show ?thesis
+  proof (rule system_primary_after_writes_ok_frame[OF inv])
+    show "sys_primary_after_writes st' = sys_primary_after_writes st"
+      by (simp add: st' system_apply_primary_write_preserves_after_write)
+    show "sys_acked_writes st' = sys_acked_writes st"
+      by (simp add: st' system_apply_primary_write_preserves_receipt_fields)
+    show "sys_accepted_writes st \<subseteq> sys_accepted_writes st'"
+      by (cases "primary_write_ok (sys_primary st) req")
+         (auto simp: st' system_apply_primary_write_accept system_apply_primary_write_reject)
+    show "tl_ops (pes_translog (sys_primary st')) l = Some op"
+      if "tl_ops ?tr l = Some op" for l op
+    proof (cases "primary_write_ok (sys_primary st) req")
+      case True
+      have "l \<noteq> Translog_location (tl_generation ?tr) (tl_next_offset ?tr) 1"
+        using that translog_bounded_fresh(1)[OF eng, of 1] by auto
+      with that True show ?thesis
+        by (simp add: st' system_apply_primary_write_accept apply_primary_accept_translog
+                      translog_append_ops)
+    next
+      case False
+      with that show ?thesis by (simp add: st' system_apply_primary_write_reject)
+    qed
+    show "translog_synced_covers (pes_translog (sys_primary st')) l"
+      if "translog_synced_covers ?tr l" for l
+      using that
+      by (cases "primary_write_ok (sys_primary st) req")
+         (simp_all add: st' system_apply_primary_write_accept apply_primary_accept_translog
+                        system_apply_primary_write_reject)
+  qed
+next
+  case (sys_primary_flush p loc)
+  show ?thesis
+    by (rule system_primary_after_writes_ok_frame[OF inv])
+       (use sys_primary_flush translog_sync_keeps_covers in simp_all)
+next
+  case (sys_primary_translog_sync loc)
+  show ?thesis
+    by (rule system_primary_after_writes_ok_frame[OF inv])
+       (use sys_primary_translog_sync translog_sync_keeps_covers in simp_all)
+next
+  case (sys_promotion_activate pps aid terms' permits' tracker1 tracker')
+  show ?thesis
+    by (rule system_primary_after_writes_ok_frame[OF inv])
+       (use sys_promotion_activate in simp_all)
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have st': "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  have "sys_primary_after_writes st' = sys_primary_after_writes st"
+    by (simp add: st' system_apply_replica_permit_def Let_def split: prod.splits)
+  then show ?thesis
+    using inv
+    by (simp add: system_primary_after_writes_ok_def st'
+                  system_apply_replica_permit_preserves_receipts)
+qed (use inv in \<open>simp_all add: system_primary_after_writes_ok_def system_set_cs_observer_def
+                               system_hand_over_primary_def system_recover_from_store_def
+                               system_restart_from_store_def
+                               system_complete_relocation_handoff_def\<close>)
+
+lemma system_reachable_primary_after_writes_ok:
+  "system_reachable st \<Longrightarrow> system_primary_after_writes_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def using system_primary_after_writes_ok_initial by auto
+next
+  case (reachable_step state state')
+  then show ?case
+    using system_step_preserves_primary_after_writes_ok system_reachable_translogs_bounded
+    by blast
+qed
+
+text \<open>
+  An acked write whose primary action was built under REQUEST has its
+  location synced in the primary's translog.
+\<close>
+
+lemma reachable_acked_request_primary_synced:
+  assumes r: "system_reachable st" and acked: "w \<in> sys_acked_writes st"
+    and awa: "sys_primary_after_writes st w = Some awa"
+    and req: "awa_durability awa = Durability_request"
+  shows "\<exists>loc. awa_location awa = Some loc
+           \<and> tl_ops (pes_translog (sys_primary st)) loc = Some (receipt_translog_op w)
+           \<and> translog_synced_covers (pes_translog (sys_primary st)) loc"
+proof -
+  have inv: "system_primary_after_writes_ok st"
+    by (rule system_reachable_primary_after_writes_ok[OF r])
+  have may: "after_write_may_respond awa"
+    by (rule system_primary_after_writes_okD(3)[OF inv awa acked])
+  have "primary_write_logged (sys_primary st) w awa"
+    by (rule system_primary_after_writes_okD(2)[OF inv awa])
+  with req after_write_may_respond_flags(1,3)[OF may] show ?thesis
+    by (auto simp: primary_write_logged_def)
 qed
 
 end

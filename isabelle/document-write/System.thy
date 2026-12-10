@@ -106,7 +106,7 @@ record system_state =
   sys_permits :: operation_permits
   sys_msu :: max_seq_no_of_updates
   sys_durability :: translog_durability
-  sys_after_write :: "after_write_action option"
+  sys_primary_after_writes :: "write_receipt \<rightharpoonup> after_write_action"
   sys_replica_after_writes :: "allocation_id \<Rightarrow> write_receipt \<rightharpoonup> after_write_action"
   sys_accepted_writes :: "write_receipt set"
   sys_acked_writes :: "write_receipt set"
@@ -145,7 +145,7 @@ definition system_initial ::
        sys_permits      = operation_permits_initial,
        sys_msu          = msu_initial,
        sys_durability   = Durability_async,
-       sys_after_write  = None,
+       sys_primary_after_writes = Map.empty,
        sys_replica_after_writes = (\<lambda>_. Map.empty),
        sys_accepted_writes = {},
        sys_acked_writes = {},
@@ -175,8 +175,10 @@ definition system_set_cs_observer ::
      \<rparr>"
 
 text \<open>
-  The ack of write \<open>w\<close> reads \<open>w\<close>'s own replication operation. The
-  after-write gate is still one action for the whole shard (FIDELITY_GAPS A7).
+  The ack of write \<open>w\<close> reads \<open>w\<close>'s own replication operation and the
+  primary's after-write action for \<open>w\<close> (M106, FIDELITY_GAPS A7). With no
+  action the ack needs ASYNC: Java's action under ASYNC with no refresh
+  finishes as soon as it runs (\<^verbatim>\<open>TransportWriteAction.java:459-467\<close>).
 \<close>
 
 definition system_ack_ok :: "system_state \<Rightarrow> write_receipt \<Rightarrow> bool" where
@@ -184,7 +186,7 @@ definition system_ack_ok :: "system_state \<Rightarrow> write_receipt \<Rightarr
      (case sys_replications st w of
         None \<Rightarrow> False
       | Some rop \<Rightarrow> replication_may_ack rop) \<and>
-     (case sys_after_write st of
+     (case sys_primary_after_writes st w of
         None \<Rightarrow> sys_durability st \<noteq> Durability_request
       | Some awa \<Rightarrow> after_write_may_respond awa)"
 
@@ -340,7 +342,7 @@ lemma sys_durability_of_messages_update [simp]:
   by simp
 
 lemma sys_after_write_of_messages_update [simp]:
-  "sys_after_write (st\<lparr>sys_messages := b\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_messages := b\<rparr>) = sys_primary_after_writes st"
   by simp
 
 
@@ -349,7 +351,7 @@ lemma sys_durability_of_replication_update [simp]:
   by simp
 
 lemma sys_after_write_of_replication_update [simp]:
-  "sys_after_write (st\<lparr>sys_replications := r\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_replications := r\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_recovery_update [simp]:
@@ -357,7 +359,7 @@ lemma sys_durability_of_recovery_update [simp]:
   by simp
 
 lemma sys_after_write_of_recovery_update [simp]:
-  "sys_after_write (st\<lparr>sys_recoveries := r\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_recoveries := r\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_promotion_update [simp]:
@@ -365,7 +367,7 @@ lemma sys_durability_of_promotion_update [simp]:
   by simp
 
 lemma sys_after_write_of_promotion_update [simp]:
-  "sys_after_write (st\<lparr>sys_promotion := p\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_promotion := p\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_relocation_update [simp]:
@@ -373,7 +375,7 @@ lemma sys_durability_of_relocation_update [simp]:
   by simp
 
 lemma sys_after_write_of_relocation_update [simp]:
-  "sys_after_write (st\<lparr>sys_relocation := r\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_relocation := r\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_listeners_update [simp]:
@@ -381,7 +383,7 @@ lemma sys_durability_of_listeners_update [simp]:
   by simp
 
 lemma sys_after_write_of_listeners_update [simp]:
-  "sys_after_write (st\<lparr>sys_listeners := l\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_listeners := l\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_held_update [simp]:
@@ -389,7 +391,7 @@ lemma sys_durability_of_held_update [simp]:
   by simp
 
 lemma sys_after_write_of_held_update [simp]:
-  "sys_after_write (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_primary_update [simp]:
@@ -397,7 +399,7 @@ lemma sys_durability_of_primary_update [simp]:
   by simp
 
 lemma sys_after_write_of_primary_update [simp]:
-  "sys_after_write (st\<lparr>sys_primary := p\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_primary := p\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_replica_update [simp]:
@@ -405,7 +407,7 @@ lemma sys_durability_of_replica_update [simp]:
   by simp
 
 lemma sys_after_write_of_replica_update [simp]:
-  "sys_after_write (st\<lparr>sys_replicas := r\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_replicas := r\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_routing_update [simp]:
@@ -413,7 +415,7 @@ lemma sys_durability_of_routing_update [simp]:
   by simp
 
 lemma sys_after_write_of_routing_update [simp]:
-  "sys_after_write (st\<lparr>sys_routing := r\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_routing := r\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_stores_update [simp]:
@@ -421,7 +423,7 @@ lemma sys_durability_of_stores_update [simp]:
   by simp
 
 lemma sys_after_write_of_stores_update [simp]:
-  "sys_after_write (st\<lparr>sys_stores := b\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_stores := b\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_realtime_update [simp]:
@@ -429,7 +431,7 @@ lemma sys_durability_of_realtime_update [simp]:
   by simp
 
 lemma sys_after_write_of_realtime_update [simp]:
-  "sys_after_write (st\<lparr>sys_realtime := r\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_realtime := r\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_tracker_update [simp]:
@@ -437,7 +439,7 @@ lemma sys_durability_of_tracker_update [simp]:
   by simp
 
 lemma sys_after_write_of_tracker_update [simp]:
-  "sys_after_write (st\<lparr>sys_tracker := t\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_tracker := t\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_terms_update [simp]:
@@ -445,7 +447,7 @@ lemma sys_durability_of_terms_update [simp]:
   by simp
 
 lemma sys_after_write_of_terms_update [simp]:
-  "sys_after_write (st\<lparr>sys_terms := t\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_terms := t\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_permits_update [simp]:
@@ -453,7 +455,7 @@ lemma sys_durability_of_permits_update [simp]:
   by simp
 
 lemma sys_after_write_of_permits_update [simp]:
-  "sys_after_write (st\<lparr>sys_permits := p\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_permits := p\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_msu_update [simp]:
@@ -461,7 +463,7 @@ lemma sys_durability_of_msu_update [simp]:
   by simp
 
 lemma sys_after_write_of_msu_update [simp]:
-  "sys_after_write (st\<lparr>sys_msu := m\<rparr>) = sys_after_write st"
+  "sys_primary_after_writes (st\<lparr>sys_msu := m\<rparr>) = sys_primary_after_writes st"
   by simp
 
 lemma sys_durability_of_cs_observer_set [simp]:
@@ -469,7 +471,7 @@ lemma sys_durability_of_cs_observer_set [simp]:
   by (simp add: system_set_cs_observer_def)
 
 lemma sys_after_write_of_cs_observer_set [simp]:
-  "sys_after_write (system_set_cs_observer st v) = sys_after_write st"
+  "sys_primary_after_writes (system_set_cs_observer st v) = sys_primary_after_writes st"
   by (simp add: system_set_cs_observer_def)
 
 lemma sys_tracker_of_stores_update [simp]:
@@ -545,7 +547,7 @@ lemma sys_tracker_of_durability_update [simp]:
   by simp
 
 lemma sys_tracker_of_after_write_update [simp]:
-  "sys_tracker (st\<lparr>sys_after_write := a\<rparr>) = sys_tracker st"
+  "sys_tracker (st\<lparr>sys_primary_after_writes := a\<rparr>) = sys_tracker st"
   by simp
 
 lemma sys_tracker_of_terms_permits_update [simp]:
@@ -556,7 +558,7 @@ lemma sys_terms_of_non_terms_updates [simp]:
   "sys_terms (st\<lparr>sys_permits := p\<rparr>) = sys_terms st"
   "sys_terms (st\<lparr>sys_msu := m\<rparr>) = sys_terms st"
   "sys_terms (st\<lparr>sys_durability := d\<rparr>) = sys_terms st"
-  "sys_terms (st\<lparr>sys_after_write := a\<rparr>) = sys_terms st"
+  "sys_terms (st\<lparr>sys_primary_after_writes := a\<rparr>) = sys_terms st"
   "sys_terms (st\<lparr>sys_tracker := tr\<rparr>) = sys_terms st"
   "sys_terms (st\<lparr>sys_replications := r\<rparr>) = sys_terms st"
   "sys_terms (st\<lparr>sys_listeners := l\<rparr>) = sys_terms st"
@@ -1023,7 +1025,7 @@ next
 qed
 
 lemma system_apply_primary_write_preserves_after_write:
-  "sys_after_write (system_apply_primary_write req pt st) = sys_after_write st"
+  "sys_primary_after_writes (system_apply_primary_write req pt st) = sys_primary_after_writes st"
   by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
 
 lemma system_apply_primary_write_preserves_durability:
@@ -1206,7 +1208,7 @@ text \<open>
   makes it primary with a newer term (\<^verbatim>\<open>IndexShard.updateShardState\<close>). Its
   replica engine becomes the primary engine and its tracker is its own
   replica-mode tracker. The old primary's operation permits, uid locks,
-  after-write action and relocation go with the old primary, and the engine's
+  after-write actions and relocation go with the old primary, and the engine's
   write sets restart: accepted, acked and refreshed writes and their
   replication operations are history since the last crash or primary change.
   The run's history and ack record carry over (M103).
@@ -1253,7 +1255,7 @@ definition system_hand_over_primary ::
        sys_relocation := None,
        sys_held_doc_ids := {},
        sys_realtime := realtime_get_initial,
-       sys_after_write := None,
+       sys_primary_after_writes := Map.empty,
        sys_replica_after_writes := (\<lambda>_. Map.empty),
        sys_replications := Map.empty,
        sys_accepted_writes := {},
@@ -1294,7 +1296,7 @@ definition system_recover_from_store :: "allocation_id \<Rightarrow> system_stat
        sys_listeners := refresh_listeners_initial,
        sys_msu := msu_initial,
        sys_stores := (sys_stores st)(aid := empty_store),
-       sys_after_write := None,
+       sys_primary_after_writes := Map.empty,
        sys_replica_after_writes := (\<lambda>_. Map.empty),
        sys_replications := Map.empty,
        sys_accepted_writes := {},
@@ -1313,7 +1315,7 @@ text \<open>
   this source is finalized). It blocks the shard's operation
   permits and waits for them to drain. A primary write holds its permit until its
   replication operation and after-write actions are done, so the drain also waits
-  for those. The handoff then checks the routing and that no primary-replica
+  for those: every after-write action the primary started has nothing pending. The handoff then checks the routing and that no primary-replica
   resync runs (\<^verbatim>\<open>verifyRelocatingState\<close>, \<^verbatim>\<open>IndexShard.java:970-999\<close>), and
   that the tracker still knows the target
   (\<^verbatim>\<open>ReplicationTracker.startRelocationHandoff\<close>).
@@ -1321,7 +1323,7 @@ text \<open>
 
 definition system_writes_finished :: "system_state \<Rightarrow> bool" where
   "system_writes_finished st \<longleftrightarrow>
-     sys_after_write st = None
+     (\<forall>w awa. sys_primary_after_writes st w = Some awa \<longrightarrow> after_write_pending_count awa = 0)
      \<and> (\<forall>w \<in> sys_accepted_writes st.
           \<exists>rop. sys_replications st w = Some rop \<and> rop_finished rop)"
 
@@ -1617,7 +1619,7 @@ definition system_restart_from_store ::
        sys_msu := msu_initial,
        sys_stores := (sys_stores st)(aid :=
          primary_commit (restarted_primary (sys_stores st aid) locs)),
-       sys_after_write := None,
+       sys_primary_after_writes := Map.empty,
        sys_replica_after_writes := (\<lambda>_. Map.empty),
        sys_replications := Map.empty,
        sys_accepted_writes := {},
@@ -1652,8 +1654,14 @@ text \<open>
     (\<^verbatim>\<open>IndexService.maybeFSyncTranslogs\<close>, \<^verbatim>\<open>IndexService.java:1154-1168\<close>).
     It needs no operation permit. The sync marks persisted at the processed
     checkpoint, as the after-write syncs do (B19).
-  \<^item> The primary's after-write sync syncs its translog up to the action's
-    location; that location is still free (FIDELITY_GAPS A7).
+  \<^item> M106 (FIDELITY_GAPS A7): the primary builds one after-write action per
+    write (\<^verbatim>\<open>WritePrimaryResult.runPostReplicationActions\<close>,
+    \<^verbatim>\<open>TransportWriteAction.java:304-322\<close>), after the write's replication
+    operation exists (\<^verbatim>\<open>ReplicationOperation.java:203\<close>) and before its ack,
+    at the location of the write's own operation in the primary's translog.
+    Its durability is read when it is built (\<^verbatim>\<open>TransportWriteAction.java:433\<close>).
+    A failed sync or refresh fails the response (\<^verbatim>\<open>:442-457\<close>). The action's
+    sync syncs the primary's translog up to that location.
   \<^item> M102: the master starts a primary only on a shard-started event at the
     index's current term (\<^verbatim>\<open>ShardStartedTaskExecutor.java:113-133\<close>). The
     shard reports the term it was created with
@@ -2019,7 +2027,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
           sys_realtime := realtime_get_initial,
           sys_listeners := refresh_listeners_initial,
           sys_msu := msu_initial,
-          sys_after_write := None,
+          sys_primary_after_writes := Map.empty,
           sys_replica_after_writes := (\<lambda>_. Map.empty),
           sys_replications := Map.empty,
           sys_accepted_writes := {},
@@ -2078,47 +2086,62 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_set_durability:
     "system_step st (st\<lparr>sys_durability := durability\<rparr>)"
 | sys_after_write_start:
-    "sys_after_write st = None \<Longrightarrow>
+    "op_active (sys_permits st) > 0 \<Longrightarrow>
+     w \<in> sys_accepted_writes st \<Longrightarrow>
+     w \<in> dom (sys_replications st) \<Longrightarrow>
+     w \<notin> sys_acked_writes st \<Longrightarrow>
+     sys_primary_after_writes st w = None \<Longrightarrow>
+     tl_ops (pes_translog (sys_primary st)) loc = Some (receipt_translog_op w) \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_after_write :=
-             Some (after_write_initial (sys_durability st) loc needs_refresh tr)\<rparr>)"
+       (st\<lparr>sys_primary_after_writes := (sys_primary_after_writes st)(w \<mapsto>
+             after_write_initial (sys_durability st) (Some loc) needs_refresh
+               (pes_translog (sys_primary st)))\<rparr>)"
 | sys_after_write_finish_core:
-    "sys_after_write st = Some awa \<Longrightarrow>
+    "sys_primary_after_writes st w = Some awa \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_after_write := Some (after_write_finish_core awa)\<rparr>)"
+       (st\<lparr>sys_primary_after_writes :=
+             (sys_primary_after_writes st)(w \<mapsto> after_write_finish_core awa)\<rparr>)"
 | sys_after_write_sync:
-    "sys_after_write st = Some awa \<Longrightarrow>
+    "op_active (sys_permits st) > 0 \<Longrightarrow>
+     sys_primary_after_writes st w = Some awa \<Longrightarrow>
      awa_sync_pending awa \<Longrightarrow>
+     awa_location awa = Some loc \<Longrightarrow>
      system_step st
        (st\<lparr>
-          sys_after_write := Some (sync_after_write awa),
+          sys_primary_after_writes := (sys_primary_after_writes st)(w \<mapsto> sync_after_write awa),
           sys_primary := (sys_primary st)\<lparr>
-            pes_translog :=
-              (case awa_location awa of
-                 None \<Rightarrow> pes_translog (sys_primary st)
-               | Some loc \<Rightarrow> translog_sync_up_to loc (pes_translog (sys_primary st))),
+            pes_translog := translog_sync_up_to loc (pes_translog (sys_primary st)),
             pes_lcp :=
               lcp_mark_persisted
                 (lcp_processed_checkpoint (pes_lcp (sys_primary st)))
                 (pes_lcp (sys_primary st))
           \<rparr>
         \<rparr>)"
+| sys_after_write_sync_fail:
+    "sys_primary_after_writes st w = Some awa \<Longrightarrow>
+     awa_sync_pending awa \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_primary_after_writes :=
+             (sys_primary_after_writes st)(w \<mapsto> sync_after_write_fail awa)\<rparr>)"
 | sys_after_write_finish_refresh:
-    "sys_after_write st = Some awa \<Longrightarrow>
+    "sys_primary_after_writes st w = Some awa \<Longrightarrow>
      awa_refresh_pending awa \<Longrightarrow>
      awa_location awa = Some loc \<Longrightarrow>
      system_step st
        (st\<lparr>
-          sys_after_write := Some (after_write_finish_refresh awa),
+          sys_primary_after_writes :=
+            (sys_primary_after_writes st)(w \<mapsto> after_write_finish_refresh awa),
           sys_listeners := post_write_refresh policy loc (sys_listeners st),
           sys_refreshed_writes :=
             (if rls_allowed (sys_listeners st) \<and> policy = Refresh_immediate
              then sys_accepted_writes st else sys_refreshed_writes st)
         \<rparr>)"
-| sys_after_write_clear:
-    "sys_after_write st = Some awa \<Longrightarrow>
-     after_write_may_respond awa \<Longrightarrow>
-     system_step st (st\<lparr>sys_after_write := None\<rparr>)"
+| sys_after_write_refresh_fail:
+    "sys_primary_after_writes st w = Some awa \<Longrightarrow>
+     awa_refresh_pending awa \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_primary_after_writes :=
+             (sys_primary_after_writes st)(w \<mapsto> after_write_fail_refresh awa)\<rparr>)"
 | sys_ack_write:
     "system_ack_ok st w \<Longrightarrow>
      system_step st
@@ -2522,7 +2545,7 @@ lemma system_ack_ok_ignores_relocation [simp]:
 proof -
   have d: "sys_durability (st\<lparr>sys_relocation := r\<rparr>) = sys_durability st"
     by (rule sys_durability_of_relocation_update)
-  have a: "sys_after_write (st\<lparr>sys_relocation := r\<rparr>) = sys_after_write st"
+  have a: "sys_primary_after_writes (st\<lparr>sys_relocation := r\<rparr>) = sys_primary_after_writes st"
     by (rule sys_after_write_of_relocation_update)
   have rep: "sys_replications (st\<lparr>sys_relocation := r\<rparr>) = sys_replications st"
     by simp
@@ -2535,7 +2558,7 @@ lemma system_ack_ok_ignores_recovery [simp]:
 proof -
   have d: "sys_durability (st\<lparr>sys_recoveries := r\<rparr>) = sys_durability st"
     by (rule sys_durability_of_recovery_update)
-  have a: "sys_after_write (st\<lparr>sys_recoveries := r\<rparr>) = sys_after_write st"
+  have a: "sys_primary_after_writes (st\<lparr>sys_recoveries := r\<rparr>) = sys_primary_after_writes st"
     by (rule sys_after_write_of_recovery_update)
   have rep: "sys_replications (st\<lparr>sys_recoveries := r\<rparr>) = sys_replications st"
     by simp
@@ -2548,7 +2571,7 @@ lemma system_ack_ok_ignores_promotion [simp]:
 proof -
   have d: "sys_durability (st\<lparr>sys_promotion := p\<rparr>) = sys_durability st"
     by (rule sys_durability_of_promotion_update)
-  have a: "sys_after_write (st\<lparr>sys_promotion := p\<rparr>) = sys_after_write st"
+  have a: "sys_primary_after_writes (st\<lparr>sys_promotion := p\<rparr>) = sys_primary_after_writes st"
     by (rule sys_after_write_of_promotion_update)
   have rep: "sys_replications (st\<lparr>sys_promotion := p\<rparr>) = sys_replications st"
     by simp
@@ -2561,7 +2584,7 @@ lemma system_ack_ok_ignores_messages [simp]:
 proof -
   have d: "sys_durability (st\<lparr>sys_messages := b\<rparr>) = sys_durability st"
     by (rule sys_durability_of_messages_update)
-  have a: "sys_after_write (st\<lparr>sys_messages := b\<rparr>) = sys_after_write st"
+  have a: "sys_primary_after_writes (st\<lparr>sys_messages := b\<rparr>) = sys_primary_after_writes st"
     by (rule sys_after_write_of_messages_update)
   have rep: "sys_replications (st\<lparr>sys_messages := b\<rparr>) = sys_replications st"
     by simp
@@ -2574,7 +2597,7 @@ lemma system_ack_ok_ignores_stores [simp]:
 proof -
   have d: "sys_durability (st\<lparr>sys_stores := b\<rparr>) = sys_durability st"
     by (rule sys_durability_of_stores_update)
-  have a: "sys_after_write (st\<lparr>sys_stores := b\<rparr>) = sys_after_write st"
+  have a: "sys_primary_after_writes (st\<lparr>sys_stores := b\<rparr>) = sys_primary_after_writes st"
     by (rule sys_after_write_of_stores_update)
   have rep: "sys_replications (st\<lparr>sys_stores := b\<rparr>) = sys_replications st"
     by simp
@@ -2587,7 +2610,7 @@ lemma system_ack_ok_ignores_routing [simp]:
 proof -
   have d: "sys_durability (st\<lparr>sys_routing := r\<rparr>) = sys_durability st"
     by (rule sys_durability_of_routing_update)
-  have a: "sys_after_write (st\<lparr>sys_routing := r\<rparr>) = sys_after_write st"
+  have a: "sys_primary_after_writes (st\<lparr>sys_routing := r\<rparr>) = sys_primary_after_writes st"
     by (rule sys_after_write_of_routing_update)
   have rep: "sys_replications (st\<lparr>sys_routing := r\<rparr>) = sys_replications st"
     by simp
@@ -2600,7 +2623,7 @@ lemma system_ack_ok_ignores_cs_observer [simp]:
 proof -
   have d: "sys_durability (system_set_cs_observer st v) = sys_durability st"
     by (rule sys_durability_of_cs_observer_set)
-  have a: "sys_after_write (system_set_cs_observer st v) = sys_after_write st"
+  have a: "sys_primary_after_writes (system_set_cs_observer st v) = sys_primary_after_writes st"
     by (rule sys_after_write_of_cs_observer_set)
   have rep: "sys_replications (system_set_cs_observer st v) = sys_replications st"
     by simp
@@ -2615,7 +2638,7 @@ lemma system_ack_ok_ignores_crash_fields [simp]:
 proof -
   let ?st' = "st\<lparr>sys_primary := p, sys_realtime := r, sys_held_doc_ids := h\<rparr>"
   have d: "sys_durability ?st' = sys_durability st" by simp
-  have a: "sys_after_write ?st' = sys_after_write st" by simp
+  have a: "sys_primary_after_writes ?st' = sys_primary_after_writes st" by simp
   have rep: "sys_replications ?st' = sys_replications st" by simp
   show ?thesis
     unfolding system_ack_ok_def d a rep by simp
@@ -3350,7 +3373,7 @@ next
             \<open>auto simp: rls_searcher_force_refresh_for_wait_until\<close>)
   qed
 next
-  case (sys_after_write_finish_refresh awa loc policy)
+  case (sys_after_write_finish_refresh w awa loc policy)
   show ?thesis
   proof (cases "rls_allowed (sys_listeners st) \<and> policy = Refresh_immediate")
     case True
@@ -4089,7 +4112,7 @@ next
   then show ?thesis
     using inv by (simp add: system_primary_processed_ok_def fill_seq_no_gaps_keeps_processed)
 next
-  case (sys_after_write_sync awa)
+  case (sys_after_write_sync w awa loc)
   then show ?thesis
     using inv
     by (simp add: system_primary_processed_ok_def lcp_mark_persisted_def lcp_has_processed_def)
@@ -8877,10 +8900,9 @@ proof -
     then show ?thesis
       using eng_vm eng_lu eng_tl rep sto by (simp add: system_provenance_ok_def)
   next
-    case (sys_after_write_sync awa)
+    case (sys_after_write_sync w awa loc)
     then show ?thesis
-      using eng_vm eng_lu eng_tl rep sto
-      by (simp add: system_provenance_ok_def split: option.split)
+      using eng_vm eng_lu eng_tl rep sto by (simp add: system_provenance_ok_def)
   next
     case (sys_crash_primary p)
     then show ?thesis
