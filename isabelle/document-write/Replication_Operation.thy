@@ -22,8 +22,13 @@ text \<open>
   \<open>rop_copies\<close> records the ref of each sampled copy. The coordination ref is
   released when the primary result is handled: the post-replication actions it
   also waits for in Java (\<^verbatim>\<open>runPostReplicationActions\<close>) are the after-write
-  gate of the System ack. A primary op that fails never reaches
+  gate of the System ack.   A primary op that fails never reaches
   \<^verbatim>\<open>handlePrimaryResult\<close>, so no group is sampled for it.
+
+  M109: \<open>rop_msu\<close> is the primary's max seqno of updates and deletes, which
+  \<^verbatim>\<open>handlePrimaryResult\<close> samples after the primary op
+  (\<^verbatim>\<open>ReplicationOperation.java:187\<close>) and sends with every replica request
+  (\<^verbatim>\<open>:359\<close>).
 \<close>
 
 datatype replica_response =
@@ -48,6 +53,7 @@ record replication_operation =
   rop_unavailable :: "allocation_id set"
   rop_copies :: "allocation_id \<rightharpoonup> copy_action"
   rop_failed :: bool
+  rop_msu :: seq_no
 
 definition replication_operation_initial :: replication_operation where
   "replication_operation_initial =
@@ -56,8 +62,12 @@ definition replication_operation_initial :: replication_operation where
        rop_targets         = {},
        rop_unavailable     = {},
        rop_copies          = Map.empty,
-       rop_failed          = False
+       rop_failed          = False,
+       rop_msu             = no_ops_performed
      \<rparr>"
+
+definition sampled_replication_operation :: "seq_no \<Rightarrow> replication_operation" where
+  "sampled_replication_operation msu = replication_operation_initial\<lparr>rop_msu := msu\<rparr>"
 
 definition rop_pending_copies :: "replication_operation \<Rightarrow> allocation_id set" where
   "rop_pending_copies op =
@@ -172,6 +182,15 @@ lemma replication_operation_initial_well_formed:
   "replication_operation_well_formed replication_operation_initial"
   by (simp add: replication_operation_well_formed_def replication_operation_initial_def)
 
+lemma sampled_replication_operation_simps [simp]:
+  "rop_primary_applied (sampled_replication_operation msu) = False"
+  "rop_targets (sampled_replication_operation msu) = {}"
+  "rop_unavailable (sampled_replication_operation msu) = {}"
+  "rop_copies (sampled_replication_operation msu) = Map.empty"
+  "rop_failed (sampled_replication_operation msu) = False"
+  "rop_msu (sampled_replication_operation msu) = msu"
+  by (simp_all add: sampled_replication_operation_def replication_operation_initial_def)
+
 lemma replication_operation_initial_no_ack:
   "\<not> replication_may_ack replication_operation_initial"
   by (simp add: replication_may_ack_iff replication_operation_initial_def)
@@ -238,6 +257,7 @@ lemma mark_primary_applied_fields:
   "rop_targets (mark_primary_applied targets unavailable op) = targets"
   "rop_unavailable (mark_primary_applied targets unavailable op) = unavailable - targets"
   "rop_failed (mark_primary_applied targets unavailable op) = rop_failed op"
+  "rop_msu (mark_primary_applied targets unavailable op) = rop_msu op"
   "rop_copies (mark_primary_applied targets unavailable op) aid =
      (if aid \<in> targets then Some Copy_replica_pending
       else if aid \<in> unavailable then Some Copy_mark_stale_pending
@@ -370,6 +390,7 @@ lemma copy_steps_keep_group:
     and "rop_targets op' = rop_targets op"
     and "rop_unavailable op' = rop_unavailable op"
     and "\<forall>aid'. aid' \<noteq> aid \<longrightarrow> rop_copies op' aid' = rop_copies op aid'"
+    and "rop_msu op' = rop_msu op"
   using assms
   by (auto simp: record_replica_response_Some complete_fail_shard_Some
                  complete_mark_stale_Some fail_no_longer_primary_Some)

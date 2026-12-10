@@ -590,7 +590,8 @@ proof -
     s3\<lparr>sys_replications :=
           (sys_replications s3)(w \<mapsto>
             mark_primary_applied (system_replication_targets s3)
-              (system_unavailable_in_sync s3) replication_operation_initial)\<rparr>"
+              (system_unavailable_in_sync s3)
+              (sampled_replication_operation (pes_msu (sys_primary s3))))\<rparr>"
   define s5 where "s5 = s4\<lparr>sys_acked_writes := insert w (sys_acked_writes s4),
                               sys_ack_history := insert w (sys_ack_history s4)\<rparr>"
   have "system_step s0 s1"
@@ -1206,7 +1207,8 @@ proof -
     s3\<lparr>sys_replications :=
           (sys_replications s3)(w \<mapsto>
             mark_primary_applied (system_replication_targets s3)
-              (system_unavailable_in_sync s3) replication_operation_initial)\<rparr>"
+              (system_unavailable_in_sync s3)
+              (sampled_replication_operation (pes_msu (sys_primary s3))))\<rparr>"
   define s5 where "s5 = s4\<lparr>sys_acked_writes := insert w (sys_acked_writes s4),
                               sys_ack_history := insert w (sys_ack_history s4)\<rparr>"
   have "system_step s0 s1"
@@ -1540,7 +1542,8 @@ proof -
     s3\<lparr>sys_replications :=
           (sys_replications s3)(w \<mapsto>
             mark_primary_applied (system_replication_targets s3)
-              (system_unavailable_in_sync s3) replication_operation_initial)\<rparr>"
+              (system_unavailable_in_sync s3)
+              (sampled_replication_operation (pes_msu (sys_primary s3))))\<rparr>"
   define s5 where "s5 = s4\<lparr>sys_acked_writes := insert w (sys_acked_writes s4),
                               sys_ack_history := insert w (sys_ack_history s4)\<rparr>"
   have "system_step s0 s1"
@@ -3394,12 +3397,14 @@ proof -
     using pr by (auto simp: system_replication_targets_def s7_simps s4_facts)
   have unavailable7: "system_unavailable_in_sync s7 = {}"
     by (auto simp: system_unavailable_in_sync_def s7_simps s4_facts)
-  define op8 where "op8 = mark_primary_applied {r} {} replication_operation_initial"
+  define op8 where
+    "op8 = mark_primary_applied {r} {} (sampled_replication_operation (pes_msu (sys_primary s7)))"
   define s8 where "s8 =
     s7\<lparr>sys_replications :=
           (sys_replications s7)(w \<mapsto>
             mark_primary_applied (system_replication_targets s7)
-              (system_unavailable_in_sync s7) replication_operation_initial)\<rparr>"
+              (system_unavailable_in_sync s7)
+              (sampled_replication_operation (pes_msu (sys_primary s7))))\<rparr>"
   have "system_step s7 s8"
     unfolding s8_def
     by (rule sys_mark_primary_applied) (simp_all add: acc7 s7_simps)
@@ -3456,13 +3461,15 @@ proof -
     ASYNC with no refresh asked the action is finished at once, so \<open>r\<close> answers
     and the write is acked.
   \<close>
-  define e9 where "e9 = snd (replica_apply_step (replica_op_of_receipt w) replica_engine_initial)"
+  define e9 where "e9 = snd (replica_apply_step (replica_op_of_receipt w)
+                              (replica_advance_msu (rop_msu op8) replica_engine_initial))"
   define awa9 where
     "awa9 = replica_write_after_write w False Durability_async replica_engine_initial"
   define s8w where "s8w =
     s8\<lparr>
       sys_replicas := (sys_replicas s8)(r :=
-        snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas s8 r))),
+        snd (replica_apply_step (replica_op_of_receipt w)
+               (replica_advance_msu (rop_msu op8) (sys_replicas s8 r)))),
       sys_replica_after_writes := (sys_replica_after_writes s8)(r :=
         (sys_replica_after_writes s8 r)(w \<mapsto>
           replica_write_after_write w False (sys_durability s8) (sys_replicas s8 r)))
@@ -3518,7 +3525,8 @@ proof -
     show "rop_targets op9 = {r}" by (simp add: op9_def op8_fields)
     show "rop_copies op9 r = Some Copy_replicated" by (simp add: op9_def)
     show "copy_has_processed s10 r w"
-      using replica_apply_step_processes_op[of "replica_op_of_receipt w" replica_engine_initial]
+      using replica_apply_step_processes_op[of "replica_op_of_receipt w"
+                                               "replica_advance_msu (rop_msu op8) replica_engine_initial"]
       by (simp add: copy_has_processed_def s10_def s9_def s8w_simps e9_def
                     replica_op_of_receipt_def)
     show "r \<in> rt_in_sync (sys_tracker s10)"
@@ -3703,12 +3711,14 @@ proof -
     using pr by (auto simp: system_replication_targets_def s7_simps s4_facts)
   have unavailable7: "system_unavailable_in_sync s7 = {}"
     by (auto simp: system_unavailable_in_sync_def s7_simps s4_facts)
-  define op8 where "op8 = mark_primary_applied {r} {} replication_operation_initial"
+  define op8 where
+    "op8 = mark_primary_applied {r} {} (sampled_replication_operation (pes_msu (sys_primary s7)))"
   define s8 where "s8 =
     s7\<lparr>sys_replications :=
           (sys_replications s7)(w \<mapsto>
             mark_primary_applied (system_replication_targets s7)
-              (system_unavailable_in_sync s7) replication_operation_initial)\<rparr>"
+              (system_unavailable_in_sync s7)
+              (sampled_replication_operation (pes_msu (sys_primary s7))))\<rparr>"
   have "system_step s7 s8"
     unfolding s8_def
     by (rule sys_mark_primary_applied) (simp_all add: acc7 s7_simps)
@@ -3737,13 +3747,15 @@ proof -
       by (cases "sys_replica_after_writes s7 r w") (auto simp: s7_simps)
     then show ?thesis by (simp add: s8_def)
   qed
-  define e9 where "e9 = snd (replica_apply_step (replica_op_of_receipt w) replica_engine_initial)"
+  define e9 where "e9 = snd (replica_apply_step (replica_op_of_receipt w)
+                              (replica_advance_msu (rop_msu op8) replica_engine_initial))"
   define awa9 where
     "awa9 = replica_write_after_write w False Durability_async replica_engine_initial"
   define s8w where "s8w =
     s8\<lparr>
       sys_replicas := (sys_replicas s8)(r :=
-        snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas s8 r))),
+        snd (replica_apply_step (replica_op_of_receipt w)
+               (replica_advance_msu (rop_msu op8) (sys_replicas s8 r)))),
       sys_replica_after_writes := (sys_replica_after_writes s8)(r :=
         (sys_replica_after_writes s8 r)(w \<mapsto>
           replica_write_after_write w False (sys_durability s8) (sys_replicas s8 r)))
@@ -3792,17 +3804,23 @@ proof -
     by (rule document_write_system.reachable_step)
   text \<open>The engine of \<open>r\<close> after it applied \<open>w\<close>.\<close>
   define rw_op where "rw_op = replica_op_of_receipt w"
-  define eng where "eng = snd (replica_apply_step rw_op replica_engine_initial)"
+  define eng where
+    "eng = snd (replica_apply_step rw_op (replica_advance_msu (rop_msu op8) replica_engine_initial))"
   have rw_op_fields: "ro_id rw_op = d" "ro_kind rw_op = Replica_index" "ro_seq_no rw_op = 0"
     "ro_primary_term rw_op = t" "ro_content rw_op = c" "ro_doc_version rw_op = wr_version w"
     "\<not> origin_is_from_translog (ro_origin rw_op)"
     by (simp_all add: rw_op_def replica_op_of_receipt_def w_def write_receipt_of_def req_def
                       origin_is_from_translog_def)
-  have plan: "plan_as_non_primary msu_initial lcp_initial lvm_initial rw_op = Replica_apply"
+  have plan: "plan_as_non_primary m lcp_initial lvm_initial lucene_initial rw_op = Replica_apply"
+    for m
     by (simp add: plan_as_non_primary_def plan_indexing_as_non_primary_def rw_op_fields
                   has_been_processed_before_def lcp_has_processed_def lcp_initial_def
-                  msu_allows_append_only_def msu_initial_def no_ops_performed_def)
-  have eng_eq: "eng = apply_replica_op rw_op replica_engine_initial"
+                  compare_op_to_lucene_doc_on_seq_no_def lvm_initial_def lvm_get_def
+                  lvm_get_for_write_def version_lookup_empty_def lucene_initial_def
+                  no_ops_performed_def
+             split: replica_indexing_strategy.splits op_vs_lucene_doc_status.splits)
+  have eng_eq: "eng = apply_replica_op rw_op
+                        (replica_advance_msu (rop_msu op8) replica_engine_initial)"
     using plan by (simp add: eng_def replica_apply_step_def replica_engine_initial_def)
   have eng_vm: "lvm_get (res_version_map eng) d = Some (Index_version 0 t (wr_version w))"
     by (simp add: eng_eq apply_replica_op_def rw_op_fields mark_replica_seq_processed_def
@@ -4294,12 +4312,14 @@ proof -
     by (auto simp: system_replication_targets_def s5_simps T2_fields routing1)
   have unavailable5: "system_unavailable_in_sync s5 = {}"
     by (auto simp: system_unavailable_in_sync_def s5_simps T2_fields routing1)
-  define op6 where "op6 = mark_primary_applied {} {} replication_operation_initial"
+  define op6 where
+    "op6 = mark_primary_applied {} {} (sampled_replication_operation (pes_msu (sys_primary s5)))"
   define s6 where "s6 =
     s5\<lparr>sys_replications :=
           (sys_replications s5)(w \<mapsto>
             mark_primary_applied (system_replication_targets s5)
-              (system_unavailable_in_sync s5) replication_operation_initial)\<rparr>"
+              (system_unavailable_in_sync s5)
+              (sampled_replication_operation (pes_msu (sys_primary s5))))\<rparr>"
   have "system_step s5 s6"
     unfolding s6_def
     by (rule sys_mark_primary_applied) (simp_all add: acc5 s5_simps)
@@ -4919,12 +4939,14 @@ proof -
     using pr by (auto simp: system_replication_targets_def s7_simps s4_facts)
   have unavailable7: "system_unavailable_in_sync s7 = {}"
     by (auto simp: system_unavailable_in_sync_def s7_simps s4_facts)
-  define op8 where "op8 = mark_primary_applied {r} {} replication_operation_initial"
+  define op8 where
+    "op8 = mark_primary_applied {r} {} (sampled_replication_operation (pes_msu (sys_primary s7)))"
   define s8 where "s8 =
     s7\<lparr>sys_replications :=
           (sys_replications s7)(w \<mapsto>
             mark_primary_applied (system_replication_targets s7)
-              (system_unavailable_in_sync s7) replication_operation_initial)\<rparr>"
+              (system_unavailable_in_sync s7)
+              (sampled_replication_operation (pes_msu (sys_primary s7))))\<rparr>"
   have "system_step s7 s8"
     unfolding s8_def
     by (rule sys_mark_primary_applied) (simp_all add: acc7 s7_simps)
@@ -4957,7 +4979,8 @@ proof -
   \<close>
   have origin: "\<not> origin_is_from_translog (ro_origin (replica_op_of_receipt w))"
     by (simp add: replica_op_of_receipt_def origin_is_from_translog_def)
-  define e9 where "e9 = snd (replica_apply_step (replica_op_of_receipt w) replica_engine_initial)"
+  define e9 where "e9 = snd (replica_apply_step (replica_op_of_receipt w)
+                              (replica_advance_msu (rop_msu op8) replica_engine_initial))"
   define loc9 where "loc9 =
     Translog_location (tl_generation (res_translog replica_engine_initial))
       (tl_next_offset (res_translog replica_engine_initial)) 1"
@@ -4966,7 +4989,8 @@ proof -
     unfolding loc9_def using origin by (rule replica_translog_location_Some)
   have op9_logged:
     "tl_ops (res_translog e9) loc9 = Some (translog_op_of_replica_op (replica_op_of_receipt w))"
-    using replica_apply_step_translog_fields(1)[OF origin, of replica_engine_initial]
+    using replica_apply_step_translog_fields(1)[OF origin,
+            of "replica_advance_msu (rop_msu op8) replica_engine_initial"]
     by (simp add: e9_def loc9_def)
   define awa9 where
     "awa9 = replica_write_after_write w False Durability_request replica_engine_initial"
@@ -4981,7 +5005,8 @@ proof -
   define s8w where "s8w =
     s8\<lparr>
       sys_replicas := (sys_replicas s8)(r :=
-        snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas s8 r))),
+        snd (replica_apply_step (replica_op_of_receipt w)
+               (replica_advance_msu (rop_msu op8) (sys_replicas s8 r)))),
       sys_replica_after_writes := (sys_replica_after_writes s8)(r :=
         (sys_replica_after_writes s8 r)(w \<mapsto>
           replica_write_after_write w False (sys_durability s8) (sys_replicas s8 r)))
@@ -5555,12 +5580,14 @@ proof -
     using pr by (auto simp: system_replication_targets_def s7_simps s4_facts)
   have unavailable7: "system_unavailable_in_sync s7 = {}"
     by (auto simp: system_unavailable_in_sync_def s7_simps s4_facts)
-  define op8 where "op8 = mark_primary_applied {r} {} replication_operation_initial"
+  define op8 where
+    "op8 = mark_primary_applied {r} {} (sampled_replication_operation (pes_msu (sys_primary s7)))"
   define s8 where "s8 =
     s7\<lparr>sys_replications :=
           (sys_replications s7)(w \<mapsto>
             mark_primary_applied (system_replication_targets s7)
-              (system_unavailable_in_sync s7) replication_operation_initial)\<rparr>"
+              (system_unavailable_in_sync s7)
+              (sampled_replication_operation (pes_msu (sys_primary s7))))\<rparr>"
   have "system_step s7 s8"
     unfolding s8_def
     by (rule sys_mark_primary_applied) (simp_all add: acc7 s7_simps)
@@ -5594,9 +5621,11 @@ proof -
   \<close>
   have origin: "\<not> origin_is_from_translog (ro_origin (replica_op_of_receipt w))"
     by (simp add: replica_op_of_receipt_def origin_is_from_translog_def)
-  define e9 where "e9 = snd (replica_apply_step (replica_op_of_receipt w) replica_engine_initial)"
+  define e9 where "e9 = snd (replica_apply_step (replica_op_of_receipt w)
+                              (replica_advance_msu (rop_msu op8) replica_engine_initial))"
   have e9_unsynced: "tl_synced (res_translog e9) = None"
-    using replica_apply_step_translog_fields(4)[OF origin, of replica_engine_initial]
+    using replica_apply_step_translog_fields(4)[OF origin,
+            of "replica_advance_msu (rop_msu op8) replica_engine_initial"]
     by (simp add: e9_def replica_engine_initial_def translog_initial_def)
   define awa9 where
     "awa9 = replica_write_after_write w False Durability_async replica_engine_initial"
@@ -5607,7 +5636,8 @@ proof -
   define s8w where "s8w =
     s8\<lparr>
       sys_replicas := (sys_replicas s8)(r :=
-        snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas s8 r))),
+        snd (replica_apply_step (replica_op_of_receipt w)
+               (replica_advance_msu (rop_msu op8) (sys_replicas s8 r)))),
       sys_replica_after_writes := (sys_replica_after_writes s8)(r :=
         (sys_replica_after_writes s8 r)(w \<mapsto>
           replica_write_after_write w False (sys_durability s8) (sys_replicas s8 r)))
@@ -6149,7 +6179,7 @@ proof -
   define s3 where "s3 = system_apply_primary_write req (Suc t) s2"
   define rop where "rop =
     mark_primary_applied (system_replication_targets s3)
-      (system_unavailable_in_sync s3) replication_operation_initial"
+      (system_unavailable_in_sync s3) (sampled_replication_operation (pes_msu (sys_primary s3)))"
   define s4 where "s4 = s3\<lparr>sys_replications := (sys_replications s3)(w \<mapsto> rop)\<rparr>"
   have "system_step s0 s1"
     unfolding s1_def

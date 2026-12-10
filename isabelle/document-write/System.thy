@@ -757,8 +757,8 @@ text \<open>
   M90 rely (Java \<^verbatim>\<open>assertDocDoesNotExist\<close>, \<^verbatim>\<open>InternalEngine\<close> ~2234,
   ~2417–2435): an \<^verbatim>\<open>addDocument\<close> write (auto-generated id, not possibly
   indexed before) finds no version-map entry, tombstones included, and no
-  Lucene doc for its id. Java gets this from unique auto-generated ids; retries
-  take the update path.
+  Lucene doc or doc values for its id. Java gets this from unique
+  auto-generated ids; retries take the update path.
 \<close>
 
 definition primary_append_only_fresh ::
@@ -767,7 +767,8 @@ definition primary_append_only_fresh ::
   "primary_append_only_fresh req pes \<longleftrightarrow>
      (fst (primary_auto_id_step req (pes_auto_id pes)) = Some Lucene_add_document \<longrightarrow>
         lvm_get (pes_version_map pes) (pwr_id req) = None
-        \<and> lucene_docs (pes_lucene pes) (pwr_id req) = None)"
+        \<and> lucene_docs (pes_lucene pes) (pwr_id req) = None
+        \<and> lucene_meta (pes_lucene pes) (pwr_id req) = None)"
 
 text \<open>
   M90 (FIDELITY_GAPS A1): realtime get on the primary engine
@@ -1772,7 +1773,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
        (st\<lparr>sys_replications :=
              (sys_replications st)(w \<mapsto>
                mark_primary_applied (system_replication_targets st)
-                 (system_unavailable_in_sync st) replication_operation_initial)\<rparr>)"
+                 (system_unavailable_in_sync st)
+                 (sampled_replication_operation (pes_msu (sys_primary st))))\<rparr>)"
 | sys_public_shard_refresh:
     "system_step st
        (st\<lparr>sys_listeners := public_shard_refresh (sys_listeners st),
@@ -2271,7 +2273,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      needs_refresh = (wr_refresh_policy w \<noteq> Refresh_none) \<Longrightarrow>
      system_step st
        (st\<lparr>sys_replicas := (sys_replicas st)(aid :=
-             snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas st aid))),
+             snd (replica_apply_step (replica_op_of_receipt w)
+                    (replica_advance_msu (rop_msu rop) (sys_replicas st aid)))),
            sys_replica_after_writes := (sys_replica_after_writes st)(aid :=
              (sys_replica_after_writes st aid)(w \<mapsto>
                replica_write_after_write w needs_refresh (sys_durability st)
@@ -4556,6 +4559,21 @@ proof -
   qed
 qed
 
+lemma replica_write_logged_advance_msu [simp]:
+  "replica_write_logged (replica_advance_msu msu e) w awa = replica_write_logged e w awa"
+  by (simp add: replica_write_logged_def)
+
+lemma replica_write_after_write_advance_msu [simp]:
+  "replica_write_after_write w needs_refresh durability (replica_advance_msu msu e) =
+     replica_write_after_write w needs_refresh durability e"
+proof -
+  have "res_translog (snd (replica_apply_step op (replica_advance_msu msu e))) =
+          res_translog (snd (replica_apply_step op e))" for op
+    by (simp add: replica_apply_step_translog replica_add_to_translog_def)
+  then show ?thesis
+    by (simp add: replica_write_after_write_def replica_translog_location_def)
+qed
+
 lemma replica_sync_keeps_logged:
   assumes "replica_write_logged e w0 awa"
   shows "replica_write_logged (replica_sync_translog loc' e) w0 awa"
@@ -4749,7 +4767,8 @@ lemma system_step_preserves_replica_after_writes:
 proof (cases rule: system_step.cases)
   case (sys_mark_primary_applied w)
   let ?rop = "mark_primary_applied (system_replication_targets st)
-                (system_unavailable_in_sync st) replication_operation_initial"
+                (system_unavailable_in_sync st)
+                (sampled_replication_operation (pes_msu (sys_primary st)))"
   have st': "st' = st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> ?rop)\<rparr>"
     using sys_mark_primary_applied by simp
   have fresh: "rop_copies ?rop a \<noteq> Some Copy_replicated" for a
@@ -4780,7 +4799,7 @@ proof (cases rule: system_step.cases)
   qed
 next
   case (sys_replica_write w rop aid needs_refresh)
-  let ?e = "sys_replicas st aid"
+  let ?e = "replica_advance_msu (rop_msu rop) (sys_replicas st aid)"
   let ?e' = "snd (replica_apply_step (replica_op_of_receipt w) ?e)"
   let ?awa = "replica_write_after_write w needs_refresh (sys_durability st) ?e"
   have st': "st' = st\<lparr>sys_replicas := (sys_replicas st)(aid := ?e'),
@@ -4815,9 +4834,12 @@ next
     next
       case False
       with records[OF r] have old: "sys_replica_after_writes st a w0 = Some awa" by auto
-      show ?thesis
+      have "replica_write_logged (replica_advance_msu (rop_msu rop) (sys_replicas st a)) w0 awa"
+        using D(3)[OF old] by simp
+      then show ?thesis
         using D(1-3)[OF old] st' mono[OF D(2)[OF old]]
-              replica_write_keeps_logged[OF D(3)[OF old], of w]
+              replica_write_keeps_logged[of "replica_advance_msu (rop_msu rop) (sys_replicas st a)"
+                                            w0 awa w]
         by auto
     qed
   next
@@ -5115,7 +5137,8 @@ lemma system_step_preserves_replication_ok:
 proof (cases rule: system_step.cases)
   case (sys_mark_primary_applied w)
   let ?rop = "mark_primary_applied (system_replication_targets st)
-                (system_unavailable_in_sync st) replication_operation_initial"
+                (system_unavailable_in_sync st)
+                (sampled_replication_operation (pes_msu (sys_primary st)))"
   have st': "st' = st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> ?rop)\<rparr>"
     and none: "sys_replications st w = None"
     using sys_mark_primary_applied by simp_all
@@ -5697,11 +5720,13 @@ lemma system_step_creates_replication:
     and none: "sys_replications st w = None"
     and some: "sys_replications st' w = Some rop"
   shows "rop = mark_primary_applied (system_replication_targets st)
-                 (system_unavailable_in_sync st) replication_operation_initial"
+                 (system_unavailable_in_sync st)
+                 (sampled_replication_operation (pes_msu (sys_primary st)))"
     and "w \<in> sys_accepted_writes st"
 proof -
   have "rop = mark_primary_applied (system_replication_targets st)
-                (system_unavailable_in_sync st) replication_operation_initial
+                (system_unavailable_in_sync st)
+                (sampled_replication_operation (pes_msu (sys_primary st)))
         \<and> w \<in> sys_accepted_writes st"
     using step
   proof (cases rule: system_step.cases)
@@ -5721,7 +5746,8 @@ proof -
                                      system_restart_from_store_def
                                split: if_splits\<close>)
   then show "rop = mark_primary_applied (system_replication_targets st)
-                     (system_unavailable_in_sync st) replication_operation_initial"
+                     (system_unavailable_in_sync st)
+                     (sampled_replication_operation (pes_msu (sys_primary st)))"
     and "w \<in> sys_accepted_writes st" by simp_all
 qed
 
@@ -5748,7 +5774,8 @@ corollary system_step_new_replication_group:
              \<subseteq> rop_targets rop \<union> rop_unavailable rop"
 proof -
   have rop: "rop = mark_primary_applied (system_replication_targets st)
-                     (system_unavailable_in_sync st) replication_operation_initial"
+                     (system_unavailable_in_sync st)
+                     (sampled_replication_operation (pes_msu (sys_primary st)))"
     using assms by (rule system_step_creates_replication(1))
   show "rop_targets rop =
           rt_tracked (sys_tracker st) \<inter> srv_assigned (sys_routing st)
@@ -9052,9 +9079,13 @@ proof -
     have hw: "w \<in> sys_history st"
       using sys_replica_write sets wr
       by (auto simp: system_history_sets_ok_def system_write_receipts_ok_def)
+    have adv: "replica_in_history (sys_history st)
+                 (replica_advance_msu (rop_msu rop) (sys_replicas st aid))"
+      using rep by (simp add: replica_in_history_def)
     have "replica_in_history (sys_history st)
-            (snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas st aid)))"
-      by (rule replica_apply_step_in_history[OF rep hw]) (simp add: receipt_translog_op_def)
+            (snd (replica_apply_step (replica_op_of_receipt w)
+                    (replica_advance_msu (rop_msu rop) (sys_replicas st aid))))"
+      by (rule replica_apply_step_in_history[OF adv hw]) (simp add: receipt_translog_op_def)
     then show ?thesis
       using sys_replica_write eng rep sto by (simp add: system_provenance_ok_def)
   next
