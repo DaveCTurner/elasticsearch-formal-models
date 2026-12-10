@@ -1119,4 +1119,526 @@ proof -
   show ?thesis using c1 c2 c3 c4 by (simp add: line_copy_ok_def)
 qed
 
+subsection \<open>Other steps\<close>
+
+text \<open>
+  A copy stays a copy of the line when its engine keeps its version map, its
+  Lucene and the seqnos it processed, its max seqno and max seqno of updates
+  do not drop, and the line's writes, kept writes and restored versions stay.
+\<close>
+
+lemma line_copy_ok_engine_mono:
+  assumes ok: "line_copy_ok st aid"
+    and vm: "res_version_map e' = res_version_map (sys_replicas st aid)"
+    and lu: "res_lucene e' = res_lucene (sys_replicas st aid)"
+    and pr: "\<And>s. lcp_has_processed (res_lcp e') s \<longleftrightarrow>
+                 lcp_has_processed (res_lcp (sys_replicas st aid)) s"
+    and mx: "lcp_max_seq_no (res_lcp (sys_replicas st aid)) \<le> lcp_max_seq_no (res_lcp e')"
+    and msu: "res_msu (sys_replicas st aid) \<le> res_msu e'"
+    and rep': "sys_replicas st' aid = e'"
+    and A': "sys_accepted_writes st' = sys_accepted_writes st"
+    and K': "sys_kept_writes st' = sys_kept_writes st"
+    and R': "sys_restored_versions st' = sys_restored_versions st"
+    and H': "sys_history st \<subseteq> sys_history st'"
+    and P': "lcp_max_seq_no (pes_lcp (sys_primary st)) \<le> lcp_max_seq_no (pes_lcp (sys_primary st'))"
+  shows "line_copy_ok st' aid"
+proof -
+  let ?A = "sys_accepted_writes st"
+  let ?e = "sys_replicas st aid"
+  have C1: "s \<le> lcp_max_seq_no (pes_lcp (sys_primary st))"
+    if "lcp_has_processed (res_lcp ?e) s" for s
+    using ok that unfolding line_copy_ok_def by blast
+  have C2: "wr_seq_no w' \<le> lcp_max_seq_no (res_lcp ?e)
+            \<and> copy_version ?e (wr_id w') = Some (receipt_version w') \<and> engine_shows ?e w'"
+    if "latest_processed st aid w'" for w'
+    using ok that unfolding line_copy_ok_def by blast
+  have C3: "copy_version ?e d = sys_restored_versions st d
+            \<and> (\<forall>k \<in> sys_kept_writes st. wr_id k = d \<longrightarrow> engine_covers_write (sys_history st) ?e k)"
+    if "\<forall>w'' \<in> ?A. wr_id w'' = d \<longrightarrow> \<not> copy_has_processed st aid w''" for d
+    using ok that unfolding line_copy_ok_def by blast
+  have C4: "wr_seq_no w' \<le> res_msu ?e"
+    if "w'' \<in> ?A" "copy_has_processed st aid w''" "w' \<in> earlier_writes ?A w''" for w'' w'
+    using ok that unfolding line_copy_ok_def by blast
+  have cp: "copy_has_processed st' aid x \<longleftrightarrow> copy_has_processed st aid x" for x
+    using pr by (simp add: copy_has_processed_def rep')
+  have lp: "latest_processed st' aid x \<longleftrightarrow> latest_processed st aid x" for x
+    using cp by (simp add: latest_processed_def A')
+  have cv: "copy_version e' = copy_version ?e" by (simp add: copy_version_def vm lu)
+  have sh: "engine_shows e' x = engine_shows ?e x" for x
+    by (rule engine_shows_cong) (simp_all add: vm lu)
+  have cov: "engine_covers_write (sys_history st') e' k"
+    if "engine_covers_write (sys_history st) ?e k" for k
+    by (rule engine_covers_write_mono[OF that H']) (simp_all add: vm lu mx)
+  have c1: "\<forall>s. lcp_has_processed (res_lcp (sys_replicas st' aid)) s \<longrightarrow>
+              s \<le> lcp_max_seq_no (pes_lcp (sys_primary st'))"
+    using C1 pr P' by (auto simp: rep' intro: order_trans)
+  have c2: "wr_seq_no x \<le> lcp_max_seq_no (res_lcp (sys_replicas st' aid))
+            \<and> copy_version (sys_replicas st' aid) (wr_id x) = Some (receipt_version x)
+            \<and> engine_shows (sys_replicas st' aid) x"
+    if "latest_processed st' aid x" for x
+    using C2[of x] that lp[of x] mx cv sh[of x] by (auto simp: rep')
+  have c3: "copy_version (sys_replicas st' aid) d = sys_restored_versions st' d
+            \<and> (\<forall>k \<in> sys_kept_writes st'. wr_id k = d \<longrightarrow>
+                 engine_covers_write (sys_history st') (sys_replicas st' aid) k)"
+    if "\<forall>w'' \<in> sys_accepted_writes st'. wr_id w'' = d \<longrightarrow> \<not> copy_has_processed st' aid w''" for d
+    using C3[of d] that cp cov cv by (auto simp: rep' A' K' R')
+  have c4: "\<forall>x \<in> sys_accepted_writes st'. copy_has_processed st' aid x \<longrightarrow>
+              (\<forall>w' \<in> earlier_writes (sys_accepted_writes st') x.
+                 wr_seq_no w' \<le> res_msu (sys_replicas st' aid))"
+    using C4 cp msu by (auto simp: rep' A' intro: order_trans)
+  show ?thesis using c1 c2 c3 c4 by (simp add: line_copy_ok_def)
+qed
+
+lemma line_copy_ok_frame_mono:
+  assumes ok: "line_copy_ok st aid"
+    and rep': "sys_replicas st' aid = sys_replicas st aid"
+    and A': "sys_accepted_writes st' = sys_accepted_writes st"
+    and K': "sys_kept_writes st' = sys_kept_writes st"
+    and R': "sys_restored_versions st' = sys_restored_versions st"
+    and H': "sys_history st \<subseteq> sys_history st'"
+    and P': "lcp_max_seq_no (pes_lcp (sys_primary st)) \<le> lcp_max_seq_no (pes_lcp (sys_primary st'))"
+  shows "line_copy_ok st' aid"
+  by (rule line_copy_ok_engine_mono[OF ok _ _ _ _ _ rep' A' K' R' H' P']) simp_all
+
+lemma system_line_copies_ok_frame:
+  assumes inv: "system_line_copies_ok st"
+    and G: "sys_line_copies st' = sys_line_copies st"
+    and rep: "sys_replicas st' = sys_replicas st"
+    and A': "sys_accepted_writes st' = sys_accepted_writes st"
+    and K': "sys_kept_writes st' = sys_kept_writes st"
+    and R': "sys_restored_versions st' = sys_restored_versions st"
+    and H': "sys_history st \<subseteq> sys_history st'"
+    and P': "lcp_max_seq_no (pes_lcp (sys_primary st)) \<le> lcp_max_seq_no (pes_lcp (sys_primary st'))"
+  shows "system_line_copies_ok st'"
+  using inv line_copy_ok_frame_mono[OF _ _ A' K' R' H' P'] rep
+  by (simp add: system_line_copies_ok_def G)
+
+text \<open>
+  A primary write gives the line a write with the next seqno, which no copy
+  has processed yet.
+\<close>
+
+lemma line_copy_ok_primary_accept:
+  assumes ok: "line_copy_ok st aid" and wr: "system_write_receipts_ok st"
+    and rep': "sys_replicas st' aid = sys_replicas st aid"
+    and A': "sys_accepted_writes st' = insert wn (sys_accepted_writes st)"
+    and seq: "wr_seq_no wn = lcp_max_seq_no (pes_lcp (sys_primary st)) + 1"
+    and P': "lcp_max_seq_no (pes_lcp (sys_primary st')) = lcp_max_seq_no (pes_lcp (sys_primary st)) + 1"
+    and K': "sys_kept_writes st' = sys_kept_writes st"
+    and R': "sys_restored_versions st' = sys_restored_versions st"
+    and H': "sys_history st \<subseteq> sys_history st'"
+  shows "line_copy_ok st' aid"
+proof -
+  let ?A = "sys_accepted_writes st"
+  let ?e = "sys_replicas st aid"
+  have C1: "s \<le> lcp_max_seq_no (pes_lcp (sys_primary st))"
+    if "lcp_has_processed (res_lcp ?e) s" for s
+    using ok that unfolding line_copy_ok_def by blast
+  have C2: "wr_seq_no w' \<le> lcp_max_seq_no (res_lcp ?e)
+            \<and> copy_version ?e (wr_id w') = Some (receipt_version w') \<and> engine_shows ?e w'"
+    if "latest_processed st aid w'" for w'
+    using ok that unfolding line_copy_ok_def by blast
+  have C3: "copy_version ?e d = sys_restored_versions st d
+            \<and> (\<forall>k \<in> sys_kept_writes st. wr_id k = d \<longrightarrow> engine_covers_write (sys_history st) ?e k)"
+    if "\<forall>w'' \<in> ?A. wr_id w'' = d \<longrightarrow> \<not> copy_has_processed st aid w''" for d
+    using ok that unfolding line_copy_ok_def by blast
+  have C4: "wr_seq_no w' \<le> res_msu ?e"
+    if "w'' \<in> ?A" "copy_has_processed st aid w''" "w' \<in> earlier_writes ?A w''" for w'' w'
+    using ok that unfolding line_copy_ok_def by blast
+  have later: "\<forall>w'' \<in> ?A. wr_seq_no w'' < wr_seq_no wn"
+    using wr seq by (auto simp: system_write_receipts_ok_def)
+  have cp: "copy_has_processed st' aid x \<longleftrightarrow> copy_has_processed st aid x" for x
+    by (simp add: copy_has_processed_def rep')
+  have npn: "\<not> copy_has_processed st aid wn"
+    using C1[of "wr_seq_no wn"] seq by (auto simp: copy_has_processed_def)
+  have lp: "latest_processed st' aid x \<longleftrightarrow> latest_processed st aid x" for x
+    using npn by (auto simp: latest_processed_def A' cp)
+  have cov: "engine_covers_write (sys_history st') ?e k"
+    if "engine_covers_write (sys_history st) ?e k" for k
+    by (rule engine_covers_write_mono[OF that H']) simp_all
+  have c1: "\<forall>s. lcp_has_processed (res_lcp (sys_replicas st' aid)) s \<longrightarrow>
+              s \<le> lcp_max_seq_no (pes_lcp (sys_primary st'))"
+  proof (intro allI impI)
+    fix s assume "lcp_has_processed (res_lcp (sys_replicas st' aid)) s"
+    then have "s \<le> lcp_max_seq_no (pes_lcp (sys_primary st))" using C1 rep' by simp
+    then show "s \<le> lcp_max_seq_no (pes_lcp (sys_primary st'))" using P' by simp
+  qed
+  have c2: "wr_seq_no x \<le> lcp_max_seq_no (res_lcp (sys_replicas st' aid))
+            \<and> copy_version (sys_replicas st' aid) (wr_id x) = Some (receipt_version x)
+            \<and> engine_shows (sys_replicas st' aid) x"
+    if "latest_processed st' aid x" for x
+    using C2[of x] that lp[of x] by (simp add: rep')
+  have c3: "copy_version (sys_replicas st' aid) d = sys_restored_versions st' d
+            \<and> (\<forall>k \<in> sys_kept_writes st'. wr_id k = d \<longrightarrow>
+                 engine_covers_write (sys_history st') (sys_replicas st' aid) k)"
+    if "\<forall>w'' \<in> sys_accepted_writes st'. wr_id w'' = d \<longrightarrow> \<not> copy_has_processed st' aid w''" for d
+    using C3[of d] that cov by (auto simp: rep' A' K' R' cp)
+  have c4: "\<forall>x \<in> sys_accepted_writes st'. copy_has_processed st' aid x \<longrightarrow>
+              (\<forall>w' \<in> earlier_writes (sys_accepted_writes st') x.
+                 wr_seq_no w' \<le> res_msu (sys_replicas st' aid))"
+  proof (intro ballI impI)
+    fix x w'
+    assume x: "x \<in> sys_accepted_writes st'" and p: "copy_has_processed st' aid x"
+      and w': "w' \<in> earlier_writes (sys_accepted_writes st') x"
+    have xA: "x \<in> ?A" using x p npn cp A' by auto
+    have "w' \<in> earlier_writes ?A x" using w' earlier_writes_insert_later[OF later xA] A' by simp
+    then show "wr_seq_no w' \<le> res_msu (sys_replicas st' aid)"
+      using C4[OF xA _] p cp rep' by simp
+  qed
+  show ?thesis using c1 c2 c3 c4 by (simp add: line_copy_ok_def)
+qed
+
+subsection \<open>Every reachable state\<close>
+
+lemma system_line_copies_ok_initial:
+  "system_line_copies_ok (system_initial required initial_gcp term initial_cs)"
+  using lcp_bounded_processed[OF lcp_bounded_initial]
+  by (simp add: system_line_copies_ok_def line_copy_ok_def latest_processed_def system_initial_def
+                copy_version_def copy_has_processed_def replica_engine_initial_def
+                primary_engine_initial_def resolve_doc_version_def lucene_version_of_def
+                lucene_initial_def)
+
+lemma system_step_preserves_line_copies_ok:
+  assumes inv: "system_line_copies_ok st" and reach: "system_reachable st"
+    and step: "system_step st st'"
+  shows "system_line_copies_ok st'"
+proof -
+  have eng: "system_engines_ok st" by (rule system_reachable_engines_ok[OF reach])
+  have base: "system_line_base_ok st" by (rule system_reachable_line_base_ok[OF reach])
+  have wr: "system_write_receipts_ok st" by (rule system_reachable_write_receipts_ok[OF reach])
+  have occ: "system_occ_history_ok st" by (rule system_reachable_occ_history_ok[OF reach])
+  have msu: "system_msu_ok st" by (rule system_reachable_msu_ok[OF reach])
+  have pp: "system_primary_processed_ok st" by (rule system_reachable_primary_processed_ok[OF reach])
+  have kept: "system_kept_writes_ok st" by (rule system_reachable_kept_writes_ok[OF reach])
+  have bounds: "system_seq_no_bounds_ok st" by (rule system_reachable_seq_no_bounds[OF reach])
+  have hmono: "sys_history st \<subseteq> sys_history st'" by (rule system_step_history_mono(1)[OF step])
+  have ok: "line_copy_ok st a" if "a \<in> sys_line_copies st" for a
+    using inv that by (simp add: system_line_copies_ok_def)
+  note of_primary = line_copy_ok_of_primary[OF eng base wr occ msu pp kept bounds]
+  show ?thesis
+    using step
+  proof (cases rule: system_step.cases)
+    case (sys_start_promotion aid)
+    let ?p = "engine_of_replica (sys_replicas st aid)"
+    show ?thesis
+      unfolding system_line_copies_ok_def
+    proof
+      fix a assume "a \<in> sys_line_copies st'"
+      then have "line_start_ok ?p (takeover_kept_writes aid st) (sys_history st) (sys_replicas st a)"
+        using sys_start_promotion by (simp add: system_hand_over_primary_def line_start_copies_def)
+      then show "line_copy_ok st' a"
+        by (rule line_copy_ok_at_line_start)
+           (simp_all add: sys_start_promotion system_hand_over_primary_def)
+    qed
+  next
+    case (sys_recover_from_store aid)
+    show ?thesis
+      unfolding system_line_copies_ok_def
+    proof
+      fix a assume "a \<in> sys_line_copies st'"
+      then have "line_start_ok primary_engine_initial {} (sys_history st) (sys_replicas st a)"
+        using sys_recover_from_store
+        by (simp add: system_recover_from_store_def line_start_copies_def)
+      then show "line_copy_ok st' a"
+        by (rule line_copy_ok_at_line_start)
+           (simp_all add: sys_recover_from_store system_recover_from_store_def
+                          primary_current_version_initial)
+    qed
+  next
+    case (sys_restart_from_store aid locs)
+    let ?p = "(restarted_primary (sys_stores st aid) locs)\<lparr>
+                pes_lcp := fill_seq_no_gaps_lcp (pes_lcp (restarted_primary (sys_stores st aid) locs))\<rparr>"
+    show ?thesis
+      unfolding system_line_copies_ok_def
+    proof
+      fix a assume "a \<in> sys_line_copies st'"
+      then have "line_start_ok ?p (restart_kept_writes aid st) (sys_history st) (sys_replicas st a)"
+        using sys_restart_from_store
+        by (simp add: system_restart_from_store_def line_start_copies_def)
+      then show "line_copy_ok st' a"
+        by (rule line_copy_ok_at_line_start)
+           (simp_all add: sys_restart_from_store system_restart_from_store_def)
+    qed
+  next
+    case (sys_crash_primary p)
+    show ?thesis
+      unfolding system_line_copies_ok_def
+    proof
+      fix a assume "a \<in> sys_line_copies st'"
+      then have "line_start_ok primary_engine_initial {} (sys_history st) (sys_replicas st a)"
+        using sys_crash_primary by (simp add: line_start_copies_def)
+      then show "line_copy_ok st' a"
+        by (rule line_copy_ok_at_line_start)
+           (simp_all add: sys_crash_primary primary_current_version_initial)
+    qed
+  next
+    case (sys_primary_write_locked req pt)
+    then have st': "st' = system_apply_primary_write req pt st" by simp
+    have G: "sys_line_copies st' = sys_line_copies st" by (simp add: st')
+    have rep: "sys_replicas st' = sys_replicas st"
+      by (simp add: st' system_apply_primary_write_preserves_receipt_fields)
+    have R': "sys_restored_versions st' = sys_restored_versions st"
+      and K': "sys_kept_writes st' = sys_kept_writes st"
+      by (simp_all add: st' system_apply_primary_write_preserves_crash_fields)
+    show ?thesis
+    proof (cases "primary_write_ok (sys_primary st) req")
+      case False
+      have "sys_accepted_writes st' = sys_accepted_writes st" "sys_primary st' = sys_primary st"
+        using False by (simp_all add: st' system_apply_primary_write_reject)
+      then show ?thesis
+        by (intro system_line_copies_ok_frame[OF inv G rep _ K' R' hmono]) simp_all
+    next
+      case True
+      let ?n = "lcp_max_seq_no (pes_lcp (sys_primary st)) + 1"
+      let ?wn = "write_receipt_of req pt ?n (primary_assigned_version req (sys_primary st))"
+      have max': "lcp_max_seq_no (pes_lcp (sys_primary st')) = ?n"
+        using True
+        by (simp add: st' system_apply_primary_write_accept apply_primary_accept_max_seq_no)
+      have A': "sys_accepted_writes st' = insert ?wn (sys_accepted_writes st)"
+        using True by (simp add: st' system_apply_primary_write_accept)
+      have seq: "wr_seq_no ?wn = ?n" by (simp add: write_receipt_of_def)
+      show ?thesis
+        unfolding system_line_copies_ok_def G
+      proof
+        fix a assume "a \<in> sys_line_copies st"
+        then show "line_copy_ok st' a"
+          using line_copy_ok_primary_accept[OF ok wr _ A' seq max' K' R' hmono] rep by simp
+      qed
+    qed
+  next
+    case (sys_replica_write w rop aid needs_refresh)
+    have frame: "sys_line_copies st' = sys_line_copies st"
+      "sys_accepted_writes st' = sys_accepted_writes st"
+      "sys_kept_writes st' = sys_kept_writes st"
+      "sys_restored_versions st' = sys_restored_versions st"
+      "sys_history st' = sys_history st" "sys_primary st' = sys_primary st"
+      using sys_replica_write by simp_all
+    show ?thesis
+      unfolding system_line_copies_ok_def frame(1)
+    proof
+      fix a assume a: "a \<in> sys_line_copies st"
+      show "line_copy_ok st' a"
+      proof (cases "a = aid")
+        case True
+        show ?thesis
+          unfolding True
+          by (rule line_copy_ok_replica_write[OF reach ok[OF a[unfolded True]]
+                     \<open>sys_replications st w = Some rop\<close>])
+             (simp_all add: sys_replica_write frame)
+      next
+        case False
+        show ?thesis
+          by (rule line_copy_ok_frame_mono[OF ok[OF a]])
+             (simp_all add: sys_replica_write frame False)
+      qed
+    qed
+  next
+    case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+    then have st'0: "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+      by (metis snd_conv)
+    obtain outcome' rps' where acq:
+      "acquire_replica_permit_with_effects op_term gcp msu_marker
+         (system_replica_permit_view aid st) = (outcome', rps')"
+      by (cases "acquire_replica_permit_with_effects op_term gcp msu_marker
+                   (system_replica_permit_view aid st)") auto
+    let ?e' = "(sys_replicas st aid)\<lparr>res_msu := rps_msu rps',
+                 res_global_checkpoint := rps_global_checkpoint rps'\<rparr>"
+    have st'1: "st' = st\<lparr>sys_permits := rps_permits rps',
+                         sys_replicas := (sys_replicas st)(aid := ?e')\<rparr>"
+      using st'0 acq by (simp add: system_apply_replica_permit_def)
+    have ge: "res_msu (sys_replicas st aid) \<le> rps_msu rps'"
+      using replica_permit_msu_mono[of "system_replica_permit_view aid st" op_term gcp msu_marker]
+            acq
+      by (simp add: system_replica_permit_view_def)
+    show ?thesis
+      unfolding system_line_copies_ok_def
+    proof
+      fix a assume "a \<in> sys_line_copies st'"
+      then have a: "a \<in> sys_line_copies st" by (simp add: st'1)
+      show "line_copy_ok st' a"
+      proof (cases "a = aid")
+        case True
+        show ?thesis
+          unfolding True
+          by (rule line_copy_ok_engine_mono[where e' = ?e', OF ok[OF a[unfolded True]]])
+             (simp_all add: st'1 ge)
+      next
+        case False
+        show ?thesis
+          by (rule line_copy_ok_frame_mono[OF ok[OF a]]) (simp_all add: st'1 False)
+      qed
+    qed
+  next
+    case (sys_recovery_initiate_tracking aid rr tracker')
+    show ?thesis
+      unfolding system_line_copies_ok_def
+    proof
+      fix a assume a: "a \<in> sys_line_copies st'"
+      show "line_copy_ok st' a"
+      proof (cases "a = aid")
+        case True
+        show ?thesis
+          unfolding True
+          by (rule of_primary[where gcp = "rt_global_checkpoint (sys_tracker st)"
+                               and tr = "res_translog (sys_replicas st aid)"])
+             (simp_all add: sys_recovery_initiate_tracking)
+      next
+        case False
+        then have "a \<in> sys_line_copies st" using a sys_recovery_initiate_tracking by simp
+        then show ?thesis
+          by (intro line_copy_ok_frame_mono[OF ok]) (simp_all add: sys_recovery_initiate_tracking False)
+      qed
+    qed
+  next
+    case (sys_relocation_complete_handoff rel source)
+    show ?thesis
+      unfolding system_line_copies_ok_def
+    proof
+      fix a assume a: "a \<in> sys_line_copies st'"
+      show "line_copy_ok st' a"
+      proof (cases "a = source")
+        case True
+        show ?thesis
+          unfolding True
+          by (rule of_primary[where gcp = "rt_global_checkpoint (sys_tracker st)"
+                               and tr = "res_translog (sys_replicas st source)"])
+             (simp_all add: sys_relocation_complete_handoff system_complete_relocation_handoff_def)
+      next
+        case False
+        then have "a \<in> sys_line_copies st"
+          using a sys_relocation_complete_handoff by (simp add: system_complete_relocation_handoff_def)
+        then show ?thesis
+          by (intro line_copy_ok_frame_mono[OF ok])
+             (simp_all add: sys_relocation_complete_handoff system_complete_relocation_handoff_def
+                            False)
+      qed
+    qed
+  next
+    case (sys_replica_translog_sync aid loc)
+    show ?thesis
+      unfolding system_line_copies_ok_def
+    proof
+      fix a assume "a \<in> sys_line_copies st'"
+      then have a: "a \<in> sys_line_copies st" using sys_replica_translog_sync by simp
+      show "line_copy_ok st' a"
+      proof (cases "a = aid")
+        case True
+        show ?thesis
+          unfolding True
+          by (rule line_copy_ok_engine_mono[where e' = "replica_sync_translog loc (sys_replicas st aid)",
+                                            OF ok[OF a[unfolded True]]])
+             (simp_all add: sys_replica_translog_sync replica_sync_translog_def)
+      next
+        case False
+        show ?thesis
+          by (rule line_copy_ok_frame_mono[OF ok[OF a]])
+             (simp_all add: sys_replica_translog_sync False)
+      qed
+    qed
+  next
+    case (sys_replica_after_write_sync aid w awa loc)
+    show ?thesis
+      unfolding system_line_copies_ok_def
+    proof
+      fix a assume "a \<in> sys_line_copies st'"
+      then have a: "a \<in> sys_line_copies st" using sys_replica_after_write_sync by simp
+      show "line_copy_ok st' a"
+      proof (cases "a = aid")
+        case True
+        show ?thesis
+          unfolding True
+          by (rule line_copy_ok_engine_mono[where e' = "replica_sync_translog loc (sys_replicas st aid)",
+                                            OF ok[OF a[unfolded True]]])
+             (simp_all add: sys_replica_after_write_sync replica_sync_translog_def)
+      next
+        case False
+        show ?thesis
+          by (rule line_copy_ok_frame_mono[OF ok[OF a]])
+             (simp_all add: sys_replica_after_write_sync False)
+      qed
+    qed
+  qed ((rule system_line_copies_ok_frame[OF inv];
+        simp add: hmono system_set_cs_observer_def)+)
+qed
+
+lemma system_reachable_line_copies_ok:
+  "system_reachable st \<Longrightarrow> system_line_copies_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def using system_line_copies_ok_initial by auto
+next
+  case (reachable_step state state')
+  then show ?case using system_step_preserves_line_copies_ok by blast
+qed
+
+subsection \<open>What a copy of the line shows\<close>
+
+theorem line_copy_covers_processed_writes:
+  assumes reach: "system_reachable st" and aid: "aid \<in> sys_line_copies st"
+    and w: "w \<in> sys_accepted_writes st" and p: "copy_has_processed st aid w"
+  shows "engine_covers_write (sys_history st) (sys_replicas st aid) w"
+proof -
+  have ok: "line_copy_ok st aid"
+    using system_reachable_line_copies_ok[OF reach] aid by (simp add: system_line_copies_ok_def)
+  have bounds: "system_seq_no_bounds_ok st" by (rule system_reachable_seq_no_bounds[OF reach])
+  have wr: "system_write_receipts_ok st" by (rule system_reachable_write_receipts_ok[OF reach])
+  have occ: "system_occ_history_ok st" by (rule system_reachable_occ_history_ok[OF reach])
+  have hs: "system_history_sets_ok st" by (rule system_reachable_history_sets_ok[OF reach])
+  have fin: "finite (sys_accepted_writes st)" by (rule accepted_writes_finite[OF bounds wr occ])
+  obtain wl where wl: "latest_processed st aid wl" "wr_id wl = wr_id w" "wr_seq_no w \<le> wr_seq_no wl"
+    using latest_processed_exists[OF fin w p] by blast
+  have c2: "wr_seq_no wl \<le> lcp_max_seq_no (res_lcp (sys_replicas st aid))
+            \<and> engine_shows (sys_replicas st aid) wl"
+    using ok wl(1) unfolding line_copy_ok_def by blast
+  have wlA: "wl \<in> sys_accepted_writes st" using wl(1) by (simp add: latest_processed_def)
+  have wlH: "wl \<in> sys_history st" using wlA hs by (auto simp: system_history_sets_ok_def)
+  have "wl = w \<or> wr_seq_no w < wr_seq_no wl"
+    using wl(3) occ wlA w by (auto simp: system_occ_history_ok_def)
+  then show ?thesis using wlH wl(2) c2 by (intro engine_shows_covers) auto
+qed
+
+corollary line_copy_covers_acked_writes:
+  assumes reach: "system_reachable st" and aid: "aid \<in> sys_line_copies st"
+    and w: "w \<in> sys_acked_writes st" and p: "copy_has_processed st aid w"
+  shows "engine_covers_write (sys_history st) (sys_replicas st aid) w"
+proof -
+  have "w \<in> sys_accepted_writes st"
+    using system_reachable_write_receipts_ok[OF reach] w by (auto simp: system_write_receipts_ok_def)
+  then show ?thesis by (rule line_copy_covers_processed_writes[OF reach aid _ p])
+qed
+
+theorem line_copy_covers_kept_writes:
+  assumes reach: "system_reachable st" and aid: "aid \<in> sys_line_copies st"
+    and k: "k \<in> sys_kept_writes st"
+  shows "engine_covers_write (sys_history st) (sys_replicas st aid) k"
+proof (cases "\<exists>w \<in> sys_accepted_writes st. wr_id w = wr_id k \<and> copy_has_processed st aid w")
+  case True
+  then obtain w where w: "w \<in> sys_accepted_writes st" "wr_id w = wr_id k"
+      "copy_has_processed st aid w"
+    by blast
+  have ok: "line_copy_ok st aid"
+    using system_reachable_line_copies_ok[OF reach] aid by (simp add: system_line_copies_ok_def)
+  have bounds: "system_seq_no_bounds_ok st" by (rule system_reachable_seq_no_bounds[OF reach])
+  have wr: "system_write_receipts_ok st" by (rule system_reachable_write_receipts_ok[OF reach])
+  have occ: "system_occ_history_ok st" by (rule system_reachable_occ_history_ok[OF reach])
+  have hs: "system_history_sets_ok st" by (rule system_reachable_history_sets_ok[OF reach])
+  have base: "system_line_base_ok st" by (rule system_reachable_line_base_ok[OF reach])
+  have fin: "finite (sys_accepted_writes st)" by (rule accepted_writes_finite[OF bounds wr occ])
+  obtain wl where wl: "latest_processed st aid wl" "wr_id wl = wr_id w"
+    using latest_processed_exists[OF fin w(1,3)] by blast
+  have c2: "wr_seq_no wl \<le> lcp_max_seq_no (res_lcp (sys_replicas st aid))
+            \<and> engine_shows (sys_replicas st aid) wl"
+    using ok wl(1) unfolding line_copy_ok_def by blast
+  have wlA: "wl \<in> sys_accepted_writes st" using wl(1) by (simp add: latest_processed_def)
+  have wlH: "wl \<in> sys_history st" using wlA hs by (auto simp: system_history_sets_ok_def)
+  have "wr_seq_no k < wr_seq_no wl" using base k wlA by (auto simp: system_line_base_ok_def)
+  then show ?thesis using wl(2) w(2) c2 by (intro engine_shows_covers[OF wlH]) auto
+next
+  case False
+  have ok: "line_copy_ok st aid"
+    using system_reachable_line_copies_ok[OF reach] aid by (simp add: system_line_copies_ok_def)
+  then show ?thesis using False k unfolding line_copy_ok_def by blast
+qed
+
 end
