@@ -4,6 +4,12 @@ Index of modelling decisions. Newest first in the index; full text below.
 
 | Id | Title | Settled |
 | --- | --- | --- |
+| D55 | Commit and push every green checkpoint | during M104 (David) |
+| D54 | M103 keeps a write history and an ack record across crashes; A6 gets a fourth part | M103 (agent, D16) |
+| D53 | M102 restarts a crashed copy from its store, and the master allocates it there | M102 (agent, D16) |
+| D52 | A6 in three parts; M101 gives each copy a durable store and lets any copy crash | M101 (agent, D16) |
+| D51 | A5 closed after M100; the primary's location moves to A7, crash restore to A6 | after M100 (agent, D16) |
+| D50 | Each copy has its own translog and an after-write action per write | M100 (agent, D16) |
 | D49 | A4 closed after M99; existing-store allocation moves to A6, recovery limits to B11/B17, acks across failover to A9/A6 | after M99 (agent, D16) |
 | D48 | The master fails and promotes in one routing change | M99 (agent, D16; replaces D25, D38) |
 | D47 | Primary permits and writes need primary mode | M98 (agent, D16) |
@@ -1054,3 +1060,12 @@ follow Java at the pin.
   invariant tying each store's commit to its translog, and a replay
   lemma. That is M104. REQUEST against ASYNC on replica stores (D52's
   third item) needs the same and moves with it.
+
+## D55 — Commit and push every green checkpoint
+
+(David, during M104.) Whenever the whole session checks green after
+meaningful progress, commit and push that state, then continue. Do not
+wait for a FIDELITY_GAPS item to close, and do not keep a large green tree
+uncommitted. A checkpoint commit names its milestone and says
+"checkpoint"; the milestone's own commit, with its R and C files, still
+closes it.

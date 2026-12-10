@@ -355,7 +355,7 @@ definition one_copy_state :: "allocation_id \<Rightarrow> primary_term \<Rightar
      \<and> sys_after_write st = None \<and> sys_durability st = Durability_async
      \<and> sys_accepted_writes st = {} \<and> sys_acked_writes st = {}
      \<and> sys_crashed_copies st = {} \<and> sys_stores st p = empty_store
-     \<and> rls_allowed (sys_listeners st)"
+     \<and> rls_allowed (sys_listeners st) \<and> sys_own_stores st = {p}"
 
 lemma index_created_witness:
   fixes t :: primary_term and p :: allocation_id
@@ -389,6 +389,7 @@ proof -
     "sys_peer_allocations s1 = {}" "sys_recoveries s1 = Map.empty"
     "sys_retired_allocations s1 = {}" "sys_replicas s1 = (\<lambda>aid. replica_engine_initial)"
     "sys_durability s1 = Durability_async" "sys_crashed_copies s1 = {}"
+    "sys_own_stores s1 = {}"
     by (simp_all add: s1_def s0_def system_initial_def)
   text \<open>The node recovers \<open>p\<close> from its empty store and runs the post-recovery.\<close>
   define s2 where "s2 = system_recover_from_store p s1"
@@ -416,7 +417,7 @@ proof -
     "sys_replications s3 = Map.empty" "sys_replicas s3 = (\<lambda>aid. replica_engine_initial)"
     "sys_after_write s3 = None" "sys_durability s3 = Durability_async"
     "sys_accepted_writes s3 = {}" "sys_acked_writes s3 = {}" "sys_crashed_copies s3 = {}"
-    "sys_stores s3 p = empty_store"
+    "sys_stores s3 p = empty_store" "sys_own_stores s3 = {p}"
     by (simp_all add: s3_def s2_def system_recover_from_store_def routing1 s1_simps
                       public_shard_refresh_preserves_allowed enable_refresh_listeners_def)
   text \<open>The master starts \<open>p\<close>.\<close>
@@ -484,7 +485,7 @@ proof -
     "sys_after_write s5 = None" "sys_durability s5 = Durability_async"
     "sys_accepted_writes s5 = {}" "sys_acked_writes s5 = {}"
     "sys_crashed_copies s5 = {}" "sys_stores s5 p = empty_store"
-    "rls_allowed (sys_listeners s5)"
+    "rls_allowed (sys_listeners s5)" "sys_own_stores s5 = {p}"
     by (simp_all add: s5_def s4_def s3_simps)
   have "one_copy_state p (Suc t) s5"
     by (simp add: one_copy_state_def s5_simps T1_fields T1_gcp routing4)
@@ -1511,6 +1512,7 @@ lemma a6_ack_state:
     "srv_primary_term (sys_routing st) = Suc t"
     "srv_relocation_target (sys_routing st) = None"
     "sys_used_allocations st = {p}" "sys_retired_allocations st = {}"
+    "sys_own_stores st = {p}"
 proof -
   define req where "req =
     \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
@@ -1631,9 +1633,11 @@ proof -
   have routing: "sys_routing s5 = sys_routing s0"
     "sys_used_allocations s5 = sys_used_allocations s0"
     "sys_retired_allocations s5 = sys_retired_allocations s0"
+    "sys_own_stores s5 = sys_own_stores s0"
     by (simp_all add: s5_def s4_def s3_def s2_def s1_def
                       system_apply_primary_write_preserves_allocation_fields
-                      system_apply_primary_write_preserves_receipt_fields)
+                      system_apply_primary_write_preserves_receipt_fields
+                      system_apply_primary_write_preserves_crash_fields)
   have w_fields: "wr_id w = d" "wr_kind w = Primary_index" "wr_seq_no w = 0"
     "wr_term w = Suc t" "wr_content w = c"
     by (simp_all add: w_def write_receipt_of_def req_def)
@@ -1665,6 +1669,7 @@ lemma a6_synced_ack_state:
     "srv_primary_term (sys_routing st) = Suc t"
     "srv_relocation_target (sys_routing st) = None"
     "sys_used_allocations st = {p}" "sys_retired_allocations st = {}"
+    "w \<in> sys_ack_history st" "sys_own_stores st = {p}"
 proof -
   obtain s5 w where r5: "system_reachable s5" and acked: "w \<in> sys_acked_writes s5"
     and ackh: "w \<in> sys_ack_history s5"
@@ -1681,6 +1686,7 @@ proof -
       "srv_primary_term (sys_routing s5) = Suc t"
       "srv_relocation_target (sys_routing s5) = None"
     and alloc: "sys_used_allocations s5 = {p}" "sys_retired_allocations s5 = {}"
+    and own5: "sys_own_stores s5 = {p}"
     by (rule a6_ack_state)
   define loc1 where "loc1 = Translog_location 1 0 1"
   have last: "translog_last_location (pes_translog (sys_primary s5)) loc1"
@@ -1703,7 +1709,8 @@ proof -
     "sys_stores s5y p = empty_store" "sys_routing s5y = sys_routing s5"
     "sys_used_allocations s5y = sys_used_allocations s5"
     "sys_retired_allocations s5y = sys_retired_allocations s5"
-    by (simp_all add: s5y_def acked s5)
+    "w \<in> sys_ack_history s5y" "sys_own_stores s5y = {p}"
+    by (simp_all add: s5y_def acked s5 ackh own5)
   have tl: "tl_ops (translog_durable (pes_translog (sys_primary s5y))) =
               [Translog_location 1 0 1 \<mapsto> translog_op_of_replica_op (replica_op_of_receipt w)]"
     using translog_durable_sync_last[OF last] tl5(1) by (simp add: s5y_def)
@@ -1736,6 +1743,18 @@ lemma a6_restart_witness:
            \<and> p \<notin> sys_crashed_copies st2
            \<and> system_realtime_get st2 (wr_id w) = write_get_result w
            \<and> system_step\<^sup>*\<^sup>* st2 st3 \<and> w2 \<in> sys_accepted_writes st3 \<and> wr_term w < wr_term w2"
+      (is ?restart)
+    and "\<exists>st st' st'' w.
+           system_reachable st \<and> system_step st st' \<and> p \<in> sys_crashed_copies st
+           \<and> p \<notin> sys_crashed_copies st' \<and> sys_primary_aid st' = Some p
+           \<and> p \<in> sys_own_stores st \<and> w \<in> sys_ack_history st
+           \<and> store_has_op (sys_stores st p) (receipt_translog_op w)
+           \<and> sys_acked_writes st' = {} \<and> w \<in> sys_kept_writes st'
+           \<and> system_realtime_get st' (wr_id w) = write_get_result w
+           \<and> system_step st' st'' \<and> rls_allowed (sys_listeners st'')
+           \<and> w \<in> sys_kept_writes st''
+           \<and> system_search_get st'' (wr_id w) = write_search_result w"
+      (is ?kept)
 proof -
   obtain s0 w where r0: "system_reachable s0" and acked: "w \<in> sys_acked_writes s0"
     and w: "wr_id w = d" "wr_kind w = Primary_index" "wr_seq_no w = 0" "wr_term w = Suc t"
@@ -1750,6 +1769,7 @@ proof -
       "srv_primary_term (sys_routing s0) = Suc t"
       "srv_relocation_target (sys_routing s0) = None"
     and alloc0: "sys_used_allocations s0 = {p}" "sys_retired_allocations s0 = {}"
+    and ackh0: "w \<in> sys_ack_history s0" and own0: "sys_own_stores s0 = {p}"
     by (rule a6_synced_ack_state)
   text \<open>\<open>p\<close>'s node crashes.\<close>
   define s1 where "s1 =
@@ -1968,8 +1988,61 @@ proof -
     by (simp_all add: s1_def)
   have live4: "p \<notin> sys_crashed_copies s4"
     using s4_simps(10) by simp
-  show ?thesis
+  show ?restart
     using r0 acked s0(1) st1 s1_simps run1 s4_simps(2) live4 get4 run2 acc10 term2 by blast
+  text \<open>
+    M104: the store \<open>p\<close> restarts from is of its own line and holds the
+    synced operation, so the restart keeps the acked write, and the
+    post-recovery refresh shows it to searches.
+  \<close>
+  have r3: "system_reachable s3"
+    using r0 st1 st2 st3 by (meson document_write_system.reachable_step)
+  have r5: "system_reachable s5"
+    using r3 st4 st5 by (meson document_write_system.reachable_step)
+  have own3: "p \<in> sys_own_stores s3" and ackh3: "w \<in> sys_ack_history s3"
+    by (simp_all add: s3_def s2_def s1_def own0 ackh0)
+  have hist3: "w \<in> sys_history s3"
+    using system_reachable_history_sets_ok[OF r3] ackh3 by (auto simp: system_history_sets_ok_def)
+  have rop_w: "receipt_translog_op w = op"
+    by (simp add: receipt_translog_op_def op_def)
+  have has3: "store_has_op (sys_stores s3 p) (receipt_translog_op w)"
+    using db_fields(1) by (auto simp: store_has_op_def s3_simps(3) rop_w intro!: exI[of _ loc1])
+  have kept4: "sys_kept_writes s4 = restart_kept_writes p s3"
+    by (simp add: s4_def system_restart_from_store_def)
+  have w4: "w \<in> sys_kept_writes s4"
+    using hist3 has3 own3 by (simp add: kept4 restart_kept_writes_def)
+  have acked4: "sys_acked_writes s4 = {}"
+    by (simp add: s4_def system_restart_from_store_def)
+  have seq4: "wr_seq_no w' = 0" if "w' \<in> sys_kept_writes s4" for w'
+  proof -
+    have "store_has_op db (receipt_translog_op w')"
+      using that own3 by (simp add: kept4 restart_kept_writes_def s3_simps(3))
+    then have "receipt_translog_op w' = op"
+      using db_fields(1) by (auto simp: store_has_op_def split: if_splits)
+    then show ?thesis
+      using receipt_translog_op_simps(2)[of w'] by (simp add: op_eq)
+  qed
+  have s5_fields: "sys_kept_writes s5 = sys_kept_writes s4" "sys_accepted_writes s5 = {}"
+    "rls_allowed (sys_listeners s5)"
+    by (simp_all add: s5_def s4_def system_restart_from_store_def
+                      public_shard_refresh_preserves_allowed enable_refresh_listeners_def)
+  have w5: "w \<in> sys_kept_writes s5"
+    using w4 s5_fields(1) by simp
+  have nsup: "\<not> receipt_superseded (sys_kept_writes s5 \<union> sys_accepted_writes s5) w"
+    using seq4 w(3) s5_fields(1,2) by (auto simp: receipt_superseded_def)
+  have "w \<in> {w \<in> sys_kept_writes s5. rls_allowed (sys_listeners s5)} \<union> sys_refreshed_writes s5"
+    using w5 s5_fields(3) by simp
+  with system_reachable_kept_search_ok[OF r5]
+  have "receipt_superseded (sys_kept_writes s5 \<union> sys_accepted_writes s5) w
+        \<or> engine_visible_in_scope (rls_searcher (sys_listeners s5)) Searcher_external (wr_id w) =
+            write_search_result w"
+    unfolding system_kept_search_ok_def search_receipts_ok_def by blast
+  with nsup have search5: "system_search_get s5 (wr_id w) = write_search_result w"
+    by (simp add: system_search_get_def)
+  show ?kept
+    using r3 st4 s3_simps(2) live4 s4_simps(2) own3 ackh3 has3 acked4 w4 get4 st5 s5_fields(3)
+      w5 search5
+    by blast
 qed
 
 subsection \<open>The write history across crashes (M103, FIDELITY_GAPS A6)\<close>
@@ -2292,6 +2365,7 @@ proof -
       "srv_primary_term (sys_routing s0) = Suc t"
       "srv_relocation_target (sys_routing s0) = None"
     and alloc0: "sys_used_allocations s0 = {p}" "sys_retired_allocations s0 = {}"
+    and own0: "sys_own_stores s0 = {p}"
     by (rule a6_ack_state)
   text \<open>\<open>p\<close>'s node crashes before any sync.\<close>
   define s1 where "s1 =
@@ -4694,11 +4768,15 @@ lemma a5_replica_durability_witness:
   shows "\<exists>st w awa. system_reachable st \<and> sys_durability st = Durability_request
            \<and> sys_replica_after_writes st r w = Some awa \<and> awa_sync_pending awa
            \<and> \<not> after_write_may_respond awa \<and> \<not> system_ack_ok st w"
-    and "\<exists>st w rop. system_reachable st \<and> sys_durability st = Durability_request
+    and "\<exists>st w rop awa. system_reachable st \<and> sys_durability st = Durability_request
            \<and> w \<in> sys_acked_writes st
            \<and> sys_replications st w = Some rop \<and> rop_targets rop = {r}
            \<and> rop_copies rop r = Some Copy_replicated
-           \<and> replica_holds_durably (sys_replicas st r) (replica_op_of_receipt w)"
+           \<and> replica_holds_durably (sys_replicas st r) (replica_op_of_receipt w)
+           \<and> r \<in> rt_in_sync (sys_tracker st) \<and> sys_primary_aid st \<noteq> Some r
+           \<and> r \<notin> sys_crashed_copies st
+           \<and> sys_replica_after_writes st r w = Some awa
+           \<and> awa_durability awa = Durability_request"
 proof -
   define t :: primary_term where "t = 1"
   have t: "0 < t" by (simp add: t_def)
@@ -4810,7 +4888,7 @@ proof -
     "op_active (sys_permits s8) = 1"
     "sys_after_write s8 = None" "sys_durability s8 = Durability_request"
     "sys_acked_writes s8 = {}" "sys_retired_allocations s8 = {}"
-    "sys_crashed_copies s8 = {}"
+    "sys_crashed_copies s8 = {}" "sys_primary_aid s8 = Some p"
     by (simp_all add: s8_def s7_simps)
   have none8: "sys_replica_after_writes s8 r w = None"
   proof -
@@ -4866,7 +4944,7 @@ proof -
     "sys_tracker s8w = sys_tracker s4"
     "sys_after_write s8w = None" "sys_durability s8w = Durability_request"
     "sys_acked_writes s8w = {}" "sys_retired_allocations s8w = {}"
-    "sys_crashed_copies s8w = {}"
+    "sys_crashed_copies s8w = {}" "sys_primary_aid s8w = Some p"
     by (simp_all add: s8w_def s8_simps awa9_def e9_def)
   have no_ack8w: "\<not> system_ack_ok s8w w"
   proof
@@ -4911,7 +4989,7 @@ proof -
     "sys_tracker s8y = sys_tracker s4"
     "sys_after_write s8y = None" "sys_durability s8y = Durability_request"
     "sys_acked_writes s8y = {}" "sys_retired_allocations s8y = {}"
-    "sys_crashed_copies s8y = {}"
+    "sys_crashed_copies s8y = {}" "sys_primary_aid s8y = Some p"
     by (simp_all add: s8y_def s8w_simps awa9s_def e9s_def)
   text \<open>\<open>r\<close> answers success.\<close>
   define op9 where "op9 = op8\<lparr>rop_copies := (rop_copies op8)(r \<mapsto> Copy_replicated)\<rparr>"
@@ -4982,14 +5060,22 @@ proof -
     by (rule document_write_system.reachable_step)
   have s11_simps: "sys_durability s11 = Durability_request" "w \<in> sys_acked_writes s11"
     "sys_replications s11 w = Some op9" "sys_replicas s11 r = e9s"
+    "sys_replica_after_writes s11 r w = Some awa9s" "sys_tracker s11 = sys_tracker s4"
+    "sys_primary_aid s11 = Some p" "sys_crashed_copies s11 = {}"
     by (simp_all add: s11_def s10c_def s10b_def s10a_def s9_def s8y_simps)
   have covers: "translog_synced_covers (translog_sync_up_to loc9 (res_translog e9)) loc9"
     using op9_logged by (rule translog_sync_up_to_covers)
-  show "\<exists>st w rop. system_reachable st \<and> sys_durability st = Durability_request
+  have awa9s_req: "awa_durability awa9s = Durability_request"
+    using awa9_fields by (simp add: awa9s_def sync_after_write_def)
+  show "\<exists>st w rop awa. system_reachable st \<and> sys_durability st = Durability_request
           \<and> w \<in> sys_acked_writes st
           \<and> sys_replications st w = Some rop \<and> rop_targets rop = {r}
           \<and> rop_copies rop r = Some Copy_replicated
-          \<and> replica_holds_durably (sys_replicas st r) (replica_op_of_receipt w)"
+          \<and> replica_holds_durably (sys_replicas st r) (replica_op_of_receipt w)
+          \<and> r \<in> rt_in_sync (sys_tracker st) \<and> sys_primary_aid st \<noteq> Some r
+          \<and> r \<notin> sys_crashed_copies st
+          \<and> sys_replica_after_writes st r w = Some awa
+          \<and> awa_durability awa = Durability_request"
   proof (intro exI conjI)
     show "system_reachable s11" by (rule r11)
     show "sys_durability s11 = Durability_request" by (rule s11_simps(1))
@@ -5000,6 +5086,437 @@ proof -
     show "replica_holds_durably (sys_replicas s11 r) (replica_op_of_receipt w)"
       using op9_logged covers
       by (auto simp: replica_holds_durably_def s11_simps e9s_def)
+    show "r \<in> rt_in_sync (sys_tracker s11)" by (simp add: s11_simps s4_facts)
+    show "sys_primary_aid s11 \<noteq> Some r" using pr by (simp add: s11_simps)
+    show "r \<notin> sys_crashed_copies s11" by (simp add: s11_simps)
+    show "sys_replica_after_writes s11 r w = Some awa9s" by (rule s11_simps(5))
+    show "awa_durability awa9s = Durability_request" by (rule awa9s_req)
+  qed
+qed
+
+subsection \<open>Acks across a restart (M104, FIDELITY_GAPS A6)\<close>
+
+text \<open>
+  A crash clears the engine's write sets, but the ack record keeps every
+  acked write (M103). A restart replays the store's translog operations above
+  the commit's local checkpoint into the new engine
+  (\<^verbatim>\<open>IndexShard.openEngineAndRecoverFromTranslog\<close>, \<^verbatim>\<open>IndexShard.java:2532-2550\<close>;
+  \<^verbatim>\<open>InternalEngine.recoverFromTranslogInternal\<close>, \<^verbatim>\<open>InternalEngine.java:673-683\<close>).
+  When the store is of the copy's own line, the history writes whose
+  operations it holds become the engine's kept writes, and T1 and T2 hold for
+  them as for the writes the engine accepts. The commit holds no write its
+  translog lacks, as no translog generation is ever trimmed (FIDELITY_GAPS
+  B10), so the writes a store keeps are those of its translog.
+\<close>
+
+theorem restart_keeps_durable_acks:
+  assumes r: "system_reachable st" and step: "system_step st st'"
+    and dead: "aid \<in> sys_crashed_copies st" and revived: "aid \<notin> sys_crashed_copies st'"
+    and own: "aid \<in> sys_own_stores st"
+    and acked: "w \<in> sys_ack_history st"
+    and has: "store_has_op (sys_stores st aid) (receipt_translog_op w)"
+  shows "w \<in> sys_kept_writes st'"
+    and "\<exists>w' \<in> sys_kept_writes st'. wr_id w' = wr_id w
+           \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+           \<and> system_realtime_get st' (wr_id w) = write_get_result w'"
+proof -
+  obtain locs where st': "st' = system_restart_from_store aid locs st"
+    using crashed_copy_inert[OF r step dead] revived by blast
+  have "w \<in> sys_history st"
+    using system_reachable_history_sets_ok[OF r] acked by (auto simp: system_history_sets_ok_def)
+  with has own show kept: "w \<in> sys_kept_writes st'"
+    by (simp add: st' system_restart_from_store_def restart_kept_writes_def)
+  have r': "system_reachable st'"
+    using r step by (rule document_write_system.reachable_step)
+  have A': "sys_accepted_writes st' = {}"
+    by (simp add: st' system_restart_from_store_def)
+  from system_reachable_kept_writes_ok[OF r'] kept A'
+  show "\<exists>w' \<in> sys_kept_writes st'. wr_id w' = wr_id w
+          \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+          \<and> system_realtime_get st' (wr_id w) = write_get_result w'"
+    unfolding system_kept_writes_ok_def by blast
+qed
+
+text \<open>
+  A write of the history whose version the commit shows for its document has
+  its operation in the store's translog.
+\<close>
+
+lemma store_commit_has_op:
+  assumes sc: "store_consistent db" and hist: "translog_in_history H (db_translog db)"
+    and hu: "history_unique H" and w: "w \<in> H"
+    and meta: "lucene_meta (db_lucene db) (wr_id w) = Some m"
+    and sm: "ldm_seq_no m = wr_seq_no w" and tm: "ldm_primary_term m = wr_term w"
+  shows "store_has_op db (receipt_translog_op w)"
+proof -
+  from sc have "lucene_logged (db_lucene db) (db_translog db)"
+    by (simp add: store_consistent_def)
+  with meta obtain l c where l: "tl_ops (db_translog db) l =
+      Some (Translog_index (wr_id w) (ldm_seq_no m) (ldm_primary_term m) (ldm_version m) c)"
+    unfolding lucene_logged_def by blast
+  from hist[unfolded translog_in_history_def, rule_format, OF l]
+  obtain w' where w': "w' \<in> H"
+    and op: "Translog_index (wr_id w) (ldm_seq_no m) (ldm_primary_term m) (ldm_version m) c =
+               receipt_translog_op w'"
+    by auto
+  have "wr_seq_no w' = wr_seq_no w \<and> wr_term w' = wr_term w"
+    using op sm tm
+    by (auto simp: receipt_translog_op_def translog_op_of_replica_op_def replica_op_of_receipt_def
+             split: primary_write_kind.splits)
+  with hu w w' have "w' = w"
+    by (auto simp: history_unique_def)
+  with l op show ?thesis
+    by (auto simp: store_has_op_def)
+qed
+
+corollary restart_keeps_committed_acks:
+  assumes r: "system_reachable st" and own: "aid \<in> sys_own_stores st"
+    and dead: "aid \<in> sys_crashed_copies st" and acked: "w \<in> sys_ack_history st"
+    and meta: "lucene_meta (db_lucene (sys_stores st aid)) (wr_id w) = Some m"
+    and sm: "ldm_seq_no m = wr_seq_no w" and tm: "ldm_primary_term m = wr_term w"
+  shows "store_has_op (sys_stores st aid) (receipt_translog_op w)"
+proof (rule store_commit_has_op[where H = "sys_history st", OF _ _ _ _ meta sm tm])
+  show "store_consistent (sys_stores st aid)"
+    by (rule system_own_stores_okD(1)[OF system_reachable_own_stores_ok[OF r] own dead])
+  show "translog_in_history (sys_history st) (db_translog (sys_stores st aid))"
+    using system_reachable_provenance_ok[OF r]
+    by (simp add: system_provenance_ok_def store_in_history_def)
+  show "history_unique (sys_history st)"
+    using system_reachable_history_terms_ok[OF r] by (simp add: system_history_terms_ok_def)
+  show "w \<in> sys_history st"
+    using system_reachable_history_sets_ok[OF r] acked by (auto simp: system_history_sets_ok_def)
+qed
+
+text \<open>
+  T2 for the kept writes: a realtime get returns the kept write or a later
+  write of its id that the engine kept or accepted.
+\<close>
+
+theorem kept_write_realtime_visible:
+  assumes "system_reachable st" and "w \<in> sys_kept_writes st"
+  shows "\<exists>w' \<in> sys_kept_writes st \<union> sys_accepted_writes st. wr_id w' = wr_id w
+           \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+           \<and> system_realtime_get st (wr_id w) = write_get_result w'"
+  using system_reachable_kept_writes_ok[OF assms(1)] assms(2)
+  unfolding system_kept_writes_ok_def by blast
+
+text \<open>
+  T1 for the kept writes: once the post-recovery refresh has run
+  (\<^verbatim>\<open>StoreRecovery.java:472\<close>), a search shows the kept write unless a later
+  write of its id is kept or accepted.
+\<close>
+
+theorem kept_write_search_visible:
+  assumes "system_reachable st" and "w \<in> sys_kept_writes st"
+    and "rls_allowed (sys_listeners st)"
+  shows "system_search_get st (wr_id w) = write_search_result w
+         \<or> receipt_superseded (sys_kept_writes st \<union> sys_accepted_writes st) w"
+proof -
+  have "w \<in> {w \<in> sys_kept_writes st. rls_allowed (sys_listeners st)} \<union> sys_refreshed_writes st"
+    using assms(2,3) by simp
+  with system_reachable_kept_search_ok[OF assms(1)] show ?thesis
+    unfolding system_kept_search_ok_def search_receipts_ok_def system_search_get_def by blast
+qed
+
+text \<open>
+  REQUEST against ASYNC on the replicas. Under REQUEST a replica syncs its
+  translog before it answers (\<^verbatim>\<open>TransportWriteAction.AsyncAfterWriteAction\<close>,
+  M100), so an in-sync replica the acked write targeted has the write's
+  operation on disk, and a crash of that replica keeps it in its store.
+  Under ASYNC the replica answers before the sync, and its crash may lose
+  the operation (\<open>a6_async_replica_loss_witness\<close>).
+\<close>
+
+theorem acked_request_write_durable_in_replica_stores:
+  assumes r: "system_reachable st" and acked: "w \<in> sys_acked_writes st"
+    and rop: "sys_replications st w = Some rop" and tgt: "aid \<in> rop_targets rop"
+    and insync: "aid \<in> rt_in_sync (sys_tracker st)"
+    and replica: "sys_primary_aid st \<noteq> Some aid" and live: "aid \<notin> sys_crashed_copies st"
+  shows "\<exists>awa. sys_replica_after_writes st aid w = Some awa \<and> after_write_may_respond awa
+           \<and> (awa_durability awa = Durability_request \<longrightarrow>
+                store_has_op (system_durable_store st aid) (receipt_translog_op w))"
+proof -
+  obtain rop' where rop': "sys_replications st w = Some rop'"
+    and all: "\<forall>aid \<in> rop_targets rop'.
+                (\<exists>awa. sys_replica_after_writes st aid w = Some awa
+                   \<and> after_write_may_respond awa
+                   \<and> (awa_durability awa = Durability_request \<longrightarrow>
+                        replica_holds_durably (sys_replicas st aid) (replica_op_of_receipt w)))
+                \<or> (aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st))"
+    using acked_write_durable_on_replicas[OF r acked] by blast
+  from rop rop' have "rop' = rop" by simp
+  with all tgt insync obtain awa where awa: "sys_replica_after_writes st aid w = Some awa"
+    and may: "after_write_may_respond awa"
+    and dur: "awa_durability awa = Durability_request \<longrightarrow>
+                replica_holds_durably (sys_replicas st aid) (replica_op_of_receipt w)"
+    by blast
+  have "store_has_op (system_durable_store st aid) (receipt_translog_op w)"
+    if "replica_holds_durably (sys_replicas st aid) (replica_op_of_receipt w)"
+    using that live replica
+    by (auto simp: replica_holds_durably_def store_has_op_def system_durable_store_def
+                   copy_translog_def store_after_crash_def translog_durable_ops
+                   receipt_translog_op_def)
+  with awa may dur show ?thesis by blast
+qed
+
+corollary acked_request_write_survives_replica_crash:
+  assumes r: "system_reachable st" and acked: "w \<in> sys_acked_writes st"
+    and rop: "sys_replications st w = Some rop" and tgt: "aid \<in> rop_targets rop"
+    and insync: "aid \<in> rt_in_sync (sys_tracker st)"
+    and replica: "sys_primary_aid st \<noteq> Some aid" and live: "aid \<notin> sys_crashed_copies st"
+    and awa: "sys_replica_after_writes st aid w = Some awa"
+    and req: "awa_durability awa = Durability_request"
+    and step: "system_step st st'" and crash: "aid \<in> sys_crashed_copies st'"
+  shows "store_has_op (sys_stores st' aid) (receipt_translog_op w)"
+proof -
+  have "store_has_op (system_durable_store st aid) (receipt_translog_op w)"
+    using acked_request_write_durable_in_replica_stores[OF r acked rop tgt insync replica live]
+      awa req
+    by auto
+  moreover have "system_durable_store st' aid = system_durable_store st aid"
+    using crash_keeps_durable_stores[OF step live crash] by simp
+  moreover have "system_durable_store st' aid = sys_stores st' aid"
+    using crash by (simp add: system_durable_store_def)
+  ultimately show ?thesis by simp
+qed
+
+text \<open>
+  Non-vacuity of the ASYNC case. With two copies \<open>p\<close> and \<open>r\<close> and translog
+  durability ASYNC, \<open>p\<close> indexes \<open>d\<close>, \<open>r\<close> applies the write and answers before
+  any sync, and the write is acked. \<open>r\<close>'s node then crashes, and \<open>r\<close>'s store
+  lacks the write's operation.
+\<close>
+
+lemma a6_async_replica_loss_witness:
+  fixes d :: document_id and c :: document_content
+    and orig :: operation_origin and p r :: allocation_id
+  assumes pr: "p \<noteq> r"
+  shows "\<exists>st st' w rop awa. system_reachable st \<and> sys_durability st = Durability_async
+           \<and> w \<in> sys_acked_writes st
+           \<and> sys_replications st w = Some rop \<and> rop_targets rop = {r}
+           \<and> rop_copies rop r = Some Copy_replicated
+           \<and> r \<in> rt_in_sync (sys_tracker st) \<and> sys_primary_aid st \<noteq> Some r
+           \<and> r \<notin> sys_crashed_copies st
+           \<and> sys_replica_after_writes st r w = Some awa
+           \<and> awa_durability awa = Durability_async
+           \<and> system_step st st' \<and> r \<in> sys_crashed_copies st'
+           \<and> \<not> store_has_op (sys_stores st' r) (receipt_translog_op w)"
+proof -
+  define t :: primary_term where "t = 1"
+  have t: "0 < t" by (simp add: t_def)
+  define req where "req =
+    \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
+     pwr_if_primary_term = None,
+     pwr_auto_id_timestamp = unset_auto_generated_timestamp,
+     pwr_is_retry = False, pwr_origin = orig,
+     pwr_version_type = Version_internal, pwr_version = versions_match_any,
+     pwr_content = c\<rparr>"
+  define w where
+    "w = write_receipt_of req t 0 (primary_assigned_version req primary_engine_initial)"
+  obtain s4 where r4: "system_reachable s4" and tc4: "two_copy_state p r t s4"
+    using a4_recovery_witness(3)[OF pr t] by blast
+  note s4_facts = tc4[unfolded two_copy_state_def]
+  have used_r: "r \<in> sys_used_allocations s4"
+    using system_reachable_peer_recovery[OF r4] s4_facts
+    by (auto simp: system_used_ok_def system_allocation_ids_def)
+  define s5 where "s5 = s4\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s4)\<rparr>"
+  have "system_step s4 s5"
+    unfolding s5_def
+    by (rule sys_acquire_doc_lock) (simp add: s4_facts holds_doc_id_lock_def)
+  with r4 have r5: "system_reachable s5"
+    by (rule document_write_system.reachable_step)
+  define s6 where "s6 =
+    s5\<lparr>sys_permits := (sys_permits s5)\<lparr>op_active := op_active (sys_permits s5) + 1\<rparr>\<rparr>"
+  have "system_step s5 s6"
+    unfolding s6_def
+    by (rule sys_permits_try_acquire[where acquired = True])
+       (simp_all add: s5_def s4_facts operation_permits_initial_def try_acquire_permit_def)
+  with r5 have r6: "system_reachable s6"
+    by (rule document_write_system.reachable_step)
+  have s6_simps:
+    "sys_held_doc_ids s6 = {d}" "op_active (sys_permits s6) = 1"
+    "sys_terms s6 = primary_terms_initial t" "sys_primary s6 = primary_engine_initial"
+    "sys_replications s6 = Map.empty" "sys_tracker s6 = sys_tracker s4"
+    "sys_replicas s6 = (\<lambda>aid. replica_engine_initial)"
+    "sys_routing s6 = sys_routing s4"
+    "sys_after_write s6 = None" "sys_durability s6 = Durability_async"
+    "sys_accepted_writes s6 = {}" "sys_acked_writes s6 = {}"
+    "sys_retired_allocations s6 = {}" "sys_primary_aid s6 = Some p"
+    "sys_crashed_copies s6 = {}" "sys_used_allocations s6 = sys_used_allocations s4"
+    by (simp_all add: s6_def s5_def s4_facts operation_permits_initial_def)
+  define s7 where "s7 = system_apply_primary_write req t s6"
+  have "system_step s6 s7"
+    unfolding s7_def
+  proof (rule sys_primary_write_locked)
+    show "holds_doc_id_lock (sys_held_doc_ids s6) (pwr_id req)"
+      by (simp add: s6_simps req_def holds_doc_id_lock_def)
+    show "op_active (sys_permits s6) > 0"
+      by (simp add: s6_simps)
+    show "rt_primary_mode (sys_tracker s6)"
+      by (simp add: s6_simps s4_facts)
+    show "t = pts_operation (sys_terms s6)"
+      by (simp add: s6_simps primary_terms_initial_def)
+    show "primary_append_only_fresh req (sys_primary s6)"
+      by (simp add: s6_simps primary_append_only_fresh_def req_def primary_auto_id_step_def
+                    plan_auto_id_index_mode_def can_optimize_add_document_def
+                    has_auto_generated_id_def)
+  qed
+  with r6 have r7: "system_reachable s7"
+    by (rule document_write_system.reachable_step)
+  have occ: "primary_write_ok (sys_primary s6) req"
+    by (simp add: s6_simps req_def primary_write_ok_def primary_occ_ok_def
+                  primary_if_seq_ok_def primary_version_ok_def
+                  is_version_conflict_for_writes_def)
+  have acc7: "sys_accepted_writes s7 = {w}"
+    using system_apply_primary_write_accept(2)[OF occ, of t]
+    by (simp add: s7_def w_def s6_simps primary_engine_initial_def lcp_initial_def
+                  no_ops_performed_def)
+  have s7_simps:
+    "sys_replications s7 = Map.empty" "sys_tracker s7 = sys_tracker s4"
+    "sys_replicas s7 = (\<lambda>aid. replica_engine_initial)"
+    "sys_routing s7 = sys_routing s4"
+    "op_active (sys_permits s7) = 1"
+    "sys_after_write s7 = None" "sys_durability s7 = Durability_async"
+    "sys_acked_writes s7 = {}" "sys_retired_allocations s7 = {}"
+    "sys_primary_aid s7 = Some p" "sys_crashed_copies s7 = {}"
+    "sys_used_allocations s7 = sys_used_allocations s4"
+    by (simp_all add: s7_def s6_simps system_apply_primary_write_def Let_def
+               split: prod.splits)
+  have targets7: "system_replication_targets s7 = {r}"
+    using pr by (auto simp: system_replication_targets_def s7_simps s4_facts)
+  have unavailable7: "system_unavailable_in_sync s7 = {}"
+    by (auto simp: system_unavailable_in_sync_def s7_simps s4_facts)
+  define op8 where "op8 = mark_primary_applied {r} {} replication_operation_initial"
+  define s8 where "s8 =
+    s7\<lparr>sys_replications :=
+          (sys_replications s7)(w \<mapsto>
+            mark_primary_applied (system_replication_targets s7)
+              (system_unavailable_in_sync s7) replication_operation_initial)\<rparr>"
+  have "system_step s7 s8"
+    unfolding s8_def
+    by (rule sys_mark_primary_applied) (simp_all add: acc7 s7_simps)
+  with r7 have r8: "system_reachable s8"
+    by (rule document_write_system.reachable_step)
+  have op8_s8: "sys_replications s8 w = Some op8"
+    by (simp add: s8_def op8_def targets7 unavailable7)
+  have op8_fields: "rop_targets op8 = {r}" "rop_unavailable op8 = {}"
+    "rop_copies op8 r = Some Copy_replica_pending"
+    "\<And>a. a \<noteq> r \<Longrightarrow> rop_copies op8 a = None"
+    "rop_primary_applied op8" "\<not> rop_failed op8"
+    by (simp_all add: op8_def mark_primary_applied_fields replication_operation_initial_def)
+  have s8_simps:
+    "sys_tracker s8 = sys_tracker s4" "sys_replicas s8 = (\<lambda>aid. replica_engine_initial)"
+    "op_active (sys_permits s8) = 1"
+    "sys_after_write s8 = None" "sys_durability s8 = Durability_async"
+    "sys_acked_writes s8 = {}" "sys_retired_allocations s8 = {}"
+    "sys_crashed_copies s8 = {}" "sys_primary_aid s8 = Some p"
+    "sys_used_allocations s8 = sys_used_allocations s4"
+    by (simp_all add: s8_def s7_simps)
+  have none8: "sys_replica_after_writes s8 r w = None"
+  proof -
+    have "sys_replica_after_writes s7 r w = None"
+      using system_reachable_replica_after_write_live[OF r7, of r w]
+      by (cases "sys_replica_after_writes s7 r w") (auto simp: s7_simps)
+    then show ?thesis by (simp add: s8_def)
+  qed
+  text \<open>
+    \<open>r\<close> applies the write, which appends it to \<open>r\<close>'s translog. Under ASYNC its
+    after-write action has nothing to wait for.
+  \<close>
+  have origin: "\<not> origin_is_from_translog (ro_origin (replica_op_of_receipt w))"
+    by (simp add: replica_op_of_receipt_def origin_is_from_translog_def)
+  define e9 where "e9 = snd (replica_apply_step (replica_op_of_receipt w) replica_engine_initial)"
+  have e9_unsynced: "tl_synced (res_translog e9) = None"
+    using replica_apply_step_translog_fields(4)[OF origin, of replica_engine_initial]
+    by (simp add: e9_def replica_engine_initial_def translog_initial_def)
+  define awa9 where
+    "awa9 = replica_write_after_write w False Durability_async replica_engine_initial"
+  have awa9_fields: "awa_durability awa9 = Durability_async" "after_write_may_respond awa9"
+    by (simp_all add: awa9_def replica_write_after_write_def after_write_initial_def
+                      after_write_finish_core_def needs_request_sync_def
+                      after_write_may_respond_def after_write_pending_count_def)
+  define s8w where "s8w =
+    s8\<lparr>
+      sys_replicas := (sys_replicas s8)(r :=
+        snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas s8 r))),
+      sys_replica_after_writes := (sys_replica_after_writes s8)(r :=
+        (sys_replica_after_writes s8 r)(w \<mapsto>
+          replica_write_after_write w False (sys_durability s8) (sys_replicas s8 r)))
+    \<rparr>"
+  have "system_step s8 s8w"
+    unfolding s8w_def
+    by (rule sys_replica_write[where rop = op8])
+       (simp_all add: s8_simps op8_s8 op8_fields none8)
+  with r8 have r8w: "system_reachable s8w"
+    by (rule document_write_system.reachable_step)
+  have s8w_simps:
+    "op_active (sys_permits s8w) = 1" "sys_replications s8w = sys_replications s8"
+    "sys_replica_after_writes s8w r w = Some awa9" "sys_replicas s8w r = e9"
+    "sys_tracker s8w = sys_tracker s4"
+    "sys_after_write s8w = None" "sys_durability s8w = Durability_async"
+    "sys_acked_writes s8w = {}" "sys_retired_allocations s8w = {}"
+    "sys_crashed_copies s8w = {}" "sys_primary_aid s8w = Some p"
+    "sys_used_allocations s8w = sys_used_allocations s4"
+    by (simp_all add: s8w_def s8_simps awa9_def e9_def)
+  text \<open>\<open>r\<close> answers success before any sync.\<close>
+  define op9 where "op9 = op8\<lparr>rop_copies := (rop_copies op8)(r \<mapsto> Copy_replicated)\<rparr>"
+  have rec9: "record_replica_response r Replica_success op8 = Some op9"
+    by (simp add: record_replica_response_Some op9_def op8_fields)
+  define s9 where "s9 = s8w\<lparr>sys_replications := (sys_replications s8w)(w \<mapsto> op9)\<rparr>"
+  have "system_step s8w s9"
+    unfolding s9_def
+    by (rule sys_replica_respond_success[where rop = op8 and aid = r and awa = awa9])
+       (simp_all add: s8w_simps op8_s8 rec9 awa9_fields)
+  with r8w have r9: "system_reachable s9"
+    by (rule document_write_system.reachable_step)
+  have op9_copies: "rop_copies op9 a = (if a = r then Some Copy_replicated else None)" for a
+    using op8_fields(4)[of a] by (simp add: op9_def)
+  text \<open>Under ASYNC the write is acked without an after-write action of the primary.\<close>
+  have ack9: "system_ack_ok s9 w"
+    using op8_fields(5,6) op9_copies
+    by (simp add: system_ack_ok_def s9_def s8w_simps replication_may_ack_iff op9_def
+                  copy_action_pending_def)
+  define s10 where "s10 = s9\<lparr>sys_acked_writes := insert w (sys_acked_writes s9),
+                                sys_ack_history := insert w (sys_ack_history s9)\<rparr>"
+  have "system_step s9 s10"
+    unfolding s10_def by (rule sys_ack_write[OF ack9])
+  with r9 have r10: "system_reachable s10"
+    by (rule document_write_system.reachable_step)
+  have s10_simps: "sys_durability s10 = Durability_async" "w \<in> sys_acked_writes s10"
+    "sys_replications s10 w = Some op9" "sys_replicas s10 r = e9"
+    "sys_replica_after_writes s10 r w = Some awa9" "sys_tracker s10 = sys_tracker s4"
+    "sys_primary_aid s10 = Some p" "sys_crashed_copies s10 = {}"
+    "sys_used_allocations s10 = sys_used_allocations s4"
+    by (simp_all add: s10_def s9_def s8w_simps)
+  text \<open>\<open>r\<close>'s node crashes.\<close>
+  define s11 where "s11 =
+    s10\<lparr>
+      sys_stores := (sys_stores s10)(r :=
+        store_after_crash (sys_stores s10 r) (res_translog (sys_replicas s10 r))),
+      sys_crashed_copies := insert r (sys_crashed_copies s10)
+    \<rparr>"
+  have st11: "system_step s10 s11"
+    unfolding s11_def
+    by (rule sys_crash_replica) (use pr used_r in \<open>simp_all add: s10_simps\<close>)
+  have lost: "\<not> store_has_op (sys_stores s11 r) (receipt_translog_op w)"
+    by (simp add: s11_def store_has_op_def store_after_crash_def s10_simps
+                  translog_durable_unsynced[OF e9_unsynced])
+  show ?thesis
+  proof (intro exI conjI)
+    show "system_reachable s10" by (rule r10)
+    show "sys_durability s10 = Durability_async" by (rule s10_simps(1))
+    show "w \<in> sys_acked_writes s10" by (rule s10_simps(2))
+    show "sys_replications s10 w = Some op9" by (rule s10_simps(3))
+    show "rop_targets op9 = {r}" by (simp add: op9_def op8_fields)
+    show "rop_copies op9 r = Some Copy_replicated" by (simp add: op9_def)
+    show "r \<in> rt_in_sync (sys_tracker s10)" by (simp add: s10_simps s4_facts)
+    show "sys_primary_aid s10 \<noteq> Some r" using pr by (simp add: s10_simps)
+    show "r \<notin> sys_crashed_copies s10" by (simp add: s10_simps)
+    show "sys_replica_after_writes s10 r w = Some awa9" by (rule s10_simps(5))
+    show "awa_durability awa9 = Durability_async" by (rule awa9_fields(1))
+    show "system_step s10 s11" by (rule st11)
+    show "r \<in> sys_crashed_copies s11" by (simp add: s11_def)
+    show "\<not> store_has_op (sys_stores s11 r) (receipt_translog_op w)" by (rule lost)
   qed
 qed
 
