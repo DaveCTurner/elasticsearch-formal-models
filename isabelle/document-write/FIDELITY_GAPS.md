@@ -347,16 +347,63 @@ actually mutates) unblocks most of the rest.
   write and realtime get returns p's content; the drained and handoff states
   are reachable; and q, at term t, accepts a write conditional on (seqno 0,
   term t) with seqno 1.
-- Not met: recovery is still created once via reassign (`sys_recovery` never
-  returns to `None`) on private copies, and a relocation target joins
-  in-sync by a free `begin_mark_allocation_in_sync`, not by a recovery
-  (B11, B12); taking the target's engine to be the source's (D26) needs that
-  recovery. When the routing has no primary, `sys_assign_shard_copy` makes
-  the assigned copy routing primary at the same term, serving and in-sync at
-  once; Java bumps the term when a primary initializes
-  (`IndexMetadataUpdater.shardInitialized:53-56`) and the copy recovers from
-  its store (B12). The node never takes over from such a copy (no term rise,
-  no store recovery). Planned as M96 (recovery and primary allocation).
+- Attempted (M96, recovery half): a peer recovery is per copy and runs on
+  the shared state. `sys_master_initialize_replica` adds a fresh, unretired
+  id as an initializing replica of an active primary
+  (`RoutingNodes.initializeShard`); a relocation target is a fresh id too
+  (ghost `sys_used_allocations`, D34). The acting primary applies the
+  master's routing (`sys_tracker_update_from_master`: the master's in-sync
+  set and initializing copies; `ReplicationTracker.updateFromMaster:1158-1219`),
+  which gives its tracker an entry for the new copy. `sys_recovery_start`
+  creates `sys_recoveries aid`, once per id (D33), on the acting primary that
+  is the routing primary, when its tracker knows the target and a primary
+  permit is available (`RecoverySourceHandler.recoverToTarget:181-196`
+  checks the replication group's routing table under a permit).
+  `sys_recovery_initiate_tracking` (`:312-315`,
+  `ReplicationTracker.initiateTracking:1227-1239`) tracks the target, which
+  is a replication target from then on (tracked ∩ routing − acting primary,
+  `ReplicationGroup.java:47-73`), and sets the target's own `sys_replicas`
+  engine to the primary's (phases 1 and 2 in one step, D31).
+  `sys_recovery_mark_in_sync` (`finalizeRecovery:1189-1201`) runs
+  `begin_mark_allocation_in_sync` with the target engine's processed
+  checkpoint: in-sync at once, or pending until the GCP is reached.
+  `sys_recovery_finalize` needs the target in-sync; `sys_recovery_done`
+  (`RecoveryTarget.markAsDone:293-300`) needs, for a primary relocation, that
+  the handoff made the target the acting primary; `sys_master_start_replica`
+  makes an initializing copy serving and in-sync in the master's view once
+  its recovery is done (`RoutingNodes.startShard:552-559`,
+  `IndexMetadataUpdater.java:71`). `sys_recovery_fail` fails a running
+  recovery at any time and interrupts its pending mark; failing a routing
+  primary also fails its initializing replicas
+  (`RoutingNodes.failShard:637-663`). The relocation block needs the
+  target's recovery finalized from this source as a primary relocation, in
+  place of D28's free mark, and the master completes a relocation only once
+  that recovery is done. The private recovery copies,
+  `sys_reassign_shard_start_recovery`, the free mark and interrupt steps and
+  the target post-recovery that enabled the primary's listeners are gone
+  (A9, D37). Theorem
+  `peer_copy_in_sync_only_after_recovery`: in a reachable state, a copy the
+  master allocated as a replica or relocation target that is in-sync or
+  pending in the tracker, in-sync or primary in the routing, or the acting
+  primary has a recovery that asked for its mark (inductive invariants
+  `system_used_ok` and `system_peer_recovery_ok`). Witnesses:
+  `a4_recovery_witness` runs r through every phase (once tracked it is a
+  replication target and not in-sync; while marking it is in-sync in the
+  tracker and still initializing in the routing; then finalized, done and
+  started). The A3 and failover witnesses start from its two-copy state. In
+  the relocation witness q recovers from p, and once tracked, before it is
+  in-sync, q's own engine has processed p's acked write.
+- Not met (after M96): primary allocation. When the routing has no primary,
+  `sys_assign_shard_copy` makes a fresh copy routing primary at the same
+  term, serving and in-sync at once; Java bumps the term when a primary
+  initializes (`IndexMetadataUpdater.shardInitialized:53-56`) and the copy
+  recovers from its store (B12). The node never takes over from such a copy
+  (no term rise, no store recovery). Planned as M97. Recovery's own limits
+  are in B11 and B17: a recovery may continue on the source after the master
+  stops listing its target (node-local checks, D32), there is no
+  file/operations split, history-completeness check or retry for the same
+  id, and the relocation target's primary engine is still the source's at
+  the handoff (D26, O6).
 
 ### A5. No translog, Lucene write or replica apply in the System write path — **OPEN**
 - Model: `apply_primary_accept` (`Primary_Write.thy:111-135`) = LCP generate+mark,
@@ -513,6 +560,20 @@ actually mutates) unblocks most of the rest.
   operation the source processed (B11, M96). The target's own entry in
   `sys_replicas` is not read while it is the acting primary. Items (a)–(d)
   above are unchanged.
+- Since M96 (A4) recovery uses them too. `Recovery` keeps only a per-target
+  lifecycle (phase, failed flag, source, primary relocation); the file and
+  translog copies (`rec_lcp`, `rec_version_map`, `rec_target_lucene`,
+  `rec_listeners`) are gone. Recovery reads the acting primary's tracker and
+  permits and the routing, tracks and marks the target in `sys_tracker`,
+  and builds the target's engine in `sys_replicas`. A target's post-recovery
+  no longer touches the primary's listeners: `sys_recovery_post_recovery`
+  and the `system_guarantee_holds` conjunct
+  `system_listeners_allowed_after_recovery` are gone, and the primary
+  enables its own listeners in `sys_primary_post_recovery` (D37). A
+  replica's own searcher and listeners are not modelled (B18).
+  `srv_tracker` stays the master's in-sync view; the acting
+  primary applies it with `sys_tracker_update_from_master`. Items (a)–(d)
+  above are unchanged; resync still sends seqno sets (B10).
 
 ### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **OPEN**
 - `sys_primary_write_locked` takes a free `pt`; no `pts_operation`, permit,
@@ -573,6 +634,8 @@ actually mutates) unblocks most of the rest.
   or restatements of component lemmas under `system_*` names.
 - Docs overstate: README/TRACEABILITY claim M65–M73 "done" and DESIGN §3 "one
   shared-object effect per step"; the primary write is one atomic step.
+- Since M96: `Recovery` no longer imports `Safe_Commit` (its starting-seqno
+  helpers went with the private recovery copy), so only `Safety` imports it.
 
 ---
 
@@ -731,6 +794,25 @@ actually mutates) unblocks most of the rest.
   for every in-flight operation, so it holds every operation the source
   processed. Recovery modelled per copy (M96) must show this, or the handoff
   must install the target's own engine.
+- Since M96 (A4): the file and translog component above is gone; recovery
+  is a per-target lifecycle on the shared state (A4). Phases 1 and 2 are one
+  step: when the source starts tracking the target, the target's engine
+  becomes a copy of the primary engine (version map, checkpoint tracker,
+  MSU, Lucene) at the tracker's GCP (D31). This is `initiateTracking` before
+  `endingSeqNo` is sampled with nothing in between: every operation the
+  primary processed before tracking is in the copy, and every later write
+  samples the target into its group. So there is no file-based or
+  operations-based choice, no history-completeness check, no retention lease,
+  no target commit or persisted GCP, no translog, roll or trim, and no
+  operations replayed by the target. The copy is exact, which Java reaches
+  only with a complete history. The mark uses the target engine's processed
+  checkpoint, so its wait is real. Still open:
+  (a) the A3 point above. No theorem says that a copy in-sync at a later
+  state has every acked write; the parts (seeded engine, tracked target in
+  the group) are there.
+  (b) The A4 point above: the handoff still installs the source's engine
+  (D26, O6), though the target now has its own engine in `sys_replicas`.
+  (c) A failed recovery is not retried for the same id (D33, O10).
 
 ### B12. Copies enter in-sync/serving at allocation time with arbitrary LCP (High)
 - `sys_assign_shard_copy`, `reassign_shard_copy` (`Shard_Failure.thy:228-250`)
@@ -752,6 +834,20 @@ actually mutates) unblocks most of the rest.
   otherwise pending until a later update) provides in place of recovery's
   `markAllocationIdAsInSync` (`RecoverySourceHandler.java:1197`, D28). The
   master makes it serving and in-sync when it completes the relocation.
+- Since M96 (A4): replicas and relocation targets enter at allocation as
+  initializing only. They join the tracker's in-sync set only through their
+  recovery's mark, with the target engine's processed checkpoint and a
+  pending wait while it is below the GCP. They join the master's in-sync set
+  only when the master starts them after the recovery is done
+  (`sys_master_start_replica`) or completes the relocation
+  (`peer_copy_in_sync_only_after_recovery`). `begin_mark_allocation_in_sync`
+  refuses unknown, untracked and pending ids; the free mark step is gone.
+  Replication targets are the tracked copies with a routing entry, minus the
+  acting primary (`ReplicationGroup.java:47-73`). `update_from_master` takes
+  the master's in-sync set and initializing copies, not free sets.
+  `reassign_shard_copy` is gone. Still open: primary allocation
+  (`sys_assign_shard_copy`) puts a fresh copy into serving and in-sync at
+  once, with a free checkpoint and no term bump (A4, M97).
 
 ### B13. Master-side failure handling is abstract and lacks term checks (High)
 - `Cluster_State` is `typedecl` with opaque `modify_step`; `fail_shard_copy` has no
@@ -794,6 +890,17 @@ actually mutates) unblocks most of the rest.
   primary permit (`RecoverySourceHandler.java:1190-1201`), so the drain
   excludes it. The model's mark holds no permit, so this refusal only
   delays the handoff.
+- Since M96 (A4): `update_local_checkpoint_may_notify` refuses an id the
+  tracker does not know. Java ignores the update (`ReplicationTracker.java:1332-1336`),
+  and a refused step leaves the same state as an ignored one. The mark's
+  checkpoint is the target engine's, not free; the free notify step still
+  takes a free checkpoint. The recovery's mark needs an available permit
+  when it starts but holds none while it waits (D36); the handoff refusal
+  above stands in for the permit Java holds. `tracker_tracking_ok`
+  (in-sync and pending copies are tracked, pending is not in-sync, nothing
+  pending outside primary mode or during a handoff) is a reachable invariant
+  of the acting primary's tracker (`ReplicationTracker.invariant`,
+  `ReplicationTracker.java:822-827, 867-879`).
 
 ### B15. Permits: `bump_terms_under_block` atomic and zeroes `op_active` (Medium) — **OPEN**
 - Hides the `pending > operation` window with in-flight ops; discards held
@@ -840,11 +947,42 @@ actually mutates) unblocks most of the rest.
   source (`IndexShard.updateShardState:653-663`, `IndexShardRelocatedException`).
   The model leaves the source to a later master fail step, and until then it
   stays a replica of the target (D29, O8).
+- Since M96 (A4): the block needs the target's recovery finalized, from
+  this source and as a primary relocation, in place of D28's free in-sync
+  mark; the master completes the relocation only once that recovery is done.
+  After an abort or a failed block the recovery stays finalized, so the
+  source may block again. In Java the failed `relocated` call fails the
+  recovery (`finalizeRecovery`, `RecoverySourceHandler.java:1223-1240`), and
+  a new attempt needs a new recovery (O11).
 
 ### B17. Recovery fail/cancel decoupled from routing (Medium)
 - `fail_shard_copy`/`unassign` don't affect `sys_recovery`; a failed/unassigned
   copy can still complete recovery; no retry/reset; new primary term during
   recovery doesn't fail target (`IndexShard.java:4591-4595`).
+- Since M96 (A4): recoveries are per target (`sys_recoveries`).
+  `sys_recovery_fail` fails a running recovery at any time, interrupts its
+  pending mark and keeps the phase it reached. The start, tracking, mark and
+  finalize steps need the recovery's source to be the acting primary, so a
+  recovery whose source was deposed or relocated away before it finalized
+  can only fail. That covers a new primary term during recovery. Like
+  Java's `markAsDone`, the done step of a replica recovery does not check the
+  source. The steps check only what the source node knows (its tracker has
+  an entry for the target, D32), as Java's source does. After the master
+  fails or unassigns the target, the source can still track and mark it
+  until it applies the routing; the master starts only a copy it still lists
+  as initializing, and failing a primary fails the replicas recovering from
+  it. Still different:
+  (a) a failed recovery is never retried for the same id. Java retries for
+  the same allocation id (`PeerRecoveryTargetService.retryRecovery:248-270`);
+  the model's master can only fail the copy and allocate a fresh one (D33,
+  O10).
+  (b) When a primary relocation completes, Java reinitializes the replicas
+  still recovering from the source with fresh ids
+  (`RoutingNodes.startShard:573-603`). The model leaves them initializing
+  until a master fail step. A recovery that had not finalized before the
+  handoff can then only fail; one that had finalized can still finish, and
+  the master can start that copy, which Java's new id prevents (O9).
+  (c) An aborted relocation does not fail the target's recovery (B16, O11).
 
 ### B18. Refresh listener / visibility details (Medium)
 - `rls_synced_through` is advanced by `advance_synced_through` (free) or IMMEDIATE,

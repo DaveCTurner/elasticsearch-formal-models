@@ -11,12 +11,15 @@ text \<open>
   M63: mode bits \<open>primaryMode\<close> / \<open>handoffInProgress\<close> / \<open>relocated\<close> gate
   in-sync growth and local-checkpoint updates (handoff forbids those while
   still allowing cluster-state updates in later milestones).
+  M96: \<open>rt_tracked\<close> holds the ids whose \<^verbatim>\<open>CheckpointState.tracked\<close> is set:
+  the copies the primary replicates to (\<^verbatim>\<open>ReplicationGroup.java:47-73\<close>).
 \<close>
 
 type_synonym allocation_local_checkpoint = "allocation_id \<rightharpoonup> seq_no"
 
 record replication_tracker =
   rt_in_sync :: "allocation_id set"
+  rt_tracked :: "allocation_id set"
   rt_local_checkpoints :: allocation_local_checkpoint
   rt_global_checkpoint :: seq_no
   rt_pending_in_sync :: "allocation_id set"
@@ -29,6 +32,7 @@ definition replication_tracker_initial :: "seq_no \<Rightarrow> replication_trac
   "replication_tracker_initial initial_gcp =
      \<lparr>
        rt_in_sync                       = {},
+       rt_tracked                       = {},
        rt_local_checkpoints             = Map.empty,
        rt_global_checkpoint             = initial_gcp,
        rt_pending_in_sync               = {},
@@ -143,14 +147,18 @@ definition advance_global_checkpoint :: "replication_tracker \<Rightarrow> repli
 text \<open>
   M84 / FIDELITY_GAPS A3: mark-stale / fail-shard remove the copy from the
   in-sync set (Java master path). GCP may be recomputed by a later
-  \<^verbatim>\<open>updateFromMaster\<close> / advance step.
+  \<^verbatim>\<open>updateFromMaster\<close> / advance step. M96: the copy also stops being
+  tracked and pending, as when \<^verbatim>\<open>updateFromMaster\<close> drops its entry
+  (\<^verbatim>\<open>ReplicationTracker.java:1179-1196\<close>).
 \<close>
 
 definition remove_in_sync ::
   "allocation_id \<Rightarrow> replication_tracker \<Rightarrow> replication_tracker"
   where
   "remove_in_sync allocation_id tracker =
-     tracker\<lparr>rt_in_sync := rt_in_sync tracker - {allocation_id}\<rparr>"
+     tracker\<lparr>rt_in_sync := rt_in_sync tracker - {allocation_id},
+             rt_tracked := rt_tracked tracker - {allocation_id},
+             rt_pending_in_sync := rt_pending_in_sync tracker - {allocation_id}\<rparr>"
 
 definition activate_primary_mode ::
   "allocation_id \<Rightarrow> seq_no \<Rightarrow> replication_tracker \<Rightarrow> replication_tracker option"
@@ -163,7 +171,32 @@ definition activate_primary_mode ::
       else Some (advance_global_checkpoint
                    (update_local_checkpoint primary_aid local_checkpoint
                       (add_in_sync primary_aid
-                         (tracker\<lparr>rt_primary_mode := True\<rparr>)))))"
+                         (tracker\<lparr>rt_primary_mode := True,
+                                  rt_tracked := insert primary_aid (rt_tracked tracker)\<rparr>)))))"
+
+text \<open>
+  M96: \<^verbatim>\<open>ReplicationTracker.initiateTracking\<close> (\<^verbatim>\<open>ReplicationTracker.java:1227-1239\<close>):
+  in primary mode and outside a handoff (asserted), a copy the tracker knows
+  from the routing it applied starts being tracked; an unknown copy is an
+  \<^verbatim>\<open>IllegalStateException\<close>.
+\<close>
+
+definition initiate_tracking ::
+  "allocation_id \<Rightarrow> replication_tracker \<Rightarrow> replication_tracker option"
+  where
+  "initiate_tracking allocation_id tracker =
+     (if \<not> rt_primary_mode tracker
+         \<or> rt_handoff_in_progress tracker
+         \<or> rt_local_checkpoints tracker allocation_id = None
+      then None
+      else Some (tracker\<lparr>rt_tracked := insert allocation_id (rt_tracked tracker)\<rparr>))"
+
+lemma initiate_tracking_fields:
+  assumes "initiate_tracking allocation_id tracker = Some tracker'"
+  shows "tracker' = tracker\<lparr>rt_tracked := insert allocation_id (rt_tracked tracker)\<rparr>"
+    and "rt_primary_mode tracker" and "\<not> rt_handoff_in_progress tracker"
+    and "rt_local_checkpoints tracker allocation_id \<noteq> None"
+  using assms by (auto simp: initiate_tracking_def split: if_splits)
 
 definition start_relocation_handoff ::
   "replication_tracker \<Rightarrow> replication_tracker option"
@@ -218,6 +251,7 @@ definition activate_with_primary_context ::
 
 lemma activate_with_primary_context_fields [simp]:
   "rt_in_sync (activate_with_primary_context t) = rt_in_sync t"
+  "rt_tracked (activate_with_primary_context t) = rt_tracked t"
   "rt_local_checkpoints (activate_with_primary_context t) = rt_local_checkpoints t"
   "rt_pending_in_sync (activate_with_primary_context t) = rt_pending_in_sync t"
   "rt_primary_mode (activate_with_primary_context t)"
@@ -350,6 +384,8 @@ text \<open>
   allocation to \<open>pendingInSync\<close> and waits; a concurrent local-checkpoint
   update that reaches GCP promotes to in-sync and notifies waiters; interrupt
   removes the pending entry and recomputes GCP.
+  M96: the copy must be known (else \<^verbatim>\<open>IllegalStateException\<close>), tracked and
+  not already pending (asserted, \<^verbatim>\<open>ReplicationTracker.java:1252-1260\<close>).
 \<close>
 
 definition begin_mark_allocation_in_sync ::
@@ -358,6 +394,9 @@ definition begin_mark_allocation_in_sync ::
   where
   "begin_mark_allocation_in_sync allocation_id local_checkpoint tracker =
      (if \<not> may_mutate_primary_checkpoints tracker
+         \<or> rt_local_checkpoints tracker allocation_id = None
+         \<or> allocation_id \<notin> rt_tracked tracker
+         \<or> allocation_id \<in> rt_pending_in_sync tracker
          \<or> local_checkpoint < no_ops_performed
          \<or> (allocation_id \<in> rt_in_sync tracker
               \<and> local_checkpoint < rt_global_checkpoint tracker)
@@ -379,6 +418,7 @@ definition update_local_checkpoint_may_notify ::
   where
   "update_local_checkpoint_may_notify allocation_id local_checkpoint tracker =
      (if \<not> may_mutate_primary_checkpoints tracker
+         \<or> rt_local_checkpoints tracker allocation_id = None
          \<or> local_checkpoint < no_ops_performed
          \<or> (allocation_id \<in> rt_in_sync tracker
               \<and> local_checkpoint < rt_global_checkpoint tracker)
@@ -404,6 +444,9 @@ definition interrupt_pending_in_sync_wait ::
 
 lemma begin_mark_in_sync_immediate_when_caught_up:
   assumes "may_mutate_primary_checkpoints tracker"
+    and "rt_local_checkpoints tracker allocation_id \<noteq> None"
+    and "allocation_id \<in> rt_tracked tracker"
+    and "allocation_id \<notin> rt_pending_in_sync tracker"
     and "local_checkpoint \<ge> rt_global_checkpoint tracker"
     and "\<not> local_checkpoint < no_ops_performed"
   shows "\<exists>tracker'.
@@ -418,6 +461,9 @@ lemma begin_mark_in_sync_immediate_when_caught_up:
 
 lemma begin_mark_in_sync_waits_when_behind:
   assumes "may_mutate_primary_checkpoints tracker"
+    and "rt_local_checkpoints tracker allocation_id \<noteq> None"
+    and "allocation_id \<in> rt_tracked tracker"
+    and "allocation_id \<notin> rt_pending_in_sync tracker"
     and "local_checkpoint < rt_global_checkpoint tracker"
     and "\<not> local_checkpoint < no_ops_performed"
     and "allocation_id \<notin> rt_in_sync tracker"
@@ -431,6 +477,7 @@ lemma begin_mark_in_sync_waits_when_behind:
 
 lemma notify_promotes_pending_when_caught_up:
   assumes "may_mutate_primary_checkpoints tracker"
+    and "rt_local_checkpoints tracker allocation_id \<noteq> None"
     and "allocation_id \<in> rt_pending_in_sync tracker"
     and "local_checkpoint \<ge> rt_global_checkpoint tracker"
     and "\<not> local_checkpoint < no_ops_performed"
@@ -481,7 +528,7 @@ definition master_in_sync_ids_locally_known ::
 
 definition known_allocation_ids :: "replication_tracker \<Rightarrow> allocation_id set" where
   "known_allocation_ids tracker =
-     rt_in_sync tracker \<union> dom (rt_local_checkpoints tracker)
+     rt_in_sync tracker \<union> rt_tracked tracker \<union> dom (rt_local_checkpoints tracker)
      \<union> rt_pending_in_sync tracker"
 
 definition remove_unknown_allocations ::
@@ -492,6 +539,7 @@ definition remove_unknown_allocations ::
           tracker1 =
             tracker\<lparr>
               rt_in_sync := rt_in_sync tracker - removed,
+              rt_tracked := rt_tracked tracker - removed,
               rt_pending_in_sync := rt_pending_in_sync tracker - removed,
               rt_local_checkpoints :=
                 (\<lambda>allocation_id.
@@ -529,6 +577,7 @@ definition update_from_master ::
                 else
                   tracker1\<lparr>
                     rt_in_sync := in_sync_ids,
+                    rt_tracked := in_sync_ids,
                     rt_local_checkpoints :=
                       (\<lambda>allocation_id.
                          if allocation_id \<in> in_sync_ids \<union> initializing_ids then
@@ -550,8 +599,8 @@ lemma update_from_master_allowed_during_handoff:
   shows "\<exists>tracker'.
            update_from_master version in_sync_ids initializing_ids tracker =
              Some tracker'"
-  using assms
-  by (simp add: update_from_master_def Let_def split: prod.splits)
+  using assms unfolding update_from_master_def
+  by (simp add: Let_def split: prod.splits)
 
 lemma update_from_master_refuses_fabricated_in_sync:
   assumes "rt_primary_mode tracker"
@@ -576,8 +625,8 @@ lemma update_from_master_advances_applied_version:
            update_from_master version in_sync_ids initializing_ids tracker =
              Some tracker'
            \<and> rt_applied_cluster_state_version tracker' = version"
-  using assms
-  by (simp add: update_from_master_def remove_unknown_allocations_def
+  using assms unfolding update_from_master_def
+  by (simp add: remove_unknown_allocations_def
                 add_initializing_ids_primary_def advance_global_checkpoint_def
                 Let_def split: prod.splits)
 
@@ -625,6 +674,7 @@ definition tracker_as_replica ::
   where
   "tracker_as_replica gcp tracker =
      tracker\<lparr>
+       rt_tracked := rt_in_sync tracker,
        rt_local_checkpoints :=
          (\<lambda>aid. map_option (\<lambda>_. unassigned_seq_no) (rt_local_checkpoints tracker aid)),
        rt_global_checkpoint   := gcp,
@@ -636,6 +686,7 @@ definition tracker_as_replica ::
 
 lemma tracker_as_replica_fields [simp]:
   "rt_in_sync (tracker_as_replica gcp tracker) = rt_in_sync tracker"
+  "rt_tracked (tracker_as_replica gcp tracker) = rt_in_sync tracker"
   "rt_global_checkpoint (tracker_as_replica gcp tracker) = gcp"
   "\<not> rt_primary_mode (tracker_as_replica gcp tracker)"
   "\<not> rt_handoff_in_progress (tracker_as_replica gcp tracker)"
@@ -871,11 +922,14 @@ proof -
       "tracker' =
          advance_global_checkpoint
            (update_local_checkpoint primary_aid local_checkpoint
-              (add_in_sync primary_aid (tracker\<lparr>rt_primary_mode := True\<rparr>)))"
+              (add_in_sync primary_aid
+                 (tracker\<lparr>rt_primary_mode := True,
+                          rt_tracked := insert primary_aid (rt_tracked tracker)\<rparr>)))"
     by (auto simp: activate_primary_mode_def split: if_splits)
-  let ?base = "tracker\<lparr>rt_primary_mode := True\<rparr>"
+  let ?base = "tracker\<lparr>rt_primary_mode := True,
+                       rt_tracked := insert primary_aid (rt_tracked tracker)\<rparr>"
   from assms(1) have "tracker_gcp_ok ?base"
-    by (rule mode_flag_preserves_tracker_gcp_ok)
+    by (simp add: tracker_gcp_ok_def assigned_in_sync_checkpoints_def)
   from lcp_ge_noop have "local_checkpoint \<noteq> unassigned_seq_no"
     by (rule local_checkpoint_ne_unassigned_of_ge_no_ops)
   have ge_base: "rt_global_checkpoint ?base \<le> local_checkpoint"
@@ -904,6 +958,9 @@ lemma begin_mark_preserves_tracker_gcp_ok:
 proof -
   from assms(2) have
     mut: "may_mutate_primary_checkpoints tracker"
+    and known: "rt_local_checkpoints tracker allocation_id \<noteq> None"
+    and tr: "allocation_id \<in> rt_tracked tracker"
+    and np: "allocation_id \<notin> rt_pending_in_sync tracker"
     and ge_noop: "\<not> local_checkpoint < no_ops_performed"
     and not_bad: "\<not> (allocation_id \<in> rt_in_sync tracker
                        \<and> local_checkpoint < rt_global_checkpoint tracker)"
@@ -917,7 +974,7 @@ proof -
   proof (cases "rt_global_checkpoint tracker \<le> local_checkpoint")
     case True
     with gcp_t1 have ge_t1: "rt_global_checkpoint ?t1 \<le> local_checkpoint" by simp
-    from assms(2) mut ge_noop not_bad ge_t1 have
+    from assms(2) mut known tr np ge_noop not_bad ge_t1 have
       eq: "tracker' = advance_global_checkpoint (add_in_sync allocation_id ?t1)"
       by (simp add: begin_mark_allocation_in_sync_def Let_def)
     have same:
@@ -936,7 +993,7 @@ proof -
   next
     case False
     with gcp_t1 have "\<not> rt_global_checkpoint ?t1 \<le> local_checkpoint" by simp
-    with assms(2) mut ge_noop not_bad have
+    with assms(2) mut known tr np ge_noop not_bad have
       eq: "tracker' = mark_pending_in_sync allocation_id ?t1"
       by (simp add: begin_mark_allocation_in_sync_def Let_def)
     from False not_bad have "allocation_id \<notin> rt_in_sync tracker" by auto
@@ -965,6 +1022,7 @@ lemma notify_preserves_tracker_gcp_ok:
 proof -
   from assms(2) have
     mut: "may_mutate_primary_checkpoints tracker"
+    and known: "rt_local_checkpoints tracker allocation_id \<noteq> None"
     and ge_noop: "\<not> local_checkpoint < no_ops_performed"
     and not_bad: "\<not> (allocation_id \<in> rt_in_sync tracker
                        \<and> local_checkpoint < rt_global_checkpoint tracker)"
@@ -986,7 +1044,7 @@ proof -
       with gcp_t1 pend_t1 pend have
         "allocation_id \<in> rt_pending_in_sync ?t1"
         and "rt_global_checkpoint ?t1 \<le> local_checkpoint" by simp_all
-      with assms(2) mut ge_noop not_bad have eq:
+      with assms(2) mut known ge_noop not_bad have eq:
         "tracker' =
            advance_global_checkpoint
              (add_in_sync allocation_id
@@ -1013,7 +1071,7 @@ proof -
       with gcp_t1 pend_t1 pend have
         "allocation_id \<in> rt_pending_in_sync ?t1"
         and "\<not> rt_global_checkpoint ?t1 \<le> local_checkpoint" by simp_all
-      with assms(2) mut ge_noop not_bad have eq: "tracker' = ?t1"
+      with assms(2) mut known ge_noop not_bad have eq: "tracker' = ?t1"
         by (simp add: update_local_checkpoint_may_notify_def Let_def)
       from not_bad False have "allocation_id \<notin> rt_in_sync tracker" by auto
       then have "assigned_in_sync_checkpoints ?t1 =
@@ -1031,7 +1089,7 @@ proof -
   next
     case not_pend: False
     with pend_t1 have "allocation_id \<notin> rt_pending_in_sync ?t1" by simp
-    with assms(2) mut ge_noop not_bad have eq:
+    with assms(2) mut known ge_noop not_bad have eq:
       "tracker' = advance_global_checkpoint ?t1"
       by (simp add: update_local_checkpoint_may_notify_def Let_def)
     show ?thesis
@@ -1191,6 +1249,7 @@ next
     then have not_prim_t1: "\<not> rt_primary_mode t1" using prim1' by simp
     define t2 where "t2 = t1\<lparr>
                  rt_in_sync := in_sync_ids,
+                 rt_tracked := in_sync_ids,
                  rt_local_checkpoints :=
                    (\<lambda>allocation_id.
                       if allocation_id \<in> in_sync_ids \<union> initializing_ids then
@@ -1350,5 +1409,398 @@ lemma activate_primary_flags:
   by (auto simp: activate_primary_mode_def advance_global_checkpoint_def
                  update_local_checkpoint_def add_in_sync_def clear_pending_in_sync_def
            split: if_splits)
+
+subsection \<open>Tracking (M96)\<close>
+
+lemma initiate_tracking_preserves_tracker_gcp_ok:
+  assumes "tracker_gcp_ok tracker"
+    and "initiate_tracking allocation_id tracker = Some tracker'"
+  shows "tracker_gcp_ok tracker'"
+proof -
+  from assms(2) have "tracker' = tracker\<lparr>rt_tracked := insert allocation_id (rt_tracked tracker)\<rparr>"
+    by (rule initiate_tracking_fields(1))
+  with assms(1) show ?thesis
+    by (simp add: tracker_gcp_ok_def assigned_in_sync_checkpoints_def)
+qed
+
+lemma initiate_tracking_keeps:
+  assumes "initiate_tracking allocation_id tracker = Some tracker'"
+  shows "rt_in_sync tracker' = rt_in_sync tracker"
+    and "rt_pending_in_sync tracker' = rt_pending_in_sync tracker"
+    and "rt_local_checkpoints tracker' = rt_local_checkpoints tracker"
+    and "rt_global_checkpoint tracker' = rt_global_checkpoint tracker"
+    and "rt_primary_mode tracker' = rt_primary_mode tracker"
+    and "rt_handoff_in_progress tracker' = rt_handoff_in_progress tracker"
+    and "rt_relocated tracker' = rt_relocated tracker"
+    and "rt_applied_cluster_state_version tracker' = rt_applied_cluster_state_version tracker"
+    and "rt_tracked tracker' = insert allocation_id (rt_tracked tracker)"
+  using assms by (auto simp: initiate_tracking_def split: if_splits)
+
+text \<open>
+  In-sync and pending copies are tracked, a pending copy is not in-sync, and
+  copies are pending only in primary mode outside a handoff
+  (\<^verbatim>\<open>ReplicationTracker.invariant\<close>, \<^verbatim>\<open>ReplicationTracker.java:822-827, 867-879\<close>;
+  \<^verbatim>\<open>markAllocationIdAsInSync\<close> asserts that a copy it makes pending is tracked,
+  \<^verbatim>\<open>:1260\<close>).
+\<close>
+
+definition tracker_tracking_ok :: "replication_tracker \<Rightarrow> bool" where
+  "tracker_tracking_ok tracker \<longleftrightarrow>
+     rt_in_sync tracker \<subseteq> rt_tracked tracker
+     \<and> rt_pending_in_sync tracker \<subseteq> rt_tracked tracker
+     \<and> rt_pending_in_sync tracker \<inter> rt_in_sync tracker = {}
+     \<and> (rt_pending_in_sync tracker \<noteq> {} \<longrightarrow>
+          rt_primary_mode tracker \<and> \<not> rt_handoff_in_progress tracker)"
+
+lemma initial_tracker_tracking_ok:
+  "tracker_tracking_ok (replication_tracker_initial gcp)"
+  by (simp add: tracker_tracking_ok_def replication_tracker_initial_def)
+
+lemma tracker_tracking_ok_advance_iff [simp]:
+  "tracker_tracking_ok (advance_global_checkpoint tracker) \<longleftrightarrow> tracker_tracking_ok tracker"
+  by (simp add: tracker_tracking_ok_def advance_global_checkpoint_def)
+
+lemma tracker_tracking_ok_update_lcp_iff [simp]:
+  "tracker_tracking_ok (update_local_checkpoint allocation_id local_checkpoint tracker) \<longleftrightarrow>
+     tracker_tracking_ok tracker"
+  by (simp add: tracker_tracking_ok_def update_local_checkpoint_def)
+
+lemma initiate_tracking_preserves_tracking_ok:
+  assumes "tracker_tracking_ok tracker"
+    and "initiate_tracking allocation_id tracker = Some tracker'"
+  shows "tracker_tracking_ok tracker'"
+  using assms by (auto simp: tracker_tracking_ok_def initiate_tracking_def split: if_splits)
+
+lemma begin_mark_preserves_tracking_ok:
+  assumes ok: "tracker_tracking_ok tracker"
+    and step: "begin_mark_allocation_in_sync allocation_id local_checkpoint tracker =
+                 Some (tracker', waiting)"
+  shows "tracker_tracking_ok tracker'"
+proof -
+  from step have
+    mut: "may_mutate_primary_checkpoints tracker"
+    and tr: "allocation_id \<in> rt_tracked tracker"
+    and np: "allocation_id \<notin> rt_pending_in_sync tracker"
+    and not_bad: "\<not> (allocation_id \<in> rt_in_sync tracker
+                       \<and> local_checkpoint < rt_global_checkpoint tracker)"
+    by (auto simp: begin_mark_allocation_in_sync_def split: if_splits)
+  from mut have prim: "rt_primary_mode tracker" and nh: "\<not> rt_handoff_in_progress tracker"
+    by (simp_all add: may_mutate_primary_checkpoints_def)
+  show ?thesis
+  proof (cases "rt_global_checkpoint tracker \<le> local_checkpoint")
+    case True
+    with step have "tracker' =
+        advance_global_checkpoint
+          (add_in_sync allocation_id
+             (update_local_checkpoint allocation_id local_checkpoint tracker))"
+      by (auto simp: begin_mark_allocation_in_sync_def update_local_checkpoint_def Let_def
+               split: if_splits)
+    with ok tr show ?thesis
+      by (auto simp: tracker_tracking_ok_def add_in_sync_def clear_pending_in_sync_def
+                     update_local_checkpoint_def advance_global_checkpoint_def)
+  next
+    case False
+    with not_bad have nis: "allocation_id \<notin> rt_in_sync tracker" by auto
+    from False step have "tracker' =
+        mark_pending_in_sync allocation_id
+          (update_local_checkpoint allocation_id local_checkpoint tracker)"
+      by (auto simp: begin_mark_allocation_in_sync_def update_local_checkpoint_def Let_def
+               split: if_splits)
+    with ok tr nis prim nh show ?thesis
+      by (auto simp: tracker_tracking_ok_def mark_pending_in_sync_def
+                     update_local_checkpoint_def)
+  qed
+qed
+
+lemma notify_preserves_tracking_ok:
+  assumes ok: "tracker_tracking_ok tracker"
+    and step: "update_local_checkpoint_may_notify allocation_id local_checkpoint tracker =
+                 Some tracker'"
+  shows "tracker_tracking_ok tracker'"
+proof (cases "allocation_id \<in> rt_pending_in_sync tracker
+              \<and> rt_global_checkpoint tracker \<le> local_checkpoint")
+  case True
+  with ok have tr: "allocation_id \<in> rt_tracked tracker"
+    by (auto simp: tracker_tracking_ok_def)
+  from True step have "tracker' =
+      advance_global_checkpoint
+        (add_in_sync allocation_id
+           (clear_pending_in_sync allocation_id
+              (update_local_checkpoint allocation_id local_checkpoint tracker)))"
+    by (auto simp: update_local_checkpoint_may_notify_def update_local_checkpoint_def Let_def
+             split: if_splits)
+  with ok tr show ?thesis
+    by (auto simp: tracker_tracking_ok_def add_in_sync_def clear_pending_in_sync_def
+                   update_local_checkpoint_def advance_global_checkpoint_def)
+next
+  case False
+  with step have "tracker' = update_local_checkpoint allocation_id local_checkpoint tracker
+                  \<or> tracker' = advance_global_checkpoint
+                                (update_local_checkpoint allocation_id local_checkpoint tracker)"
+    by (auto simp: update_local_checkpoint_may_notify_def update_local_checkpoint_def Let_def
+             split: if_splits)
+  with ok show ?thesis by auto
+qed
+
+lemma interrupt_preserves_tracking_ok:
+  assumes "tracker_tracking_ok tracker"
+  shows "tracker_tracking_ok (interrupt_pending_in_sync_wait allocation_id tracker)"
+  using assms
+  by (auto simp: tracker_tracking_ok_def interrupt_pending_in_sync_wait_def
+                 clear_pending_in_sync_def advance_global_checkpoint_def)
+
+lemma activate_primary_preserves_tracking_ok:
+  assumes ok: "tracker_tracking_ok tracker"
+    and step: "activate_primary_mode primary_aid local_checkpoint tracker = Some tracker'"
+  shows "tracker_tracking_ok tracker'"
+proof -
+  from step have np: "\<not> rt_primary_mode tracker"
+    by (auto simp: activate_primary_mode_def split: if_splits)
+  with ok have pend: "rt_pending_in_sync tracker = {}"
+    by (auto simp: tracker_tracking_ok_def)
+  from step have "tracker' =
+      advance_global_checkpoint
+        (update_local_checkpoint primary_aid local_checkpoint
+           (add_in_sync primary_aid
+              (tracker\<lparr>rt_primary_mode := True,
+                       rt_tracked := insert primary_aid (rt_tracked tracker)\<rparr>)))"
+    by (auto simp: activate_primary_mode_def split: if_splits)
+  with ok pend show ?thesis
+    by (auto simp: tracker_tracking_ok_def add_in_sync_def clear_pending_in_sync_def
+                   update_local_checkpoint_def advance_global_checkpoint_def)
+qed
+
+lemma remove_in_sync_preserves_tracking_ok:
+  assumes "tracker_tracking_ok tracker"
+  shows "tracker_tracking_ok (remove_in_sync allocation_id tracker)"
+  using assms by (auto simp: tracker_tracking_ok_def remove_in_sync_def)
+
+lemma update_from_master_preserves_tracking_ok:
+  assumes ok: "tracker_tracking_ok tracker"
+    and step: "update_from_master version in_sync_ids initializing_ids tracker =
+                 Some tracker'"
+  shows "tracker_tracking_ok tracker'"
+proof (cases "version \<le> rt_applied_cluster_state_version tracker")
+  case True
+  with step ok show ?thesis by (simp add: update_from_master_def)
+next
+  case False
+  obtain t1 removed where
+    rm: "remove_unknown_allocations (in_sync_ids \<union> initializing_ids) tracker = (t1, removed)"
+    by (cases "remove_unknown_allocations (in_sync_ids \<union> initializing_ids) tracker") auto
+  have t1: "rt_in_sync t1 \<subseteq> rt_in_sync tracker"
+    "rt_tracked t1 = rt_tracked tracker - (known_allocation_ids tracker - (in_sync_ids \<union> initializing_ids))"
+    "rt_in_sync t1 = rt_in_sync tracker - (known_allocation_ids tracker - (in_sync_ids \<union> initializing_ids))"
+    "rt_pending_in_sync t1 = rt_pending_in_sync tracker - (known_allocation_ids tracker - (in_sync_ids \<union> initializing_ids))"
+    "rt_primary_mode t1 = rt_primary_mode tracker"
+    "rt_handoff_in_progress t1 = rt_handoff_in_progress tracker"
+    using rm by (auto simp: remove_unknown_allocations_def Let_def)
+  have ok1: "tracker_tracking_ok t1"
+    using ok t1 by (auto simp: tracker_tracking_ok_def)
+  show ?thesis
+  proof (cases "rt_primary_mode tracker")
+    case True
+    let ?t3 = "(add_initializing_ids_primary initializing_ids t1)
+                 \<lparr>rt_applied_cluster_state_version := version\<rparr>"
+    have ok3: "tracker_tracking_ok ?t3"
+      using ok1 by (simp add: tracker_tracking_ok_def add_initializing_ids_primary_def)
+    from True step False rm t1 have
+      "tracker' = (if removed then advance_global_checkpoint ?t3 else ?t3)"
+      by (auto simp: update_from_master_def Let_def add_initializing_ids_primary_def
+               split: if_splits)
+    with ok3 show ?thesis by (cases removed) simp_all
+  next
+    case not_prim: False
+    with ok have "rt_pending_in_sync tracker = {}"
+      by (auto simp: tracker_tracking_ok_def)
+    with t1 have pend1: "rt_pending_in_sync t1 = {}" by simp
+    from step False rm t1 not_prim have "tracker' =
+        t1\<lparr>rt_in_sync := in_sync_ids, rt_tracked := in_sync_ids,
+           rt_local_checkpoints :=
+             (\<lambda>allocation_id.
+                if allocation_id \<in> in_sync_ids \<union> initializing_ids then Some unassigned_seq_no
+                else None),
+           rt_applied_cluster_state_version := version\<rparr>"
+      by (auto simp: update_from_master_def Let_def split: if_splits)
+    with pend1 show ?thesis by (simp add: tracker_tracking_ok_def)
+  qed
+qed
+
+lemma tracker_as_replica_tracking_ok:
+  "tracker_tracking_ok (tracker_as_replica gcp tracker)"
+  by (simp add: tracker_tracking_ok_def)
+
+lemma activate_with_primary_context_tracking_ok:
+  assumes "tracker_tracking_ok tracker"
+  shows "tracker_tracking_ok (activate_with_primary_context tracker)"
+  using assms by (simp add: tracker_tracking_ok_def)
+
+lemma start_handoff_preserves_tracking_ok:
+  assumes "tracker_tracking_ok tracker"
+    and "start_relocation_handoff tracker = Some tracker'"
+  shows "tracker_tracking_ok tracker'"
+  using assms
+  by (auto simp: tracker_tracking_ok_def start_relocation_handoff_def split: if_splits)
+
+lemma abort_handoff_preserves_tracking_ok:
+  assumes "tracker_tracking_ok tracker"
+    and "abort_relocation_handoff tracker = Some tracker'"
+  shows "tracker_tracking_ok tracker'"
+  using assms
+  by (auto simp: tracker_tracking_ok_def abort_relocation_handoff_def split: if_splits)
+
+lemma initiate_tracking_in_sync:
+  assumes "initiate_tracking allocation_id tracker = Some tracker'"
+  shows "rt_in_sync tracker' = rt_in_sync tracker"
+  using initiate_tracking_keeps(1)[OF assms] .
+
+text \<open>
+  Which copies each operation can add to the in-sync, pending and known sets.
+  Only the primary's activation, a pending copy catching up, a mark-in-sync
+  request and a replica's cluster-state application add in-sync copies.
+\<close>
+
+lemma activate_primary_sets:
+  assumes "activate_primary_mode primary_aid local_checkpoint tracker = Some tracker'"
+  shows "rt_in_sync tracker' \<subseteq> insert primary_aid (rt_in_sync tracker)"
+    and "rt_pending_in_sync tracker' \<subseteq> rt_pending_in_sync tracker"
+    and "known_allocation_ids tracker' \<subseteq> insert primary_aid (known_allocation_ids tracker)"
+  using assms
+  by (auto simp: activate_primary_mode_def advance_global_checkpoint_def
+                 update_local_checkpoint_def add_in_sync_def clear_pending_in_sync_def
+                 known_allocation_ids_def split: if_splits)
+
+lemma notify_sets:
+  assumes "update_local_checkpoint_may_notify allocation_id local_checkpoint tracker =
+             Some tracker'"
+  shows "rt_local_checkpoints tracker allocation_id \<noteq> None"
+    and "rt_in_sync tracker' \<subseteq>
+           rt_in_sync tracker \<union> (rt_pending_in_sync tracker \<inter> {allocation_id})"
+    and "rt_pending_in_sync tracker' \<subseteq> rt_pending_in_sync tracker"
+    and "known_allocation_ids tracker' \<subseteq> known_allocation_ids tracker"
+  using assms
+  by (auto simp: update_local_checkpoint_may_notify_def advance_global_checkpoint_def
+                 update_local_checkpoint_def add_in_sync_def clear_pending_in_sync_def
+                 known_allocation_ids_def Let_def split: if_splits)
+
+lemma begin_mark_sets:
+  assumes "begin_mark_allocation_in_sync allocation_id local_checkpoint tracker =
+             Some (tracker', waiting)"
+  shows "rt_local_checkpoints tracker allocation_id \<noteq> None"
+    and "rt_in_sync tracker' \<subseteq> insert allocation_id (rt_in_sync tracker)"
+    and "rt_pending_in_sync tracker' \<subseteq> insert allocation_id (rt_pending_in_sync tracker)"
+    and "known_allocation_ids tracker' \<subseteq> known_allocation_ids tracker"
+  using assms
+  by (auto simp: begin_mark_allocation_in_sync_def advance_global_checkpoint_def
+                 update_local_checkpoint_def add_in_sync_def clear_pending_in_sync_def
+                 mark_pending_in_sync_def known_allocation_ids_def Let_def
+           split: if_splits)
+
+lemma interrupt_sets:
+  "rt_in_sync (interrupt_pending_in_sync_wait allocation_id tracker) = rt_in_sync tracker"
+  "rt_pending_in_sync (interrupt_pending_in_sync_wait allocation_id tracker) \<subseteq>
+     rt_pending_in_sync tracker"
+  "known_allocation_ids (interrupt_pending_in_sync_wait allocation_id tracker) \<subseteq>
+     known_allocation_ids tracker"
+  by (auto simp: interrupt_pending_in_sync_wait_def advance_global_checkpoint_def
+                 clear_pending_in_sync_def known_allocation_ids_def)
+
+lemma remove_in_sync_sets:
+  "rt_in_sync (remove_in_sync allocation_id tracker) \<subseteq> rt_in_sync tracker"
+  "rt_pending_in_sync (remove_in_sync allocation_id tracker) \<subseteq> rt_pending_in_sync tracker"
+  "known_allocation_ids (remove_in_sync allocation_id tracker) \<subseteq> known_allocation_ids tracker"
+  by (auto simp: remove_in_sync_def known_allocation_ids_def)
+
+lemma initiate_tracking_sets:
+  assumes "initiate_tracking allocation_id tracker = Some tracker'"
+  shows "rt_in_sync tracker' = rt_in_sync tracker"
+    and "rt_pending_in_sync tracker' = rt_pending_in_sync tracker"
+    and "known_allocation_ids tracker' = known_allocation_ids tracker"
+  using assms
+  by (auto simp: initiate_tracking_def known_allocation_ids_def split: if_splits)
+
+lemma tracker_as_replica_sets:
+  "known_allocation_ids (tracker_as_replica gcp tracker) \<subseteq> known_allocation_ids tracker"
+  by (auto simp: tracker_as_replica_def known_allocation_ids_def)
+
+lemma activate_with_primary_context_sets [simp]:
+  "known_allocation_ids (activate_with_primary_context tracker) = known_allocation_ids tracker"
+  by (simp add: known_allocation_ids_def)
+
+lemma handoff_sets:
+  assumes "start_relocation_handoff tracker = Some tracker'
+           \<or> abort_relocation_handoff tracker = Some tracker'"
+  shows "rt_in_sync tracker' = rt_in_sync tracker"
+    and "rt_pending_in_sync tracker' = rt_pending_in_sync tracker"
+    and "known_allocation_ids tracker' = known_allocation_ids tracker"
+  using assms
+  by (auto simp: start_relocation_handoff_def abort_relocation_handoff_def
+                 known_allocation_ids_def split: if_splits)
+
+lemma update_from_master_sets:
+  assumes step: "update_from_master version in_sync_ids initializing_ids tracker =
+                   Some tracker'"
+  shows "rt_in_sync tracker' \<subseteq> rt_in_sync tracker \<union> in_sync_ids"
+    and "rt_pending_in_sync tracker' \<subseteq> rt_pending_in_sync tracker"
+    and "known_allocation_ids tracker' \<subseteq>
+           known_allocation_ids tracker \<union> in_sync_ids \<union> initializing_ids"
+proof -
+  have "rt_in_sync tracker' \<subseteq> rt_in_sync tracker \<union> in_sync_ids
+        \<and> rt_pending_in_sync tracker' \<subseteq> rt_pending_in_sync tracker
+        \<and> known_allocation_ids tracker' \<subseteq>
+            known_allocation_ids tracker \<union> in_sync_ids \<union> initializing_ids"
+  proof (cases "version \<le> rt_applied_cluster_state_version tracker")
+    case True
+    with step show ?thesis by (auto simp: update_from_master_def)
+  next
+    case False
+    obtain t1 removed where
+      rm: "remove_unknown_allocations (in_sync_ids \<union> initializing_ids) tracker = (t1, removed)"
+      by (cases "remove_unknown_allocations (in_sync_ids \<union> initializing_ids) tracker") auto
+    have t1: "rt_in_sync t1 \<subseteq> rt_in_sync tracker"
+      "rt_tracked t1 \<subseteq> rt_tracked tracker"
+      "rt_pending_in_sync t1 \<subseteq> rt_pending_in_sync tracker"
+      "dom (rt_local_checkpoints t1) \<subseteq> dom (rt_local_checkpoints tracker)"
+      "rt_primary_mode t1 = rt_primary_mode tracker"
+      using rm by (auto simp: remove_unknown_allocations_def Let_def split: if_splits)
+    show ?thesis
+    proof (cases "rt_primary_mode tracker")
+      case True
+      let ?t3 = "(add_initializing_ids_primary initializing_ids t1)
+                   \<lparr>rt_applied_cluster_state_version := version\<rparr>"
+      from True step False rm t1 have
+        eq: "tracker' = (if removed then advance_global_checkpoint ?t3 else ?t3)"
+        by (auto simp: update_from_master_def Let_def add_initializing_ids_primary_def
+                 split: if_splits)
+      have "dom (rt_local_checkpoints ?t3) \<subseteq>
+              dom (rt_local_checkpoints t1) \<union> initializing_ids"
+        by (auto simp: add_initializing_ids_primary_def split: if_splits)
+      with t1 have "rt_in_sync ?t3 \<subseteq> rt_in_sync tracker \<union> in_sync_ids
+          \<and> rt_pending_in_sync ?t3 \<subseteq> rt_pending_in_sync tracker
+          \<and> known_allocation_ids ?t3 \<subseteq>
+              known_allocation_ids tracker \<union> in_sync_ids \<union> initializing_ids"
+        by (auto simp: known_allocation_ids_def add_initializing_ids_primary_def dom_def)
+      with eq show ?thesis
+        by (cases removed) (simp_all add: advance_global_checkpoint_def known_allocation_ids_def)
+    next
+      case not_prim: False
+      from step False rm t1 not_prim have "tracker' =
+          t1\<lparr>rt_in_sync := in_sync_ids, rt_tracked := in_sync_ids,
+             rt_local_checkpoints :=
+               (\<lambda>allocation_id.
+                  if allocation_id \<in> in_sync_ids \<union> initializing_ids then Some unassigned_seq_no
+                  else None),
+             rt_applied_cluster_state_version := version\<rparr>"
+        by (auto simp: update_from_master_def Let_def split: if_splits)
+      with t1 show ?thesis
+        by (auto simp: known_allocation_ids_def split: if_splits)
+    qed
+  qed
+  then show "rt_in_sync tracker' \<subseteq> rt_in_sync tracker \<union> in_sync_ids"
+    and "rt_pending_in_sync tracker' \<subseteq> rt_pending_in_sync tracker"
+    and "known_allocation_ids tracker' \<subseteq>
+           known_allocation_ids tracker \<union> in_sync_ids \<union> initializing_ids"
+    by simp_all
+qed
 
 end

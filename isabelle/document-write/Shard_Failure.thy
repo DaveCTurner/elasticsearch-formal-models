@@ -47,13 +47,18 @@ definition shard_routing_initial ::
 
 text \<open>
   When a copy leaves the routing, Java \<^verbatim>\<open>RoutingNodes.failShard\<close>
-  (\<^verbatim>\<open>RoutingNodes.java:665-710\<close>) also removes the target of a relocating
-  primary, and cancels the relocation whose target it is.
+  (\<^verbatim>\<open>RoutingNodes.java:623-719\<close>) also removes the target of a relocating
+  primary, and cancels the relocation whose target it is. M96: failing the
+  primary first fails every initializing replica, whose recovery source it was
+  (\<^verbatim>\<open>:637-663\<close>).
 \<close>
 
-definition relocation_peers :: "allocation_id \<Rightarrow> shard_routing_view \<Rightarrow> allocation_id set" where
-  "relocation_peers aid st =
-     (if srv_primary st = Some aid then set_option (srv_relocation_target st) else {})"
+definition copies_failed_with :: "allocation_id \<Rightarrow> shard_routing_view \<Rightarrow> allocation_id set" where
+  "copies_failed_with aid st =
+     (if srv_primary st = Some aid
+      then set_option (srv_relocation_target st)
+           \<union> (srv_assigned st - srv_serving st - srv_failed st - {aid})
+      else {})"
 
 definition relocation_after_removal ::
   "allocation_id \<Rightarrow> shard_routing_view \<Rightarrow> allocation_id option"
@@ -85,8 +90,8 @@ definition fail_shard_copy ::
            then st
       else
         st\<lparr>
-          srv_serving := srv_serving st - insert aid (relocation_peers aid st),
-          srv_failed  := insert aid (srv_failed st) \<union> relocation_peers aid st,
+          srv_serving := srv_serving st - insert aid (copies_failed_with aid st),
+          srv_failed  := insert aid (srv_failed st) \<union> copies_failed_with aid st,
           srv_primary :=
             (if srv_primary st = Some aid then None else srv_primary st),
           srv_relocation_target := relocation_after_removal aid st,
@@ -230,8 +235,8 @@ definition unassign_shard_copy ::
            then st
       else
         st\<lparr>
-          srv_assigned := srv_assigned st - insert aid (relocation_peers aid st),
-          srv_serving  := srv_serving st - insert aid (relocation_peers aid st),
+          srv_assigned := srv_assigned st - insert aid (copies_failed_with aid st),
+          srv_serving  := srv_serving st - insert aid (copies_failed_with aid st),
           srv_primary :=
             (if srv_primary st = Some aid then None else srv_primary st),
           srv_relocation_target := relocation_after_removal aid st,
@@ -266,62 +271,50 @@ lemma unassign_failed_or_thrown_noop:
   shows "unassign_shard_copy aid modify_step outcome st = st"
   using assms by (auto simp: unassign_shard_copy_def)
 
-subsection \<open>Reassign shard (M36)\<close>
+subsection \<open>Replica allocation (M96)\<close>
 
 text \<open>
-  Allocate a new copy (assign + serve) after a successful cluster-state RMW.
-  Starting peer-recovery is wired at System (sets \<^verbatim>\<open>sys_recovery\<close> to an
-  initial recovery state).
+  Once the primary is active (\<^verbatim>\<open>ReplicaAfterPrimaryActiveAllocationDecider\<close>,
+  \<^verbatim>\<open>ReplicaAfterPrimaryActiveAllocationDecider.java:29-38\<close>) the master
+  initializes a replica with a fresh allocation id
+  (\<^verbatim>\<open>RoutingNodes.initializeShard\<close>, \<^verbatim>\<open>RoutingNodes.java:467-488\<close>;
+  \<^verbatim>\<open>ShardRouting.initialize\<close>, \<^verbatim>\<open>ShardRouting.java:526-534\<close>). The copy is
+  initializing until the master starts it, which adds its id to the in-sync set
+  (\<^verbatim>\<open>RoutingNodes.startShard\<close>, \<^verbatim>\<open>RoutingNodes.java:552-559\<close>;
+  \<^verbatim>\<open>IndexMetadataUpdater.shardStarted\<close>, \<^verbatim>\<open>IndexMetadataUpdater.java:71\<close>). This
+  replaces M36's \<open>reassign_shard_copy\<close>, which made a new copy serving and
+  in-sync at once.
 \<close>
 
-definition reassign_shard_copy ::
-  "allocation_id \<Rightarrow> seq_no \<Rightarrow> cluster_state_modify \<Rightarrow> cluster_state_outcome \<Rightarrow>
-     shard_routing_view \<Rightarrow> shard_routing_view"
-  where
-  "reassign_shard_copy aid cp modify_step outcome st =
-     (if aid \<in> srv_assigned st \<or> aid \<in> srv_failed st then st
-      else if \<not> cluster_state_rmw_allowed
-                  (cluster_state_value (srv_cluster st)) modify_step outcome
-           then st
-      else if outcome = Cluster_state_failed \<or> outcome = Cluster_state_thrown
-           then st
-      else
-        st\<lparr>
-          srv_assigned := insert aid (srv_assigned st),
-          srv_serving  := insert aid (srv_serving st),
-          srv_tracker  :=
-            add_in_sync aid
-              (update_local_checkpoint aid cp (srv_tracker st)),
-          srv_cluster :=
-            srv_cluster st\<lparr>cluster_state_value :=
-              apply_cluster_state_rmw
-                (cluster_state_value (srv_cluster st)) modify_step outcome\<rparr>
-        \<rparr>)"
+definition initialize_replica :: "allocation_id \<Rightarrow> shard_routing_view \<Rightarrow> shard_routing_view" where
+  "initialize_replica aid st = st\<lparr>srv_assigned := insert aid (srv_assigned st)\<rparr>"
 
-lemma reassign_adds_serving:
-  assumes "aid \<notin> srv_assigned st"
-    and "aid \<notin> srv_failed st"
-    and "cluster_state_rmw_allowed
-           (cluster_state_value (srv_cluster st))
-           modify_step
-           (Cluster_state_success new_state)"
-  shows "aid \<in> srv_assigned
-           (reassign_shard_copy aid cp modify_step
-              (Cluster_state_success new_state) st)"
-    and "aid \<in> srv_serving
-           (reassign_shard_copy aid cp modify_step
-              (Cluster_state_success new_state) st)"
-    and "shard_copy_may_serve
-           (reassign_shard_copy aid cp modify_step
-              (Cluster_state_success new_state) st)
-           aid"
-  using assms
-  by (simp_all add: reassign_shard_copy_def shard_copy_may_serve_def)
+definition start_replica :: "allocation_id \<Rightarrow> shard_routing_view \<Rightarrow> shard_routing_view" where
+  "start_replica aid st =
+     st\<lparr>srv_serving := insert aid (srv_serving st),
+        srv_tracker := add_in_sync aid (srv_tracker st)\<rparr>"
 
-lemma reassign_failed_or_thrown_noop:
-  assumes "outcome = Cluster_state_failed \<or> outcome = Cluster_state_thrown"
-  shows "reassign_shard_copy aid cp modify_step outcome st = st"
-  using assms by (auto simp: reassign_shard_copy_def)
+lemma initialize_replica_fields [simp]:
+  "srv_assigned (initialize_replica aid st) = insert aid (srv_assigned st)"
+  "srv_serving (initialize_replica aid st) = srv_serving st"
+  "srv_failed (initialize_replica aid st) = srv_failed st"
+  "srv_primary (initialize_replica aid st) = srv_primary st"
+  "srv_primary_term (initialize_replica aid st) = srv_primary_term st"
+  "srv_relocation_target (initialize_replica aid st) = srv_relocation_target st"
+  "srv_tracker (initialize_replica aid st) = srv_tracker st"
+  "srv_cluster (initialize_replica aid st) = srv_cluster st"
+  by (simp_all add: initialize_replica_def)
+
+lemma start_replica_fields [simp]:
+  "srv_assigned (start_replica aid st) = srv_assigned st"
+  "srv_serving (start_replica aid st) = insert aid (srv_serving st)"
+  "srv_failed (start_replica aid st) = srv_failed st"
+  "srv_primary (start_replica aid st) = srv_primary st"
+  "srv_primary_term (start_replica aid st) = srv_primary_term st"
+  "srv_relocation_target (start_replica aid st) = srv_relocation_target st"
+  "rt_in_sync (srv_tracker (start_replica aid st)) = insert aid (rt_in_sync (srv_tracker st))"
+  "srv_cluster (start_replica aid st) = srv_cluster st"
+  by (simp_all add: start_replica_def add_in_sync_def clear_pending_in_sync_def)
 
 subsection \<open>Promote a replica (M94)\<close>
 
@@ -384,5 +377,95 @@ lemma complete_primary_relocation_fields:
     and "srv_relocation_target (complete_primary_relocation st) = None"
     and "srv_primary_term (complete_primary_relocation st) = srv_primary_term st"
   using assms by (simp_all add: complete_primary_relocation_def)
+
+subsection \<open>Allocation ids in the routing (M96)\<close>
+
+text \<open>
+  The ids the routing refers to, and those it treats as in-sync: the
+  in-sync set and the primary.
+\<close>
+
+definition routing_ids :: "shard_routing_view \<Rightarrow> allocation_id set" where
+  "routing_ids st =
+     rt_in_sync (srv_tracker st) \<union> srv_assigned st \<union> srv_serving st
+     \<union> set_option (srv_primary st) \<union> set_option (srv_relocation_target st)"
+
+definition routing_in_sync_ids :: "shard_routing_view \<Rightarrow> allocation_id set" where
+  "routing_in_sync_ids st = rt_in_sync (srv_tracker st) \<union> set_option (srv_primary st)"
+
+lemma routing_in_sync_ids_subset: "routing_in_sync_ids st \<subseteq> routing_ids st"
+  by (auto simp: routing_in_sync_ids_def routing_ids_def)
+
+lemma routing_ids_cluster_update [simp]:
+  "routing_ids (st\<lparr>srv_cluster := c\<rparr>) = routing_ids st"
+  "routing_in_sync_ids (st\<lparr>srv_cluster := c\<rparr>) = routing_in_sync_ids st"
+  by (simp_all add: routing_ids_def routing_in_sync_ids_def)
+
+lemma fail_shard_copy_ids:
+  "routing_ids (fail_shard_copy aid modify_step outcome st) \<subseteq> routing_ids st"
+  "routing_in_sync_ids (fail_shard_copy aid modify_step outcome st) \<subseteq> routing_in_sync_ids st"
+  by (auto simp: fail_shard_copy_def routing_ids_def routing_in_sync_ids_def
+                 remove_from_in_sync_def relocation_after_removal_def split: if_splits)
+
+lemma unassign_shard_copy_ids:
+  "routing_ids (unassign_shard_copy aid modify_step outcome st) \<subseteq> routing_ids st"
+  "routing_in_sync_ids (unassign_shard_copy aid modify_step outcome st) \<subseteq>
+     routing_in_sync_ids st"
+  by (auto simp: unassign_shard_copy_def routing_ids_def routing_in_sync_ids_def
+                 remove_from_in_sync_def relocation_after_removal_def split: if_splits)
+
+lemma fail_node_copies_ids:
+  "routing_ids (fail_node_copies aids modify_step outcome st) \<subseteq> routing_ids st"
+  "routing_in_sync_ids (fail_node_copies aids modify_step outcome st) \<subseteq>
+     routing_in_sync_ids st"
+proof -
+  have "routing_ids (fold (\<lambda>aid s. fail_shard_copy aid modify_step outcome s) aids st)
+          \<subseteq> routing_ids st
+        \<and> routing_in_sync_ids (fold (\<lambda>aid s. fail_shard_copy aid modify_step outcome s) aids st)
+          \<subseteq> routing_in_sync_ids st"
+  proof (induction aids arbitrary: st)
+    case Nil
+    then show ?case by simp
+  next
+    case (Cons a aids)
+    from Cons.IH[of "fail_shard_copy a modify_step outcome st"]
+      fail_shard_copy_ids[of a modify_step outcome st]
+    show ?case by auto
+  qed
+  then show "routing_ids (fail_node_copies aids modify_step outcome st) \<subseteq> routing_ids st"
+    and "routing_in_sync_ids (fail_node_copies aids modify_step outcome st) \<subseteq>
+           routing_in_sync_ids st"
+    by (simp_all add: fail_node_copies_def)
+qed
+
+lemma initialize_replica_ids [simp]:
+  "routing_ids (initialize_replica aid st) = insert aid (routing_ids st)"
+  "routing_in_sync_ids (initialize_replica aid st) = routing_in_sync_ids st"
+  by (auto simp: routing_ids_def routing_in_sync_ids_def)
+
+lemma start_replica_ids:
+  assumes "aid \<in> srv_assigned st"
+  shows "routing_ids (start_replica aid st) = routing_ids st"
+    and "routing_in_sync_ids (start_replica aid st) = insert aid (routing_in_sync_ids st)"
+  using assms by (auto simp: routing_ids_def routing_in_sync_ids_def)
+
+lemma start_primary_relocation_ids:
+  "routing_ids (start_primary_relocation target st) \<subseteq> insert target (routing_ids st)"
+  "routing_in_sync_ids (start_primary_relocation target st) = routing_in_sync_ids st"
+  by (auto simp: start_primary_relocation_def routing_ids_def routing_in_sync_ids_def)
+
+lemma complete_primary_relocation_ids:
+  "routing_ids (complete_primary_relocation st) \<subseteq> routing_ids st"
+  "routing_in_sync_ids (complete_primary_relocation st) \<subseteq>
+     routing_in_sync_ids st \<union> set_option (srv_relocation_target st)"
+  by (auto simp: complete_primary_relocation_def routing_ids_def routing_in_sync_ids_def
+                 add_in_sync_def clear_pending_in_sync_def remove_from_in_sync_def
+           split: option.splits)
+
+lemma promote_replica_ids:
+  "routing_ids (promote_replica_to_primary aid st) \<subseteq> insert aid (routing_ids st)"
+  "routing_in_sync_ids (promote_replica_to_primary aid st) \<subseteq>
+     insert aid (routing_in_sync_ids st)"
+  by (auto simp: promote_replica_to_primary_def routing_ids_def routing_in_sync_ids_def)
 
 end

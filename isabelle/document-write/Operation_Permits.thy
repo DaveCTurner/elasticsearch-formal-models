@@ -136,6 +136,19 @@ lemma acquire_immediate_when_unblocked:
            Some (st\<lparr>op_active := op_active st + 1\<rparr>, True)"
   using assms by (simp add: try_acquire_permit_def)
 
+text \<open>
+  M96: an action that runs under a primary permit and releases it when done
+  (\<^verbatim>\<open>RecoverySourceHandler.runUnderPrimaryPermit\<close>) can run exactly when a
+  permit would be granted at once. A queued or held block delays it.
+\<close>
+
+definition permit_available :: "operation_permits \<Rightarrow> bool" where
+  "permit_available st \<longleftrightarrow> \<not> op_closed st \<and> op_queued_blocks st = 0"
+
+lemma permit_available_iff_acquire:
+  "permit_available st \<longleftrightarrow> (\<exists>st'. try_acquire_permit st = Some (st', True))"
+  by (auto simp: permit_available_def try_acquire_permit_def)
+
 lemma acquire_delayed_when_block_queued:
   assumes "\<not> op_closed st"
     and "op_queued_blocks st > 0"

@@ -42,6 +42,12 @@ text \<open>
   \<open>sys_permits\<close> and \<open>sys_promotion\<close>. When another copy is promoted its
   replica engine becomes \<open>sys_primary\<close>; the write history above then restarts,
   so it is history since the last crash or primary change.
+
+  M96: \<open>sys_recoveries\<close> holds the peer recovery of each copy that has one;
+  \<open>sys_used_allocations\<close> are the allocation ids the master has ever
+  assigned, so that a new copy's id is fresh (\<^verbatim>\<open>AllocationId.newInitializing\<close>),
+  and \<open>sys_peer_allocations\<close> are those it assigned to a replica or a
+  relocation target, which recovers from the primary. Both are ghost state.
 \<close>
 
 record write_receipt =
@@ -68,7 +74,7 @@ record system_state =
   sys_realtime :: realtime_get_state
   sys_listeners :: refresh_listeners_state
   sys_promotion :: "primary_promotion_state option"
-  sys_recovery :: "recovery_state option"
+  sys_recoveries :: "allocation_id \<rightharpoonup> peer_recovery"
   sys_relocation :: "relocation_state option"
   sys_held_doc_ids :: "document_id set"
   sys_routing :: shard_routing_view
@@ -85,6 +91,8 @@ record system_state =
   sys_refreshed_writes :: "write_receipt set"
   sys_restored_versions :: "document_id \<Rightarrow> live_version_value option"
   sys_retired_allocations :: "allocation_id set"
+  sys_used_allocations :: "allocation_id set"
+  sys_peer_allocations :: "allocation_id set"
 
 definition system_initial ::
   "nat \<Rightarrow> seq_no \<Rightarrow> primary_term \<Rightarrow> cluster_state \<Rightarrow> system_state"
@@ -99,7 +107,7 @@ definition system_initial ::
        sys_realtime     = realtime_get_initial,
        sys_listeners    = refresh_listeners_initial,
        sys_promotion    = None,
-       sys_recovery     = None,
+       sys_recoveries   = Map.empty,
        sys_relocation   = None,
        sys_held_doc_ids = {},
        sys_routing      = shard_routing_initial initial_gcp initial_cs term,
@@ -120,7 +128,9 @@ definition system_initial ::
        sys_acked_writes = {},
        sys_refreshed_writes = {},
        sys_restored_versions = Map.empty,
-       sys_retired_allocations = {}
+       sys_retired_allocations = {},
+       sys_used_allocations = {},
+       sys_peer_allocations = {}
      \<rparr>"
 
 definition system_cs_observer :: "system_state \<Rightarrow> cluster_state_observer" where
@@ -135,14 +145,6 @@ definition system_set_cs_observer ::
        sys_routing := (sys_routing st)\<lparr>srv_cluster := cso_register obs\<rparr>,
        sys_cs_view := cso_view obs
      \<rparr>"
-
-definition system_listeners_allowed_after_recovery :: "system_state \<Rightarrow> bool" where
-  "system_listeners_allowed_after_recovery st \<longleftrightarrow>
-     (case sys_recovery st of
-        Some rec \<Rightarrow>
-          (rec_phase rec = Recovery_post_recovery \<longrightarrow>
-             rls_allowed (sys_listeners st))
-      | None \<Rightarrow> True)"
 
 text \<open>
   The ack of write \<open>w\<close> reads \<open>w\<close>'s own replication operation. The
@@ -170,10 +172,17 @@ definition system_gcp_well_formed :: "system_state \<Rightarrow> bool" where
 definition system_gcp_ok :: "system_state \<Rightarrow> bool" where
   "system_gcp_ok st \<longleftrightarrow> tracker_gcp_ok (sys_tracker st)"
 
+text \<open>
+  M96: the guarantee no longer includes a rely that the primary's refresh
+  listeners are enabled after a recovery's post-recovery step. That rely
+  conflated the target's \<^verbatim>\<open>postRecovery\<close> with the primary's listeners
+  (FIDELITY_GAPS A9); the primary enables its own listeners in
+  \<open>sys_primary_post_recovery\<close>.
+\<close>
+
 definition system_guarantee_holds :: "system_state \<Rightarrow> bool" where
   "system_guarantee_holds st \<longleftrightarrow>
-     system_listeners_allowed_after_recovery st
-     \<and> system_gcp_ok st
+     system_gcp_ok st
      \<and> primary_terms_well_formed (sys_terms st)"
 
 lemma initial_listeners_inert:
@@ -184,66 +193,16 @@ lemma initial_listeners_inert:
 lemma system_guarantee_initial:
   "system_guarantee_holds
      (system_initial required initial_gcp term initial_cs)"
-  by (simp add: system_guarantee_holds_def system_listeners_allowed_after_recovery_def
+  by (simp add: system_guarantee_holds_def
                 system_initial_def system_gcp_ok_def
                 initial_tracker_gcp_ok
                 primary_terms_initial_def primary_terms_well_formed_def
                 operation_permits_initial_def msu_initial_def)
 
-lemma enable_listeners_after_recovery_post:
-  "rls_allowed
-     (sys_listeners
-        (st\<lparr>
-          sys_recovery  := Some (recovery_post_recovery rec),
-          sys_listeners := enable_refresh_listeners (sys_listeners st)
-        \<rparr>))"
-  by (simp add: enable_refresh_listeners_def)
-
-lemma recovery_post_keeps_listener_searcher:
-  "rls_searcher
-     (sys_listeners
-        (st\<lparr>
-          sys_recovery  := Some (recovery_post_recovery rec),
-          sys_listeners := enable_refresh_listeners (sys_listeners st)
-        \<rparr>)) =
-   rls_searcher (sys_listeners st)"
-  by (simp add: enable_refresh_listeners_def)
-
 text \<open>
-  Composition discharges the Refresh_Listeners rely that listeners become
-  allowed only after recovery post. What an ack implies about the replication
-  group is the reachable invariant \<open>system_replication_ok\<close> below.
+  What an ack implies about the replication group is the reachable invariant
+  \<open>system_replication_ok\<close> below.
 \<close>
-
-subsection \<open>Fault composition (M24)\<close>
-
-lemma system_recovery_fail_keeps_listeners:
-  assumes "sys_recovery st = Some rec"
-    and "sys_listeners st = rec_listeners rec"
-    and "\<not> rls_allowed (rec_listeners rec)"
-    and "rec_phase rec \<noteq> Recovery_post_recovery"
-    and "rec_phase rec \<noteq> Recovery_failed"
-  shows "\<not> rls_allowed
-           (sys_listeners
-              (st\<lparr>
-                sys_recovery  := Some (recovery_fail rec),
-                sys_listeners := rec_listeners (recovery_fail rec)
-              \<rparr>))"
-  using assms by (simp add: recovery_fail_def)
-
-lemma system_recovery_fail_preserves_replication_tracker:
-  assumes "sys_recovery st = Some rec"
-    and "rec_phase rec \<noteq> Recovery_post_recovery"
-    and "rec_phase rec \<noteq> Recovery_failed"
-  shows "sys_tracker (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>) =
-           sys_tracker st"
-    and "sys_replications (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>) =
-           sys_replications st"
-    and "system_listeners_allowed_after_recovery
-           (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>) =
-         system_listeners_allowed_after_recovery st"
-  using assms
-  by (simp_all add: recovery_fail_def system_listeners_allowed_after_recovery_def)
 
 subsection \<open>System LTS skeleton (M26)\<close>
 
@@ -257,7 +216,7 @@ lemma sys_tracker_of_replication_update [simp]:
   by simp
 
 lemma sys_tracker_of_recovery_update [simp]:
-  "sys_tracker (st\<lparr>sys_recovery := r\<rparr>) = sys_tracker st"
+  "sys_tracker (st\<lparr>sys_recoveries := r\<rparr>) = sys_tracker st"
   by simp
 
 lemma sys_tracker_of_promotion_update [simp]:
@@ -268,12 +227,8 @@ lemma sys_tracker_of_relocation_update [simp]:
   "sys_tracker (st\<lparr>sys_relocation := r\<rparr>) = sys_tracker st"
   by simp
 
-lemma sys_tracker_of_recovery_listeners_update [simp]:
-  "sys_tracker (st\<lparr>sys_recovery := r, sys_listeners := l\<rparr>) = sys_tracker st"
-  by simp
-
 lemma sys_replication_of_recovery_update [simp]:
-  "sys_replications (st\<lparr>sys_recovery := r\<rparr>) = sys_replications st"
+  "sys_replications (st\<lparr>sys_recoveries := r\<rparr>) = sys_replications st"
   by simp
 
 lemma sys_replication_of_promotion_update [simp]:
@@ -284,16 +239,12 @@ lemma sys_replication_of_relocation_update [simp]:
   "sys_replications (st\<lparr>sys_relocation := r\<rparr>) = sys_replications st"
   by simp
 
-lemma sys_replication_of_recovery_listeners_update [simp]:
-  "sys_replications (st\<lparr>sys_recovery := r, sys_listeners := l\<rparr>) = sys_replications st"
-  by simp
-
 lemma sys_listeners_of_replication_update [simp]:
   "sys_listeners (st\<lparr>sys_replications := r\<rparr>) = sys_listeners st"
   by simp
 
 lemma sys_listeners_of_recovery_only_update [simp]:
-  "sys_listeners (st\<lparr>sys_recovery := r\<rparr>) = sys_listeners st"
+  "sys_listeners (st\<lparr>sys_recoveries := r\<rparr>) = sys_listeners st"
   by simp
 
 lemma sys_listeners_of_promotion_update [simp]:
@@ -304,16 +255,16 @@ lemma sys_listeners_of_relocation_update [simp]:
   "sys_listeners (st\<lparr>sys_relocation := r\<rparr>) = sys_listeners st"
   by simp
 
-lemma sys_recovery_of_replication_update [simp]:
-  "sys_recovery (st\<lparr>sys_replications := r\<rparr>) = sys_recovery st"
+lemma sys_recoveries_of_replication_update [simp]:
+  "sys_recoveries (st\<lparr>sys_replications := r\<rparr>) = sys_recoveries st"
   by simp
 
-lemma sys_recovery_of_promotion_update [simp]:
-  "sys_recovery (st\<lparr>sys_promotion := p\<rparr>) = sys_recovery st"
+lemma sys_recoveries_of_promotion_update [simp]:
+  "sys_recoveries (st\<lparr>sys_promotion := p\<rparr>) = sys_recoveries st"
   by simp
 
-lemma sys_recovery_of_relocation_update [simp]:
-  "sys_recovery (st\<lparr>sys_relocation := r\<rparr>) = sys_recovery st"
+lemma sys_recoveries_of_relocation_update [simp]:
+  "sys_recoveries (st\<lparr>sys_relocation := r\<rparr>) = sys_recoveries st"
   by simp
 
 lemma sys_tracker_of_held_update [simp]:
@@ -328,8 +279,8 @@ lemma sys_tracker_of_routing_update [simp]:
   "sys_tracker (st\<lparr>sys_routing := r\<rparr>) = sys_tracker st"
   by simp
 
-lemma sys_recovery_of_routing_update [simp]:
-  "sys_recovery (st\<lparr>sys_routing := r\<rparr>) = sys_recovery st"
+lemma sys_recoveries_of_routing_update [simp]:
+  "sys_recoveries (st\<lparr>sys_routing := r\<rparr>) = sys_recoveries st"
   by simp
 
 lemma sys_listeners_of_routing_update [simp]:
@@ -344,8 +295,8 @@ lemma sys_tracker_of_messages_update [simp]:
   "sys_tracker (st\<lparr>sys_messages := b\<rparr>) = sys_tracker st"
   by simp
 
-lemma sys_recovery_of_messages_update [simp]:
-  "sys_recovery (st\<lparr>sys_messages := b\<rparr>) = sys_recovery st"
+lemma sys_recoveries_of_messages_update [simp]:
+  "sys_recoveries (st\<lparr>sys_messages := b\<rparr>) = sys_recoveries st"
   by simp
 
 lemma sys_listeners_of_messages_update [simp]:
@@ -374,11 +325,11 @@ lemma sys_after_write_of_replication_update [simp]:
   by simp
 
 lemma sys_durability_of_recovery_update [simp]:
-  "sys_durability (st\<lparr>sys_recovery := r\<rparr>) = sys_durability st"
+  "sys_durability (st\<lparr>sys_recoveries := r\<rparr>) = sys_durability st"
   by simp
 
 lemma sys_after_write_of_recovery_update [simp]:
-  "sys_after_write (st\<lparr>sys_recovery := r\<rparr>) = sys_after_write st"
+  "sys_after_write (st\<lparr>sys_recoveries := r\<rparr>) = sys_after_write st"
   by simp
 
 lemma sys_durability_of_promotion_update [simp]:
@@ -497,8 +448,8 @@ lemma sys_tracker_of_baseline_update [simp]:
   "sys_tracker (st\<lparr>sys_baseline := b\<rparr>) = sys_tracker st"
   by simp
 
-lemma sys_recovery_of_baseline_update [simp]:
-  "sys_recovery (st\<lparr>sys_baseline := b\<rparr>) = sys_recovery st"
+lemma sys_recoveries_of_baseline_update [simp]:
+  "sys_recoveries (st\<lparr>sys_baseline := b\<rparr>) = sys_recoveries st"
   by simp
 
 lemma sys_listeners_of_baseline_update [simp]:
@@ -518,13 +469,13 @@ lemma sys_tracker_of_crash_update [simp]:
      sys_tracker st"
   by simp
 
-lemma sys_recovery_of_crash_update [simp]:
-  "sys_recovery (st\<lparr>
+lemma sys_recoveries_of_crash_update [simp]:
+  "sys_recoveries (st\<lparr>
     sys_primary      := p,
     sys_realtime     := r,
     sys_held_doc_ids := h
   \<rparr>) =
-     sys_recovery st"
+     sys_recoveries st"
   by simp
 
 lemma sys_listeners_of_crash_update [simp]:
@@ -583,8 +534,8 @@ lemma sys_terms_of_non_terms_updates [simp]:
   "sys_terms (st\<lparr>sys_listeners := l\<rparr>) = sys_terms st"
   by simp_all
 
-lemma sys_recovery_of_cs_observer_set [simp]:
-  "sys_recovery (system_set_cs_observer st obs) = sys_recovery st"
+lemma sys_recoveries_of_cs_observer_set [simp]:
+  "sys_recoveries (system_set_cs_observer st obs) = sys_recoveries st"
   by (simp add: system_set_cs_observer_def)
 
 lemma sys_listeners_of_cs_observer_set [simp]:
@@ -611,20 +562,21 @@ lemma sys_listeners_of_primary_update [simp]:
   "sys_listeners (st\<lparr>sys_primary := p\<rparr>) = sys_listeners st"
   by simp
 
-lemma sys_recovery_of_held_update [simp]:
-  "sys_recovery (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_recovery st"
+lemma sys_recoveries_of_held_update [simp]:
+  "sys_recoveries (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_recoveries st"
   by simp
 
-lemma sys_recovery_of_primary_update [simp]:
-  "sys_recovery (st\<lparr>sys_primary := p\<rparr>) = sys_recovery st"
+lemma sys_recoveries_of_primary_update [simp]:
+  "sys_recoveries (st\<lparr>sys_primary := p\<rparr>) = sys_recoveries st"
   by simp
 
 text \<open>
   Skeleton alphabet (M26) plus Doc_Id_Lock (M27), fillSeqNoGaps (M28),
-  PrimaryReplicaSyncer (M29), peer-recovery files/translog (M30–M31),
-  deepened Relocation (M32), shard/node failure (M33–M34), unassign (M35),
-  reassign (M36), A3 message bag (M37), A4 crash/durability (M38),
-  and A13 stale Cluster_State views (M39).
+  PrimaryReplicaSyncer (M29), deepened Relocation (M32), shard/node failure
+  (M33–M34), unassign (M35), A3 message bag (M37), A4 crash/durability (M38),
+  and A13 stale Cluster_State views (M39). M96 replaces the private
+  peer-recovery copy (M30–M31) and reassign (M36) with per-copy peer
+  recovery driven by the routing.
 \<close>
 
 text \<open>
@@ -687,7 +639,7 @@ lemma system_apply_primary_write_preserves_tracker:
   by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
 
 lemma system_apply_primary_write_preserves_recovery:
-  "sys_recovery (system_apply_primary_write req pt st) = sys_recovery st"
+  "sys_recoveries (system_apply_primary_write req pt st) = sys_recoveries st"
   by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
 
 lemma system_apply_primary_write_preserves_replication:
@@ -1038,8 +990,8 @@ lemma system_apply_replica_permit_preserves_tracker:
   by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
 
 lemma system_apply_replica_permit_preserves_recovery:
-  "sys_recovery (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
-     sys_recovery st"
+  "sys_recoveries (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_recoveries st"
   by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
 
 lemma system_apply_replica_permit_preserves_listeners:
@@ -1083,17 +1035,27 @@ lemma system_apply_replica_permit_keeps_replica_lcp:
 text \<open>
   The replication group sampled after a primary op
   (\<^verbatim>\<open>ReplicationGroup\<close>, \<^verbatim>\<open>ReplicationOperation.handlePrimaryResult\<close>):
-  in-sync copies with a routing entry are replication targets, in-sync copies
-  without one are unavailable and get marked stale; the copy running the
-  operation is skipped (\<^verbatim>\<open>performOnReplicas\<close> compares with
-  \<^verbatim>\<open>primary.routingEntry()\<close>). The tracker has no \<^verbatim>\<open>tracked\<close> flag, so
-  copies still recovering are not targets (FIDELITY_GAPS B11/B12).
+  tracked copies with a routing entry are replication targets
+  (\<^verbatim>\<open>ReplicationGroup.java:47-73\<close>; M96: a recovering copy is tracked from
+  \<^verbatim>\<open>initiateTracking\<close> on), in-sync copies without one are unavailable and get
+  marked stale; the copy running the operation is skipped
+  (\<^verbatim>\<open>performOnReplicas\<close> compares with \<^verbatim>\<open>primary.routingEntry()\<close>).
 \<close>
 
 definition system_replication_targets :: "system_state \<Rightarrow> allocation_id set" where
   "system_replication_targets st =
-     rt_in_sync (sys_tracker st) \<inter> srv_assigned (sys_routing st)
+     rt_tracked (sys_tracker st) \<inter> srv_assigned (sys_routing st)
      - set_option (sys_primary_aid st)"
+
+text \<open>
+  M96: the copies the routing has as initializing: assigned, not yet started
+  and not failed. A primary relocation's target is one of them until the
+  master completes the relocation.
+\<close>
+
+definition system_initializing_copies :: "system_state \<Rightarrow> allocation_id set" where
+  "system_initializing_copies st =
+     srv_assigned (sys_routing st) - srv_serving (sys_routing st) - srv_failed (sys_routing st)"
 
 definition system_unavailable_in_sync :: "system_state \<Rightarrow> allocation_id set" where
   "system_unavailable_in_sync st =
@@ -1179,7 +1141,8 @@ text \<open>
   M95: a primary relocation (\<^verbatim>\<open>IndexShard.relocated\<close>,
   \<^verbatim>\<open>IndexShard.java:874-968\<close>) starts once the target's recovery has marked it
   in-sync (\<^verbatim>\<open>RecoverySourceHandler.finalizeRecovery\<close>,
-  \<^verbatim>\<open>RecoverySourceHandler.java:1182-1232\<close>). It blocks the shard's operation
+  \<^verbatim>\<open>RecoverySourceHandler.java:1182-1245\<close>; M96: the target's recovery from
+  this source is finalized). It blocks the shard's operation
   permits and waits for them to drain. A primary write holds its permit until its
   replication operation and after-write actions are done, so the drain also waits
   for those. The handoff then checks the routing and that no primary-replica
@@ -1204,10 +1167,11 @@ text \<open>
   acting as primary. The source's tracker goes to replica mode
   (\<^verbatim>\<open>completeRelocationHandoff\<close>), and its engine serves as a replica of the
   target until the master removes it. The target's engine is taken to be the
-  source's engine at the handoff (doc/decisions.md D26): the model does not
-  replay the recovery that brought the target up to date (FIDELITY_GAPS B11),
-  so the primary engine, its realtime map and listeners, the write history and
-  the operation term carry over. A relocation does not change the primary term.
+  source's engine at the handoff (doc/decisions.md D26). Since M96 the target's
+  own replica engine is built by its recovery, but the handoff does not install
+  it (FIDELITY_GAPS B11), so the primary engine, its realtime map and
+  listeners, the write history and the operation term carry over. A relocation
+  does not change the primary term.
   The target has its own operation permits, uid locks and no promotion state.
 \<close>
 
@@ -1253,68 +1217,84 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
            sys_refreshed_writes :=
              (if rls_allowed (sys_listeners st) then sys_accepted_writes st
               else sys_refreshed_writes st)\<rparr>)"
-| sys_recovery_fail_step:
-    "sys_recovery st = Some rec \<Longrightarrow>
-     rec_phase rec \<noteq> Recovery_post_recovery \<Longrightarrow>
-     rec_phase rec \<noteq> Recovery_failed \<Longrightarrow>
+| sys_master_initialize_replica:
+    "srv_primary (sys_routing st) = Some p \<Longrightarrow>
+     p \<in> srv_serving (sys_routing st) \<Longrightarrow>
+     p \<notin> srv_failed (sys_routing st) \<Longrightarrow>
+     aid \<notin> sys_used_allocations st \<Longrightarrow>
+     aid \<notin> srv_assigned (sys_routing st) \<Longrightarrow>
+     aid \<notin> srv_failed (sys_routing st) \<Longrightarrow>
+     aid \<notin> sys_retired_allocations st \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>)"
-| sys_recovery_prepare_files:
-    "sys_recovery st = Some rec \<Longrightarrow>
-     rec_phase rec = Recovery_idle \<Longrightarrow>
+       (st\<lparr>sys_routing := initialize_replica aid (sys_routing st),
+           sys_used_allocations := insert aid (sys_used_allocations st),
+           sys_peer_allocations := insert aid (sys_peer_allocations st)\<rparr>)"
+| sys_recovery_start:
+    "sys_recoveries st aid = None \<Longrightarrow>
+     aid \<notin> sys_retired_allocations st \<Longrightarrow>
+     srv_primary (sys_routing st) = Some source \<Longrightarrow>
+     source \<in> srv_serving (sys_routing st) \<Longrightarrow>
+     sys_primary_aid st = Some source \<Longrightarrow>
+     rt_primary_mode (sys_tracker st) \<Longrightarrow>
+     permit_available (sys_permits st) \<Longrightarrow>
+     rt_local_checkpoints (sys_tracker st) aid \<noteq> None \<Longrightarrow>
+     aid \<noteq> source \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_recovery := Some (recovery_prepare_files files rec)\<rparr>)"
-| sys_recovery_send_file:
-    "sys_recovery st = Some rec \<Longrightarrow>
-     rec_phase rec = Recovery_prepared
-     \<or> rec_phase rec = Recovery_transferring \<Longrightarrow>
-     rec_files_remaining rec \<noteq> [] \<Longrightarrow>
+       (st\<lparr>sys_recoveries := (sys_recoveries st)(aid \<mapsto>
+             peer_recovery_initial source (srv_relocation_target (sys_routing st) = Some aid))\<rparr>)"
+| sys_recovery_initiate_tracking:
+    "sys_recoveries st aid = Some rr \<Longrightarrow>
+     prc_phase rr = Recovery_started \<Longrightarrow>
+     \<not> prc_failed rr \<Longrightarrow>
+     sys_primary_aid st = Some (prc_source rr) \<Longrightarrow>
+     aid \<notin> sys_retired_allocations st \<Longrightarrow>
+     permit_available (sys_permits st) \<Longrightarrow>
+     initiate_tracking aid (sys_tracker st) = Some tracker' \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_recovery := Some (recovery_send_file rec)\<rparr>)"
-| sys_recovery_ack_file:
-    "sys_recovery st = Some rec \<Longrightarrow>
-     rec_phase rec = Recovery_transferring \<Longrightarrow>
-     f \<in> rec_files_in_flight rec \<Longrightarrow>
+       (st\<lparr>sys_tracker := tracker',
+           sys_replicas := (sys_replicas st)(aid :=
+             replica_engine_of_primary (sys_primary st) (rt_global_checkpoint (sys_tracker st))),
+           sys_recoveries := (sys_recoveries st)(aid \<mapsto> rr\<lparr>prc_phase := Recovery_tracked\<rparr>)\<rparr>)"
+| sys_recovery_mark_in_sync:
+    "sys_recoveries st aid = Some rr \<Longrightarrow>
+     prc_phase rr = Recovery_tracked \<Longrightarrow>
+     \<not> prc_failed rr \<Longrightarrow>
+     sys_primary_aid st = Some (prc_source rr) \<Longrightarrow>
+     aid \<notin> sys_retired_allocations st \<Longrightarrow>
+     permit_available (sys_permits st) \<Longrightarrow>
+     begin_mark_allocation_in_sync aid
+       (lcp_processed_checkpoint (res_lcp (sys_replicas st aid))) (sys_tracker st) =
+       Some (tracker', waiting) \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_recovery := Some (recovery_ack_file f rec)\<rparr>)"
-| sys_recovery_complete_file_phase:
-    "sys_recovery st = Some rec \<Longrightarrow>
-     rec_phase rec = Recovery_prepared
-     \<or> rec_phase rec = Recovery_transferring \<Longrightarrow>
-     rec_files_remaining rec = [] \<Longrightarrow>
-     rec_files_in_flight rec = {} \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_recovery := Some (recovery_complete_file_phase rec)\<rparr>)"
-| sys_recovery_bind_starting_seq_no:
-    "sys_recovery st = Some rec \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_recovery :=
-             Some (recovery_bind_starting_seq_no commits gcp rec)\<rparr>)"
-| sys_recovery_prepare_translog:
-    "sys_recovery st = Some rec \<Longrightarrow>
-     rec_phase rec = Recovery_files_copied \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_recovery := Some (recovery_prepare_translog ops rec)\<rparr>)"
-| sys_recovery_index_translog_op:
-    "sys_recovery st = Some rec \<Longrightarrow>
-     rec_phase rec = Recovery_translog_ready \<Longrightarrow>
-     rec_ops_remaining rec \<noteq> [] \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_recovery := Some (recovery_index_translog_op rec)\<rparr>)"
+       (st\<lparr>sys_tracker := tracker',
+           sys_recoveries := (sys_recoveries st)(aid \<mapsto> rr\<lparr>prc_phase := Recovery_marking\<rparr>)\<rparr>)"
 | sys_recovery_finalize:
-    "sys_recovery st = Some rec \<Longrightarrow>
-     rec_phase rec = Recovery_translog_ready \<Longrightarrow>
-     rec_ops_remaining rec = [] \<Longrightarrow>
+    "sys_recoveries st aid = Some rr \<Longrightarrow>
+     prc_phase rr = Recovery_marking \<Longrightarrow>
+     \<not> prc_failed rr \<Longrightarrow>
+     sys_primary_aid st = Some (prc_source rr) \<Longrightarrow>
+     aid \<in> rt_in_sync (sys_tracker st) \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_recovery := Some (recovery_finalize rec)\<rparr>)"
-| sys_recovery_post_recovery:
-    "sys_recovery st = Some rec \<Longrightarrow>
-     rec_phase rec = Recovery_translog_replayed \<Longrightarrow>
+       (st\<lparr>sys_recoveries := (sys_recoveries st)(aid \<mapsto> rr\<lparr>prc_phase := Recovery_finalized\<rparr>)\<rparr>)"
+| sys_recovery_done:
+    "sys_recoveries st aid = Some rr \<Longrightarrow>
+     prc_phase rr = Recovery_finalized \<Longrightarrow>
+     \<not> prc_failed rr \<Longrightarrow>
+     (prc_primary_relocation rr \<longrightarrow> sys_primary_aid st = Some aid) \<Longrightarrow>
      system_step st
-       (st\<lparr>
-         sys_recovery  := Some (recovery_post_recovery rec),
-         sys_listeners := enable_refresh_listeners (sys_listeners st)
-       \<rparr>)"
+       (st\<lparr>sys_recoveries := (sys_recoveries st)(aid \<mapsto> rr\<lparr>prc_phase := Recovery_done\<rparr>)\<rparr>)"
+| sys_recovery_fail:
+    "sys_recoveries st aid = Some rr \<Longrightarrow>
+     recovery_running rr \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_recoveries := (sys_recoveries st)(aid \<mapsto> rr\<lparr>prc_failed := True\<rparr>),
+           sys_tracker := interrupt_pending_in_sync_wait aid (sys_tracker st)\<rparr>)"
+| sys_master_start_replica:
+    "aid \<in> system_initializing_copies st \<Longrightarrow>
+     srv_relocation_target (sys_routing st) \<noteq> Some aid \<Longrightarrow>
+     sys_recoveries st aid = Some rr \<Longrightarrow>
+     prc_phase rr = Recovery_done \<Longrightarrow>
+     system_step st (st\<lparr>sys_routing := start_replica aid (sys_routing st)\<rparr>)"
 | sys_primary_post_recovery:
     "\<not> rls_allowed (sys_listeners st) \<Longrightarrow>
      system_step st
@@ -1359,13 +1339,21 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      target \<notin> srv_assigned (sys_routing st) \<Longrightarrow>
      target \<notin> srv_failed (sys_routing st) \<Longrightarrow>
      target \<notin> sys_retired_allocations st \<Longrightarrow>
+     target \<notin> sys_used_allocations st \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_routing := start_primary_relocation target (sys_routing st)\<rparr>)"
+       (st\<lparr>sys_routing := start_primary_relocation target (sys_routing st),
+           sys_used_allocations := insert target (sys_used_allocations st),
+           sys_peer_allocations := insert target (sys_peer_allocations st)\<rparr>)"
 | sys_relocation_block_operations:
     "sys_relocation st = None \<Longrightarrow>
      sys_primary_aid st = Some source \<Longrightarrow>
      srv_primary (sys_routing st) = Some source \<Longrightarrow>
      srv_relocation_target (sys_routing st) = Some target \<Longrightarrow>
+     sys_recoveries st target = Some rr \<Longrightarrow>
+     prc_phase rr = Recovery_finalized \<Longrightarrow>
+     \<not> prc_failed rr \<Longrightarrow>
+     prc_source rr = source \<Longrightarrow>
+     prc_primary_relocation rr \<Longrightarrow>
      target \<in> rt_in_sync (sys_tracker st) \<Longrightarrow>
      rt_primary_mode (sys_tracker st) \<Longrightarrow>
      begin_block_operations (sys_permits st) = Some permits' \<Longrightarrow>
@@ -1418,6 +1406,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "srv_relocation_target (sys_routing st) = Some target \<Longrightarrow>
      srv_primary (sys_routing st) \<noteq> None \<Longrightarrow>
      sys_primary_aid st = Some target \<Longrightarrow>
+     sys_recoveries st target = Some rr \<Longrightarrow>
+     prc_phase rr = Recovery_done \<Longrightarrow>
      system_step st
        (st\<lparr>sys_routing := complete_primary_relocation (sys_routing st)\<rparr>)"
 | sys_resync_send_one:
@@ -1440,7 +1430,9 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      system_step st
        (st\<lparr>sys_promotion := Some (complete_primary_replica_sync pps)\<rparr>)"
 | sys_assign_shard_copy:
-    "aid \<notin> srv_failed (sys_routing st) \<Longrightarrow>
+    "srv_primary (sys_routing st) = None \<Longrightarrow>
+     aid \<notin> sys_used_allocations st \<Longrightarrow>
+     aid \<notin> srv_failed (sys_routing st) \<Longrightarrow>
      system_step st
        (st\<lparr>sys_routing :=
              (let r = sys_routing st
@@ -1449,10 +1441,9 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
                 srv_serving  := insert aid (srv_serving r),
                 srv_tracker  := add_in_sync aid
                                   (update_local_checkpoint aid cp (srv_tracker r)),
-                srv_primary  := (case srv_primary r of
-                                   None \<Rightarrow> Some aid
-                                 | Some _ \<Rightarrow> srv_primary r)
-              \<rparr>)\<rparr>)"
+                srv_primary  := Some aid
+              \<rparr>),
+           sys_used_allocations := insert aid (sys_used_allocations st)\<rparr>)"
 | sys_master_promote_replica:
     "srv_primary (sys_routing st) = None \<Longrightarrow>
      aid \<in> srv_serving (sys_routing st) \<Longrightarrow>
@@ -1473,15 +1464,6 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "system_step st
        (st\<lparr>sys_routing :=
              unassign_shard_copy aid modify_step outcome (sys_routing st)\<rparr>)"
-| sys_reassign_shard_start_recovery:
-    "sys_recovery st = None \<Longrightarrow>
-     aid \<notin> srv_assigned (sys_routing st) \<Longrightarrow>
-     aid \<notin> srv_failed (sys_routing st) \<Longrightarrow>
-     system_step st
-       (st\<lparr>
-         sys_routing  := reassign_shard_copy aid cp modify_step outcome (sys_routing st),
-         sys_recovery := Some (recovery_initial source_lucene tr)
-       \<rparr>)"
 | sys_send_message:
     "system_step st
        (st\<lparr>sys_messages := send_message m (sys_messages st)\<rparr>)"
@@ -1669,24 +1651,15 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      sys_primary_aid st = None \<or> sys_primary_aid st = Some primary_aid \<Longrightarrow>
      sys_promotion st = None \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker', sys_primary_aid := Some primary_aid\<rparr>)"
-| sys_tracker_begin_mark_in_sync:
-    "begin_mark_allocation_in_sync allocation_id local_checkpoint (sys_tracker st) =
-       Some (tracker', waiting) \<Longrightarrow>
-     allocation_id \<notin> sys_retired_allocations st \<Longrightarrow>
-     system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 | sys_tracker_lcp_may_notify:
     "update_local_checkpoint_may_notify allocation_id local_checkpoint
        (sys_tracker st) = Some tracker' \<Longrightarrow>
      allocation_id \<notin> sys_retired_allocations st \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
-| sys_tracker_interrupt_pending:
-    "system_step st
-       (st\<lparr>sys_tracker :=
-             interrupt_pending_in_sync_wait allocation_id (sys_tracker st)\<rparr>)"
 | sys_tracker_update_from_master:
-    "update_from_master version in_sync_ids initializing_ids (sys_tracker st) =
-       Some tracker' \<Longrightarrow>
-     in_sync_ids \<inter> sys_retired_allocations st = {} \<Longrightarrow>
+    "update_from_master version (rt_in_sync (srv_tracker (sys_routing st)))
+       (system_initializing_copies st) (sys_tracker st) = Some tracker' \<Longrightarrow>
+     rt_in_sync (srv_tracker (sys_routing st)) \<inter> sys_retired_allocations st = {} \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 
 definition system_is_initial :: "system_state \<Rightarrow> bool" where
@@ -1717,905 +1690,237 @@ lemma bump_terms_under_block_well_formed:
                  release_block_operations_def Let_def
           split: option.splits if_splits)
 
-lemma system_step_tracker_unchanged_or_gcp_ok:
-  assumes step: "system_step st st'"
-    and g: "system_guarantee_holds st"
-  shows "system_gcp_ok st'"
-proof -
-  from g have gcp0: "system_gcp_ok st"
-    by (simp add: system_guarantee_holds_def)
-  show ?thesis
-    using step
-  proof (cases)
-    case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
-    then have act: "activate_primary_mode primary_aid local_checkpoint (sys_tracker st) =
-                      Some tracker'"
-      and "sys_tracker st' = tracker'" by simp_all
-    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
-    then have "tracker_gcp_ok tracker'"
-      using act by (rule activate_primary_preserves_tracker_gcp_ok)
-    then show ?thesis using \<open>sys_tracker st' = tracker'\<close>
-      by (simp add: system_gcp_ok_def)
-  next
-    case (sys_start_promotion aid)
-    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
-    then show ?thesis
-      using sys_start_promotion
-      by (simp add: system_gcp_ok_def system_hand_over_primary_def tracker_as_replica_gcp_ok)
-  next
-    case (sys_promotion_activate pps aid terms' permits' tracker1 tracker')
-    then have act: "activate_primary_mode aid
-                      (lcp_processed_checkpoint (pes_lcp (sys_primary st)))
-                      (sys_tracker st) = Some tracker1"
-      and nt: "update_local_checkpoint_may_notify aid
-                 (lcp_processed_checkpoint (fill_seq_no_gaps_lcp (pes_lcp (sys_primary st))))
-                 tracker1 = Some tracker'"
-      and tr': "sys_tracker st' = tracker'" by simp_all
-    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
-    then have "tracker_gcp_ok tracker1"
-      using act by (rule activate_primary_preserves_tracker_gcp_ok)
-    then have "tracker_gcp_ok tracker'"
-      using nt by (rule notify_preserves_tracker_gcp_ok)
-    then show ?thesis using tr' by (simp add: system_gcp_ok_def)
-  next
-    case (sys_master_promote_replica aid)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_start_handoff rel source tracker')
-    then have ho: "start_relocation_handoff (sys_tracker st) = Some tracker'"
-      and tr': "sys_tracker st' = tracker'" by simp_all
-    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
-    then have "tracker_gcp_ok tracker'"
-      using ho by (rule start_handoff_preserves_tracker_gcp_ok)
-    then show ?thesis using tr' by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_abort_handoff rel tracker' permits')
-    then have ho: "abort_relocation_handoff (sys_tracker st) = Some tracker'"
-      and tr': "sys_tracker st' = tracker'" by simp_all
-    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
-    then have "tracker_gcp_ok tracker'"
-      using ho by (rule abort_handoff_preserves_tracker_gcp_ok)
-    then show ?thesis using tr' by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_complete_handoff rel source)
-    then have tr': "sys_tracker st' = activate_with_primary_context (sys_tracker st)"
-      by (simp add: system_complete_relocation_handoff_def)
-    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
-    then have "tracker_gcp_ok (activate_with_primary_context (sys_tracker st))"
-      by (rule activate_with_primary_context_preserves_tracker_gcp_ok)
-    then show ?thesis using tr' by (simp add: system_gcp_ok_def)
-  next
-    case (sys_tracker_begin_mark_in_sync allocation_id local_checkpoint tracker' waiting)
-    then have bm: "begin_mark_allocation_in_sync allocation_id local_checkpoint
-                     (sys_tracker st) = Some (tracker', waiting)"
-      and "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp_all
-    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
-    then have "tracker_gcp_ok tracker'"
-      using bm by (rule begin_mark_preserves_tracker_gcp_ok)
-    then show ?thesis using \<open>st' = st\<lparr>sys_tracker := tracker'\<rparr>\<close>
-      by (simp add: system_gcp_ok_def)
-  next
-    case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
-    then have nt: "update_local_checkpoint_may_notify allocation_id local_checkpoint
-                     (sys_tracker st) = Some tracker'"
-      and "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp_all
-    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
-    then have "tracker_gcp_ok tracker'"
-      using nt by (rule notify_preserves_tracker_gcp_ok)
-    then show ?thesis using \<open>st' = st\<lparr>sys_tracker := tracker'\<rparr>\<close>
-      by (simp add: system_gcp_ok_def)
-  next
-    case (sys_tracker_interrupt_pending allocation_id)
-    then have "st' = st\<lparr>sys_tracker :=
-                          interrupt_pending_in_sync_wait allocation_id
-                            (sys_tracker st)\<rparr>" by simp
-    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
-    then have "tracker_gcp_ok
-                 (interrupt_pending_in_sync_wait allocation_id (sys_tracker st))"
-      by (rule interrupt_preserves_tracker_gcp_ok)
-    then show ?thesis using \<open>st' = st\<lparr>sys_tracker :=
-                          interrupt_pending_in_sync_wait allocation_id
-                            (sys_tracker st)\<rparr>\<close>
-      by (simp add: system_gcp_ok_def)
-  next
-    case (sys_tracker_update_from_master version in_sync_ids initializing_ids tracker')
-    then have uf: "update_from_master version in_sync_ids initializing_ids
-                     (sys_tracker st) = Some tracker'"
-      and "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp_all
-    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
-    then have "tracker_gcp_ok tracker'"
-      using uf by (rule update_from_master_preserves_tracker_gcp_ok)
-    then show ?thesis using \<open>st' = st\<lparr>sys_tracker := tracker'\<rparr>\<close>
-      by (simp add: system_gcp_ok_def)
-  next
-    case sys_mark_primary_applied
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case sys_public_shard_refresh
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_recovery_fail_step rec)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_recovery_prepare_files rec files)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_recovery_send_file rec)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_recovery_ack_file rec f)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_recovery_complete_file_phase rec)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_recovery_bind_starting_seq_no rec commits gcp)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_recovery_prepare_translog rec ops)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_recovery_index_translog_op rec)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_recovery_finalize rec)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_recovery_post_recovery rec)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case sys_primary_post_recovery
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_master_start_relocation source target)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_block_operations source target permits')
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_drain rel permits')
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_fail_blocked rel permits')
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_fail_drained rel permits')
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_master_complete_relocation target)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_resync_send_one pps)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_resync_ack_one pps sn)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_complete_primary_replica_sync pps)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_assign_shard_copy aid cp)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_fail_shard_copy aid modify_step outcome)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_fail_node_copies aids modify_step outcome)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_unassign_shard_copy aid modify_step outcome)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_reassign_shard_start_recovery aid cp modify_step outcome source_lucene tr)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_send_message m)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_deliver_message m)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_drop_message m)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_duplicate_message m)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case sys_capture_baseline
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case sys_crash
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case sys_refresh_cs_view
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_adversary_cs_rmw modify_step outcome)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_cs_rmw_from_view modify_step outcome)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_acquire_doc_lock doc)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_release_doc_lock doc)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_primary_write_locked req pt)
-    then have "sys_tracker st' = sys_tracker st"
-      by (simp add: system_apply_primary_write_preserves_tracker)
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_force_refresh_wait_until max_listeners)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_advance_msu seq_no)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_set_durability durability)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_after_write_start loc needs_refresh tr)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_after_write_finish_core awa)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_after_write_sync awa)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_after_write_finish_refresh awa loc policy)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_after_write_clear awa)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_ack_write w)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_permits_try_acquire permits' acquired)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_permits_release permits')
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
-    then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
-      by (metis snd_conv)
-    then have "sys_tracker st' = sys_tracker st"
-      by (simp add: system_apply_replica_permit_preserves_tracker)
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_replica_apply aid op)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_replica_apply_success w rop aid rop')
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_replication_record_failure w rop aid rop')
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_replication_no_longer_primary w rop aid rop')
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_replication_complete_mark_stale w rop aid rop')
-    then have "sys_tracker st' = remove_in_sync aid (sys_tracker st)" by simp
-    moreover from gcp0 have "tracker_gcp_ok (sys_tracker st)"
-      by (simp add: system_gcp_ok_def)
-    then have "tracker_gcp_ok (remove_in_sync aid (sys_tracker st))"
-      by (rule remove_in_sync_preserves_tracker_gcp_ok)
-    ultimately show ?thesis by (simp add: system_gcp_ok_def)
-  next
-    case (sys_replication_complete_fail_shard w rop aid rop')
-    then have "sys_tracker st' = remove_in_sync aid (sys_tracker st)" by simp
-    moreover from gcp0 have "tracker_gcp_ok (sys_tracker st)"
-      by (simp add: system_gcp_ok_def)
-    then have "tracker_gcp_ok (remove_in_sync aid (sys_tracker st))"
-      by (rule remove_in_sync_preserves_tracker_gcp_ok)
-    ultimately show ?thesis by (simp add: system_gcp_ok_def)
-  qed
-qed
+subsection \<open>Tracker effect of a step (M96)\<close>
 
-lemma system_listeners_allowed_cong:
-  assumes "sys_recovery a = sys_recovery b"
-    and "sys_listeners a = sys_listeners b"
-  shows "system_listeners_allowed_after_recovery a =
-         system_listeners_allowed_after_recovery b"
-  unfolding system_listeners_allowed_after_recovery_def
-  using assms by (auto split: option.split)
+text \<open>
+  Each step leaves the acting primary's tracker alone or applies one tracker
+  operation to it.
+\<close>
 
-lemma system_step_preserves_listeners_allowed:
-  assumes "system_listeners_allowed_after_recovery st"
-    and "system_step st st'"
-  shows "system_listeners_allowed_after_recovery st'"
-  using assms(2)
-proof (cases)
-  case sys_mark_primary_applied
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case sys_public_shard_refresh
-  then have rec_eq: "sys_recovery st' = sys_recovery st" by simp
-  from sys_public_shard_refresh
-  have allowed_eq:
-    "rls_allowed (sys_listeners st') = rls_allowed (sys_listeners st)"
-    by (simp add: public_shard_refresh_preserves_allowed)
-  show ?thesis
-    using assms(1) rec_eq allowed_eq
-    by (auto simp: system_listeners_allowed_after_recovery_def split: option.split)
-next
-  case (sys_recovery_fail_step rec)
-  then show ?thesis
-    by (simp add: system_listeners_allowed_after_recovery_def recovery_fail_def)
-next
-  case (sys_recovery_prepare_files rec files)
-  then have eqs: "sys_listeners st' = sys_listeners st" by simp
-  from sys_recovery_prepare_files eqs assms(1) show ?thesis
-    by (simp add: system_listeners_allowed_after_recovery_def recovery_prepare_files_def)
-next
-  case (sys_recovery_send_file rec)
-  then obtain f rest where rem: "rec_files_remaining rec = f # rest"
-    by (cases "rec_files_remaining rec") auto
-  from sys_recovery_send_file rem assms(1) show ?thesis
-    by (simp add: system_listeners_allowed_after_recovery_def recovery_send_file_def)
-next
-  case (sys_recovery_ack_file rec f)
-  then show ?thesis
-    using assms(1)
-    by (simp add: system_listeners_allowed_after_recovery_def recovery_ack_file_def)
-next
-  case (sys_recovery_complete_file_phase rec)
-  then show ?thesis
-    using assms(1)
-    by (simp add: system_listeners_allowed_after_recovery_def
-                  recovery_complete_file_phase_def)
-next
-  case (sys_recovery_bind_starting_seq_no rec commits gcp)
-  then show ?thesis
-    using assms(1)
-    by (simp add: system_listeners_allowed_after_recovery_def
-                  recovery_bind_starting_seq_no_def)
-next
-  case (sys_recovery_prepare_translog rec ops)
-  then show ?thesis
-    using assms(1)
-    by (simp add: system_listeners_allowed_after_recovery_def
-                  recovery_prepare_translog_def)
-next
-  case (sys_recovery_index_translog_op rec)
-  then obtain op rest where rem: "rec_ops_remaining rec = op # rest"
-    by (cases "rec_ops_remaining rec") auto
-  from sys_recovery_index_translog_op rem assms(1)
-  show ?thesis
-    by (simp add: system_listeners_allowed_after_recovery_def
-                  recovery_index_translog_op_def Let_def)
-next
-  case (sys_recovery_finalize rec)
-  then show ?thesis
-    using assms(1)
-    by (simp add: system_listeners_allowed_after_recovery_def recovery_finalize_def)
-next
-  case (sys_recovery_post_recovery rec)
-  then show ?thesis
-    by (simp add: system_listeners_allowed_after_recovery_def
-                  recovery_post_recovery_def enable_refresh_listeners_def)
-next
-  case sys_primary_post_recovery
-  then show ?thesis
-    by (simp add: system_listeners_allowed_after_recovery_def
-                  public_shard_refresh_preserves_allowed enable_refresh_listeners_def
-             split: option.splits)
+lemma system_step_tracker_cases:
+  assumes "system_step st st'"
+  obtains (same) "sys_tracker st' = sys_tracker st"
+  | (activate) aid lcp where
+      "activate_primary_mode aid lcp (sys_tracker st) = Some (sys_tracker st')"
+  | (promote) aid lcp t1 lcp' where
+      "activate_primary_mode aid lcp (sys_tracker st) = Some t1"
+      "update_local_checkpoint_may_notify aid lcp' t1 = Some (sys_tracker st')"
+  | (as_replica) gcp where "sys_tracker st' = tracker_as_replica gcp (sys_tracker st)"
+  | (handoff) "start_relocation_handoff (sys_tracker st) = Some (sys_tracker st')
+               \<or> abort_relocation_handoff (sys_tracker st) = Some (sys_tracker st')"
+  | (primary_context)
+      "sys_tracker st' = activate_with_primary_context (sys_tracker st)"
+  | (notify) aid lcp where
+      "update_local_checkpoint_may_notify aid lcp (sys_tracker st) = Some (sys_tracker st')"
+  | (from_master) v I J where
+      "update_from_master v I J (sys_tracker st) = Some (sys_tracker st')"
+  | (remove) aid where "sys_tracker st' = remove_in_sync aid (sys_tracker st)"
+  | (initiate) aid where "initiate_tracking aid (sys_tracker st) = Some (sys_tracker st')"
+  | (mark) aid lcp w where
+      "begin_mark_allocation_in_sync aid lcp (sys_tracker st) = Some (sys_tracker st', w)"
+  | (interrupt) aid where
+      "sys_tracker st' = interrupt_pending_in_sync_wait aid (sys_tracker st)"
+  using assms
+proof (cases rule: system_step.cases)
+  case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
+  then have "activate_primary_mode primary_aid local_checkpoint (sys_tracker st) =
+               Some (sys_tracker st')" by simp
+  then show ?thesis by (rule activate)
 next
   case (sys_start_promotion aid)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st"
-    by (simp_all add: system_hand_over_primary_def)
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  then have "sys_tracker st' =
+               tracker_as_replica (res_global_checkpoint (sys_replicas st aid)) (sys_tracker st)"
+    by (simp add: system_hand_over_primary_def)
+  then show ?thesis by (rule as_replica)
 next
   case (sys_promotion_activate pps aid terms' permits' tracker1 tracker')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_master_start_relocation source target)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_relocation_block_operations source target permits')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_relocation_drain rel permits')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  then have "activate_primary_mode aid (lcp_processed_checkpoint (pes_lcp (sys_primary st)))
+               (sys_tracker st) = Some tracker1"
+    and "update_local_checkpoint_may_notify aid
+           (lcp_processed_checkpoint (fill_seq_no_gaps_lcp (pes_lcp (sys_primary st))))
+           tracker1 = Some (sys_tracker st')" by simp_all
+  then show ?thesis by (rule promote)
 next
   case (sys_relocation_start_handoff rel source tracker')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_relocation_complete_handoff rel source)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st"
-    by (simp_all add: system_complete_relocation_handoff_def)
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  then have "start_relocation_handoff (sys_tracker st) = Some (sys_tracker st')
+             \<or> abort_relocation_handoff (sys_tracker st) = Some (sys_tracker st')" by simp
+  then show ?thesis by (rule handoff)
 next
   case (sys_relocation_abort_handoff rel tracker' permits')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  then have "start_relocation_handoff (sys_tracker st) = Some (sys_tracker st')
+             \<or> abort_relocation_handoff (sys_tracker st) = Some (sys_tracker st')" by simp
+  then show ?thesis by (rule handoff)
 next
-  case (sys_relocation_fail_blocked rel permits')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  case (sys_relocation_complete_handoff rel source)
+  then have "sys_tracker st' = activate_with_primary_context (sys_tracker st)"
+    by (simp add: system_complete_relocation_handoff_def)
+  then show ?thesis by (rule primary_context)
 next
-  case (sys_relocation_fail_drained rel permits')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
+  then have "update_local_checkpoint_may_notify allocation_id local_checkpoint
+               (sys_tracker st) = Some (sys_tracker st')" by simp
+  then show ?thesis by (rule notify)
 next
-  case (sys_master_complete_relocation target)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  case (sys_tracker_update_from_master version tracker')
+  then have "update_from_master version (rt_in_sync (srv_tracker (sys_routing st)))
+               (system_initializing_copies st) (sys_tracker st) = Some (sys_tracker st')"
+    by simp
+  then show ?thesis by (rule from_master)
 next
-  case (sys_resync_send_one pps)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  case (sys_replication_complete_mark_stale w rop aid rop')
+  then have "sys_tracker st' = remove_in_sync aid (sys_tracker st)" by simp
+  then show ?thesis by (rule remove)
 next
-  case (sys_resync_ack_one pps sn)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  case (sys_replication_complete_fail_shard w rop aid rop')
+  then have "sys_tracker st' = remove_in_sync aid (sys_tracker st)" by simp
+  then show ?thesis by (rule remove)
 next
-  case (sys_complete_primary_replica_sync pps)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  case (sys_recovery_initiate_tracking aid rr tracker')
+  then have "initiate_tracking aid (sys_tracker st) = Some (sys_tracker st')" by simp
+  then show ?thesis by (rule initiate)
 next
-  case (sys_assign_shard_copy aid cp)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  case (sys_recovery_mark_in_sync aid rr tracker' waiting)
+  then have "begin_mark_allocation_in_sync aid
+               (lcp_processed_checkpoint (res_lcp (sys_replicas st aid))) (sys_tracker st) =
+               Some (sys_tracker st', waiting)" by simp
+  then show ?thesis by (rule mark)
 next
-  case (sys_master_promote_replica aid)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_fail_shard_copy aid modify_step outcome)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_fail_node_copies aids modify_step outcome)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_unassign_shard_copy aid modify_step outcome)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_reassign_shard_start_recovery aid cp modify_step outcome
-                                          source_lucene tr)
-  then show ?thesis
-    using assms(1)
-    by (simp add: system_listeners_allowed_after_recovery_def
-                  recovery_initial_def)
-next
-  case (sys_send_message m)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_deliver_message m)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_drop_message m)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_duplicate_message m)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case sys_capture_baseline
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case sys_crash
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case sys_refresh_cs_view
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_adversary_cs_rmw modify_step outcome)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_cs_rmw_from_view modify_step outcome)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_acquire_doc_lock doc)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_release_doc_lock doc)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_primary_write_locked req pt)
-  then have rec_eq: "sys_recovery st' = sys_recovery st"
-    by (simp add: system_apply_primary_write_preserves_recovery)
-  from sys_primary_write_locked
-  have allowed_eq:
-    "rls_allowed (sys_listeners st') = rls_allowed (sys_listeners st)"
-    by (simp add: system_apply_primary_write_preserves_allowed)
-  show ?thesis
-    using assms(1) rec_eq allowed_eq
-    by (auto simp: system_listeners_allowed_after_recovery_def split: option.split)
-next
-  case (sys_force_refresh_wait_until max_listeners)
-  then have rec_eq: "sys_recovery st' = sys_recovery st" by simp
-  from sys_force_refresh_wait_until
-  have allowed_eq:
-    "rls_allowed (sys_listeners st') = rls_allowed (sys_listeners st)"
-    by (simp add: force_refresh_preserves_allowed)
-  show ?thesis
-    using assms(1) rec_eq allowed_eq
-    by (auto simp: system_listeners_allowed_after_recovery_def split: option.split)
-next
-  case (sys_advance_msu seq_no)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_set_durability durability)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_after_write_start loc needs_refresh tr)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_after_write_finish_core awa)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_after_write_sync awa)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_after_write_finish_refresh awa loc policy)
-  then have "sys_recovery st' = sys_recovery st"
-    and "rls_allowed (sys_listeners st') = rls_allowed (sys_listeners st)"
-    by (simp_all add: post_write_refresh_def fire_covered_listeners_def
-                      add_refresh_listener_def engine_refresh_external_tracked_def
-                      engine_refresh_external_def lucene_refresh_def Let_def
-                 split: refresh_policy.splits)
-  with assms(1) show ?thesis
-    by (simp add: system_listeners_allowed_after_recovery_def split: option.splits)
-next
-  case (sys_after_write_clear awa)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_ack_write w)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_permits_try_acquire permits' acquired)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_permits_release permits')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  case (sys_recovery_fail aid rr)
+  then have "sys_tracker st' = interrupt_pending_in_sync_wait aid (sys_tracker st)" by simp
+  then show ?thesis by (rule interrupt)
 next
   case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
   then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
     by (metis snd_conv)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st"
-    by (simp_all add: system_apply_replica_permit_preserves_recovery
-                      system_apply_replica_permit_preserves_listeners)
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  then have "sys_tracker st' = sys_tracker st"
+    by (simp add: system_apply_replica_permit_preserves_tracker)
+  then show ?thesis by (rule same)
+qed (rule same; simp add: system_set_cs_observer_def system_apply_primary_write_preserves_tracker)+
+
+lemma system_step_preserves_gcp_ok:
+  assumes step: "system_step st st'"
+    and gcp0: "system_gcp_ok st"
+  shows "system_gcp_ok st'"
+proof -
+  from gcp0 have t: "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
+  have "tracker_gcp_ok (sys_tracker st')"
+    using step
+  proof (cases rule: system_step_tracker_cases)
+    case same
+    then show ?thesis using t by simp
+  next
+    case (activate aid lcp)
+    then show ?thesis using t activate_primary_preserves_tracker_gcp_ok by blast
+  next
+    case (promote aid lcp t1 lcp')
+    then show ?thesis
+      using t activate_primary_preserves_tracker_gcp_ok notify_preserves_tracker_gcp_ok
+      by blast
+  next
+    case (as_replica gcp)
+    then show ?thesis using t tracker_as_replica_gcp_ok by simp
+  next
+    case handoff
+    then show ?thesis
+      using t start_handoff_preserves_tracker_gcp_ok abort_handoff_preserves_tracker_gcp_ok
+      by blast
+  next
+    case primary_context
+    then show ?thesis using t activate_with_primary_context_preserves_tracker_gcp_ok by simp
+  next
+    case (notify aid lcp)
+    then show ?thesis using t notify_preserves_tracker_gcp_ok by blast
+  next
+    case (from_master v I J)
+    then show ?thesis using t update_from_master_preserves_tracker_gcp_ok by blast
+  next
+    case (remove aid)
+    then show ?thesis using t remove_in_sync_preserves_tracker_gcp_ok by simp
+  next
+    case (initiate aid)
+    then show ?thesis using t initiate_tracking_preserves_tracker_gcp_ok by blast
+  next
+    case (mark aid lcp w)
+    then show ?thesis using t begin_mark_preserves_tracker_gcp_ok by blast
+  next
+    case (interrupt aid)
+    then show ?thesis using t interrupt_preserves_tracker_gcp_ok by simp
+  qed
+  then show ?thesis by (simp add: system_gcp_ok_def)
+qed
+
+text \<open>
+  M96: the acting primary's tracker keeps \<^verbatim>\<open>ReplicationTracker.invariant\<close>'s
+  tracking conditions (\<open>tracker_tracking_ok\<close>).
+\<close>
+
+definition system_tracking_ok :: "system_state \<Rightarrow> bool" where
+  "system_tracking_ok st \<longleftrightarrow> tracker_tracking_ok (sys_tracker st)"
+
+lemma system_tracking_ok_initial:
+  "system_tracking_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_tracking_ok_def system_initial_def initial_tracker_tracking_ok)
+
+lemma system_step_preserves_tracking_ok:
+  assumes step: "system_step st st'"
+    and ok0: "system_tracking_ok st"
+  shows "system_tracking_ok st'"
+proof -
+  from ok0 have t: "tracker_tracking_ok (sys_tracker st)"
+    by (simp add: system_tracking_ok_def)
+  have "tracker_tracking_ok (sys_tracker st')"
+    using step
+  proof (cases rule: system_step_tracker_cases)
+    case same
+    then show ?thesis using t by simp
+  next
+    case (activate aid lcp)
+    then show ?thesis using t activate_primary_preserves_tracking_ok by blast
+  next
+    case (promote aid lcp t1 lcp')
+    then show ?thesis
+      using t activate_primary_preserves_tracking_ok notify_preserves_tracking_ok by blast
+  next
+    case (as_replica gcp)
+    then show ?thesis using tracker_as_replica_tracking_ok by simp
+  next
+    case handoff
+    then show ?thesis
+      using t start_handoff_preserves_tracking_ok abort_handoff_preserves_tracking_ok by blast
+  next
+    case primary_context
+    then show ?thesis using t activate_with_primary_context_tracking_ok by simp
+  next
+    case (notify aid lcp)
+    then show ?thesis using t notify_preserves_tracking_ok by blast
+  next
+    case (from_master v I J)
+    then show ?thesis using t update_from_master_preserves_tracking_ok by blast
+  next
+    case (remove aid)
+    then show ?thesis using t remove_in_sync_preserves_tracking_ok by simp
+  next
+    case (initiate aid)
+    then show ?thesis using t initiate_tracking_preserves_tracking_ok by blast
+  next
+    case (mark aid lcp w)
+    then show ?thesis using t begin_mark_preserves_tracking_ok by blast
+  next
+    case (interrupt aid)
+    then show ?thesis using t interrupt_preserves_tracking_ok by simp
+  qed
+  then show ?thesis by (simp add: system_tracking_ok_def)
+qed
+
+lemma system_reachable_tracking_ok:
+  "system_reachable st \<Longrightarrow> system_tracking_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def by (auto simp: system_tracking_ok_initial)
 next
-  case (sys_replica_apply aid op)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_replica_apply_success w rop aid rop')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_replication_record_failure w rop aid rop')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_replication_no_longer_primary w rop aid rop')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_replication_complete_mark_stale w rop aid rop')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_replication_complete_fail_shard w rop aid rop')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_tracker_begin_mark_in_sync allocation_id local_checkpoint tracker' waiting)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_tracker_interrupt_pending allocation_id)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_tracker_update_from_master version in_sync_ids initializing_ids tracker')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
+  case (reachable_step state state')
+  then show ?case using system_step_preserves_tracking_ok by blast
 qed
 
 lemma crash_clears_primary_version_map:
@@ -2668,13 +1973,13 @@ proof -
 qed
 
 lemma system_ack_ok_ignores_recovery [simp]:
-  "system_ack_ok (st\<lparr>sys_recovery := r\<rparr>) w \<longleftrightarrow> system_ack_ok st w"
+  "system_ack_ok (st\<lparr>sys_recoveries := r\<rparr>) w \<longleftrightarrow> system_ack_ok st w"
 proof -
-  have d: "sys_durability (st\<lparr>sys_recovery := r\<rparr>) = sys_durability st"
+  have d: "sys_durability (st\<lparr>sys_recoveries := r\<rparr>) = sys_durability st"
     by (rule sys_durability_of_recovery_update)
-  have a: "sys_after_write (st\<lparr>sys_recovery := r\<rparr>) = sys_after_write st"
+  have a: "sys_after_write (st\<lparr>sys_recoveries := r\<rparr>) = sys_after_write st"
     by (rule sys_after_write_of_recovery_update)
-  have rep: "sys_replications (st\<lparr>sys_recovery := r\<rparr>) = sys_replications st"
+  have rep: "sys_replications (st\<lparr>sys_recoveries := r\<rparr>) = sys_replications st"
     by simp
   show ?thesis
     unfolding system_ack_ok_def d a rep by simp
@@ -2854,14 +2159,11 @@ lemma system_step_preserves_guarantee:
     and step: "system_step st st'"
   shows "system_guarantee_holds st'"
 proof -
-  from g have listeners0: "system_listeners_allowed_after_recovery st"
-    and gcp0: "system_gcp_ok st"
+  from g have gcp0: "system_gcp_ok st"
     and terms0: "primary_terms_well_formed (sys_terms st)"
     by (simp_all add: system_guarantee_holds_def)
-  have listeners: "system_listeners_allowed_after_recovery st'"
-    using listeners0 step by (rule system_step_preserves_listeners_allowed)
   have gcp: "system_gcp_ok st'"
-    using step g by (rule system_step_tracker_unchanged_or_gcp_ok)
+    using step gcp0 by (rule system_step_preserves_gcp_ok)
   have terms: "primary_terms_well_formed (sys_terms st')"
     using step terms0
   proof (cases rule: system_step.cases)
@@ -2876,7 +2178,7 @@ proof -
   qed (simp_all add: system_set_cs_observer_def system_hand_over_primary_def
                      system_complete_relocation_handoff_def
                      system_apply_primary_write_preserves_terms)
-  from listeners gcp terms show ?thesis
+  from gcp terms show ?thesis
     by (simp add: system_guarantee_holds_def)
 qed
 
@@ -4506,15 +3808,79 @@ next
   from ok' acked' retired' show ?thesis
     by (simp add: system_replication_ok_def)
 next
-  case (sys_tracker_begin_mark_in_sync allocation_id local_checkpoint tracker' waiting)
-  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>"
-    and "rt_in_sync tracker' \<subseteq> insert allocation_id (rt_in_sync (sys_tracker st))"
-    and "allocation_id \<notin> sys_retired_allocations st"
-    using begin_mark_in_sync_subset by simp_all
-  then have "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {allocation_id}"
-    and "{allocation_id} \<inter> sys_retired_allocations st = {}" by auto
-  with inv show ?thesis
-    unfolding st' by (rule system_replication_ok_tracker_update)
+  case (sys_recovery_initiate_tracking aid rr tracker')
+  then have st': "st' = st\<lparr>sys_tracker := tracker',
+                     sys_replicas := (sys_replicas st)(aid :=
+                       replica_engine_of_primary (sys_primary st)
+                         (rt_global_checkpoint (sys_tracker st))),
+                     sys_recoveries := (sys_recoveries st)(aid \<mapsto>
+                       rr\<lparr>prc_phase := Recovery_tracked\<rparr>)\<rparr>"
+    and it: "initiate_tracking aid (sys_tracker st) = Some tracker'"
+    by simp_all
+  have accepted: "w \<in> sys_accepted_writes st" if "sys_replications st w = Some rop" for w rop
+    using wr that by (auto simp: system_write_receipts_ok_def)
+  have processed: "lcp_has_processed (pes_lcp (sys_primary st)) (wr_seq_no w)"
+    if "w \<in> sys_accepted_writes st" for w
+    using pp that by (simp add: system_primary_processed_ok_def)
+  have ok': "replication_copies_ok st' w rop" if r: "sys_replications st' w = Some rop" for w rop
+  proof -
+    from r st' have r0: "sys_replications st w = Some rop" by simp
+    with inv have ok: "replication_copies_ok st w rop"
+      by (simp add: system_replication_ok_def)
+    have "copy_has_processed st' a w" if "rop_copies rop a = Some Copy_replicated" for a
+    proof (cases "a = aid")
+      case True
+      then show ?thesis
+        using processed[OF accepted[OF r0]] st'
+        by (simp add: copy_has_processed_def replica_engine_of_primary_def)
+    next
+      case False
+      then show ?thesis
+        using ok that st'
+        by (simp add: replication_copies_ok_def copy_has_processed_def)
+    qed
+    with ok st' show ?thesis
+      by (simp add: replication_copies_ok_def)
+  qed
+  have acked': "\<forall>w \<in> sys_acked_writes st'.
+                  \<exists>rop. sys_replications st' w = Some rop \<and> replication_may_ack rop"
+    using inv st' by (simp add: system_replication_ok_def)
+  have retired': "sys_retired_allocations st' \<inter> rt_in_sync (sys_tracker st') = {}"
+    using inv st' initiate_tracking_in_sync[OF it] by (simp add: system_replication_ok_def)
+  from ok' acked' retired' show ?thesis
+    by (simp add: system_replication_ok_def)
+next
+  case (sys_recovery_mark_in_sync aid rr tracker' waiting)
+  then have st': "st' = st\<lparr>sys_tracker := tracker',
+                     sys_recoveries := (sys_recoveries st)(aid \<mapsto>
+                       rr\<lparr>prc_phase := Recovery_marking\<rparr>)\<rparr>"
+    and bm: "begin_mark_allocation_in_sync aid
+               (lcp_processed_checkpoint (res_lcp (sys_replicas st aid))) (sys_tracker st) =
+               Some (tracker', waiting)"
+    and fresh: "aid \<notin> sys_retired_allocations st"
+    by simp_all
+  from bm have "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {aid}"
+    using begin_mark_sets(2) by auto
+  moreover from fresh have "{aid} \<inter> sys_retired_allocations st = {}" by auto
+  ultimately have "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
+    by (rule system_replication_ok_tracker_update[OF inv])
+  moreover have "system_replication_ok st' =
+                   system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
+    unfolding st' by (rule system_replication_ok_cong) simp_all
+  ultimately show ?thesis by simp
+next
+  case (sys_recovery_fail aid rr)
+  let ?t = "interrupt_pending_in_sync_wait aid (sys_tracker st)"
+  from sys_recovery_fail have st': "st' = st\<lparr>sys_recoveries := (sys_recoveries st)(aid \<mapsto>
+                       rr\<lparr>prc_failed := True\<rparr>), sys_tracker := ?t\<rparr>"
+    by simp
+  have "rt_in_sync ?t \<subseteq> rt_in_sync (sys_tracker st) \<union> {}"
+    by (simp add: interrupt_sets)
+  then have "system_replication_ok (st\<lparr>sys_tracker := ?t\<rparr>)"
+    by (rule system_replication_ok_tracker_update[OF inv]) simp
+  moreover have "system_replication_ok st' = system_replication_ok (st\<lparr>sys_tracker := ?t\<rparr>)"
+    unfolding st' by (rule system_replication_ok_cong) simp_all
+  ultimately show ?thesis by simp
 next
   case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
   then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>"
@@ -4526,21 +3892,12 @@ next
   with inv show ?thesis
     unfolding st' by (rule system_replication_ok_tracker_update)
 next
-  case (sys_tracker_interrupt_pending allocation_id)
-  then have st': "st' = st\<lparr>sys_tracker :=
-                          interrupt_pending_in_sync_wait allocation_id (sys_tracker st)\<rparr>"
-    by simp
-  have "rt_in_sync (interrupt_pending_in_sync_wait allocation_id (sys_tracker st))
-          \<subseteq> rt_in_sync (sys_tracker st) \<union> {}"
-    by (simp add: interrupt_keeps_in_sync)
-  with inv show ?thesis
-    unfolding st' by (rule system_replication_ok_tracker_update) simp
-next
-  case (sys_tracker_update_from_master version in_sync_ids initializing_ids tracker')
+  case (sys_tracker_update_from_master version tracker')
   then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp
   from sys_tracker_update_from_master
-  have "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> in_sync_ids"
-    and "in_sync_ids \<inter> sys_retired_allocations st = {}"
+  have "rt_in_sync tracker' \<subseteq>
+          rt_in_sync (sys_tracker st) \<union> rt_in_sync (srv_tracker (sys_routing st))"
+    and "rt_in_sync (srv_tracker (sys_routing st)) \<inter> sys_retired_allocations st = {}"
     using update_from_master_in_sync_subset by simp_all
   with inv show ?thesis
     unfolding st' by (rule system_replication_ok_tracker_update)
@@ -4662,35 +4019,53 @@ proof -
     and "w \<in> sys_accepted_writes st" by simp_all
 qed
 
+text \<open>
+  M96: the targets are the tracked copies with a routing entry and the
+  unavailable copies are the in-sync ones without
+  (\<^verbatim>\<open>ReplicationGroup.java:47-73\<close>). In a reachable state every in-sync copy
+  other than the acting primary is in the group.
+\<close>
+
 corollary system_step_new_replication_group:
   assumes "system_step st st'"
     and "sys_replications st w = None"
     and "sys_replications st' w = Some rop"
-  shows "rop_targets rop \<union> rop_unavailable rop =
-           rt_in_sync (sys_tracker st) - set_option (sys_primary_aid st)"
-    and "rop_targets rop =
-           rt_in_sync (sys_tracker st) \<inter> srv_assigned (sys_routing st)
+  shows "rop_targets rop =
+           rt_tracked (sys_tracker st) \<inter> srv_assigned (sys_routing st)
            - set_option (sys_primary_aid st)"
-    and "replication_may_ack rop \<longleftrightarrow>
-           rt_in_sync (sys_tracker st) - set_option (sys_primary_aid st) = {}"
+    and "rop_unavailable rop =
+           rt_in_sync (sys_tracker st) - srv_assigned (sys_routing st)
+           - set_option (sys_primary_aid st)"
+    and "replication_may_ack rop \<longleftrightarrow> rop_targets rop \<union> rop_unavailable rop = {}"
+    and "system_reachable st \<Longrightarrow>
+           rt_in_sync (sys_tracker st) - set_option (sys_primary_aid st)
+             \<subseteq> rop_targets rop \<union> rop_unavailable rop"
 proof -
   have rop: "rop = mark_primary_applied (system_replication_targets st)
                      (system_unavailable_in_sync st) replication_operation_initial"
     using assms by (rule system_step_creates_replication(1))
-  have group: "system_replication_targets st \<union> system_unavailable_in_sync st =
-                 rt_in_sync (sys_tracker st) - set_option (sys_primary_aid st)"
-    by (auto simp: system_replication_targets_def system_unavailable_in_sync_def)
-  show "rop_targets rop \<union> rop_unavailable rop =
-          rt_in_sync (sys_tracker st) - set_option (sys_primary_aid st)"
-    using group by (simp add: rop mark_primary_applied_group)
   show "rop_targets rop =
-          rt_in_sync (sys_tracker st) \<inter> srv_assigned (sys_routing st)
+          rt_tracked (sys_tracker st) \<inter> srv_assigned (sys_routing st)
           - set_option (sys_primary_aid st)"
     by (simp add: rop mark_primary_applied_fields system_replication_targets_def)
-  show "replication_may_ack rop \<longleftrightarrow>
-          rt_in_sync (sys_tracker st) - set_option (sys_primary_aid st) = {}"
-    using group
-    by (simp add: rop mark_primary_applied_may_ack_iff replication_operation_initial_def)
+  show "rop_unavailable rop =
+          rt_in_sync (sys_tracker st) - srv_assigned (sys_routing st)
+          - set_option (sys_primary_aid st)"
+    by (auto simp: rop mark_primary_applied_fields system_replication_targets_def
+                   system_unavailable_in_sync_def)
+  show "replication_may_ack rop \<longleftrightarrow> rop_targets rop \<union> rop_unavailable rop = {}"
+    by (simp add: rop mark_primary_applied_may_ack_iff mark_primary_applied_group
+                  replication_operation_initial_def)
+  show "rt_in_sync (sys_tracker st) - set_option (sys_primary_aid st)
+          \<subseteq> rop_targets rop \<union> rop_unavailable rop"
+    if "system_reachable st"
+  proof -
+    from that have "system_tracking_ok st" by (rule system_reachable_tracking_ok)
+    then show ?thesis
+      by (auto simp: rop mark_primary_applied_group system_replication_targets_def
+                     system_unavailable_in_sync_def system_tracking_ok_def
+                     tracker_tracking_ok_def)
+  qed
 qed
 
 text \<open>
@@ -4699,7 +4074,8 @@ text \<open>
 \<close>
 
 corollary no_ack_right_after_mark_primary:
-  assumes "system_step st st'"
+  assumes "system_reachable st"
+    and "system_step st st'"
     and "sys_replications st w = None"
     and "sys_replications st' w = Some rop"
     and "rt_in_sync (sys_tracker st) - set_option (sys_primary_aid st) \<noteq> {}"
@@ -4707,8 +4083,9 @@ corollary no_ack_right_after_mark_primary:
 proof
   assume "system_ack_ok st' w"
   then have "replication_may_ack rop"
-    using assms(3) by (simp add: system_ack_ok_def)
-  with system_step_new_replication_group(3)[OF assms(1-3)] assms(4) show False by simp
+    using assms(4) by (simp add: system_ack_ok_def)
+  with system_step_new_replication_group(3,4)[OF assms(2-4)] assms(1,5) show False
+    by blast
 qed
 
 lemma system_step_keeps_replication_group:
@@ -4838,7 +4215,7 @@ lemma system_step_preserves_relocation_ok:
   shows "system_relocation_ok st'"
   using step
 proof (cases rule: system_step.cases)
-  case (sys_relocation_block_operations source target permits')
+  case (sys_relocation_block_operations source target rr permits')
   then show ?thesis
     using inv
     by (auto simp: system_relocation_ok_def begin_block_operations_def split: if_splits)
@@ -4905,11 +4282,18 @@ next
   with inv sys_tracker_activate_primary show ?thesis
     by (auto simp: system_relocation_ok_def split: option.splits)
 next
-  case (sys_tracker_begin_mark_in_sync allocation_id local_checkpoint tracker' waiting)
+  case (sys_recovery_initiate_tracking aid rr tracker')
+  then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    "rt_handoff_in_progress tracker' = rt_handoff_in_progress (sys_tracker st)"
+    using initiate_tracking_keeps(5,6) by blast+
+  with inv sys_recovery_initiate_tracking show ?thesis
+    by (simp add: system_relocation_ok_def)
+next
+  case (sys_recovery_mark_in_sync aid rr tracker' waiting)
   then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
     "rt_handoff_in_progress tracker' = rt_handoff_in_progress (sys_tracker st)"
     using begin_mark_keeps_flags by blast+
-  with inv sys_tracker_begin_mark_in_sync show ?thesis
+  with inv sys_recovery_mark_in_sync show ?thesis
     by (simp add: system_relocation_ok_def)
 next
   case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
@@ -4919,7 +4303,7 @@ next
   with inv sys_tracker_lcp_may_notify show ?thesis
     by (simp add: system_relocation_ok_def)
 next
-  case (sys_tracker_update_from_master version in_sync_ids initializing_ids tracker')
+  case (sys_tracker_update_from_master version tracker')
   then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)
              \<and> rt_handoff_in_progress tracker' = rt_handoff_in_progress (sys_tracker st)"
     using update_from_master_keeps_flags by blast
@@ -4987,6 +4371,446 @@ proof -
       with active show False by simp
     qed
   qed
+qed
+
+subsection \<open>Peer recovery (M96, FIDELITY_GAPS A4)\<close>
+
+text \<open>
+  Every allocation id the system refers to was assigned by the master, so the
+  fresh id of a new copy (\<^verbatim>\<open>AllocationId.newInitializing\<close>) is unknown to the
+  tracker, the routing, the recoveries and the relocation.
+\<close>
+
+definition system_allocation_ids :: "system_state \<Rightarrow> allocation_id set" where
+  "system_allocation_ids st =
+     known_allocation_ids (sys_tracker st) \<union> routing_ids (sys_routing st)
+     \<union> set_option (sys_primary_aid st) \<union> dom (sys_recoveries st)
+     \<union> rel_target ` set_option (sys_relocation st) \<union> sys_peer_allocations st"
+
+definition system_used_ok :: "system_state \<Rightarrow> bool" where
+  "system_used_ok st \<longleftrightarrow> system_allocation_ids st \<subseteq> sys_used_allocations st"
+
+text \<open>
+  The copies some part of the system treats as in-sync: in-sync or pending in
+  the acting primary's tracker, in-sync in the master's routing or its
+  primary, the acting primary, and the target of a relocation in progress.
+\<close>
+
+definition system_in_sync_ids :: "system_state \<Rightarrow> allocation_id set" where
+  "system_in_sync_ids st =
+     rt_in_sync (sys_tracker st) \<union> rt_pending_in_sync (sys_tracker st)
+     \<union> routing_in_sync_ids (sys_routing st)
+     \<union> set_option (sys_primary_aid st) \<union> rel_target ` set_option (sys_relocation st)"
+
+lemma system_in_sync_ids_subset: "system_in_sync_ids st \<subseteq> system_allocation_ids st"
+  using routing_in_sync_ids_subset[of "sys_routing st"]
+  by (auto simp: system_in_sync_ids_def system_allocation_ids_def known_allocation_ids_def)
+
+lemma system_used_ok_fresh:
+  assumes "system_used_ok st" and "aid \<notin> sys_used_allocations st"
+  shows "aid \<notin> system_allocation_ids st" and "aid \<notin> system_in_sync_ids st"
+  using assms system_in_sync_ids_subset[of st] by (auto simp: system_used_ok_def)
+
+text \<open>
+  A4: a copy the master allocated as a replica or as a relocation target is
+  treated as in-sync anywhere only once its own recovery has asked the acting
+  primary to mark it in-sync (\<^verbatim>\<open>RecoverySourceHandler.java:1189-1201\<close>).
+\<close>
+
+definition system_peer_recovery_ok :: "system_state \<Rightarrow> bool" where
+  "system_peer_recovery_ok st \<longleftrightarrow>
+     (\<forall>aid \<in> sys_peer_allocations st \<inter> system_in_sync_ids st.
+        \<exists>rr. sys_recoveries st aid = Some rr \<and> recovery_marked rr)"
+
+lemma system_peer_recovery_initial:
+  "system_used_ok (system_initial required initial_gcp term initial_cs)"
+  "system_peer_recovery_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp_all add: system_used_ok_def system_peer_recovery_ok_def system_allocation_ids_def
+                    system_in_sync_ids_def system_initial_def replication_tracker_initial_def
+                    known_allocation_ids_def routing_ids_def routing_in_sync_ids_def
+                    shard_routing_initial_def)
+
+lemma system_apply_primary_write_preserves_allocation_fields:
+  "sys_routing (system_apply_primary_write req pt st) = sys_routing st"
+  "sys_primary_aid (system_apply_primary_write req pt st) = sys_primary_aid st"
+  "sys_recoveries (system_apply_primary_write req pt st) = sys_recoveries st"
+  "sys_used_allocations (system_apply_primary_write req pt st) = sys_used_allocations st"
+  "sys_peer_allocations (system_apply_primary_write req pt st) = sys_peer_allocations st"
+  by (simp_all add: system_apply_primary_write_def Let_def split: prod.splits)
+
+lemma system_apply_replica_permit_preserves_allocation_fields:
+  "sys_routing (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_routing st"
+  "sys_primary_aid (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_primary_aid st"
+  "sys_relocation (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_relocation st"
+  "sys_used_allocations (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_used_allocations st"
+  "sys_peer_allocations (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_peer_allocations st"
+  by (simp_all add: system_apply_replica_permit_def Let_def split: prod.splits)
+
+text \<open>
+  A step keeps both invariants if the ids it adds anywhere (\<open>N\<close>) are recorded
+  as used, the peer allocations it adds (\<open>P\<close>) are not treated as in-sync, every
+  copy it starts treating as in-sync (\<open>M\<close>) has a marked recovery if it is a
+  peer allocation, and no recovery stops being marked.
+\<close>
+
+lemma system_peer_recovery_step_intro:
+  assumes used: "system_used_ok st"
+    and peer: "system_peer_recovery_ok st"
+    and ids: "system_allocation_ids st' \<subseteq> system_allocation_ids st \<union> N"
+    and used': "sys_used_allocations st \<union> N \<subseteq> sys_used_allocations st'"
+    and peers: "sys_peer_allocations st' \<subseteq> sys_peer_allocations st \<union> P"
+    and fresh: "P \<inter> system_in_sync_ids st' = {}"
+    and in_sync: "system_in_sync_ids st' \<subseteq> system_in_sync_ids st \<union> M"
+    and new_marked: "\<And>aid. aid \<in> M \<Longrightarrow> aid \<in> sys_peer_allocations st \<Longrightarrow>
+                       \<exists>rr. sys_recoveries st' aid = Some rr \<and> recovery_marked rr"
+    and mono: "\<And>aid rr. sys_recoveries st aid = Some rr \<Longrightarrow> recovery_marked rr \<Longrightarrow>
+                 \<exists>rr'. sys_recoveries st' aid = Some rr' \<and> recovery_marked rr'"
+  shows "system_used_ok st' \<and> system_peer_recovery_ok st'"
+proof
+  show "system_used_ok st'"
+    using used ids used' by (auto simp: system_used_ok_def)
+  show "system_peer_recovery_ok st'"
+    unfolding system_peer_recovery_ok_def
+  proof
+    fix aid
+    assume a: "aid \<in> sys_peer_allocations st' \<inter> system_in_sync_ids st'"
+    with peers fresh have pa: "aid \<in> sys_peer_allocations st" by blast
+    from a in_sync have "aid \<in> system_in_sync_ids st \<or> aid \<in> M" by blast
+    then show "\<exists>rr. sys_recoveries st' aid = Some rr \<and> recovery_marked rr"
+    proof
+      assume "aid \<in> system_in_sync_ids st"
+      with pa peer obtain rr where "sys_recoveries st aid = Some rr" "recovery_marked rr"
+        by (auto simp: system_peer_recovery_ok_def)
+      then show ?thesis by (rule mono)
+    next
+      assume "aid \<in> M"
+      then show ?thesis using pa by (rule new_marked)
+    qed
+  qed
+qed
+
+lemma system_step_preserves_peer_recovery:
+  assumes used: "system_used_ok st"
+    and peer: "system_peer_recovery_ok st"
+    and step: "system_step st st'"
+  shows "system_used_ok st' \<and> system_peer_recovery_ok st'"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_master_initialize_replica p aid)
+  then have fr: "aid \<notin> system_in_sync_ids st"
+    using used by (simp add: system_used_ok_fresh)
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{aid}" and P = "{aid}" and M = "{}"])
+       (use sys_master_initialize_replica fr in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_recovery_start aid source)
+  then have k: "aid \<in> known_allocation_ids (sys_tracker st)"
+    by (auto simp: known_allocation_ids_def)
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_recovery_start k in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_recovery_initiate_tracking aid rr tracker')
+  then have it: "initiate_tracking aid (sys_tracker st) = Some tracker'" by simp
+  note s = initiate_tracking_sets[OF it]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_recovery_initiate_tracking s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def recovery_marked_def\<close>)
+next
+  case (sys_recovery_mark_in_sync aid rr tracker' waiting)
+  then have bm: "begin_mark_allocation_in_sync aid
+                   (lcp_processed_checkpoint (res_lcp (sys_replicas st aid))) (sys_tracker st) =
+                   Some (tracker', waiting)" by simp
+  note s = begin_mark_sets[OF bm]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{aid}"])
+       (use sys_recovery_mark_in_sync s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_recovery_finalize aid rr)
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_recovery_finalize in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_recovery_done aid rr)
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_recovery_done in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_recovery_fail aid rr)
+  note s = interrupt_sets[of aid "sys_tracker st"]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_recovery_fail s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_master_start_replica aid rr)
+  then have "aid \<in> srv_assigned (sys_routing st)"
+    by (simp add: system_initializing_copies_def)
+  note s = start_replica_ids[OF this]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{aid}"])
+       (use sys_master_start_replica s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def recovery_marked_def\<close>)
+next
+  case (sys_start_promotion aid)
+  note s = tracker_as_replica_sets[of "res_global_checkpoint (sys_replicas st aid)"
+             "sys_tracker st"]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_start_promotion s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def
+                      system_hand_over_primary_def routing_ids_def routing_in_sync_ids_def\<close>)
+next
+  case (sys_promotion_activate pps aid terms' permits' tracker1 tracker')
+  then have act: "activate_primary_mode aid (lcp_processed_checkpoint (pes_lcp (sys_primary st)))
+                    (sys_tracker st) = Some tracker1"
+    and nt: "update_local_checkpoint_may_notify aid
+               (lcp_processed_checkpoint (fill_seq_no_gaps_lcp (pes_lcp (sys_primary st))))
+               tracker1 = Some tracker'" by simp_all
+  note s1 = activate_primary_sets[OF act] and s2 = notify_sets[OF nt]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_promotion_activate s1 s2 in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_master_start_relocation source target)
+  then have fr: "target \<notin> system_in_sync_ids st"
+    using used by (simp add: system_used_ok_fresh)
+  note s = start_primary_relocation_ids[of target "sys_routing st"]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{target}" and P = "{target}" and M = "{}"])
+       (use sys_master_start_relocation fr s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_relocation_block_operations source target rr permits')
+  then have tr: "target \<in> routing_ids (sys_routing st)"
+    by (simp add: routing_ids_def)
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{target}"])
+       (use sys_relocation_block_operations tr in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def recovery_marked_def\<close>)
+next
+  case (sys_relocation_drain rel permits')
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_relocation_drain in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_relocation_start_handoff rel source tracker')
+  then have "start_relocation_handoff (sys_tracker st) = Some tracker'
+             \<or> abort_relocation_handoff (sys_tracker st) = Some tracker'" by simp
+  note s = handoff_sets[OF this]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_relocation_start_handoff s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_relocation_complete_handoff rel source)
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_relocation_complete_handoff in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def
+                      system_complete_relocation_handoff_def\<close>)
+next
+  case (sys_relocation_abort_handoff rel tracker' permits')
+  then have "start_relocation_handoff (sys_tracker st) = Some tracker'
+             \<or> abort_relocation_handoff (sys_tracker st) = Some tracker'" by simp
+  note s = handoff_sets[OF this]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_relocation_abort_handoff s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_relocation_fail_blocked rel permits')
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_relocation_fail_blocked in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_relocation_fail_drained rel permits')
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_relocation_fail_drained in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_master_complete_relocation target rr)
+  note s = complete_primary_relocation_ids[of "sys_routing st"]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{target}"])
+       (use sys_master_complete_relocation s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def recovery_marked_def\<close>)
+next
+  case (sys_assign_shard_copy aid cp)
+  then have fr: "aid \<notin> sys_peer_allocations st"
+    using used system_used_ok_fresh(1)[of st aid]
+    by (auto simp: system_allocation_ids_def)
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{aid}" and P = "{}" and M = "{aid}"])
+       (use sys_assign_shard_copy fr in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def routing_ids_def
+                      routing_in_sync_ids_def add_in_sync_def clear_pending_in_sync_def
+                      update_local_checkpoint_def Let_def\<close>)
+next
+  case (sys_master_promote_replica aid)
+  note s = promote_replica_ids[of aid "sys_routing st"]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_master_promote_replica s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def routing_ids_def
+                      routing_in_sync_ids_def\<close>)
+next
+  case (sys_fail_shard_copy aid modify_step outcome)
+  note s = fail_shard_copy_ids[of aid modify_step outcome "sys_routing st"]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_fail_shard_copy s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_fail_node_copies aids modify_step outcome)
+  note s = fail_node_copies_ids[of aids modify_step outcome "sys_routing st"]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_fail_node_copies s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_unassign_shard_copy aid modify_step outcome)
+  note s = unassign_shard_copy_ids[of aid modify_step outcome "sys_routing st"]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_unassign_shard_copy s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
+  then have act: "activate_primary_mode primary_aid local_checkpoint (sys_tracker st) =
+                    Some tracker'" by simp
+  note s = activate_primary_sets[OF act]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_tracker_activate_primary s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def routing_ids_def
+                      routing_in_sync_ids_def\<close>)
+next
+  case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
+  then have nt: "update_local_checkpoint_may_notify allocation_id local_checkpoint
+                   (sys_tracker st) = Some tracker'" by simp
+  note s = notify_sets[OF nt]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_tracker_lcp_may_notify s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_tracker_update_from_master version tracker')
+  then have uf: "update_from_master version (rt_in_sync (srv_tracker (sys_routing st)))
+                   (system_initializing_copies st) (sys_tracker st) = Some tracker'" by simp
+  note s = update_from_master_sets[OF uf]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_tracker_update_from_master s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def routing_ids_def
+                      routing_in_sync_ids_def system_initializing_copies_def\<close>)
+next
+  case (sys_replication_complete_mark_stale w rop aid rop')
+  note s = remove_in_sync_sets[of aid "sys_tracker st"]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_replication_complete_mark_stale s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_replication_complete_fail_shard w rop aid rop')
+  note s = remove_in_sync_sets[of aid "sys_tracker st"]
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_replication_complete_fail_shard s in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  then show ?thesis
+    using used peer
+    by (simp add: system_used_ok_def system_peer_recovery_ok_def system_allocation_ids_def
+                  system_in_sync_ids_def system_apply_replica_permit_preserves_allocation_fields
+                  system_apply_replica_permit_preserves_tracker
+                  system_apply_replica_permit_preserves_recovery)
+qed (use used peer in \<open>simp_all add: system_used_ok_def system_peer_recovery_ok_def
+                                     system_allocation_ids_def system_in_sync_ids_def
+                                     system_set_cs_observer_def
+                                     system_apply_primary_write_preserves_allocation_fields
+                                     system_apply_primary_write_preserves_tracker
+                                     system_apply_primary_write_preserves_permits\<close>)
+
+lemma system_reachable_peer_recovery:
+  "system_reachable st \<Longrightarrow> system_used_ok st \<and> system_peer_recovery_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def using system_peer_recovery_initial by auto
+next
+  case (reachable_step state state')
+  then show ?case using system_step_preserves_peer_recovery by blast
+qed
+
+text \<open>
+  A4 (M96), under reachability alone: a replica or relocation target is
+  in-sync or pending in the acting primary's tracker, in-sync in the master's
+  routing, the routing's primary or the acting primary only after its own
+  recovery reached the mark-in-sync request.
+\<close>
+
+theorem peer_copy_in_sync_only_after_recovery:
+  assumes "system_reachable st"
+    and "aid \<in> sys_peer_allocations st"
+    and "aid \<in> rt_in_sync (sys_tracker st) \<or> aid \<in> rt_pending_in_sync (sys_tracker st)
+         \<or> aid \<in> rt_in_sync (srv_tracker (sys_routing st))
+         \<or> srv_primary (sys_routing st) = Some aid \<or> sys_primary_aid st = Some aid"
+  shows "\<exists>rr. sys_recoveries st aid = Some rr \<and> recovery_marked rr"
+proof -
+  have "system_peer_recovery_ok st"
+    using system_reachable_peer_recovery[OF assms(1)] by simp
+  moreover from assms(3) have "aid \<in> system_in_sync_ids st"
+    by (auto simp: system_in_sync_ids_def routing_in_sync_ids_def)
+  ultimately show ?thesis
+    using assms(2) by (auto simp: system_peer_recovery_ok_def)
 qed
 
 end

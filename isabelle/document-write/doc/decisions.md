@@ -373,3 +373,131 @@ promotion's term bump (one step under the block, D22), the replica-side term
 bump (the model keeps one term pair per shard, A9) and index-level actions
 such as close and add-block verification (`acquireAllPrimaryOperationsPermits`).
 Those are out of scope and only delay operations.
+
+## D31 — A recovery copies the primary engine when tracking starts
+
+(Agent, M96, unattended.) Java's source copies files or skips them (phase 1),
+starts tracking the target under a primary permit, then samples `endingSeqNo`
+and replays the operations up to it (phase 2,
+`RecoverySourceHandler.java:306-318`). Every operation the primary processes
+after tracking starts reaches the target by replication, and every earlier
+one is in the files or in phase 2. `sys_recovery_initiate_tracking` does
+phases 1 and 2 in the tracking step: the target's `sys_replicas` engine
+becomes `replica_engine_of_primary` of the primary engine (version map,
+checkpoint tracker, MSU, Lucene) with the tracker's GCP. So the target holds
+exactly what the primary processed, as Java's target does once phase 2
+finishes with a complete history. The model leaves out the file/operations
+choice, retention leases, the history check, the target's translog, commit
+and persisted GCP (A5), and recoveries that fail midway, which become
+`sys_recovery_fail`. Between tracking and the mark the target can lag:
+replication to it is the normal replica path, so the mark's checkpoint (the
+target engine's processed checkpoint) can be below the GCP and the mark can
+wait.
+
+## D32 — Recovery steps check what the source node knows
+
+(Agent, M96, unattended.) Java's source checks the target against the
+routing table its tracker last applied, once, under a primary permit when
+the recovery starts (`RecoverySourceHandler.java:181-196`), and delays the
+recovery if the target is not listed. Later steps check only node-local
+state: `initiateTracking` throws for an id the tracker does not know ("can
+happen if replica was removed from cluster but recovery process is unaware
+of it yet", `ReplicationTracker.java:1231-1235`), and `markAllocationIdAsInSync`
+needs a checkpoint entry. `sys_recovery_start` needs the tracker to know the
+target, which it does only after applying a routing that lists the target as
+initializing (`sys_tracker_update_from_master`, D35). It also needs the
+source to be the acting primary and the routing primary, serving, in primary
+mode, with a permit available. Tracking, mark and finalize need the source to
+be the acting primary, and the tracker functions refuse unknown ids. The
+master's routing is read again only by `sys_master_start_replica` and
+`sys_master_complete_relocation`. M96's plan asked for "a recovery whose
+target the routing no longer lists as initializing can only fail". That is
+false in Java (the source acts until it applies the change) and in the model,
+so it was dropped. Instead, a copy the master failed or unassigned is never
+started, and the next `update_from_master` drops it from the source's
+tracker.
+
+## D33 — One recovery per allocation id; failure is final
+
+(Agent, M96, unattended.) `sys_recoveries` maps a target id to its recovery,
+and `sys_recovery_start` needs no entry for the id. `sys_recovery_fail` sets
+`prc_failed` at any phase before done and keeps the phase, so a failed
+recovery that asked for its mark is still `recovery_marked`. The tracker may
+still list that copy as in-sync or pending, and the invariant needs a
+recovery for it. Java's target retries a recovery for the same allocation id
+after some failures (`PeerRecoveryTargetService.retryRecovery:248-270`,
+`resetRecovery`). A recovery that fails for good fails the shard, and the
+master allocates a new copy with a fresh id. The model has only the second
+path: the master fails the copy and initializes another. A retried Java
+recovery repeats the same phases on the same node, so the model reaches the
+same tracker and engine states under another id, with one more routing
+change (O10). A failed or aborted relocation does not fail the target's
+recovery (O11).
+
+## D34 — Fresh allocation ids, tracked by two ghost sets
+
+(Agent, M96, unattended.) Java gives every new copy a fresh allocation id
+(`AllocationId.newInitializing()`, also when a replica is reinitialized,
+`ShardRouting.reinitializeReplicaShard:645-664`). The ghost
+`sys_used_allocations` holds every id the master ever assigned.
+`sys_master_initialize_replica`, `sys_master_start_relocation` and
+`sys_assign_shard_copy` need an id outside it, which stands in for UUID
+uniqueness and is the only guard that reads it. `system_used_ok`
+(reachable) says every id the tracker, routing, recoveries, relocation or
+acting primary mention is used, so a fresh id is unknown everywhere. The
+ghost `sys_peer_allocations` holds the ids assigned as replicas or
+relocation targets. These are the copies whose in-sync entries must come
+from a recovery (`system_peer_recovery_ok`). No guard reads it. Until M97,
+`sys_assign_shard_copy` assigns only when the routing has no primary, and
+only fresh ids; D19's retirement is unchanged.
+
+## D35 — The acting primary applies the master's current routing
+
+(Agent, M96, unattended.) `sys_tracker_update_from_master` passes the master's
+in-sync set and its initializing copies (assigned, not serving, not failed)
+to `update_from_master` at a free version. A version not above the applied
+one changes nothing. Java applies the cluster states the master publishes,
+in order, each with its own routing (`IndexShard.updateShardState`,
+`ReplicationTracker.updateFromMaster:1158-1219`). The step can be taken at
+any time, so a lagging node is covered. But the routing applied is always
+the current one, so a node cannot apply an older published routing after the
+master has moved on (O12). Failing a routing primary fails its initializing
+replicas too (`copies_failed_with`, `RoutingNodes.failShard:637-663`),
+because they were recovering from it.
+
+## D36 — The mark needs a permit to start but holds none while it waits
+
+(Agent, M96, unattended.) Java runs `markAllocationIdAsInSync` under a primary
+permit and waits inside it until the target's checkpoint reaches the GCP
+(`RecoverySourceHandler.java:1189-1201`,
+`ReplicationTracker.markAllocationIdAsInSync:1248-1300`). A relocation's
+block therefore waits for the mark. `sys_recovery_mark_in_sync` needs
+`permit_available` and leaves the copy pending if it is behind. The wait is
+the tracker's pending set, not a held permit. `start_relocation_handoff`
+refuses while any copy is pending, so a handoff cannot overtake a pending
+mark; the block and drain can, and they only delay. A promotion's handover
+gives the promoted copy a replica-mode tracker (`tracker_as_replica`) with
+nothing pending, like the promoted copy's own tracker in Java. The
+relocation target takes over a tracker with nothing pending.
+`sys_recovery_finalize` has no permit guard. Java's finalize takes one more
+permit, for `updateGlobalCheckpointForShard` (`:1210-1219`), which the model
+leaves out because its tracker keeps no per-copy global checkpoints, and
+that permit only delays. Tracking also needs an available permit
+(`:312-315`). `update_local_checkpoint_may_notify`
+refuses unknown ids, where Java ignores them
+(`ReplicationTracker.java:1332-1336`): an ignored update changes nothing, so
+the reachable states are the same. Start, tracking and mark refuse retired
+ids, and start refuses the source's own id.
+
+## D37 — A target's post-recovery leaves the primary's listeners alone
+
+(Agent, M96, unattended.) Before M96, `sys_recovery_post_recovery` enabled
+the primary's refresh listeners when the shared recovery finished, and
+`system_guarantee_holds` included `system_listeners_allowed_after_recovery`
+(once that recovery reached post-recovery, the primary's listeners were
+enabled). In Java a target's `postRecovery` acts on the target shard's own
+listeners (`RecoveryTarget.markAsDone:293-300`). M96 removes the step and the
+conjunct; `system_guarantee_holds` is now `system_gcp_ok` and
+`primary_terms_well_formed`. The acting primary enables its own listeners in
+`sys_primary_post_recovery`. A replica's own searcher and listeners are not
+modelled (B18).
