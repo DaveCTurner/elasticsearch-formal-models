@@ -142,6 +142,7 @@ Not a substitute for theory text.
 | Guarantee | Processed seqno ⇒ skip; version map unchanged. |
 | Guarantee | Stale vs newer live ⇒ keep newer live entry. |
 | Guarantee | Apply updates live version; no ifSeqNo on replica ops. |
+| Guarantee | A replica apply step marks the op's seqno processed and keeps every seqno processed before (M93). |
 | Rely | LCP processed prefix; Live_Version_Map. |
 
 ## Replication_Tracker (M10 / M63)
@@ -155,6 +156,7 @@ Not a substitute for theory text.
 | Guarantee | Handoff/relocated ⇒ `try_add_in_sync` / LCP update / mark-pending refuse. |
 | Guarantee | Wait/notify (M64): behind GCP ⇒ pending wait; LCP catch-up promotes + clears pending; interrupt clears pending and recomputes GCP. |
 | Guarantee | CS update (M65): allowed during handoff; primary refuses fabricated in-sync IDs; removes unknown aids from pending/checkpoints. |
+| Guarantee | In-sync growth (M93): only activate-primary (its id), begin-mark and notify (the id named) and CS update (ids it lists) add in-sync ids; handoff steps and interrupt keep the set. |
 | Rely | Callers maintain in-sync checkpoint map completeness. |
 
 ## Replication_Operation (M11 / M68)
@@ -162,10 +164,10 @@ Not a substitute for theory text.
 | Role | Claim |
 | --- | --- |
 | Guarantee | Ack requires primary applied. |
-| Guarantee | Ack requires replica success count ≥ required replicas. |
-| Guarantee | PendingActions (M68): ack requires finished ∧ ¬failed; no ack while pending. |
-| Guarantee | Last pending complete finishes; fail_pending blocks finish. |
-| Rely | Primary apply success from Primary_Write / Replica_Apply path. |
+| Guarantee | Per-copy state (M93): `mark_primary_applied targets unavailable` makes each target replica-pending and each unavailable in-sync copy mark-stale-pending; may ack iff primary applied, not failed and no copy pending (`replication_may_ack_iff`). |
+| Guarantee | A copy step applies only to a pending copy of that kind; a replica failure moves the copy to fail-shard-pending; completing fail-shard or mark-stale resolves it as removed and does not fail the operation; only no-longer-primary fails it. |
+| Guarantee | Copy steps keep the targets and the unavailable set; once may-ack holds, no copy step applies (`may_ack_blocks_copy_steps`). |
+| Rely | System samples the group from the tracker and routing; a replica success comes with the replica apply (M93). |
 
 ## Realtime_Get (M12)
 
@@ -247,7 +249,8 @@ Not a substitute for theory text.
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | `system_guarantee_holds` — listeners after recovery post; ack ⇒ primary applied. |
+| Guarantee | `system_guarantee_holds` — listeners after recovery post (ack facts are in `system_replication_ok` since M93). |
+| Guarantee | Replication (M93): one operation per accepted write, created at primary completion with the group in-sync − routing primary (assigned copies are targets, the rest are marked stale); a success applies the write on that copy's engine; fail-shard / mark-stale completion removes the copy from in-sync and retires its id; tracker steps never re-add a retired id; reachable invariant `system_replication_ok`. |
 | Guarantee | Initial system satisfies the composition guarantee. |
 | Guarantee | Recovery fail preserves tracker/replication and listeners-allowed predicate. |
 | Guarantee | Failed/thrown promotion bump is a no-op on `sys_promotion`. |
@@ -355,6 +358,15 @@ Not a substitute for theory text.
 | --- | --- |
 | Guarantee | `acked_refreshed_search_visible_on_reachable` (M91) — on reachable states, every write acked and covered by a later EXTERNAL refresh since the last crash: EXTERNAL search returns its result unless a later write to the same id was accepted. |
 | Guarantee | IMMEDIATE refresh after index exposes doc on EXTERNAL. |
+
+## Safety / ack and replication group (M93, FIDELITY_GAPS A3)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | `acked_write_replicated_or_removed` — on reachable states, an acked write's operation may ack, and every copy in its sampled group has processed the write's seqno on its own engine or was removed from in-sync by the master and retired. |
+| Guarantee | `acked_write_on_in_sync_copies` — every sampled copy still in-sync has processed an acked write. |
+| Guarantee | `system_step_ack_event` — a write is acked only by a step where `system_ack_ok st w` holds; `no_ack_right_after_mark_primary` — not right after the primary op while any other in-sync copy exists. |
+| Rely | Copies that become in-sync after the group was sampled are not covered (B11, B12); acks since the last crash (A6). |
 
 ## Safety / Phase-F independence (M24)
 

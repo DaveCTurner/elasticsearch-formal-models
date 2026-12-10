@@ -4,6 +4,10 @@ Index of modelling decisions. Newest first in the index; full text below.
 
 | Id | Title | Settled |
 | --- | --- | --- |
+| D21 | A3 closed after M93; copies that join in-sync later move to B11/B12 | after M93 (agent, D16) |
+| D20 | One replica engine per allocation id | M93 (agent, D16) |
+| D19 | Allocation ids are never reused; failed copies retire | M93 (agent, D16) |
+| D18 | One replication operation per write, one state per copy | M93 (agent, D16) |
 | D17 | A2 closed after M92; cross-crash (seqno, term) reuse moves to A6 | after M92 |
 | D16 | Unattended mode: agent decides, logs here and in JAVA_ISSUES | after M92 |
 | D15 | Crash semantics required for A6 | after M91 |
@@ -141,3 +145,56 @@ and restarts seqnos from the captured baseline, the same (seqno, term) can name
 two writes across a crash; Java avoids this by re-assigning the restarted copy
 as primary with a higher term. Fixing that, and re-proving T3 over a history a
 crash does not clear, is A6 (same pattern as D14).
+
+## D18 — One replication operation per write, one state per copy
+
+(Agent, M93, unattended.) Java creates a `ReplicationOperation` per request,
+and several run at once. `handlePrimaryResult` samples the replication group
+after the primary op and takes one listener ref per replication target and
+per unavailable in-sync copy (`ReplicationOperation.java:144-250`). So System
+keeps `sys_replications : write_receipt ⇀ replication_operation`, created by
+`sys_mark_primary_applied` for an accepted write, and `Replication_Operation`
+keeps one state per copy (replica-pending, fail-shard-pending,
+mark-stale-pending, replicated, removed, no-longer-primary) instead of a
+counter. The group is sampled from the tracker's in-sync set and the routing
+view: assigned copies other than the routing primary are targets, the others
+are marked stale. Java's tracked initializing copies are not targets (B11,
+B12). A write-replica failure always goes to fail-shard
+(`TransportWriteAction.java:518-546`); only a no-longer-primary refusal fails
+the operation.
+
+## D19 — Allocation ids are never reused; failed copies retire
+
+(Agent, M93, unattended.) Java allocation ids are fresh UUIDs, and the master
+never puts a failed or stale-marked id back in-sync. When a write's fail-shard
+or mark-stale completes, the copy's id joins the ghost
+`sys_retired_allocations` and leaves `sys_tracker`'s in-sync set in the same
+step. Tracker steps that add in-sync ids refuse retired ones (activate-primary,
+begin-mark, notify, CS update). Java's primary tracker drops the id only when
+it applies the cluster state that removed it, and until then it can apply an
+older state that still lists the id; the model rules that window out. Effect:
+the model's in-sync set can lead Java's local one, so later writes skip the
+failed copy and the GCP can advance earlier. A3's guarantee is stated on the
+master-side removal, which both share.
+
+## D20 — One replica engine per allocation id
+
+(Agent, M93, unattended.) `sys_replicas : allocation_id ⇒ replica_engine_state`
+replaces the single `sys_replica`, so a replica success for write w on copy
+`aid` is the apply of w's own replica op (`replica_op_of_receipt w`: seqno,
+term and version the primary assigned) on `aid`'s engine. Every id starts with
+`replica_engine_initial`; the free `sys_replica_apply aid op` step stays until
+A5 ties replica ops to accepted writes.
+
+## D21 — A3 closed after M93; copies that join in-sync later move to B11/B12
+
+(Agent, M93, unattended, D16.) `acked_write_replicated_or_removed` and
+`acked_write_on_in_sync_copies` meet A3 for the group sampled for the write,
+which is what Java's `ReplicationOperation` is responsible for, and the ack is
+a per-write event that cannot happen right after the primary op while another
+in-sync copy exists. Java covers copies that become in-sync after the sampling
+through recovery (tracking from recovery start, phase-2 replay, in-sync only
+after finalize); the model has none of that (B11, B12), so the stronger
+invariant for every copy in-sync at a later state moves there, as crash
+survival moved to A6 (D14, D17). Listed in
+[open-decisions.md](open-decisions.md) for a second look.

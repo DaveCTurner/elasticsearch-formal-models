@@ -10,8 +10,8 @@ text \<open>
   strengthenings across disruption remain M41–M43.
 \<close>
 
-definition system_acked :: "system_state \<Rightarrow> bool" where
-  "system_acked st \<longleftrightarrow> system_ack_ok st"
+definition system_acked :: "system_state \<Rightarrow> write_receipt \<Rightarrow> bool" where
+  "system_acked st w \<longleftrightarrow> w \<in> sys_acked_writes st"
 
 definition system_refreshed_for :: "system_state \<Rightarrow> document_id \<Rightarrow> bool" where
   "system_refreshed_for st document_id \<longleftrightarrow>
@@ -56,8 +56,8 @@ definition system_occ_match ::
      system_live_seq_no st document_id = Some if_seq_no
      \<and> system_live_primary_term st document_id = Some if_primary_term"
 
-definition reachable_acked :: "system_state \<Rightarrow> bool" where
-  "reachable_acked st \<longleftrightarrow> system_reachable st \<and> system_acked st"
+definition reachable_acked :: "system_state \<Rightarrow> write_receipt \<Rightarrow> bool" where
+  "reachable_acked st w \<longleftrightarrow> system_reachable st \<and> system_acked st w"
 
 definition reachable_refreshed_for :: "system_state \<Rightarrow> document_id \<Rightarrow> bool" where
   "reachable_refreshed_for st document_id \<longleftrightarrow>
@@ -71,9 +71,6 @@ definition reachable_serving_search :: "system_state \<Rightarrow> allocation_id
   "reachable_serving_search st aid \<longleftrightarrow>
      system_reachable st \<and> system_serving_search st aid"
 
-lemma system_acked_implies_ack_ok:
-  "system_acked st \<Longrightarrow> system_ack_ok st"
-  by (simp add: system_acked_def)
 
 lemma system_occ_match_iff_live:
   "system_occ_match st document_id if_seq_no if_primary_term \<longleftrightarrow>
@@ -94,11 +91,12 @@ lemma system_serving_search_implies_realtime:
   using assms by (simp add: system_serving_search_def system_serving_realtime_def)
 
 lemma reachable_acked_implies_guarantee_ack:
-  assumes "reachable_acked st"
-  shows "system_ack_ok st"
+  assumes "reachable_acked st w"
+  shows "\<exists>rop. sys_replications st w = Some rop \<and> replication_may_ack rop"
     and "system_guarantee_holds st"
-  using assms
-  by (simp_all add: reachable_acked_def system_acked_def system_reachable_guarantee)
+  using assms system_reachable_replication_ok[of st]
+  by (auto simp: reachable_acked_def system_acked_def system_reachable_guarantee
+                 system_replication_ok_def)
 
 lemma failed_copy_not_serving_realtime:
   assumes "aid \<in> srv_failed (sys_routing st)"

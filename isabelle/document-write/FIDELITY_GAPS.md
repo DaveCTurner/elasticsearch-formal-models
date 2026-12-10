@@ -8,8 +8,8 @@ references are from the reviewers; the headline structural findings (A1, A2, A4
 below) were re-checked by grep. Items marked *(single reviewer)* were not
 independently re-verified. Nothing was run in Isabelle.
 
-**Status: every gap below is OPEN except A1 (closed after M91) and A2 (closed
-after M92).** *Attempted*
+**Status: every gap below is OPEN except A1 (closed after M91), A2 (closed
+after M92) and A3 (closed after M93).** *Attempted*
 notes record model changes made after the review (M74 onward); an attempt does
 not close a gap. A gap may be marked closed only after its key theorem
 statements are quoted and checked: no premise assumes the conclusion,
@@ -163,7 +163,7 @@ actually mutates) unblocks most of the rest.
 - Closed after M92 (David, 2026-12-10): T3 as stated meets A2; the cross-crash
   case is deferred to A6.
 
-### A3. Ack is a global flag, not an event tied to a write and a replication group — **OPEN**
+### A3. Ack is a global flag, not an event tied to a write and a replication group — **CLOSED** (M93; copies that become in-sync later are B11/B12; crash survival is A6)
 - Model: `System.thy:97-101` (`system_ack_ok`), `sys_mark_primary_applied` (~606)
   is unguarded and independent of any write; `sys_replication` is one object never
   reset; `sys_after_write` is only enabled when `None` and is never reset, so
@@ -195,13 +195,75 @@ actually mutates) unblocks most of the rest.
   guard: `sys_mark_primary_applied` now needs an accepted write receipt and an
   op not yet primary-applied, and binds that receipt; `sys_ack_write` acks only
   the bound receipt; crash resets the replication op.
-- Not met: `system_ack_ok` is still a global flag, not an event tied to a
-  write. `mark_primary_applied` completes the primary's pending action without
-  acquiring one per target, so `replication_may_ack` holds right after
-  `sys_mark_primary_applied` with no replica contacted. Java
+- Before M93 (not met): `system_ack_ok` was still a global flag, not an event
+  tied to a write. `mark_primary_applied` completed the primary's pending
+  action without acquiring one per target, so `replication_may_ack` held right
+  after `sys_mark_primary_applied` with no replica contacted. Java
   (`ReplicationOperation.java:144-293`) acquires a pending listener per
   replication target and per unavailable in-sync copy in `handlePrimaryResult`
   before the coordination listener can be released.
+- Attempted in M93: `Replication_Operation` tracks each copy
+  (`rop_copies`: replica-pending, fail-shard-pending, mark-stale-pending,
+  replicated, removed, no-longer-primary) instead of a pending counter.
+  `mark_primary_applied targets unavailable` takes every copy's ref at once
+  (`ReplicationOperation.java:144-250`); a response, fail-shard, mark-stale or
+  no-longer-primary step needs that copy to be pending; `replication_may_ack` ⟷
+  primary applied ∧ not failed ∧ no copy pending. System runs one operation per
+  write (`sys_replications : write_receipt ⇀ replication_operation`), created
+  by `sys_mark_primary_applied` for an accepted write. It samples the targets
+  (tracker in-sync ∩ routing assigned − routing primary) and the unavailable
+  in-sync copies (in-sync − assigned − routing primary), as
+  `ReplicationGroup.java:33-74` does for in-sync copies. Each allocation id has
+  its own replica engine (`sys_replicas`); `sys_replica_apply_success` runs the
+  write's own replica op (`replica_op_of_receipt w`) on that copy's engine. A
+  replica failure leads to fail-shard (every write-replica failure calls
+  `remoteShardFailed`, `TransportWriteAction.java:518-546`). Completing
+  fail-shard or mark-stale removes the copy from tracker in-sync and retires
+  its allocation id (`sys_retired_allocations`); tracker steps never put a
+  retired id back in-sync (D19). `system_ack_ok st w` reads w's own operation
+  and `sys_ack_write` acks that one write. Reachable invariant
+  `system_replication_ok` (induction over every step). Key statements:
+  `acked_write_replicated_or_removed` (`System.thy`): `system_reachable st ∧ w
+  ∈ sys_acked_writes st ⟹` w's operation may ack, every target has processed
+  w's seqno on its own engine or is retired and out of in-sync, and every
+  unavailable copy is retired and out of in-sync. `acked_write_on_in_sync_copies`
+  (`Safety.thy`): every sampled copy still in-sync has processed w.
+  `system_step_new_replication_group`: the operation a step creates covers
+  exactly tracker in-sync − routing primary, and may ack iff that set is empty;
+  `no_ack_right_after_mark_primary`; `system_step_keeps_replication_group`;
+  `system_step_ack_event` (a write is acked only by a step where
+  `system_ack_ok st w` holds). Non-vacuity: `a3_replication_witnesses` (a
+  reachable two-copy run: the write is not ackable after the primary op; it is
+  acked after the replica applies it; or the replica fails, the master removes
+  it from in-sync, and the write is still acked).
+- Bar check after M93: (1) the reachable theorems' premises are reachability
+  and the ack event; the step lemmas' premises are the step and the write's
+  operation appearing; none is a replication or ack fact. (2) Both reachable
+  theorems follow from `system_replication_ok`, proved over every step. (3) The
+  ack is a per-write event; right after the primary op a write whose sampled
+  group is non-empty cannot be acked; on reachable states every copy that was
+  in-sync (other than the primary) when the group was sampled has applied the
+  write or was removed from in-sync by the master, so every such copy still
+  in-sync has applied it.
+- Limits: (a) a copy that becomes in-sync after the group was sampled is not
+  covered. Java covers it through recovery: copies are tracked from recovery
+  start and tracked initializing copies are replication targets; earlier ops
+  arrive by phase-2 replay. The model's targets omit tracked initializing
+  copies and copies enter in-sync freely (B11, B12). (b) "Applied" means the
+  copy's checkpoint tracker has processed the write's seqno; the free
+  `sys_replica_apply` step can still apply some other op with that seqno (A5,
+  B9). (c) The after-write part of `system_ack_ok` is the single global
+  `sys_after_write` (A7). (d) The model drops the copy from the primary's
+  tracker when the master acknowledges fail-shard or mark-stale; Java's tracker
+  drops it when it applies the next cluster state (D19). (e) The group reads
+  the current routing view, not the routing table the tracker last applied
+  (A9). (f) The operation holds no primary operation permit, so it can span a
+  term bump (A10, B15); `onNoLongerPrimary` does not fail the primary shard
+  (B13). (g) A crash clears operations and acks (A6).
+- Closed after M93 (agent decision D21, unattended mode): the criterion holds
+  for the group Java's `ReplicationOperation` is responsible for; extending it
+  to copies that join in-sync later belongs with recovery and in-sync entry
+  (B11, B12), as crash survival does with A6.
 
 ### A4. Promotion and relocation are unreachable in System — **OPEN**
 - Model: `sys_promotion`/`sys_relocation` start `None` (`System.thy:55-57`); every
@@ -255,8 +317,15 @@ actually mutates) unblocks most of the rest.
 - Attempted (M89): after-write sync marks primary LCP persisted at the
   processed checkpoint (not the seqnos the sync covered); refresh finish with a
   location runs `post_write_refresh` with a free policy.
+- Attempted (M93, for A3): one replica engine per allocation id
+  (`sys_replicas`, D20); `sys_replica_apply_success` for write w on copy `aid`
+  runs w's own replica op (`replica_op_of_receipt w`: the seqno, term and
+  version the primary assigned) on `aid`'s engine. The free
+  `sys_replica_apply aid op` step remains, so a copy can still apply an op no
+  primary accepted.
 - Not met: no replica translog/Lucene or replica after-write; `Replica_success`
-  not gated on replica after-write; after-write `loc` still free (A7).
+  not gated on replica after-write; after-write `loc` still free (A7); free
+  replica ops (above).
 
 ### A6. Crash model is detached; durability claims untested
 - Model: `System.thy:831-841`, `Crash_Durability.thy:28-66`. `sys_crash` resets
@@ -267,7 +336,9 @@ actually mutates) unblocks most of the rest.
   Version map restored to `lvm_initial`, no translog replay.
   Since M90/M91 `sys_crash` also resets the replication op and clears write
   receipts, acks and refresh events (so T1/T2 cover acks since the last
-  crash); the listener searcher is still kept.
+  crash); the listener searcher is still kept. Since M93 it clears every
+  write's replication operation (`sys_replications`); replica engines,
+  the tracker and the retired allocation ids are kept.
 - Java: restart from last commit + translog replay; unsynced ASYNC ops are lost;
   in-flight ops/permits die with the node; crashed primary does not keep serving
   at the old term.
@@ -329,6 +400,11 @@ actually mutates) unblocks most of the rest.
 - Why it matters: "no lost acked writes across failover/recovery/relocation" is
   not stated, let alone proved.
 - Fill: per-allocation-id engine map; one tracker; roles/data move between them.
+- Since M93 (A3) replica engines are per allocation id (`sys_replicas`), but
+  recovery, resync and promotion do not use them yet. The replication group
+  reads the routing view (`srv_assigned`, `srv_primary`), not the routing
+  table `sys_tracker` last applied, and the replica permit is still the
+  shared `sys_permits`.
 
 ### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **OPEN**
 - `sys_primary_write_locked` takes a free `pt`; no `pts_operation`, permit,
@@ -353,6 +429,10 @@ actually mutates) unblocks most of the rest.
   refusal; relocation drain still uses `rel_inflight`, not `sys_permits`; the
   request term is not checked against the pending term separately (the write
   and `bump_terms_under_block` are atomic, B15).
+- Also (M93, A3): a write's replication operation holds no primary operation
+  permit, so its steps can interleave with a term bump. Java holds the permit
+  until the whole `ReplicationOperation` completes, so `blockOperations` waits
+  for it.
 
 ### A11. Message_Bag / A3 is inert
 - `Message_Bag.thy:11` opaque payloads; `drop_message = deliver_message`; no step
@@ -491,6 +571,11 @@ actually mutates) unblocks most of the rest.
   roll/trim (`trimOperationOfPreviousPrimaryTerms`), flush absent. No
   `initiateTracking` before `endingSeqNo` sampling (`:313`), so "writes during
   recovery reach the target" is untestable. No retention-lease create/clone.
+- Carried from A3 (M93): `acked_write_on_in_sync_copies` covers the copies in
+  the group sampled for the write. A copy that becomes in-sync later must have
+  received the write by replication (tracked from recovery start) or by phase-2
+  replay before `markAllocationIdAsInSync`; once recovery and tracking are
+  modelled, re-prove the A3 invariant for every copy in-sync at any later state.
 
 ### B12. Copies enter in-sync/serving at allocation time with arbitrary LCP (High)
 - `sys_assign_shard_copy`, `reassign_shard_copy` (`Shard_Failure.thy:228-250`)
@@ -501,6 +586,10 @@ actually mutates) unblocks most of the rest.
   (`RecoverySourceHandler:1197`) and master adds on `shardStarted`
   (`IndexMetadataUpdater`). `begin_mark_allocation_in_sync` doesn't require a
   known/tracked id.
+- Since M93 (A3): replication targets are in-sync ∩ assigned − routing
+  primary; Java's targets also include tracked initializing copies and
+  relocation targets (`ReplicationGroup.java:47-73`). `update_from_master`
+  still takes a free in-sync set (only retired ids are refused, D19).
 
 ### B13. Master-side failure handling is abstract and lacks term checks (High)
 - `Cluster_State` is `typedecl` with opaque `modify_step`; `fail_shard_copy` has no
@@ -511,6 +600,11 @@ actually mutates) unblocks most of the rest.
   stopping a deposed primary from acking is absent. `sys_*_shard_copy` steps act on
   `sys_routing` directly rather than through `rmw_from_view`, so A13 stale-view
   refusal never gates them.
+- Since M93 (A3): a write's fail-shard / mark-stale completion and its
+  no-longer-primary refusal are nondeterministic choices on the operation, not
+  outcomes of a master task with a term check; completion does not update
+  `sys_routing`, and no-longer-primary does not fail the primary shard
+  (`ReplicationOperation.java:445-490` calls `primary.failShard`).
 
 ### B14. Tracker details (Medium)
 - `update_local_checkpoint` overwrites (can *decrease* LCP, creates entries for

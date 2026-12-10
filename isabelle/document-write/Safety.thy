@@ -303,9 +303,10 @@ qed
 subsection \<open>T2 — acked \<Rightarrow> realtime-get-visible\<close>
 
 text \<open>
-  M90 (FIDELITY_GAPS A1). An ack names a write: \<open>sys_mark_primary_applied\<close>
-  binds an accepted write receipt to the replication operation, and
-  \<open>sys_ack_write\<close> records that receipt once \<open>system_ack_ok\<close> holds. On every
+  M90 (FIDELITY_GAPS A1), M93 (A3). An ack names a write:
+  \<open>sys_mark_primary_applied\<close> creates the replication operation of an accepted
+  write receipt, and \<open>sys_ack_write\<close> records that receipt once
+  \<open>system_ack_ok\<close> holds for it. On every
   reachable state each acked write is visible to the primary's realtime get
   (\<open>system_realtime_get\<close>: version map, then INTERNAL searcher; no EXTERNAL
   refresh): the get returns that write's result, or the result of a later
@@ -342,22 +343,20 @@ corollary acked_index_realtime_get_visible_on_reachable:
 
 theorem ack_ok_realtime_get_visible_on_reachable:
   assumes "system_reachable st"
-    and "system_ack_ok st"
-  shows "\<exists>w. sys_op_write st = Some w
-             \<and> (\<exists>w' \<in> sys_accepted_writes st.
-                  wr_id w' = wr_id w
-                  \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
-                  \<and> system_realtime_get st (wr_id w) = write_get_result w')"
+    and "system_ack_ok st w"
+  shows "\<exists>w' \<in> sys_accepted_writes st.
+           wr_id w' = wr_id w
+           \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+           \<and> system_realtime_get st (wr_id w) = write_get_result w'"
 proof -
   have inv: "system_write_receipts_ok st"
     using assms(1) by (rule system_reachable_write_receipts_ok)
-  have "rop_primary_applied (sys_replication st)"
-    using assms(2) by (simp add: system_ack_ok_def replication_may_ack_def)
-  with inv obtain w where op: "sys_op_write st = Some w"
-    by (auto simp: system_write_receipts_ok_def)
+  obtain rop where "sys_replications st w = Some rop"
+    using system_ack_ok_operation[OF assms(2)] by blast
+  then have "w \<in> dom (sys_replications st)" by (rule domI)
   with inv have "w \<in> sys_accepted_writes st"
-    by (simp add: system_write_receipts_ok_def)
-  with inv op show ?thesis
+    by (auto simp: system_write_receipts_ok_def)
+  with inv show ?thesis
     unfolding system_write_receipts_ok_def by blast
 qed
 
@@ -392,9 +391,10 @@ proof -
     s1\<lparr>sys_permits := (sys_permits s1)\<lparr>op_active := op_active (sys_permits s1) + 1\<rparr>\<rparr>"
   define s3 where "s3 = system_apply_primary_write req t s2"
   define s4 where "s4 =
-    s3\<lparr>sys_replication :=
-          mark_primary_applied (rt_in_sync (sys_tracker s3)) (sys_replication s3),
-        sys_op_write := Some w\<rparr>"
+    s3\<lparr>sys_replications :=
+          (sys_replications s3)(w \<mapsto>
+            mark_primary_applied (system_replication_targets s3)
+              (system_unavailable_in_sync s3) replication_operation_initial)\<rparr>"
   define s5 where "s5 = s4\<lparr>sys_acked_writes := insert w (sys_acked_writes s4)\<rparr>"
   have r0: "system_reachable s0"
     unfolding s0_def
@@ -415,11 +415,11 @@ proof -
   have s2_simps:
     "sys_held_doc_ids s2 = {d}" "op_active (sys_permits s2) = 1"
     "sys_terms s2 = primary_terms_initial t" "sys_primary s2 = primary_engine_initial"
-    "sys_replication s2 = replication_operation_initial {}"
+    "sys_replications s2 = Map.empty" "rt_in_sync (sys_tracker s2) = {}"
     "sys_after_write s2 = None" "sys_durability s2 = Durability_async"
     "sys_accepted_writes s2 = {}" "sys_acked_writes s2 = {}"
     by (simp_all add: s2_def s1_def s0_def system_initial_def
-                      operation_permits_initial_def)
+                      operation_permits_initial_def replication_tracker_initial_def)
   have "system_step s2 s3"
     unfolding s3_def
   proof (rule sys_primary_write_locked)
@@ -444,26 +444,26 @@ proof -
     by (simp add: s3_def w_def s2_simps primary_engine_initial_def lcp_initial_def
                   no_ops_performed_def)
   have s3_simps:
-    "sys_replication s3 = replication_operation_initial {}"
+    "sys_replications s3 = Map.empty" "rt_in_sync (sys_tracker s3) = {}"
     "sys_after_write s3 = None" "sys_durability s3 = Durability_async"
     "sys_acked_writes s3 = {}"
     by (simp_all add: s3_def s2_simps system_apply_primary_write_preserves_replication
                       system_apply_primary_write_preserves_receipt_fields
                       system_apply_primary_write_preserves_after_write
-                      system_apply_primary_write_preserves_durability)
+                      system_apply_primary_write_preserves_durability
+                      system_apply_primary_write_preserves_tracker)
   have "system_step s3 s4"
     unfolding s4_def
-    by (rule sys_mark_primary_applied)
-       (simp_all add: acc3 s3_simps replication_operation_initial_def)
+    by (rule sys_mark_primary_applied) (simp_all add: acc3 s3_simps)
   with r3 have r4: "system_reachable s4"
     by (rule document_write_system.reachable_step)
-  have ack4: "system_ack_ok s4"
-    by (simp add: s4_def s3_simps system_ack_ok_def replication_may_ack_def
-                  mark_primary_applied_def complete_pending_action_def
-                  replication_operation_initial_def Let_def)
+  have ack4: "system_ack_ok s4 w"
+    by (simp add: s4_def s3_simps system_ack_ok_def mark_primary_applied_may_ack_iff
+                  system_replication_targets_def system_unavailable_in_sync_def
+                  replication_operation_initial_def)
   have "system_step s4 s5"
     unfolding s5_def
-    by (rule sys_ack_write[OF ack4]) (simp add: s4_def)
+    by (rule sys_ack_write[OF ack4])
   with r4 have r5: "system_reachable s5"
     by (rule document_write_system.reachable_step)
   have acked5: "w \<in> sys_acked_writes s5"
@@ -954,30 +954,371 @@ lemma system_reachable_pending_ge_operation_term:
         primary_terms_well_formed_def by auto
 
 lemma system_no_silent_ack_while_pending:
-  assumes "\<not> rop_finished (sys_replication st)"
-  shows "\<not> system_ack_ok st"
-  using assms by (simp add: system_ack_ok_def no_ack_while_pending)
+  assumes "sys_replications st w = Some rop"
+    and "\<not> rop_finished rop"
+  shows "\<not> system_ack_ok st w"
+  using assms by (simp add: system_ack_ok_def replication_may_ack_def)
 
 lemma system_request_without_after_write_blocks_ack:
   assumes "sys_durability st = Durability_request"
     and "sys_after_write st = None"
-  shows "\<not> system_ack_ok st"
+  shows "\<not> system_ack_ok st w"
   using assms by (simp add: system_ack_ok_def)
 
 lemma system_ack_requires_primary_applied:
-  assumes "system_ack_ok st"
-  shows "rop_primary_applied (sys_replication st)"
-  using assms by (simp add: system_ack_ok_def ack_requires_primary_applied)
+  assumes "system_ack_ok st w"
+  shows "\<exists>rop. sys_replications st w = Some rop \<and> rop_primary_applied rop
+           \<and> rop_finished rop \<and> \<not> rop_failed rop"
+  using system_ack_ok_operation[OF assms]
+  by (auto simp: replication_may_ack_def rop_finished_def)
 
-lemma system_guarantee_no_silent_ack:
-  assumes "system_guarantee_holds st"
-    and "system_ack_ok st"
-  shows "rop_primary_applied (sys_replication st)"
-    and "rop_finished (sys_replication st)"
-  using assms
-  by (simp_all add: system_guarantee_holds_def system_ack_ok_def
-                    replication_may_ack_def)
+subsection \<open>A3 — acks follow the sampled replication group (M93)\<close>
 
+text \<open>
+  An acked write's operation sampled the in-sync copies other than the primary
+  (\<open>system_step_new_replication_group\<close>). Every one of them that is still
+  in-sync has processed the write: the others were failed or marked stale by
+  the master and retired (\<open>acked_write_replicated_or_removed\<close>).
+\<close>
+
+theorem acked_write_on_in_sync_copies:
+  assumes "system_reachable st" and "w \<in> sys_acked_writes st"
+  shows "\<exists>rop. sys_replications st w = Some rop \<and> replication_may_ack rop
+           \<and> (\<forall>aid \<in> rt_in_sync (sys_tracker st).
+                aid \<in> rop_targets rop \<union> rop_unavailable rop \<longrightarrow>
+                copy_has_processed st aid w)"
+  using acked_write_replicated_or_removed[OF assms] by blast
+
+text \<open>
+  Non-vacuity of \<open>acked_write_replicated_or_removed\<close> and
+  \<open>no_ack_right_after_mark_primary\<close>. For any two distinct allocation ids
+  \<open>p\<close> and \<open>r\<close>, a run assigns both copies, applies a cluster state listing
+  both as in-sync and activates \<open>p\<close> as primary. After one index write the
+  primary-completion step creates an operation whose only target is \<open>r\<close>, and
+  the write cannot be acked yet. It is acked after \<open>r\<close> applies it, or after
+  \<open>r\<close> answers with a failure and the master fails it, which removes \<open>r\<close> from
+  the in-sync set.
+\<close>
+
+lemma a3_replication_witnesses:
+  fixes required :: nat and gcp :: seq_no and t :: primary_term
+    and cs :: cluster_state and d :: document_id and c :: document_content
+    and orig :: operation_origin and p r :: allocation_id
+  assumes pr: "p \<noteq> r"
+  shows "\<exists>st w rop. system_reachable st \<and> sys_replications st w = Some rop
+           \<and> rop_targets rop = {r} \<and> r \<in> rt_in_sync (sys_tracker st)
+           \<and> \<not> copy_has_processed st r w \<and> \<not> system_ack_ok st w"
+    and "\<exists>st w rop. system_reachable st \<and> w \<in> sys_acked_writes st
+           \<and> sys_replications st w = Some rop \<and> rop_targets rop = {r}
+           \<and> rop_copies rop r = Some Copy_replicated
+           \<and> copy_has_processed st r w \<and> r \<in> rt_in_sync (sys_tracker st)"
+    and "\<exists>st w rop. system_reachable st \<and> w \<in> sys_acked_writes st
+           \<and> sys_replications st w = Some rop \<and> rop_targets rop = {r}
+           \<and> rop_copies rop r = Some Copy_removed
+           \<and> \<not> copy_has_processed st r w \<and> r \<notin> rt_in_sync (sys_tracker st)
+           \<and> r \<in> sys_retired_allocations st"
+proof -
+  define req where "req =
+    \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
+     pwr_if_primary_term = None,
+     pwr_auto_id_timestamp = unset_auto_generated_timestamp,
+     pwr_is_retry = False, pwr_origin = orig,
+     pwr_version_type = Version_internal, pwr_version = versions_match_any,
+     pwr_content = c\<rparr>"
+  define w where
+    "w = write_receipt_of req t 0 (primary_assigned_version req primary_engine_initial)"
+  define s0 where "s0 = system_initial required gcp t cs"
+  define s1 where "s1 =
+    s0\<lparr>sys_routing :=
+          (let rv = sys_routing s0
+           in rv\<lparr>
+             srv_assigned := insert p (srv_assigned rv),
+             srv_serving  := insert p (srv_serving rv),
+             srv_tracker  := add_in_sync p (update_local_checkpoint p 0 (srv_tracker rv)),
+             srv_primary  := (case srv_primary rv of
+                                None \<Rightarrow> Some p
+                              | Some _ \<Rightarrow> srv_primary rv)
+           \<rparr>)\<rparr>"
+  define s2 where "s2 =
+    s1\<lparr>sys_routing :=
+          (let rv = sys_routing s1
+           in rv\<lparr>
+             srv_assigned := insert r (srv_assigned rv),
+             srv_serving  := insert r (srv_serving rv),
+             srv_tracker  := add_in_sync r (update_local_checkpoint r 0 (srv_tracker rv)),
+             srv_primary  := (case srv_primary rv of
+                                None \<Rightarrow> Some r
+                              | Some _ \<Rightarrow> srv_primary rv)
+           \<rparr>)\<rparr>"
+  have r0: "system_reachable s0"
+    unfolding s0_def
+    by (rule document_write_system.reachable_initial) (auto simp: system_is_initial_def)
+  have "system_step s0 s1"
+    unfolding s1_def
+    by (rule sys_assign_shard_copy)
+       (simp add: s0_def system_initial_def shard_routing_initial_def)
+  with r0 have r1: "system_reachable s1"
+    by (rule document_write_system.reachable_step)
+  have "system_step s1 s2"
+    unfolding s2_def
+    by (rule sys_assign_shard_copy)
+       (simp add: s1_def s0_def system_initial_def shard_routing_initial_def Let_def)
+  with r1 have r2: "system_reachable s2"
+    by (rule document_write_system.reachable_step)
+  have routing2: "srv_assigned (sys_routing s2) = {p, r}"
+    "srv_primary (sys_routing s2) = Some p"
+    by (simp_all add: s2_def s1_def s0_def system_initial_def shard_routing_initial_def
+                      Let_def insert_commute)
+  have s2_simps: "sys_tracker s2 = replication_tracker_initial gcp"
+    "sys_retired_allocations s2 = {}"
+    by (simp_all add: s2_def s1_def s0_def system_initial_def)
+  have "\<exists>T. update_from_master 1 {p, r} {} (sys_tracker s2) = Some T
+            \<and> rt_in_sync T = {p, r} \<and> \<not> rt_primary_mode T
+            \<and> rt_global_checkpoint T = gcp"
+    by (simp add: s2_simps update_from_master_def remove_unknown_allocations_def
+                  known_allocation_ids_def replication_tracker_initial_def Let_def)
+  then obtain T3 where T3: "update_from_master 1 {p, r} {} (sys_tracker s2) = Some T3"
+    and T3_in_sync: "rt_in_sync T3 = {p, r}"
+    and T3_mode: "\<not> rt_primary_mode T3"
+    and T3_gcp: "rt_global_checkpoint T3 = gcp"
+    by blast
+  define s3 where "s3 = s2\<lparr>sys_tracker := T3\<rparr>"
+  have "system_step s2 s3"
+    unfolding s3_def
+    by (rule sys_tracker_update_from_master[OF T3]) (simp add: s2_simps)
+  with r2 have r3: "system_reachable s3"
+    by (rule document_write_system.reachable_step)
+  have "\<exists>T. activate_primary_mode p (max gcp 0) T3 = Some T"
+    by (simp add: activate_primary_mode_def T3_mode T3_gcp no_ops_performed_def)
+  then obtain T4 where T4: "activate_primary_mode p (max gcp 0) T3 = Some T4"
+    by blast
+  have T4_in_sync: "rt_in_sync T4 = {p, r}"
+    using activate_primary_in_sync[OF T4] T3_in_sync by auto
+  define s4 where "s4 = s3\<lparr>sys_tracker := T4\<rparr>"
+  have T4': "activate_primary_mode p (max gcp 0) (sys_tracker s3) = Some T4"
+    using T4 by (simp add: s3_def)
+  have "system_step s3 s4"
+    unfolding s4_def
+    by (rule sys_tracker_activate_primary[OF T4']) (simp add: s3_def s2_simps)
+  with r3 have r4: "system_reachable s4"
+    by (rule document_write_system.reachable_step)
+  define s5 where "s5 = s4\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s4)\<rparr>"
+  have "system_step s4 s5"
+    unfolding s5_def
+    by (rule sys_acquire_doc_lock)
+       (simp add: s4_def s3_def s2_def s1_def s0_def system_initial_def
+                  holds_doc_id_lock_def)
+  with r4 have r5: "system_reachable s5"
+    by (rule document_write_system.reachable_step)
+  define s6 where "s6 =
+    s5\<lparr>sys_permits := (sys_permits s5)\<lparr>op_active := op_active (sys_permits s5) + 1\<rparr>\<rparr>"
+  have "system_step s5 s6"
+    unfolding s6_def
+    by (rule sys_permits_try_acquire[where acquired = True])
+       (simp add: s5_def s4_def s3_def s2_def s1_def s0_def system_initial_def
+                  operation_permits_initial_def try_acquire_permit_def)
+  with r5 have r6: "system_reachable s6"
+    by (rule document_write_system.reachable_step)
+  have s6_simps:
+    "sys_held_doc_ids s6 = {d}" "op_active (sys_permits s6) = 1"
+    "sys_terms s6 = primary_terms_initial t" "sys_primary s6 = primary_engine_initial"
+    "sys_replications s6 = Map.empty" "sys_tracker s6 = T4"
+    "sys_replicas s6 = (\<lambda>aid. replica_engine_initial)"
+    "sys_routing s6 = sys_routing s2"
+    "sys_after_write s6 = None" "sys_durability s6 = Durability_async"
+    "sys_accepted_writes s6 = {}" "sys_acked_writes s6 = {}"
+    "sys_retired_allocations s6 = {}"
+    by (simp_all add: s6_def s5_def s4_def s3_def s2_def s1_def s0_def system_initial_def
+                      operation_permits_initial_def)
+  define s7 where "s7 = system_apply_primary_write req t s6"
+  have "system_step s6 s7"
+    unfolding s7_def
+  proof (rule sys_primary_write_locked)
+    show "holds_doc_id_lock (sys_held_doc_ids s6) (pwr_id req)"
+      by (simp add: s6_simps req_def holds_doc_id_lock_def)
+    show "op_active (sys_permits s6) > 0"
+      by (simp add: s6_simps)
+    show "t = pts_operation (sys_terms s6)"
+      by (simp add: s6_simps primary_terms_initial_def)
+    show "primary_append_only_fresh req (sys_primary s6)"
+      by (simp add: s6_simps primary_append_only_fresh_def req_def primary_auto_id_step_def
+                    plan_auto_id_index_mode_def can_optimize_add_document_def
+                    has_auto_generated_id_def)
+  qed
+  with r6 have r7: "system_reachable s7"
+    by (rule document_write_system.reachable_step)
+  have occ: "primary_write_ok (sys_primary s6) req"
+    by (simp add: s6_simps req_def primary_write_ok_def primary_occ_ok_def
+                  primary_if_seq_ok_def primary_version_ok_def
+                  is_version_conflict_for_writes_def)
+  have acc7: "sys_accepted_writes s7 = {w}"
+    using system_apply_primary_write_accept(2)[OF occ, of t]
+    by (simp add: s7_def w_def s6_simps primary_engine_initial_def lcp_initial_def
+                  no_ops_performed_def)
+  have s7_simps:
+    "sys_replications s7 = Map.empty" "sys_tracker s7 = T4"
+    "sys_replicas s7 = (\<lambda>aid. replica_engine_initial)"
+    "sys_routing s7 = sys_routing s2"
+    "op_active (sys_permits s7) = 1"
+    "sys_after_write s7 = None" "sys_durability s7 = Durability_async"
+    "sys_acked_writes s7 = {}" "sys_retired_allocations s7 = {}"
+    by (simp_all add: s7_def s6_simps system_apply_primary_write_def Let_def
+               split: prod.splits)
+  have targets7: "system_replication_targets s7 = {r}"
+    using pr by (auto simp: system_replication_targets_def s7_simps T4_in_sync routing2)
+  have unavailable7: "system_unavailable_in_sync s7 = {}"
+    by (auto simp: system_unavailable_in_sync_def s7_simps T4_in_sync routing2)
+  define op8 where "op8 = mark_primary_applied {r} {} replication_operation_initial"
+  define s8 where "s8 =
+    s7\<lparr>sys_replications :=
+          (sys_replications s7)(w \<mapsto>
+            mark_primary_applied (system_replication_targets s7)
+              (system_unavailable_in_sync s7) replication_operation_initial)\<rparr>"
+  have "system_step s7 s8"
+    unfolding s8_def
+    by (rule sys_mark_primary_applied) (simp_all add: acc7 s7_simps)
+  with r7 have r8: "system_reachable s8"
+    by (rule document_write_system.reachable_step)
+  have op8_s8: "sys_replications s8 w = Some op8"
+    by (simp add: s8_def op8_def targets7 unavailable7)
+  have op8_fields: "rop_targets op8 = {r}" "rop_unavailable op8 = {}"
+    "rop_copies op8 r = Some Copy_replica_pending"
+    "\<And>a. a \<noteq> r \<Longrightarrow> rop_copies op8 a = None"
+    "rop_primary_applied op8" "\<not> rop_failed op8"
+    by (simp_all add: op8_def mark_primary_applied_fields replication_operation_initial_def)
+  have s8_simps:
+    "sys_tracker s8 = T4" "sys_replicas s8 = (\<lambda>aid. replica_engine_initial)"
+    "op_active (sys_permits s8) = 1"
+    "sys_after_write s8 = None" "sys_durability s8 = Durability_async"
+    "sys_acked_writes s8 = {}" "sys_retired_allocations s8 = {}"
+    by (simp_all add: s8_def s7_simps)
+  have seq_w: "wr_seq_no w = 0"
+    by (simp add: w_def write_receipt_of_def)
+  have r_initial_unprocessed: "\<not> lcp_has_processed (res_lcp replica_engine_initial) 0"
+    by (simp add: replica_engine_initial_def lcp_initial_def lcp_has_processed_def
+                  no_ops_performed_def)
+  have no_ack8: "\<not> system_ack_ok s8 w"
+  proof
+    assume "system_ack_ok s8 w"
+    then have "replication_may_ack op8"
+      using op8_s8 by (simp add: system_ack_ok_def)
+    then show False
+      using op8_fields(3) by (auto simp: replication_may_ack_iff copy_action_pending_def)
+  qed
+  show "\<exists>st w rop. system_reachable st \<and> sys_replications st w = Some rop
+          \<and> rop_targets rop = {r} \<and> r \<in> rt_in_sync (sys_tracker st)
+          \<and> \<not> copy_has_processed st r w \<and> \<not> system_ack_ok st w"
+  proof (intro exI conjI)
+    show "system_reachable s8" by (rule r8)
+    show "sys_replications s8 w = Some op8" by (rule op8_s8)
+    show "rop_targets op8 = {r}" by (rule op8_fields(1))
+    show "r \<in> rt_in_sync (sys_tracker s8)" by (simp add: s8_simps T4_in_sync)
+    show "\<not> copy_has_processed s8 r w"
+      using r_initial_unprocessed by (simp add: copy_has_processed_def s8_simps seq_w)
+    show "\<not> system_ack_ok s8 w" by (rule no_ack8)
+  qed
+  text \<open>Success: \<open>r\<close> applies the write and the write is acked.\<close>
+  define op9 where "op9 = op8\<lparr>rop_copies := (rop_copies op8)(r \<mapsto> Copy_replicated)\<rparr>"
+  have rec9: "record_replica_response r Replica_success op8 = Some op9"
+    by (simp add: record_replica_response_Some op9_def op8_fields)
+  define s9 where "s9 =
+    s8\<lparr>
+      sys_replicas :=
+        (sys_replicas s8)(r :=
+           snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas s8 r))),
+      sys_replications := (sys_replications s8)(w \<mapsto> op9)
+    \<rparr>"
+  have "system_step s8 s9"
+    unfolding s9_def
+    by (rule sys_replica_apply_success[where rop = op8])
+       (simp_all add: s8_simps op8_s8 rec9)
+  with r8 have r9: "system_reachable s9"
+    by (rule document_write_system.reachable_step)
+  have op9_copies: "rop_copies op9 a = (if a = r then Some Copy_replicated else None)" for a
+    using op8_fields(4)[of a] by (simp add: op9_def)
+  have ack9: "system_ack_ok s9 w"
+    using op8_fields(5,6) op9_copies
+    by (simp add: system_ack_ok_def s9_def s8_simps replication_may_ack_iff op9_def
+                  copy_action_pending_def)
+  define s10 where "s10 = s9\<lparr>sys_acked_writes := insert w (sys_acked_writes s9)\<rparr>"
+  have "system_step s9 s10"
+    unfolding s10_def by (rule sys_ack_write[OF ack9])
+  with r9 have r10: "system_reachable s10"
+    by (rule document_write_system.reachable_step)
+  show "\<exists>st w rop. system_reachable st \<and> w \<in> sys_acked_writes st
+          \<and> sys_replications st w = Some rop \<and> rop_targets rop = {r}
+          \<and> rop_copies rop r = Some Copy_replicated
+          \<and> copy_has_processed st r w \<and> r \<in> rt_in_sync (sys_tracker st)"
+  proof (intro exI conjI)
+    show "system_reachable s10" by (rule r10)
+    show "w \<in> sys_acked_writes s10" by (simp add: s10_def)
+    show "sys_replications s10 w = Some op9" by (simp add: s10_def s9_def)
+    show "rop_targets op9 = {r}" by (simp add: op9_def op8_fields)
+    show "rop_copies op9 r = Some Copy_replicated" by (simp add: op9_def)
+    show "copy_has_processed s10 r w"
+      using replica_apply_step_processes_op[of "replica_op_of_receipt w" replica_engine_initial]
+      by (simp add: copy_has_processed_def s10_def s9_def s8_simps replica_op_of_receipt_def)
+    show "r \<in> rt_in_sync (sys_tracker s10)"
+      by (simp add: s10_def s9_def s8_simps T4_in_sync)
+  qed
+  text \<open>Failure: \<open>r\<close> fails, the master removes it, and the write is acked.\<close>
+  define op9' where
+    "op9' = op8\<lparr>rop_copies := (rop_copies op8)(r \<mapsto> Copy_fail_shard_pending)\<rparr>"
+  have rec9': "record_replica_response r Replica_failure op8 = Some op9'"
+    by (simp add: record_replica_response_Some op9'_def op8_fields)
+  define s9' where "s9' = s8\<lparr>sys_replications := (sys_replications s8)(w \<mapsto> op9')\<rparr>"
+  have "system_step s8 s9'"
+    unfolding s9'_def
+    by (rule sys_replication_record_failure[where rop = op8 and aid = r])
+       (simp_all add: op8_s8 rec9')
+  with r8 have r9': "system_reachable s9'"
+    by (rule document_write_system.reachable_step)
+  define op10' where
+    "op10' = op9'\<lparr>rop_copies := (rop_copies op9')(r \<mapsto> Copy_removed)\<rparr>"
+  have fail10': "complete_fail_shard r op9' = Some op10'"
+    by (simp add: complete_fail_shard_Some op10'_def op9'_def)
+  define s10' where "s10' =
+    s9'\<lparr>
+      sys_replications := (sys_replications s9')(w \<mapsto> op10'),
+      sys_tracker := remove_in_sync r (sys_tracker s9'),
+      sys_retired_allocations := insert r (sys_retired_allocations s9')
+    \<rparr>"
+  have "system_step s9' s10'"
+    unfolding s10'_def
+    by (rule sys_replication_complete_fail_shard[where rop = op9'])
+       (simp_all add: s9'_def fail10')
+  with r9' have r10': "system_reachable s10'"
+    by (rule document_write_system.reachable_step)
+  have op10'_copies: "rop_copies op10' a = (if a = r then Some Copy_removed else None)" for a
+    using op8_fields(4)[of a] by (simp add: op10'_def op9'_def)
+  have ack10': "system_ack_ok s10' w"
+    using op8_fields(5,6) op10'_copies
+    by (simp add: system_ack_ok_def s10'_def s9'_def s8_simps replication_may_ack_iff
+                  op10'_def op9'_def copy_action_pending_def)
+  define s11' where "s11' = s10'\<lparr>sys_acked_writes := insert w (sys_acked_writes s10')\<rparr>"
+  have "system_step s10' s11'"
+    unfolding s11'_def by (rule sys_ack_write[OF ack10'])
+  with r10' have r11': "system_reachable s11'"
+    by (rule document_write_system.reachable_step)
+  show "\<exists>st w rop. system_reachable st \<and> w \<in> sys_acked_writes st
+          \<and> sys_replications st w = Some rop \<and> rop_targets rop = {r}
+          \<and> rop_copies rop r = Some Copy_removed
+          \<and> \<not> copy_has_processed st r w \<and> r \<notin> rt_in_sync (sys_tracker st)
+          \<and> r \<in> sys_retired_allocations st"
+  proof (intro exI conjI)
+    show "system_reachable s11'" by (rule r11')
+    show "w \<in> sys_acked_writes s11'" by (simp add: s11'_def)
+    show "sys_replications s11' w = Some op10'" by (simp add: s11'_def s10'_def)
+    show "rop_targets op10' = {r}" by (simp add: op10'_def op9'_def op8_fields)
+    show "rop_copies op10' r = Some Copy_removed" by (simp add: op10'_def)
+    show "\<not> copy_has_processed s11' r w"
+      using r_initial_unprocessed
+      by (simp add: copy_has_processed_def s11'_def s10'_def s9'_def s8_simps seq_w)
+    show "r \<notin> rt_in_sync (sys_tracker s11')"
+      by (simp add: s11'_def s10'_def s9'_def s8_simps)
+    show "r \<in> sys_retired_allocations s11'"
+      by (simp add: s11'_def s10'_def)
+  qed
+qed
 
 end
-

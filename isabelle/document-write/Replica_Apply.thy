@@ -268,4 +268,48 @@ lemma compare_stale_when_seq_le:
   shows "compare_op_to_version_map_on_seq_no m op = Op_stale_or_equal"
   using assms by (simp add: compare_op_to_version_map_on_seq_no_def)
 
+lemma apply_replica_op_lcp:
+  "res_lcp (apply_replica_op op st) =
+     res_lcp (mark_replica_seq_processed (ro_seq_no op) st)"
+  by (simp add: apply_replica_op_def mark_replica_seq_processed_def Let_def)
+
+lemma mark_replica_seq_processed_keeps_processed:
+  assumes "lcp_has_processed (res_lcp st) s"
+  shows "lcp_has_processed (res_lcp (mark_replica_seq_processed n st)) s"
+  using assms lcp_mark_processed_keeps_processed
+  by (simp add: mark_replica_seq_processed_def Let_def)
+
+lemma mark_replica_seq_processed_records:
+  "lcp_has_processed (res_lcp (mark_replica_seq_processed n st)) n"
+  by (simp add: mark_replica_seq_processed_def Let_def lcp_mark_processed_records_or_below)
+
+lemma plan_skip_implies_processed:
+  assumes "plan_as_non_primary msu tracker m op = Replica_skip_processed"
+  shows "lcp_has_processed tracker (ro_seq_no op)"
+  using assms
+  by (auto simp: plan_as_non_primary_def plan_indexing_as_non_primary_def
+                 plan_deletion_as_non_primary_def has_been_processed_before_def
+           split: replica_op_kind.splits if_splits op_vs_lucene_doc_status.splits
+                  replica_indexing_strategy.splits)
+
+text \<open>
+  A replica engine never forgets a processed seqno, and after applying an op
+  it has processed that op's seqno, whether it indexed, recorded a stale op or
+  skipped an already-processed one.
+\<close>
+
+lemma replica_apply_step_keeps_processed:
+  assumes "lcp_has_processed (res_lcp st) s"
+  shows "lcp_has_processed (res_lcp (snd (replica_apply_step op st))) s"
+  using assms mark_replica_seq_processed_keeps_processed[OF assms]
+  by (simp add: replica_apply_step_def apply_replica_op_lcp
+           split: replica_apply_outcome.splits)
+
+lemma replica_apply_step_processes_op:
+  "lcp_has_processed (res_lcp (snd (replica_apply_step op st))) (ro_seq_no op)"
+  using plan_skip_implies_processed[of "res_msu st" "res_lcp st" "res_version_map st" op]
+    mark_replica_seq_processed_records[of "ro_seq_no op" st]
+  by (auto simp: replica_apply_step_def apply_replica_op_lcp
+           split: replica_apply_outcome.splits)
+
 end

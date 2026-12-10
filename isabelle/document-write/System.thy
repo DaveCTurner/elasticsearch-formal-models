@@ -25,11 +25,17 @@ text \<open>
   Java acks a request, not a state: \<^verbatim>\<open>ReplicationOperation\<close> is created
   per request and responds for that request's primary result.
   \<open>sys_accepted_writes\<close> and \<open>sys_acked_writes\<close> are history since the last
-  crash; \<open>sys_op_write\<close> is the receipt the current replication operation
-  belongs to. M92: a receipt also carries the primary term and version the
+  crash; \<open>sys_replications\<close> maps each write whose primary result was handled
+  to its own replication operation (several run at once, as in Java), also
+  kept since the last crash. M92: a receipt also carries the primary term and version the
   primary assigned (the write response's \<^verbatim>\<open>_primary_term\<close>, \<^verbatim>\<open>_version\<close>).
   \<open>sys_restored_versions\<close> is the version each id resolved to right after the
   last crash (none initially).
+
+  Each shard copy has its own replica engine (\<open>sys_replicas\<close>, by allocation
+  id). \<open>sys_retired_allocations\<close> are the copies the master failed or marked
+  stale for a replication operation; allocation ids are never reused, so such a
+  copy never becomes in-sync again.
 \<close>
 
 record write_receipt =
@@ -49,9 +55,9 @@ definition write_receipt_of ::
 
 record system_state =
   sys_primary :: primary_engine_state
-  sys_replica :: replica_engine_state
+  sys_replicas :: "allocation_id \<Rightarrow> replica_engine_state"
   sys_tracker :: replication_tracker
-  sys_replication :: replication_operation
+  sys_replications :: "write_receipt \<rightharpoonup> replication_operation"
   sys_realtime :: realtime_get_state
   sys_listeners :: refresh_listeners_state
   sys_promotion :: "primary_promotion_state option"
@@ -68,10 +74,10 @@ record system_state =
   sys_durability :: translog_durability
   sys_after_write :: "after_write_action option"
   sys_accepted_writes :: "write_receipt set"
-  sys_op_write :: "write_receipt option"
   sys_acked_writes :: "write_receipt set"
   sys_refreshed_writes :: "write_receipt set"
   sys_restored_versions :: "document_id \<Rightarrow> live_version_value option"
+  sys_retired_allocations :: "allocation_id set"
 
 definition system_initial ::
   "nat \<Rightarrow> seq_no \<Rightarrow> primary_term \<Rightarrow> cluster_state \<Rightarrow> system_state"
@@ -79,9 +85,9 @@ definition system_initial ::
   "system_initial required_replicas initial_gcp term initial_cs =
      \<lparr>
        sys_primary      = primary_engine_initial,
-       sys_replica      = replica_engine_initial,
+       sys_replicas     = (\<lambda>allocation_id. replica_engine_initial),
        sys_tracker      = replication_tracker_initial initial_gcp,
-       sys_replication  = replication_operation_initial {},
+       sys_replications = Map.empty,
        sys_realtime     = realtime_get_initial,
        sys_listeners    = refresh_listeners_initial,
        sys_promotion    = None,
@@ -103,10 +109,10 @@ definition system_initial ::
        sys_durability   = Durability_async,
        sys_after_write  = None,
        sys_accepted_writes = {},
-       sys_op_write     = None,
        sys_acked_writes = {},
        sys_refreshed_writes = {},
-       sys_restored_versions = Map.empty
+       sys_restored_versions = Map.empty,
+       sys_retired_allocations = {}
      \<rparr>"
 
 definition system_cs_observer :: "system_state \<Rightarrow> cluster_state_observer" where
@@ -130,12 +136,24 @@ definition system_listeners_allowed_after_recovery :: "system_state \<Rightarrow
              rls_allowed (sys_listeners st))
       | None \<Rightarrow> True)"
 
-definition system_ack_ok :: "system_state \<Rightarrow> bool" where
-  "system_ack_ok st \<longleftrightarrow>
-     replication_may_ack (sys_replication st) \<and>
+text \<open>
+  The ack of write \<open>w\<close> reads \<open>w\<close>'s own replication operation. The
+  after-write gate is still one action for the whole shard (FIDELITY_GAPS A7).
+\<close>
+
+definition system_ack_ok :: "system_state \<Rightarrow> write_receipt \<Rightarrow> bool" where
+  "system_ack_ok st w \<longleftrightarrow>
+     (case sys_replications st w of
+        None \<Rightarrow> False
+      | Some rop \<Rightarrow> replication_may_ack rop) \<and>
      (case sys_after_write st of
         None \<Rightarrow> sys_durability st \<noteq> Durability_request
       | Some awa \<Rightarrow> after_write_may_respond awa)"
+
+lemma system_ack_ok_operation:
+  assumes "system_ack_ok st w"
+  shows "\<exists>rop. sys_replications st w = Some rop \<and> replication_may_ack rop"
+  using assms by (auto simp: system_ack_ok_def split: option.splits)
 
 definition system_gcp_well_formed :: "system_state \<Rightarrow> bool" where
   "system_gcp_well_formed st \<longleftrightarrow>
@@ -147,7 +165,6 @@ definition system_gcp_ok :: "system_state \<Rightarrow> bool" where
 definition system_guarantee_holds :: "system_state \<Rightarrow> bool" where
   "system_guarantee_holds st \<longleftrightarrow>
      system_listeners_allowed_after_recovery st
-     \<and> (system_ack_ok st \<longrightarrow> rop_primary_applied (sys_replication st))
      \<and> system_gcp_ok st
      \<and> primary_terms_well_formed (sys_terms st)"
 
@@ -156,26 +173,12 @@ lemma initial_listeners_inert:
        (system_initial required initial_gcp term initial_cs))"
   by (simp add: system_initial_def refresh_listeners_initial_def)
 
-lemma ack_ok_implies_primary_applied:
-  assumes "system_ack_ok st"
-  shows "rop_primary_applied (sys_replication st)"
-  using assms
-  by (simp add: system_ack_ok_def replication_may_ack_def split: option.splits)
-
-lemma system_guarantee_ack_discharge:
-  assumes "system_guarantee_holds st"
-    and "system_ack_ok st"
-  shows "rop_primary_applied (sys_replication st)"
-  using assms by (simp add: system_guarantee_holds_def)
-
 lemma system_guarantee_initial:
   "system_guarantee_holds
      (system_initial required initial_gcp term initial_cs)"
   by (simp add: system_guarantee_holds_def system_listeners_allowed_after_recovery_def
-                system_ack_ok_def system_initial_def system_gcp_ok_def
+                system_initial_def system_gcp_ok_def
                 initial_tracker_gcp_ok
-                replication_operation_initial_def
-                replication_may_ack_def
                 primary_terms_initial_def primary_terms_well_formed_def
                 operation_permits_initial_def msu_initial_def)
 
@@ -200,8 +203,8 @@ lemma recovery_post_keeps_listener_searcher:
 
 text \<open>
   Composition discharges the Refresh_Listeners rely that listeners become
-  allowed only after recovery post, and the Replication_Operation rely that
-  ack implies primary apply. T1–T3 remain for M18–M20.
+  allowed only after recovery post. What an ack implies about the replication
+  group is the reachable invariant \<open>system_replication_ok\<close> below.
 \<close>
 
 subsection \<open>Fault composition (M24)\<close>
@@ -254,8 +257,8 @@ lemma system_recovery_fail_preserves_replication_tracker:
     and "rec_phase rec \<noteq> Recovery_failed"
   shows "sys_tracker (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>) =
            sys_tracker st"
-    and "sys_replication (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>) =
-           sys_replication st"
+    and "sys_replications (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>) =
+           sys_replications st"
     and "system_listeners_allowed_after_recovery
            (st\<lparr>sys_recovery := Some (recovery_fail rec)\<rparr>) =
          system_listeners_allowed_after_recovery st"
@@ -270,7 +273,7 @@ text \<open>
 \<close>
 
 lemma sys_tracker_of_replication_update [simp]:
-  "sys_tracker (st\<lparr>sys_replication := r\<rparr>) = sys_tracker st"
+  "sys_tracker (st\<lparr>sys_replications := r\<rparr>) = sys_tracker st"
   by simp
 
 lemma sys_tracker_of_recovery_update [simp]:
@@ -290,23 +293,23 @@ lemma sys_tracker_of_recovery_listeners_update [simp]:
   by simp
 
 lemma sys_replication_of_recovery_update [simp]:
-  "sys_replication (st\<lparr>sys_recovery := r\<rparr>) = sys_replication st"
+  "sys_replications (st\<lparr>sys_recovery := r\<rparr>) = sys_replications st"
   by simp
 
 lemma sys_replication_of_promotion_update [simp]:
-  "sys_replication (st\<lparr>sys_promotion := p\<rparr>) = sys_replication st"
+  "sys_replications (st\<lparr>sys_promotion := p\<rparr>) = sys_replications st"
   by simp
 
 lemma sys_replication_of_relocation_update [simp]:
-  "sys_replication (st\<lparr>sys_relocation := r\<rparr>) = sys_replication st"
+  "sys_replications (st\<lparr>sys_relocation := r\<rparr>) = sys_replications st"
   by simp
 
 lemma sys_replication_of_recovery_listeners_update [simp]:
-  "sys_replication (st\<lparr>sys_recovery := r, sys_listeners := l\<rparr>) = sys_replication st"
+  "sys_replications (st\<lparr>sys_recovery := r, sys_listeners := l\<rparr>) = sys_replications st"
   by simp
 
 lemma sys_listeners_of_replication_update [simp]:
-  "sys_listeners (st\<lparr>sys_replication := r\<rparr>) = sys_listeners st"
+  "sys_listeners (st\<lparr>sys_replications := r\<rparr>) = sys_listeners st"
   by simp
 
 lemma sys_listeners_of_recovery_only_update [simp]:
@@ -322,7 +325,7 @@ lemma sys_listeners_of_relocation_update [simp]:
   by simp
 
 lemma sys_recovery_of_replication_update [simp]:
-  "sys_recovery (st\<lparr>sys_replication := r\<rparr>) = sys_recovery st"
+  "sys_recovery (st\<lparr>sys_replications := r\<rparr>) = sys_recovery st"
   by simp
 
 lemma sys_recovery_of_promotion_update [simp]:
@@ -354,7 +357,7 @@ lemma sys_listeners_of_routing_update [simp]:
   by simp
 
 lemma sys_replication_of_routing_update [simp]:
-  "sys_replication (st\<lparr>sys_routing := r\<rparr>) = sys_replication st"
+  "sys_replications (st\<lparr>sys_routing := r\<rparr>) = sys_replications st"
   by simp
 
 lemma sys_tracker_of_messages_update [simp]:
@@ -370,7 +373,7 @@ lemma sys_listeners_of_messages_update [simp]:
   by simp
 
 lemma sys_replication_of_messages_update [simp]:
-  "sys_replication (st\<lparr>sys_messages := b\<rparr>) = sys_replication st"
+  "sys_replications (st\<lparr>sys_messages := b\<rparr>) = sys_replications st"
   by simp
 
 lemma sys_durability_of_messages_update [simp]:
@@ -383,11 +386,11 @@ lemma sys_after_write_of_messages_update [simp]:
 
 
 lemma sys_durability_of_replication_update [simp]:
-  "sys_durability (st\<lparr>sys_replication := r\<rparr>) = sys_durability st"
+  "sys_durability (st\<lparr>sys_replications := r\<rparr>) = sys_durability st"
   by simp
 
 lemma sys_after_write_of_replication_update [simp]:
-  "sys_after_write (st\<lparr>sys_replication := r\<rparr>) = sys_after_write st"
+  "sys_after_write (st\<lparr>sys_replications := r\<rparr>) = sys_after_write st"
   by simp
 
 lemma sys_durability_of_recovery_update [simp]:
@@ -439,11 +442,11 @@ lemma sys_after_write_of_primary_update [simp]:
   by simp
 
 lemma sys_durability_of_replica_update [simp]:
-  "sys_durability (st\<lparr>sys_replica := r\<rparr>) = sys_durability st"
+  "sys_durability (st\<lparr>sys_replicas := r\<rparr>) = sys_durability st"
   by simp
 
 lemma sys_after_write_of_replica_update [simp]:
-  "sys_after_write (st\<lparr>sys_replica := r\<rparr>) = sys_after_write st"
+  "sys_after_write (st\<lparr>sys_replicas := r\<rparr>) = sys_after_write st"
   by simp
 
 lemma sys_durability_of_routing_update [simp]:
@@ -523,7 +526,7 @@ lemma sys_listeners_of_baseline_update [simp]:
   by simp
 
 lemma sys_replication_of_baseline_update [simp]:
-  "sys_replication (st\<lparr>sys_baseline := b\<rparr>) = sys_replication st"
+  "sys_replications (st\<lparr>sys_baseline := b\<rparr>) = sys_replications st"
   by simp
 
 lemma sys_tracker_of_crash_update [simp]:
@@ -554,12 +557,12 @@ lemma sys_listeners_of_crash_update [simp]:
   by simp
 
 lemma sys_replication_of_crash_update [simp]:
-  "sys_replication (st\<lparr>
+  "sys_replications (st\<lparr>
     sys_primary      := p,
     sys_realtime     := r,
     sys_held_doc_ids := h
   \<rparr>) =
-     sys_replication st"
+     sys_replications st"
   by simp
 
 lemma sys_tracker_of_cs_observer_set [simp]:
@@ -596,7 +599,7 @@ lemma sys_terms_of_non_terms_updates [simp]:
   "sys_terms (st\<lparr>sys_durability := d\<rparr>) = sys_terms st"
   "sys_terms (st\<lparr>sys_after_write := a\<rparr>) = sys_terms st"
   "sys_terms (st\<lparr>sys_tracker := tr\<rparr>) = sys_terms st"
-  "sys_terms (st\<lparr>sys_replication := r\<rparr>) = sys_terms st"
+  "sys_terms (st\<lparr>sys_replications := r\<rparr>) = sys_terms st"
   "sys_terms (st\<lparr>sys_listeners := l\<rparr>) = sys_terms st"
   by simp_all
 
@@ -609,15 +612,15 @@ lemma sys_listeners_of_cs_observer_set [simp]:
   by (simp add: system_set_cs_observer_def)
 
 lemma sys_replication_of_cs_observer_set [simp]:
-  "sys_replication (system_set_cs_observer st obs) = sys_replication st"
+  "sys_replications (system_set_cs_observer st obs) = sys_replications st"
   by (simp add: system_set_cs_observer_def)
 
 lemma sys_replication_of_held_update [simp]:
-  "sys_replication (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_replication st"
+  "sys_replications (st\<lparr>sys_held_doc_ids := h\<rparr>) = sys_replications st"
   by simp
 
 lemma sys_replication_of_primary_update [simp]:
-  "sys_replication (st\<lparr>sys_primary := p\<rparr>) = sys_replication st"
+  "sys_replications (st\<lparr>sys_primary := p\<rparr>) = sys_replications st"
   by simp
 
 lemma sys_listeners_of_held_update [simp]:
@@ -708,7 +711,7 @@ lemma system_apply_primary_write_preserves_recovery:
   by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
 
 lemma system_apply_primary_write_preserves_replication:
-  "sys_replication (system_apply_primary_write req pt st) = sys_replication st"
+  "sys_replications (system_apply_primary_write req pt st) = sys_replications st"
   by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
 
 lemma system_apply_primary_write_preserves_allowed:
@@ -1000,9 +1003,12 @@ qed
 
 lemma system_apply_primary_write_preserves_receipt_fields:
   "sys_acked_writes (system_apply_primary_write req pt st) = sys_acked_writes st"
-  "sys_op_write (system_apply_primary_write req pt st) = sys_op_write st"
   "sys_refreshed_writes (system_apply_primary_write req pt st) = sys_refreshed_writes st"
   "sys_restored_versions (system_apply_primary_write req pt st) = sys_restored_versions st"
+  "sys_replicas (system_apply_primary_write req pt st) = sys_replicas st"
+  "sys_retired_allocations (system_apply_primary_write req pt st) =
+     sys_retired_allocations st"
+  "sys_routing (system_apply_primary_write req pt st) = sys_routing st"
   by (simp_all add: system_apply_primary_write_def Let_def split: prod.splits)
 
 lemma system_apply_primary_write_preserves_after_write:
@@ -1018,81 +1024,129 @@ text \<open>
   side effects before engine apply (\<^verbatim>\<open>innerAcquireReplicaOperationPermit\<close>).
 \<close>
 
-definition system_replica_permit_view :: "system_state \<Rightarrow> replica_permit_state" where
-  "system_replica_permit_view st =
+definition system_replica_permit_view ::
+  "allocation_id \<Rightarrow> system_state \<Rightarrow> replica_permit_state"
+  where
+  "system_replica_permit_view aid st =
      \<lparr>
        rps_terms             = sys_terms st,
        rps_permits           = sys_permits st,
-       rps_global_checkpoint = res_global_checkpoint (sys_replica st),
-       rps_msu               = res_msu (sys_replica st)
+       rps_global_checkpoint = res_global_checkpoint (sys_replicas st aid),
+       rps_msu               = res_msu (sys_replicas st aid)
      \<rparr>"
 
 definition system_apply_replica_permit ::
-  "primary_term \<Rightarrow> seq_no \<Rightarrow> seq_no \<Rightarrow> system_state \<Rightarrow>
+  "allocation_id \<Rightarrow> primary_term \<Rightarrow> seq_no \<Rightarrow> seq_no \<Rightarrow> system_state \<Rightarrow>
      replica_permit_outcome \<times> system_state"
   where
-  "system_apply_replica_permit op_term gcp msu_marker st =
+  "system_apply_replica_permit aid op_term gcp msu_marker st =
      (let (outcome, rps') =
             acquire_replica_permit_with_effects op_term gcp msu_marker
-              (system_replica_permit_view st)
+              (system_replica_permit_view aid st)
       in (outcome,
           st\<lparr>
             sys_permits := rps_permits rps',
-            sys_replica := (sys_replica st)\<lparr>
+            sys_replicas := (sys_replicas st)(aid := (sys_replicas st aid)\<lparr>
               res_msu               := rps_msu rps',
               res_global_checkpoint := rps_global_checkpoint rps'
-            \<rparr>
+            \<rparr>)
           \<rparr>))"
 
 lemma system_apply_replica_permit_preserves_tracker:
-  "sys_tracker (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+  "sys_tracker (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
      sys_tracker st"
   by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
 
 lemma system_apply_replica_permit_preserves_recovery:
-  "sys_recovery (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+  "sys_recovery (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
      sys_recovery st"
   by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
 
 lemma system_apply_replica_permit_preserves_listeners:
-  "sys_listeners (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+  "sys_listeners (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
      sys_listeners st"
   by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
 
 lemma system_apply_replica_permit_preserves_replication:
-  "sys_replication (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
-     sys_replication st"
+  "sys_replications (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_replications st"
   by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
 
 lemma system_apply_replica_permit_preserves_terms:
-  "sys_terms (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+  "sys_terms (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
      sys_terms st"
   by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
 
 lemma system_apply_replica_permit_preserves_receipts:
-  "sys_primary (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+  "sys_primary (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
      sys_primary st"
-  "sys_accepted_writes (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+  "sys_accepted_writes (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
      sys_accepted_writes st"
-  "sys_acked_writes (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+  "sys_acked_writes (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
      sys_acked_writes st"
-  "sys_op_write (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
-     sys_op_write st"
-  "sys_refreshed_writes (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+  "sys_refreshed_writes (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
      sys_refreshed_writes st"
-  "sys_restored_versions (snd (system_apply_replica_permit op_term gcp msu_marker st)) =
+  "sys_restored_versions (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
      sys_restored_versions st"
+  "sys_retired_allocations (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_retired_allocations st"
+  "sys_routing (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_routing st"
   by (simp_all add: system_apply_replica_permit_def Let_def split: prod.splits)
+
+lemma system_apply_replica_permit_keeps_replica_lcp:
+  "res_lcp (sys_replicas (snd (system_apply_replica_permit aid op_term gcp msu_marker st))
+              aid') =
+     res_lcp (sys_replicas st aid')"
+  by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
+
+text \<open>
+  The replication group sampled after a primary op
+  (\<^verbatim>\<open>ReplicationGroup\<close>, \<^verbatim>\<open>ReplicationOperation.handlePrimaryResult\<close>):
+  in-sync copies with a routing entry are replication targets, in-sync copies
+  without one are unavailable and get marked stale; the routing primary is
+  skipped (\<^verbatim>\<open>performOnReplicas\<close>). The tracker has no \<^verbatim>\<open>tracked\<close> flag, so
+  copies still recovering are not targets (FIDELITY_GAPS B11/B12).
+\<close>
+
+definition system_replication_targets :: "system_state \<Rightarrow> allocation_id set" where
+  "system_replication_targets st =
+     rt_in_sync (sys_tracker st) \<inter> srv_assigned (sys_routing st)
+     - set_option (srv_primary (sys_routing st))"
+
+definition system_unavailable_in_sync :: "system_state \<Rightarrow> allocation_id set" where
+  "system_unavailable_in_sync st =
+     rt_in_sync (sys_tracker st) - srv_assigned (sys_routing st)
+     - set_option (srv_primary (sys_routing st))"
+
+text \<open>
+  The replica request for a write carries the seqno, term and version the
+  primary assigned (\<^verbatim>\<open>TransportShardBulkAction\<close> replica requests,
+  \<^verbatim>\<open>Engine.Operation.Origin.REPLICA\<close>).
+\<close>
+
+definition replica_op_of_receipt :: "write_receipt \<Rightarrow> replica_operation" where
+  "replica_op_of_receipt w =
+     \<lparr>
+       ro_id           = wr_id w,
+       ro_kind         = (case wr_kind w of
+                            Primary_index \<Rightarrow> Replica_index
+                          | Primary_delete \<Rightarrow> Replica_delete),
+       ro_seq_no       = wr_seq_no w,
+       ro_primary_term = wr_term w,
+       ro_origin       = Origin_replica,
+       ro_doc_version  = wr_version w
+     \<rparr>"
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
   sys_mark_primary_applied:
     "w \<in> sys_accepted_writes st \<Longrightarrow>
-     \<not> rop_primary_applied (sys_replication st) \<Longrightarrow>
+     sys_replications st w = None \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_replication :=
-             mark_primary_applied (rt_in_sync (sys_tracker st))
-               (sys_replication st),
-           sys_op_write := Some w\<rparr>)"
+       (st\<lparr>sys_replications :=
+             (sys_replications st)(w \<mapsto>
+               mark_primary_applied (system_replication_targets st)
+                 (system_unavailable_in_sync st) replication_operation_initial)\<rparr>)"
 | sys_public_shard_refresh:
     "system_step st
        (st\<lparr>sys_listeners := public_shard_refresh (sys_listeners st),
@@ -1366,9 +1420,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
          \<rparr>,
          sys_held_doc_ids := {},
          sys_realtime     := realtime_get_initial,
-         sys_replication  := replication_operation_initial (rt_in_sync (sys_tracker st)),
+         sys_replications := Map.empty,
          sys_accepted_writes := {},
-         sys_op_write     := None,
          sys_acked_writes := {},
          sys_refreshed_writes := {},
          sys_restored_versions :=
@@ -1451,15 +1504,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "sys_after_write st = Some awa \<Longrightarrow>
      after_write_may_respond awa \<Longrightarrow>
      system_step st (st\<lparr>sys_after_write := None\<rparr>)"
-| sys_replication_reset:
-    "replication_may_ack (sys_replication st) \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_replication :=
-             replication_operation_initial (rt_in_sync (sys_tracker st)),
-           sys_op_write := None\<rparr>)"
 | sys_ack_write:
-    "system_ack_ok st \<Longrightarrow>
-     sys_op_write st = Some w \<Longrightarrow>
+    "system_ack_ok st w \<Longrightarrow>
      system_step st (st\<lparr>sys_acked_writes := insert w (sys_acked_writes st)\<rparr>)"
 | sys_permits_try_acquire:
     "try_acquire_permit (sys_permits st) = Some (permits', acquired) \<Longrightarrow>
@@ -1481,60 +1527,55 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
        Some (terms', permits') \<Longrightarrow>
      system_step st
        (st\<lparr>sys_terms := terms', sys_permits := permits'\<rparr>)"
-| sys_replication_start_replica_fanout:
-    "start_replica_fanout aid (sys_replication st) = Some rop' \<Longrightarrow>
-     system_step st (st\<lparr>sys_replication := rop'\<rparr>)"
-| sys_replication_start_mark_stale:
-    "start_mark_stale aid (sys_replication st) = Some rop' \<Longrightarrow>
-     system_step st (st\<lparr>sys_replication := rop'\<rparr>)"
-| sys_replication_start_fail_shard:
-    "start_fail_shard aid (sys_replication st) = Some rop' \<Longrightarrow>
-     system_step st (st\<lparr>sys_replication := rop'\<rparr>)"
 | sys_replica_permit_acquire:
-    "system_apply_replica_permit op_term gcp msu_marker st = (outcome, st') \<Longrightarrow>
+    "system_apply_replica_permit aid op_term gcp msu_marker st = (outcome, st') \<Longrightarrow>
      system_step st st'"
 | sys_replica_apply:
     "op_active (sys_permits st) > 0 \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_replica := snd (replica_apply_step op (sys_replica st))\<rparr>)"
+       (st\<lparr>sys_replicas :=
+             (sys_replicas st)(aid := snd (replica_apply_step op (sys_replicas st aid)))\<rparr>)"
 | sys_replica_apply_success:
     "op_active (sys_permits st) > 0 \<Longrightarrow>
-     record_replica_response aid Replica_success (sys_replication st) = Some rop' \<Longrightarrow>
+     sys_replications st w = Some rop \<Longrightarrow>
+     record_replica_response aid Replica_success rop = Some rop' \<Longrightarrow>
      system_step st
        (st\<lparr>
-          sys_replica := snd (replica_apply_step op (sys_replica st)),
-          sys_replication := rop'
+          sys_replicas :=
+            (sys_replicas st)(aid :=
+               snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas st aid))),
+          sys_replications := (sys_replications st)(w \<mapsto> rop')
         \<rparr>)"
 | sys_replication_record_failure:
-    "record_replica_response aid Replica_failure (sys_replication st) = Some rop' \<Longrightarrow>
-     system_step st (st\<lparr>sys_replication := rop'\<rparr>)"
-| sys_replication_fail_pending:
-    "rop_pending_actions (sys_replication st) > 0 \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_replication := fail_pending_action (sys_replication st)\<rparr>)"
+    "sys_replications st w = Some rop \<Longrightarrow>
+     record_replica_response aid Replica_failure rop = Some rop' \<Longrightarrow>
+     system_step st (st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> rop')\<rparr>)"
+| sys_replication_no_longer_primary:
+    "sys_replications st w = Some rop \<Longrightarrow>
+     fail_no_longer_primary aid rop = Some rop' \<Longrightarrow>
+     system_step st (st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> rop')\<rparr>)"
 | sys_replication_complete_mark_stale:
-    "rop_pending_actions (sys_replication st) > 0 \<Longrightarrow>
-     aid \<in> rt_in_sync (sys_tracker st) \<Longrightarrow>
-     aid \<in> rop_targets (sys_replication st) \<Longrightarrow>
+    "sys_replications st w = Some rop \<Longrightarrow>
+     complete_mark_stale aid rop = Some rop' \<Longrightarrow>
      system_step st
        (st\<lparr>
-          sys_replication :=
-            complete_mark_stale aid (sys_replication st),
-          sys_tracker := remove_in_sync aid (sys_tracker st)
+          sys_replications := (sys_replications st)(w \<mapsto> rop'),
+          sys_tracker := remove_in_sync aid (sys_tracker st),
+          sys_retired_allocations := insert aid (sys_retired_allocations st)
         \<rparr>)"
 | sys_replication_complete_fail_shard:
-    "rop_pending_actions (sys_replication st) > 0 \<Longrightarrow>
-     aid \<in> rt_in_sync (sys_tracker st) \<Longrightarrow>
-     aid \<in> rop_targets (sys_replication st) \<Longrightarrow>
+    "sys_replications st w = Some rop \<Longrightarrow>
+     complete_fail_shard aid rop = Some rop' \<Longrightarrow>
      system_step st
        (st\<lparr>
-          sys_replication :=
-            complete_fail_shard aid (sys_replication st),
-          sys_tracker := remove_in_sync aid (sys_tracker st)
+          sys_replications := (sys_replications st)(w \<mapsto> rop'),
+          sys_tracker := remove_in_sync aid (sys_tracker st),
+          sys_retired_allocations := insert aid (sys_retired_allocations st)
         \<rparr>)"
 | sys_tracker_activate_primary:
     "activate_primary_mode primary_aid local_checkpoint (sys_tracker st) =
        Some tracker' \<Longrightarrow>
+     primary_aid \<notin> sys_retired_allocations st \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 | sys_tracker_start_handoff:
     "start_relocation_handoff (sys_tracker st) = Some tracker' \<Longrightarrow>
@@ -1548,10 +1589,12 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_tracker_begin_mark_in_sync:
     "begin_mark_allocation_in_sync allocation_id local_checkpoint (sys_tracker st) =
        Some (tracker', waiting) \<Longrightarrow>
+     allocation_id \<notin> sys_retired_allocations st \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 | sys_tracker_lcp_may_notify:
     "update_local_checkpoint_may_notify allocation_id local_checkpoint
        (sys_tracker st) = Some tracker' \<Longrightarrow>
+     allocation_id \<notin> sys_retired_allocations st \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 | sys_tracker_interrupt_pending:
     "system_step st
@@ -1560,6 +1603,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_tracker_update_from_master:
     "update_from_master version in_sync_ids initializing_ids (sys_tracker st) =
        Some tracker' \<Longrightarrow>
+     in_sync_ids \<inter> sys_retired_allocations st = {} \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 
 definition system_is_initial :: "system_state \<Rightarrow> bool" where
@@ -1913,10 +1957,6 @@ proof -
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case sys_replication_reset
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
     case (sys_ack_write w)
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
@@ -1945,72 +1985,44 @@ proof -
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case (sys_replication_start_replica_fanout aid rop')
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_replication_start_mark_stale aid rop')
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_replication_start_fail_shard aid rop')
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
-    then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+    case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+    then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
       by (metis snd_conv)
     then have "sys_tracker st' = sys_tracker st"
       by (simp add: system_apply_replica_permit_preserves_tracker)
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case (sys_replica_apply op)
+    case (sys_replica_apply aid op)
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case (sys_replica_apply_success aid rop' op)
+    case (sys_replica_apply_success w rop aid rop')
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case (sys_replication_record_failure aid rop')
+    case (sys_replication_record_failure w rop aid rop')
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case sys_replication_fail_pending
+    case (sys_replication_no_longer_primary w rop aid rop')
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case (sys_replication_complete_mark_stale aid)
-    then have "st' = st\<lparr>
-                  sys_replication :=
-                    complete_mark_stale aid (sys_replication st),
-                  sys_tracker := remove_in_sync aid (sys_tracker st)\<rparr>"
-      by simp
-    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
+    case (sys_replication_complete_mark_stale w rop aid rop')
+    then have "sys_tracker st' = remove_in_sync aid (sys_tracker st)" by simp
+    moreover from gcp0 have "tracker_gcp_ok (sys_tracker st)"
+      by (simp add: system_gcp_ok_def)
     then have "tracker_gcp_ok (remove_in_sync aid (sys_tracker st))"
       by (rule remove_in_sync_preserves_tracker_gcp_ok)
-    then show ?thesis
-      using \<open>st' = st\<lparr>
-                  sys_replication :=
-                    complete_mark_stale aid (sys_replication st),
-                  sys_tracker := remove_in_sync aid (sys_tracker st)\<rparr>\<close>
-      by (simp add: system_gcp_ok_def)
+    ultimately show ?thesis by (simp add: system_gcp_ok_def)
   next
-    case (sys_replication_complete_fail_shard aid)
-    then have "st' = st\<lparr>
-                  sys_replication :=
-                    complete_fail_shard aid (sys_replication st),
-                  sys_tracker := remove_in_sync aid (sys_tracker st)\<rparr>"
-      by simp
-    from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
+    case (sys_replication_complete_fail_shard w rop aid rop')
+    then have "sys_tracker st' = remove_in_sync aid (sys_tracker st)" by simp
+    moreover from gcp0 have "tracker_gcp_ok (sys_tracker st)"
+      by (simp add: system_gcp_ok_def)
     then have "tracker_gcp_ok (remove_in_sync aid (sys_tracker st))"
       by (rule remove_in_sync_preserves_tracker_gcp_ok)
-    then show ?thesis
-      using \<open>st' = st\<lparr>
-                  sys_replication :=
-                    complete_fail_shard aid (sys_replication st),
-                  sys_tracker := remove_in_sync aid (sys_tracker st)\<rparr>\<close>
-      by (simp add: system_gcp_ok_def)
+    ultimately show ?thesis by (simp add: system_gcp_ok_def)
   qed
 qed
 
@@ -2474,14 +2486,6 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case sys_replication_reset
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
   case (sys_ack_write w)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
@@ -2538,32 +2542,8 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_replication_start_replica_fanout aid rop')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_replication_start_mark_stale aid rop')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_replication_start_fail_shard aid rop')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
-  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
     by (metis snd_conv)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st"
@@ -2574,7 +2554,7 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_replica_apply op)
+  case (sys_replica_apply aid op)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2582,7 +2562,7 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_replica_apply_success aid rop' op)
+  case (sys_replica_apply_success w rop aid rop')
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2590,7 +2570,7 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_replication_record_failure aid rop')
+  case (sys_replication_record_failure w rop aid rop')
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2598,7 +2578,7 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case sys_replication_fail_pending
+  case (sys_replication_no_longer_primary w rop aid rop')
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2606,7 +2586,7 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_replication_complete_mark_stale aid)
+  case (sys_replication_complete_mark_stale w rop aid rop')
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2614,7 +2594,7 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_replication_complete_fail_shard aid)
+  case (sys_replication_complete_fail_shard w rop aid rop')
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2685,372 +2665,6 @@ next
                  system_listeners_allowed_after_recovery st"
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
-qed
-
-lemma system_step_preserves_ack_discharge:
-  assumes "system_ack_ok st \<longrightarrow> rop_primary_applied (sys_replication st)"
-    and "system_step st st'"
-  shows "system_ack_ok st' \<longrightarrow> rop_primary_applied (sys_replication st')"
-  using assms(2)
-proof (cases)
-  case sys_mark_primary_applied
-  then show ?thesis
-    by (simp add: system_ack_ok_def mark_primary_applied_def replication_may_ack_def)
-next
-  case sys_public_shard_refresh
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_recovery_fail_step rec)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_recovery_prepare_files rec files)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_recovery_send_file rec)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_recovery_ack_file rec f)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_recovery_complete_file_phase rec)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_recovery_bind_starting_seq_no rec commits gcp)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_recovery_prepare_translog rec ops)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_recovery_index_translog_op rec)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_recovery_finalize rec)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_recovery_post_recovery rec)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case sys_primary_post_recovery
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case sys_start_promotion
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case sys_start_relocation
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_promotion_bump_term_step pps modify_step new_state)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_promotion_bump_failed_step pps modify_step)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_promotion_gap_noop pps)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_promotion_finish_gap_fill pps)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_fill_seq_no_gaps pps)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_start_primary_replica_sync pps starting)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_resync_send_one pps)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_resync_ack_one pps sn)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_complete_primary_replica_sync pps)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_relocation_fail_step rel)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_relocation_begin_write rel)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_relocation_end_write rel)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_relocation_block_operations rel)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_relocation_drain rel)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_relocation_force_refreshes rel)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_relocation_start_handoff rel target)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_relocation_complete_handoff rel)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_relocation_abort_handoff rel)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_assign_shard_copy aid cp)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_fail_shard_copy aid modify_step outcome)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_fail_node_copies aids modify_step outcome)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_unassign_shard_copy aid modify_step outcome)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_reassign_shard_start_recovery aid cp modify_step outcome
-                                          source_lucene tr)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_send_message m)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_deliver_message m)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_drop_message m)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_duplicate_message m)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case sys_capture_baseline
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case sys_crash
-  then show ?thesis
-    by (simp add: system_ack_ok_def replication_may_ack_def
-                  replication_operation_initial_def)
-next
-  case sys_refresh_cs_view
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_adversary_cs_rmw modify_step outcome)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_cs_rmw_from_view modify_step outcome)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_acquire_doc_lock doc)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_release_doc_lock doc)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_primary_write_locked req pt)
-  then have "sys_replication st' = sys_replication st"
-    by (simp add: system_apply_primary_write_preserves_replication)
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_force_refresh_wait_until max_listeners)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_advance_msu seq_no)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_set_durability durability)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_after_write_start loc needs_refresh tr)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_after_write_finish_core awa)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_after_write_sync awa)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_after_write_finish_refresh awa loc policy)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_after_write_clear awa)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis
-    by (auto simp: system_ack_ok_def replication_may_ack_def split: option.splits)
-next
-  case sys_replication_reset
-  then show ?thesis
-    by (simp add: system_ack_ok_def replication_may_ack_def
-                  replication_operation_initial_def)
-next
-  case (sys_ack_write w)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_permits_try_acquire permits' acquired)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_permits_release permits')
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_permits_begin_block permits')
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_permits_acquire_block permits')
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_permits_release_block permits')
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_bump_terms_under_block new_term terms' permits')
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_replication_start_replica_fanout aid rop')
-  then show ?thesis
-    using assms(1)
-    by (simp add: system_ack_ok_def start_replica_fanout_def acquire_pending_action_def
-                  replication_may_ack_def split: if_splits)
-next
-  case (sys_replication_start_mark_stale aid rop')
-  then show ?thesis
-    using assms(1)
-    by (simp add: system_ack_ok_def start_mark_stale_def acquire_pending_action_def
-                  replication_may_ack_def split: if_splits)
-next
-  case (sys_replication_start_fail_shard aid rop')
-  then show ?thesis
-    using assms(1)
-    by (simp add: system_ack_ok_def start_fail_shard_def acquire_pending_action_def
-                  replication_may_ack_def split: if_splits)
-next
-  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
-  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
-    by (metis snd_conv)
-  then have "sys_replication st' = sys_replication st"
-    by (simp add: system_apply_replica_permit_preserves_replication)
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_replica_apply op)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_replica_apply_success aid rop' op)
-  then show ?thesis
-    using assms(1)
-    by (simp add: system_ack_ok_def record_replica_response_def complete_pending_action_def
-                  replication_may_ack_def Let_def split: if_splits)
-next
-  case (sys_replication_record_failure aid rop')
-  then show ?thesis
-    using assms(1)
-    by (simp add: system_ack_ok_def record_replica_response_def complete_pending_action_def
-                  replication_may_ack_def Let_def split: if_splits)
-next
-  case sys_replication_fail_pending
-  then show ?thesis
-    using assms(1)
-    by (simp add: system_ack_ok_def fail_pending_action_def replication_may_ack_def Let_def)
-next
-  case (sys_replication_complete_mark_stale aid)
-  then show ?thesis
-    using assms(1)
-    by (simp add: system_ack_ok_def complete_mark_stale_def complete_pending_action_def
-                  replication_may_ack_def remove_in_sync_def Let_def)
-next
-  case (sys_replication_complete_fail_shard aid)
-  then show ?thesis
-    using assms(1)
-    by (simp add: system_ack_ok_def complete_fail_shard_def complete_pending_action_def
-                  replication_may_ack_def remove_in_sync_def Let_def)
-next
-  case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_tracker_start_handoff tracker')
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_tracker_abort_handoff tracker')
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_tracker_complete_handoff tracker')
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_tracker_begin_mark_in_sync allocation_id local_checkpoint tracker' waiting)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_tracker_interrupt_pending allocation_id)
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
-next
-  case (sys_tracker_update_from_master version in_sync_ids initializing_ids tracker')
-  then have "sys_replication st' = sys_replication st" by simp
-  then show ?thesis by (auto simp: system_ack_ok_def replication_may_ack_def)
 qed
 
 lemma crash_clears_primary_version_map:
@@ -3090,91 +2704,91 @@ lemma crash_lcp_at_baseline_persisted:
 
 
 lemma system_ack_ok_ignores_relocation [simp]:
-  "system_ack_ok (st\<lparr>sys_relocation := r\<rparr>) \<longleftrightarrow> system_ack_ok st"
+  "system_ack_ok (st\<lparr>sys_relocation := r\<rparr>) w \<longleftrightarrow> system_ack_ok st w"
 proof -
   have d: "sys_durability (st\<lparr>sys_relocation := r\<rparr>) = sys_durability st"
     by (rule sys_durability_of_relocation_update)
   have a: "sys_after_write (st\<lparr>sys_relocation := r\<rparr>) = sys_after_write st"
     by (rule sys_after_write_of_relocation_update)
-  have rep: "sys_replication (st\<lparr>sys_relocation := r\<rparr>) = sys_replication st"
+  have rep: "sys_replications (st\<lparr>sys_relocation := r\<rparr>) = sys_replications st"
     by simp
   show ?thesis
     unfolding system_ack_ok_def d a rep by simp
 qed
 
 lemma system_ack_ok_ignores_recovery [simp]:
-  "system_ack_ok (st\<lparr>sys_recovery := r\<rparr>) \<longleftrightarrow> system_ack_ok st"
+  "system_ack_ok (st\<lparr>sys_recovery := r\<rparr>) w \<longleftrightarrow> system_ack_ok st w"
 proof -
   have d: "sys_durability (st\<lparr>sys_recovery := r\<rparr>) = sys_durability st"
     by (rule sys_durability_of_recovery_update)
   have a: "sys_after_write (st\<lparr>sys_recovery := r\<rparr>) = sys_after_write st"
     by (rule sys_after_write_of_recovery_update)
-  have rep: "sys_replication (st\<lparr>sys_recovery := r\<rparr>) = sys_replication st"
+  have rep: "sys_replications (st\<lparr>sys_recovery := r\<rparr>) = sys_replications st"
     by simp
   show ?thesis
     unfolding system_ack_ok_def d a rep by simp
 qed
 
 lemma system_ack_ok_ignores_promotion [simp]:
-  "system_ack_ok (st\<lparr>sys_promotion := p\<rparr>) \<longleftrightarrow> system_ack_ok st"
+  "system_ack_ok (st\<lparr>sys_promotion := p\<rparr>) w \<longleftrightarrow> system_ack_ok st w"
 proof -
   have d: "sys_durability (st\<lparr>sys_promotion := p\<rparr>) = sys_durability st"
     by (rule sys_durability_of_promotion_update)
   have a: "sys_after_write (st\<lparr>sys_promotion := p\<rparr>) = sys_after_write st"
     by (rule sys_after_write_of_promotion_update)
-  have rep: "sys_replication (st\<lparr>sys_promotion := p\<rparr>) = sys_replication st"
+  have rep: "sys_replications (st\<lparr>sys_promotion := p\<rparr>) = sys_replications st"
     by simp
   show ?thesis
     unfolding system_ack_ok_def d a rep by simp
 qed
 
 lemma system_ack_ok_ignores_messages [simp]:
-  "system_ack_ok (st\<lparr>sys_messages := b\<rparr>) \<longleftrightarrow> system_ack_ok st"
+  "system_ack_ok (st\<lparr>sys_messages := b\<rparr>) w \<longleftrightarrow> system_ack_ok st w"
 proof -
   have d: "sys_durability (st\<lparr>sys_messages := b\<rparr>) = sys_durability st"
     by (rule sys_durability_of_messages_update)
   have a: "sys_after_write (st\<lparr>sys_messages := b\<rparr>) = sys_after_write st"
     by (rule sys_after_write_of_messages_update)
-  have rep: "sys_replication (st\<lparr>sys_messages := b\<rparr>) = sys_replication st"
+  have rep: "sys_replications (st\<lparr>sys_messages := b\<rparr>) = sys_replications st"
     by simp
   show ?thesis
     unfolding system_ack_ok_def d a rep by simp
 qed
 
 lemma system_ack_ok_ignores_baseline [simp]:
-  "system_ack_ok (st\<lparr>sys_baseline := b\<rparr>) \<longleftrightarrow> system_ack_ok st"
+  "system_ack_ok (st\<lparr>sys_baseline := b\<rparr>) w \<longleftrightarrow> system_ack_ok st w"
 proof -
   have d: "sys_durability (st\<lparr>sys_baseline := b\<rparr>) = sys_durability st"
     by (rule sys_durability_of_baseline_update)
   have a: "sys_after_write (st\<lparr>sys_baseline := b\<rparr>) = sys_after_write st"
     by (rule sys_after_write_of_baseline_update)
-  have rep: "sys_replication (st\<lparr>sys_baseline := b\<rparr>) = sys_replication st"
+  have rep: "sys_replications (st\<lparr>sys_baseline := b\<rparr>) = sys_replications st"
     by simp
   show ?thesis
     unfolding system_ack_ok_def d a rep by simp
 qed
 
 lemma system_ack_ok_ignores_routing [simp]:
-  "system_ack_ok (st\<lparr>sys_routing := r\<rparr>) \<longleftrightarrow> system_ack_ok st"
+  "system_ack_ok (st\<lparr>sys_routing := r\<rparr>) w \<longleftrightarrow> system_ack_ok st w"
 proof -
   have d: "sys_durability (st\<lparr>sys_routing := r\<rparr>) = sys_durability st"
     by (rule sys_durability_of_routing_update)
   have a: "sys_after_write (st\<lparr>sys_routing := r\<rparr>) = sys_after_write st"
     by (rule sys_after_write_of_routing_update)
-  have rep: "sys_replication (st\<lparr>sys_routing := r\<rparr>) = sys_replication st"
+  have rep: "sys_replications (st\<lparr>sys_routing := r\<rparr>) = sys_replications st"
     by simp
   show ?thesis
     unfolding system_ack_ok_def d a rep by simp
 qed
 
 lemma system_ack_ok_ignores_cs_observer [simp]:
-  "system_ack_ok (system_set_cs_observer st v) \<longleftrightarrow> system_ack_ok st"
+  "system_ack_ok (system_set_cs_observer st v) w \<longleftrightarrow> system_ack_ok st w"
 proof -
   have d: "sys_durability (system_set_cs_observer st v) = sys_durability st"
     by (rule sys_durability_of_cs_observer_set)
   have a: "sys_after_write (system_set_cs_observer st v) = sys_after_write st"
     by (rule sys_after_write_of_cs_observer_set)
-  have rep: "sys_replication (system_set_cs_observer st v) = sys_replication st"
+  have rep: "sys_replications (system_set_cs_observer st v) = sys_replications st"
     by simp
   show ?thesis
     unfolding system_ack_ok_def d a rep by simp
@@ -3182,25 +2796,24 @@ qed
 
 lemma system_ack_ok_ignores_crash_fields [simp]:
   "system_ack_ok
-     (st\<lparr>sys_primary := p, sys_realtime := r, sys_held_doc_ids := h\<rparr>) \<longleftrightarrow>
-   system_ack_ok st"
+     (st\<lparr>sys_primary := p, sys_realtime := r, sys_held_doc_ids := h\<rparr>) w \<longleftrightarrow>
+   system_ack_ok st w"
 proof -
   let ?st' = "st\<lparr>sys_primary := p, sys_realtime := r, sys_held_doc_ids := h\<rparr>"
   have d: "sys_durability ?st' = sys_durability st" by simp
   have a: "sys_after_write ?st' = sys_after_write st" by simp
-  have rep: "sys_replication ?st' = sys_replication st" by simp
+  have rep: "sys_replications ?st' = sys_replications st" by simp
   show ?thesis
     unfolding system_ack_ok_def d a rep by simp
 qed
 
 lemma message_steps_preserve_ack_state:
-  shows "system_ack_ok (st\<lparr>sys_messages := send_message m (sys_messages st)\<rparr>) =
-           system_ack_ok st"
-    and "system_ack_ok (st\<lparr>sys_messages := deliver_message m (sys_messages st)\<rparr>) =
-           system_ack_ok st"
-    and "rop_primary_applied
-           (sys_replication (st\<lparr>sys_messages := drop_message m (sys_messages st)\<rparr>)) =
-         rop_primary_applied (sys_replication st)"
+  shows "system_ack_ok (st\<lparr>sys_messages := send_message m (sys_messages st)\<rparr>) w =
+           system_ack_ok st w"
+    and "system_ack_ok (st\<lparr>sys_messages := deliver_message m (sys_messages st)\<rparr>) w =
+           system_ack_ok st w"
+    and "sys_replications (st\<lparr>sys_messages := drop_message m (sys_messages st)\<rparr>) =
+         sys_replications st"
   by (simp_all add: system_ack_ok_def split: option.splits)
 
 lemma refresh_cs_view_makes_fresh:
@@ -3291,14 +2904,11 @@ lemma system_step_preserves_guarantee:
   shows "system_guarantee_holds st'"
 proof -
   from g have listeners0: "system_listeners_allowed_after_recovery st"
-    and ack0: "system_ack_ok st \<longrightarrow> rop_primary_applied (sys_replication st)"
     and gcp0: "system_gcp_ok st"
     and terms0: "primary_terms_well_formed (sys_terms st)"
     by (simp_all add: system_guarantee_holds_def)
   have listeners: "system_listeners_allowed_after_recovery st'"
     using listeners0 step by (rule system_step_preserves_listeners_allowed)
-  have ack: "system_ack_ok st' \<longrightarrow> rop_primary_applied (sys_replication st')"
-    using ack0 step by (rule system_step_preserves_ack_discharge)
   have gcp: "system_gcp_ok st'"
     using step g by (rule system_step_tracker_unchanged_or_gcp_ok)
   have terms: "primary_terms_well_formed (sys_terms st')"
@@ -3308,13 +2918,13 @@ proof -
     then show ?thesis
       using terms0 bump_terms_under_block_well_formed by auto
   next
-    case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
+    case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
     then show ?thesis
       using terms0 system_apply_replica_permit_preserves_terms
       by (metis snd_conv)
   qed (simp_all add: system_set_cs_observer_def
                      system_apply_primary_write_preserves_terms)
-  from listeners ack gcp terms show ?thesis
+  from listeners gcp terms show ?thesis
     by (simp add: system_guarantee_holds_def)
 qed
 
@@ -3348,33 +2958,11 @@ definition system_write_receipts_ok :: "system_state \<Rightarrow> bool" where
              \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
              \<and> system_realtime_get st (wr_id w) = write_get_result w'))
      \<and> sys_acked_writes st \<subseteq> sys_accepted_writes st
-     \<and> (\<forall>w. sys_op_write st = Some w \<longrightarrow> w \<in> sys_accepted_writes st)
-     \<and> (rop_primary_applied (sys_replication st) \<longrightarrow> sys_op_write st \<noteq> None)"
-
-lemma replication_steps_preserve_primary_applied:
-  shows "start_replica_fanout aid op = Some op' \<Longrightarrow>
-           rop_primary_applied op' = rop_primary_applied op"
-    and "start_mark_stale aid op = Some op' \<Longrightarrow>
-           rop_primary_applied op' = rop_primary_applied op"
-    and "start_fail_shard aid op = Some op' \<Longrightarrow>
-           rop_primary_applied op' = rop_primary_applied op"
-    and "record_replica_response aid r op = Some op' \<Longrightarrow>
-           rop_primary_applied op' = rop_primary_applied op"
-    and "rop_primary_applied (fail_pending_action op) = rop_primary_applied op"
-    and "rop_primary_applied (complete_mark_stale aid op) = rop_primary_applied op"
-    and "rop_primary_applied (complete_fail_shard aid op) = rop_primary_applied op"
-    and "rop_primary_applied (replication_operation_initial targets) = False"
-  by (auto simp: start_replica_fanout_def start_mark_stale_def start_fail_shard_def
-                 record_replica_response_def acquire_pending_action_def
-                 complete_pending_action_def fail_pending_action_def
-                 complete_mark_stale_def complete_fail_shard_def
-                 replication_operation_initial_def Let_def
-           split: if_splits)
+     \<and> dom (sys_replications st) \<subseteq> sys_accepted_writes st"
 
 lemma system_write_receipts_initial:
   "system_write_receipts_ok (system_initial required initial_gcp term initial_cs)"
-  by (simp add: system_write_receipts_ok_def system_initial_def
-                replication_operation_initial_def)
+  by (simp add: system_write_receipts_ok_def system_initial_def)
 
 lemma system_apply_primary_write_preserves_write_receipts:
   assumes inv: "system_write_receipts_ok st"
@@ -3467,8 +3055,7 @@ next
     qed
   qed
   have rest: "sys_acked_writes st \<subseteq> sys_accepted_writes st"
-    "\<forall>w. sys_op_write st = Some w \<longrightarrow> w \<in> sys_accepted_writes st"
-    "rop_primary_applied (sys_replication st) \<longrightarrow> sys_op_write st \<noteq> None"
+    "dom (sys_replications st) \<subseteq> sys_accepted_writes st"
     using inv by (simp_all add: system_write_receipts_ok_def)
   show ?thesis
     using accepted_ok rest acc
@@ -3487,8 +3074,8 @@ proof (cases rule: system_step.cases)
   then show ?thesis
     using inv by (simp add: system_apply_primary_write_preserves_write_receipts)
 next
-  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
-  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
     by (metis snd_conv)
   then show ?thesis
     using inv
@@ -3496,38 +3083,47 @@ next
                   system_apply_replica_permit_preserves_receipts
                   system_apply_replica_permit_preserves_replication)
 next
-  case (sys_replication_start_replica_fanout aid rop')
+  case (sys_ack_write w)
+  then obtain rop where "sys_replications st w = Some rop"
+    using system_ack_ok_operation by blast
+  then have "w \<in> dom (sys_replications st)" by (rule domI)
+  with inv have "w \<in> sys_accepted_writes st"
+    by (auto simp: system_write_receipts_ok_def)
   then show ?thesis
-    using inv replication_steps_preserve_primary_applied(1)[of aid "sys_replication st" rop']
-    by (simp add: system_write_receipts_ok_def system_realtime_get_def)
+    using sys_ack_write inv
+    by (auto simp: system_write_receipts_ok_def system_realtime_get_def)
 next
-  case (sys_replication_start_mark_stale aid rop')
+  case (sys_replica_apply_success w rop aid rop')
+  then have "w \<in> dom (sys_replications st)" by auto
   then show ?thesis
-    using inv replication_steps_preserve_primary_applied(2)[of aid "sys_replication st" rop']
-    by (simp add: system_write_receipts_ok_def system_realtime_get_def)
+    using sys_replica_apply_success inv
+    by (auto simp: system_write_receipts_ok_def system_realtime_get_def)
 next
-  case (sys_replication_start_fail_shard aid rop')
+  case (sys_replication_record_failure w rop aid rop')
+  then have "w \<in> dom (sys_replications st)" by auto
   then show ?thesis
-    using inv replication_steps_preserve_primary_applied(3)[of aid "sys_replication st" rop']
-    by (simp add: system_write_receipts_ok_def system_realtime_get_def)
+    using sys_replication_record_failure inv
+    by (auto simp: system_write_receipts_ok_def system_realtime_get_def)
 next
-  case (sys_replica_apply_success aid rop' op)
+  case (sys_replication_no_longer_primary w rop aid rop')
+  then have "w \<in> dom (sys_replications st)" by auto
   then show ?thesis
-    using inv
-      replication_steps_preserve_primary_applied(4)[of aid Replica_success
-        "sys_replication st" rop']
-    by (simp add: system_write_receipts_ok_def system_realtime_get_def)
+    using sys_replication_no_longer_primary inv
+    by (auto simp: system_write_receipts_ok_def system_realtime_get_def)
 next
-  case (sys_replication_record_failure aid rop')
+  case (sys_replication_complete_mark_stale w rop aid rop')
+  then have "w \<in> dom (sys_replications st)" by auto
   then show ?thesis
-    using inv
-      replication_steps_preserve_primary_applied(4)[of aid Replica_failure
-        "sys_replication st" rop']
-    by (simp add: system_write_receipts_ok_def system_realtime_get_def)
+    using sys_replication_complete_mark_stale inv
+    by (auto simp: system_write_receipts_ok_def system_realtime_get_def)
+next
+  case (sys_replication_complete_fail_shard w rop aid rop')
+  then have "w \<in> dom (sys_replications st)" by auto
+  then show ?thesis
+    using sys_replication_complete_fail_shard inv
+    by (auto simp: system_write_receipts_ok_def system_realtime_get_def)
 qed (simp_all add: system_write_receipts_ok_def system_realtime_get_def
-                   system_set_cs_observer_def mark_primary_applied_def
-                   complete_pending_action_def Let_def
-                   replication_steps_preserve_primary_applied(5-8))
+                   system_set_cs_observer_def)
 
 lemma system_reachable_write_receipts_ok:
   "system_reachable st \<Longrightarrow> system_write_receipts_ok st"
@@ -3948,8 +3544,8 @@ next
   then show ?thesis
     using inv wr by (simp add: system_apply_primary_write_preserves_search_receipts)
 next
-  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
-  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
     by (metis snd_conv)
   then show ?thesis
     using inv
@@ -4002,8 +3598,8 @@ proof (cases rule: system_step.cases)
     by (simp add: system_refreshed_allowed_def system_apply_primary_write_preserves_allowed
                   system_apply_primary_write_preserves_receipt_fields)
 next
-  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
-  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
     by (metis snd_conv)
   then show ?thesis
     using inv
@@ -4079,8 +3675,8 @@ proof (cases rule: system_step.cases)
   case (sys_bump_terms_under_block new_term terms' permits')
   then show ?thesis by (auto dest: bump_terms_under_block_operation_monotone)
 next
-  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
-  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
     by (metis snd_conv)
   then show ?thesis by (simp add: system_apply_replica_permit_preserves_terms)
 qed (simp_all add: system_set_cs_observer_def system_apply_primary_write_preserves_terms)
@@ -4302,8 +3898,8 @@ next
   with sys_bump_terms_under_block show ?thesis
     using inv by (auto simp: system_occ_history_ok_def system_current_version_def)
 next
-  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
-  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
     by (metis snd_conv)
   then show ?thesis
     using inv
@@ -4366,12 +3962,669 @@ proof (cases rule: system_step.cases)
     with new show ?thesis by simp
   qed
 next
-  case (sys_replica_permit_acquire op_term gcp msu_marker outcome)
-  then have "st' = snd (system_apply_replica_permit op_term gcp msu_marker st)"
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
     by (metis snd_conv)
   with new show ?thesis
     by (simp add: system_apply_replica_permit_preserves_receipts)
 qed (use new in \<open>simp_all add: system_set_cs_observer_def\<close>)
+
+subsection \<open>Replication operations and in-sync copies (M93, FIDELITY_GAPS A3)\<close>
+
+text \<open>
+  Each write's replication operation keeps the group the primary sampled when
+  the write's primary op completed (\<open>system_step_creates_replication\<close>,
+  \<open>system_step_keeps_replication_group\<close>). A copy recorded as replicated has
+  processed the write's seqno on its own engine; a copy recorded as removed was
+  failed or marked stale at the master, is retired and is never in-sync again.
+  An ack names a write whose operation finished without failure.
+\<close>
+
+definition copy_has_processed :: "system_state \<Rightarrow> allocation_id \<Rightarrow> write_receipt \<Rightarrow> bool" where
+  "copy_has_processed st aid w \<longleftrightarrow>
+     lcp_has_processed (res_lcp (sys_replicas st aid)) (wr_seq_no w)"
+
+definition replication_copies_ok ::
+  "system_state \<Rightarrow> write_receipt \<Rightarrow> replication_operation \<Rightarrow> bool"
+  where
+  "replication_copies_ok st w rop \<longleftrightarrow>
+     replication_operation_well_formed rop
+     \<and> rop_primary_applied rop
+     \<and> (\<forall>aid. rop_copies rop aid = Some Copy_replicated \<longrightarrow> copy_has_processed st aid w)
+     \<and> (\<forall>aid. rop_copies rop aid = Some Copy_removed \<longrightarrow>
+            aid \<in> sys_retired_allocations st)"
+
+definition system_replication_ok :: "system_state \<Rightarrow> bool" where
+  "system_replication_ok st \<longleftrightarrow>
+     (\<forall>w rop. sys_replications st w = Some rop \<longrightarrow> replication_copies_ok st w rop)
+     \<and> (\<forall>w \<in> sys_acked_writes st.
+          \<exists>rop. sys_replications st w = Some rop \<and> replication_may_ack rop)
+     \<and> sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
+
+lemma replication_copies_ok_mono:
+  assumes "replication_copies_ok st w rop"
+    and "\<And>aid. copy_has_processed st aid w \<Longrightarrow> copy_has_processed st' aid w"
+    and "sys_retired_allocations st \<subseteq> sys_retired_allocations st'"
+  shows "replication_copies_ok st' w rop"
+  using assms by (auto simp: replication_copies_ok_def)
+
+lemma system_replication_ok_cong:
+  assumes "sys_replications a = sys_replications b"
+    and "sys_acked_writes a = sys_acked_writes b"
+    and "\<And>aid. res_lcp (sys_replicas a aid) = res_lcp (sys_replicas b aid)"
+    and "sys_retired_allocations a = sys_retired_allocations b"
+    and "rt_in_sync (sys_tracker a) = rt_in_sync (sys_tracker b)"
+  shows "system_replication_ok a = system_replication_ok b"
+proof -
+  have "replication_copies_ok a w rop = replication_copies_ok b w rop" for w rop
+    using assms(3,4) by (simp add: replication_copies_ok_def copy_has_processed_def)
+  then show ?thesis
+    using assms(1,2,4,5) by (simp add: system_replication_ok_def)
+qed
+
+lemma system_replication_initial:
+  "system_replication_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_replication_ok_def system_initial_def)
+
+lemma replication_copies_ok_copy_step:
+  assumes ok: "replication_copies_ok st w rop"
+    and step: "record_replica_response aid response rop = Some rop'
+               \<or> complete_fail_shard aid rop = Some rop'
+               \<or> complete_mark_stale aid rop = Some rop'
+               \<or> fail_no_longer_primary aid rop = Some rop'"
+    and replicated: "rop_copies rop' aid = Some Copy_replicated \<Longrightarrow>
+                       copy_has_processed st' aid w"
+    and removed: "rop_copies rop' aid = Some Copy_removed \<Longrightarrow>
+                    aid \<in> sys_retired_allocations st'"
+    and mono: "\<And>a. copy_has_processed st a w \<Longrightarrow> copy_has_processed st' a w"
+    and retired_mono: "sys_retired_allocations st \<subseteq> sys_retired_allocations st'"
+  shows "replication_copies_ok st' w rop'"
+proof -
+  from ok have wf: "replication_operation_well_formed rop"
+    and pa: "rop_primary_applied rop"
+    and rep: "\<And>a. rop_copies rop a = Some Copy_replicated \<Longrightarrow> copy_has_processed st a w"
+    and rem: "\<And>a. rop_copies rop a = Some Copy_removed \<Longrightarrow>
+                 a \<in> sys_retired_allocations st"
+    by (auto simp: replication_copies_ok_def)
+  have wf': "replication_operation_well_formed rop'"
+    using wf step by (rule copy_steps_preserve_well_formed)
+  have pa': "rop_primary_applied rop'"
+    using copy_steps_keep_group(1)[OF step] pa by simp
+  have others: "rop_copies rop' a = rop_copies rop a" if "a \<noteq> aid" for a
+    using copy_steps_keep_group(4)[OF step] that by blast
+  have rep': "copy_has_processed st' a w"
+    if a: "rop_copies rop' a = Some Copy_replicated" for a
+  proof (cases "a = aid")
+    case True
+    with a replicated show ?thesis by simp
+  next
+    case False
+    with a others have "rop_copies rop a = Some Copy_replicated" by simp
+    then show ?thesis using rep mono by blast
+  qed
+  have rem': "a \<in> sys_retired_allocations st'"
+    if a: "rop_copies rop' a = Some Copy_removed" for a
+  proof (cases "a = aid")
+    case True
+    with a removed show ?thesis by simp
+  next
+    case False
+    with a others have "rop_copies rop a = Some Copy_removed" by simp
+    then show ?thesis using rem retired_mono by blast
+  qed
+  from wf' pa' rep' rem' show ?thesis
+    by (simp add: replication_copies_ok_def)
+qed
+
+lemma system_replication_ok_update_op:
+  assumes inv: "system_replication_ok st"
+    and rop: "sys_replications st w = Some rop"
+    and step: "record_replica_response aid response rop = Some rop'
+               \<or> complete_fail_shard aid rop = Some rop'
+               \<or> complete_mark_stale aid rop = Some rop'
+               \<or> fail_no_longer_primary aid rop = Some rop'"
+    and ops': "sys_replications st' = (sys_replications st)(w \<mapsto> rop')"
+    and acked': "sys_acked_writes st' = sys_acked_writes st"
+    and mono: "\<And>a w0. copy_has_processed st a w0 \<Longrightarrow> copy_has_processed st' a w0"
+    and retired_mono: "sys_retired_allocations st \<subseteq> sys_retired_allocations st'"
+    and replicated: "rop_copies rop' aid = Some Copy_replicated \<Longrightarrow>
+                       copy_has_processed st' aid w"
+    and removed: "rop_copies rop' aid = Some Copy_removed \<Longrightarrow>
+                    aid \<in> sys_retired_allocations st'"
+    and in_sync': "sys_retired_allocations st' \<inter> rt_in_sync (sys_tracker st') = {}"
+  shows "system_replication_ok st'"
+proof -
+  from inv have ops: "\<And>w0 r. sys_replications st w0 = Some r \<Longrightarrow>
+                              replication_copies_ok st w0 r"
+    and acked: "\<And>w0. w0 \<in> sys_acked_writes st \<Longrightarrow>
+                  \<exists>r. sys_replications st w0 = Some r \<and> replication_may_ack r"
+    by (auto simp: system_replication_ok_def)
+  have ok': "replication_copies_ok st' w0 r" if r: "sys_replications st' w0 = Some r" for w0 r
+  proof (cases "w0 = w")
+    case True
+    with r ops' have "r = rop'" by simp
+    moreover have "replication_copies_ok st' w rop'"
+      using ops[OF rop] step replicated removed mono retired_mono
+      by (rule replication_copies_ok_copy_step)
+    ultimately show ?thesis using True by simp
+  next
+    case False
+    with r ops' have "sys_replications st w0 = Some r" by simp
+    then have "replication_copies_ok st w0 r" by (rule ops)
+    then show ?thesis using mono retired_mono by (rule replication_copies_ok_mono)
+  qed
+  have not_acked: "w \<notin> sys_acked_writes st"
+  proof
+    assume "w \<in> sys_acked_writes st"
+    then obtain r where "sys_replications st w = Some r" "replication_may_ack r"
+      using acked by blast
+    with rop have "replication_may_ack rop" by simp
+    then show False
+      using step may_ack_blocks_copy_steps[of rop] by simp
+  qed
+  have acked_ok: "\<exists>r. sys_replications st' w0 = Some r \<and> replication_may_ack r"
+    if "w0 \<in> sys_acked_writes st'" for w0
+  proof -
+    from that acked' have w0: "w0 \<in> sys_acked_writes st" by simp
+    with not_acked have "w0 \<noteq> w" by blast
+    with acked[OF w0] ops' show ?thesis by simp
+  qed
+  from ok' acked_ok in_sync' show ?thesis
+    by (auto simp: system_replication_ok_def)
+qed
+
+lemma system_replication_ok_tracker_update:
+  assumes inv: "system_replication_ok st"
+    and sub: "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> A"
+    and fresh: "A \<inter> sys_retired_allocations st = {}"
+  shows "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
+proof -
+  from inv have "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
+    by (simp add: system_replication_ok_def)
+  with sub fresh have "sys_retired_allocations st \<inter> rt_in_sync tracker' = {}"
+    by blast
+  with inv show ?thesis
+    by (simp add: system_replication_ok_def replication_copies_ok_def
+                  copy_has_processed_def)
+qed
+
+lemma system_step_preserves_replication_ok:
+  assumes inv: "system_replication_ok st"
+    and step: "system_step st st'"
+  shows "system_replication_ok st'"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_mark_primary_applied w)
+  let ?rop = "mark_primary_applied (system_replication_targets st)
+                (system_unavailable_in_sync st) replication_operation_initial"
+  have st': "st' = st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> ?rop)\<rparr>"
+    and none: "sys_replications st w = None"
+    using sys_mark_primary_applied by simp_all
+  from inv have ops: "\<And>w0 r. sys_replications st w0 = Some r \<Longrightarrow>
+                              replication_copies_ok st w0 r"
+    and acked: "\<And>w0. w0 \<in> sys_acked_writes st \<Longrightarrow>
+                  \<exists>r. sys_replications st w0 = Some r \<and> replication_may_ack r"
+    and retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
+    by (auto simp: system_replication_ok_def)
+  have new_ok: "replication_copies_ok st' w ?rop"
+    using st' mark_primary_applied_well_formed
+    by (simp add: replication_copies_ok_def mark_primary_applied_fields)
+  have ok': "replication_copies_ok st' w0 r" if r: "sys_replications st' w0 = Some r" for w0 r
+  proof (cases "w0 = w")
+    case True
+    with r st' new_ok show ?thesis by simp
+  next
+    case False
+    with r st' have "sys_replications st w0 = Some r" by simp
+    then have "replication_copies_ok st w0 r" by (rule ops)
+    then show ?thesis
+      using st' by (simp add: replication_copies_ok_def copy_has_processed_def)
+  qed
+  have acked_ok: "\<exists>r. sys_replications st' w0 = Some r \<and> replication_may_ack r"
+    if "w0 \<in> sys_acked_writes st'" for w0
+  proof -
+    from that st' have w0: "w0 \<in> sys_acked_writes st" by simp
+    then obtain r where "sys_replications st w0 = Some r" "replication_may_ack r"
+      using acked by blast
+    moreover from this(1) none have "w0 \<noteq> w" by auto
+    ultimately show ?thesis using st' by simp
+  qed
+  from ok' acked_ok retired st' show ?thesis
+    by (auto simp: system_replication_ok_def)
+next
+  case (sys_ack_write w)
+  then have st': "st' = st\<lparr>sys_acked_writes := insert w (sys_acked_writes st)\<rparr>"
+    and ack: "system_ack_ok st w" by simp_all
+  from ack have "\<exists>rop. sys_replications st w = Some rop \<and> replication_may_ack rop"
+    by (rule system_ack_ok_operation)
+  with inv st' show ?thesis
+    by (auto simp: system_replication_ok_def replication_copies_ok_def
+                   copy_has_processed_def)
+next
+  case (sys_replica_apply aid op)
+  then have st': "st' = st\<lparr>sys_replicas := (sys_replicas st)(aid :=
+                          snd (replica_apply_step op (sys_replicas st aid)))\<rparr>"
+    by simp
+  have mono: "copy_has_processed st a w \<Longrightarrow> copy_has_processed st' a w" for a w
+    using st' by (auto simp: copy_has_processed_def replica_apply_step_keeps_processed)
+  from inv have ops: "\<And>w0 r. sys_replications st w0 = Some r \<Longrightarrow>
+                              replication_copies_ok st w0 r"
+    by (auto simp: system_replication_ok_def)
+  have ok': "replication_copies_ok st' w0 r" if "sys_replications st' w0 = Some r" for w0 r
+  proof -
+    from that st' have "sys_replications st w0 = Some r" by simp
+    then have ok: "replication_copies_ok st w0 r" by (rule ops)
+    have ret: "sys_retired_allocations st \<subseteq> sys_retired_allocations st'"
+      using st' by simp
+    from ok mono ret show ?thesis by (rule replication_copies_ok_mono)
+  qed
+  from inv ok' st' show ?thesis by (auto simp: system_replication_ok_def)
+next
+  case (sys_replica_apply_success w rop aid rop')
+  let ?e = "snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas st aid))"
+  have st': "st' = st\<lparr>sys_replicas := (sys_replicas st)(aid := ?e),
+                      sys_replications := (sys_replications st)(w \<mapsto> rop')\<rparr>"
+    and rop: "sys_replications st w = Some rop"
+    and rec: "record_replica_response aid Replica_success rop = Some rop'"
+    using sys_replica_apply_success by simp_all
+  have mono: "copy_has_processed st a w0 \<Longrightarrow> copy_has_processed st' a w0" for a w0
+    using st' by (auto simp: copy_has_processed_def replica_apply_step_keeps_processed)
+  have processed: "copy_has_processed st' aid w"
+    using st' replica_apply_step_processes_op[of "replica_op_of_receipt w" "sys_replicas st aid"]
+    by (simp add: copy_has_processed_def replica_op_of_receipt_def)
+  have not_removed: "rop_copies rop' aid \<noteq> Some Copy_removed"
+    using rec by (rule copy_steps_new_states(1))
+  from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
+    by (simp add: system_replication_ok_def)
+  show ?thesis
+    using inv rop
+  proof (rule system_replication_ok_update_op)
+    show "record_replica_response aid Replica_success rop = Some rop'
+          \<or> complete_fail_shard aid rop = Some rop'
+          \<or> complete_mark_stale aid rop = Some rop'
+          \<or> fail_no_longer_primary aid rop = Some rop'"
+      using rec by simp
+  qed (use st' mono processed not_removed retired in simp_all)
+next
+  case (sys_replication_record_failure w rop aid rop')
+  then have st': "st' = st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> rop')\<rparr>"
+    and rop: "sys_replications st w = Some rop"
+    and rec: "record_replica_response aid Replica_failure rop = Some rop'"
+    by simp_all
+  have pending: "rop_copies rop' aid = Some Copy_fail_shard_pending"
+    using rec by (rule replica_failure_keeps_operation_alive(2))
+  from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
+    by (simp add: system_replication_ok_def)
+  show ?thesis
+    using inv rop
+  proof (rule system_replication_ok_update_op)
+    show "record_replica_response aid Replica_failure rop = Some rop'
+          \<or> complete_fail_shard aid rop = Some rop'
+          \<or> complete_mark_stale aid rop = Some rop'
+          \<or> fail_no_longer_primary aid rop = Some rop'"
+      using rec by simp
+  qed (use st' pending retired in \<open>simp_all add: copy_has_processed_def\<close>)
+next
+  case (sys_replication_no_longer_primary w rop aid rop')
+  then have st': "st' = st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> rop')\<rparr>"
+    and rop: "sys_replications st w = Some rop"
+    and nlp: "fail_no_longer_primary aid rop = Some rop'"
+    by simp_all
+  have state: "rop_copies rop' aid = Some Copy_no_longer_primary"
+    using copy_steps_new_states(5)[OF nlp] by simp
+  from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
+    by (simp add: system_replication_ok_def)
+  show ?thesis
+    using inv rop
+  proof (rule system_replication_ok_update_op)
+    show "record_replica_response aid Replica_success rop = Some rop'
+          \<or> complete_fail_shard aid rop = Some rop'
+          \<or> complete_mark_stale aid rop = Some rop'
+          \<or> fail_no_longer_primary aid rop = Some rop'"
+      using nlp by simp
+  qed (use st' state retired in \<open>simp_all add: copy_has_processed_def\<close>)
+next
+  case (sys_replication_complete_mark_stale w rop aid rop')
+  then have st': "st' = st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> rop'),
+                          sys_tracker := remove_in_sync aid (sys_tracker st),
+                          sys_retired_allocations :=
+                            insert aid (sys_retired_allocations st)\<rparr>"
+    and rop: "sys_replications st w = Some rop"
+    and completed: "complete_mark_stale aid rop = Some rop'"
+    by simp_all
+  have state: "rop_copies rop' aid = Some Copy_removed"
+    using completed by (rule copy_steps_new_states(4))
+  from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
+    by (simp add: system_replication_ok_def)
+  then have retired': "insert aid (sys_retired_allocations st)
+                         \<inter> (rt_in_sync (sys_tracker st) - {aid}) = {}"
+    by blast
+  show ?thesis
+    using inv rop
+  proof (rule system_replication_ok_update_op)
+    show "record_replica_response aid Replica_success rop = Some rop'
+          \<or> complete_fail_shard aid rop = Some rop'
+          \<or> complete_mark_stale aid rop = Some rop'
+          \<or> fail_no_longer_primary aid rop = Some rop'"
+      using completed by simp
+  qed (use st' state retired' in \<open>auto simp: copy_has_processed_def\<close>)
+next
+  case (sys_replication_complete_fail_shard w rop aid rop')
+  then have st': "st' = st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> rop'),
+                          sys_tracker := remove_in_sync aid (sys_tracker st),
+                          sys_retired_allocations :=
+                            insert aid (sys_retired_allocations st)\<rparr>"
+    and rop: "sys_replications st w = Some rop"
+    and completed: "complete_fail_shard aid rop = Some rop'"
+    by simp_all
+  have state: "rop_copies rop' aid = Some Copy_removed"
+    using completed by (rule copy_steps_new_states(3))
+  from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
+    by (simp add: system_replication_ok_def)
+  then have retired': "insert aid (sys_retired_allocations st)
+                         \<inter> (rt_in_sync (sys_tracker st) - {aid}) = {}"
+    by blast
+  show ?thesis
+    using inv rop
+  proof (rule system_replication_ok_update_op)
+    show "record_replica_response aid Replica_success rop = Some rop'
+          \<or> complete_fail_shard aid rop = Some rop'
+          \<or> complete_mark_stale aid rop = Some rop'
+          \<or> fail_no_longer_primary aid rop = Some rop'"
+      using completed by simp
+  qed (use st' state retired' in \<open>auto simp: copy_has_processed_def\<close>)
+next
+  case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
+  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>"
+    and "rt_in_sync tracker' = insert primary_aid (rt_in_sync (sys_tracker st))"
+    and "primary_aid \<notin> sys_retired_allocations st"
+    using activate_primary_in_sync by simp_all
+  then have "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {primary_aid}"
+    and "{primary_aid} \<inter> sys_retired_allocations st = {}" by auto
+  with inv show ?thesis
+    unfolding st' by (rule system_replication_ok_tracker_update)
+next
+  case (sys_tracker_start_handoff tracker')
+  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp
+  from sys_tracker_start_handoff
+  have sub: "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {}"
+    using relocation_handoff_keeps_in_sync(1) by simp
+  from inv sub show ?thesis
+    unfolding st' by (rule system_replication_ok_tracker_update) simp
+next
+  case (sys_tracker_abort_handoff tracker')
+  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp
+  from sys_tracker_abort_handoff
+  have sub: "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {}"
+    using relocation_handoff_keeps_in_sync(2) by simp
+  from inv sub show ?thesis
+    unfolding st' by (rule system_replication_ok_tracker_update) simp
+next
+  case (sys_tracker_complete_handoff tracker')
+  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp
+  from sys_tracker_complete_handoff
+  have sub: "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {}"
+    using relocation_handoff_keeps_in_sync(3) by simp
+  from inv sub show ?thesis
+    unfolding st' by (rule system_replication_ok_tracker_update) simp
+next
+  case (sys_tracker_begin_mark_in_sync allocation_id local_checkpoint tracker' waiting)
+  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>"
+    and "rt_in_sync tracker' \<subseteq> insert allocation_id (rt_in_sync (sys_tracker st))"
+    and "allocation_id \<notin> sys_retired_allocations st"
+    using begin_mark_in_sync_subset by simp_all
+  then have "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {allocation_id}"
+    and "{allocation_id} \<inter> sys_retired_allocations st = {}" by auto
+  with inv show ?thesis
+    unfolding st' by (rule system_replication_ok_tracker_update)
+next
+  case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
+  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>"
+    and "rt_in_sync tracker' \<subseteq> insert allocation_id (rt_in_sync (sys_tracker st))"
+    and "allocation_id \<notin> sys_retired_allocations st"
+    using notify_in_sync_subset by simp_all
+  then have "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {allocation_id}"
+    and "{allocation_id} \<inter> sys_retired_allocations st = {}" by auto
+  with inv show ?thesis
+    unfolding st' by (rule system_replication_ok_tracker_update)
+next
+  case (sys_tracker_interrupt_pending allocation_id)
+  then have st': "st' = st\<lparr>sys_tracker :=
+                          interrupt_pending_in_sync_wait allocation_id (sys_tracker st)\<rparr>"
+    by simp
+  have "rt_in_sync (interrupt_pending_in_sync_wait allocation_id (sys_tracker st))
+          \<subseteq> rt_in_sync (sys_tracker st) \<union> {}"
+    by (simp add: interrupt_keeps_in_sync)
+  with inv show ?thesis
+    unfolding st' by (rule system_replication_ok_tracker_update) simp
+next
+  case (sys_tracker_update_from_master version in_sync_ids initializing_ids tracker')
+  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp
+  from sys_tracker_update_from_master
+  have "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> in_sync_ids"
+    and "in_sync_ids \<inter> sys_retired_allocations st = {}"
+    using update_from_master_in_sync_subset by simp_all
+  with inv show ?thesis
+    unfolding st' by (rule system_replication_ok_tracker_update)
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  then have "system_replication_ok st' = system_replication_ok st"
+    by (simp only:) (rule system_replication_ok_cong,
+        simp_all add: system_apply_replica_permit_preserves_replication
+                      system_apply_replica_permit_preserves_receipts
+                      system_apply_replica_permit_preserves_tracker
+                      system_apply_replica_permit_keeps_replica_lcp)
+  with inv show ?thesis by simp
+next
+  case (sys_primary_write_locked req pt)
+  then have "st' = system_apply_primary_write req pt st" by simp
+  then have "system_replication_ok st' = system_replication_ok st"
+    by (simp only:) (rule system_replication_ok_cong,
+        simp_all add: system_apply_primary_write_preserves_replication
+                      system_apply_primary_write_preserves_receipt_fields
+                      system_apply_primary_write_preserves_tracker)
+  with inv show ?thesis by simp
+qed (use inv in \<open>simp_all add: system_replication_ok_def replication_copies_ok_def
+                               copy_has_processed_def system_set_cs_observer_def\<close>)
+
+lemma system_reachable_replication_ok:
+  "system_reachable st \<Longrightarrow> system_replication_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def by (auto simp: system_replication_initial)
+next
+  case (reachable_step state state')
+  then show ?case using system_step_preserves_replication_ok by blast
+qed
+
+text \<open>
+  The A3 invariant, under reachability alone: an acked write's operation
+  finished without failure, and every copy in the group it sampled has
+  processed the write's seqno on its own engine or was removed from the
+  in-sync set by a completed fail-shard or mark-stale and stays out of it.
+\<close>
+
+theorem acked_write_replicated_or_removed:
+  assumes "system_reachable st"
+    and "w \<in> sys_acked_writes st"
+  shows "\<exists>rop. sys_replications st w = Some rop \<and> replication_may_ack rop
+           \<and> (\<forall>aid \<in> rop_targets rop.
+                copy_has_processed st aid w
+                \<or> (aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st)))
+           \<and> (\<forall>aid \<in> rop_unavailable rop.
+                aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st))"
+proof -
+  have inv: "system_replication_ok st"
+    using assms(1) by (rule system_reachable_replication_ok)
+  then obtain rop where rop: "sys_replications st w = Some rop"
+    and ack: "replication_may_ack rop"
+    using assms(2) by (auto simp: system_replication_ok_def)
+  from inv rop have ok: "replication_copies_ok st w rop"
+    by (simp add: system_replication_ok_def)
+  from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
+    by (simp add: system_replication_ok_def)
+  from ok have wf: "replication_operation_well_formed rop"
+    by (simp add: replication_copies_ok_def)
+  have removed: "aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st)"
+    if "rop_copies rop aid = Some Copy_removed" for aid
+    using that ok retired by (auto simp: replication_copies_ok_def)
+  have replicated: "copy_has_processed st aid w"
+    if "rop_copies rop aid = Some Copy_replicated" for aid
+    using that ok by (simp add: replication_copies_ok_def)
+  have targets: "\<forall>aid \<in> rop_targets rop.
+                   copy_has_processed st aid w
+                   \<or> (aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st))"
+    using replication_may_ack_resolved(1)[OF ack wf] removed replicated by blast
+  have unavailable: "\<forall>aid \<in> rop_unavailable rop.
+                       aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st)"
+    using replication_may_ack_resolved(2)[OF ack wf] removed by blast
+  from rop ack targets unavailable show ?thesis by blast
+qed
+
+text \<open>
+  Only the primary-completion step creates a write's operation, and it samples
+  the in-sync set without the routing primary: copies with a routing entry are
+  replication targets, the others are marked stale.
+\<close>
+
+lemma system_step_creates_replication:
+  assumes step: "system_step st st'"
+    and none: "sys_replications st w = None"
+    and some: "sys_replications st' w = Some rop"
+  shows "rop = mark_primary_applied (system_replication_targets st)
+                 (system_unavailable_in_sync st) replication_operation_initial"
+    and "w \<in> sys_accepted_writes st"
+proof -
+  have "rop = mark_primary_applied (system_replication_targets st)
+                (system_unavailable_in_sync st) replication_operation_initial
+        \<and> w \<in> sys_accepted_writes st"
+    using step
+  proof (cases rule: system_step.cases)
+    case (sys_mark_primary_applied w')
+    then show ?thesis using none some by (auto split: if_splits)
+  next
+    case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+    then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+      by (metis snd_conv)
+    with none some show ?thesis
+      by (simp add: system_apply_replica_permit_preserves_replication)
+  qed (use none some in \<open>auto simp: system_set_cs_observer_def
+                                     system_apply_primary_write_preserves_replication
+                               split: if_splits\<close>)
+  then show "rop = mark_primary_applied (system_replication_targets st)
+                     (system_unavailable_in_sync st) replication_operation_initial"
+    and "w \<in> sys_accepted_writes st" by simp_all
+qed
+
+corollary system_step_new_replication_group:
+  assumes "system_step st st'"
+    and "sys_replications st w = None"
+    and "sys_replications st' w = Some rop"
+  shows "rop_targets rop \<union> rop_unavailable rop =
+           rt_in_sync (sys_tracker st) - set_option (srv_primary (sys_routing st))"
+    and "rop_targets rop =
+           rt_in_sync (sys_tracker st) \<inter> srv_assigned (sys_routing st)
+           - set_option (srv_primary (sys_routing st))"
+    and "replication_may_ack rop \<longleftrightarrow>
+           rt_in_sync (sys_tracker st) - set_option (srv_primary (sys_routing st)) = {}"
+proof -
+  have rop: "rop = mark_primary_applied (system_replication_targets st)
+                     (system_unavailable_in_sync st) replication_operation_initial"
+    using assms by (rule system_step_creates_replication(1))
+  have group: "system_replication_targets st \<union> system_unavailable_in_sync st =
+                 rt_in_sync (sys_tracker st) - set_option (srv_primary (sys_routing st))"
+    by (auto simp: system_replication_targets_def system_unavailable_in_sync_def)
+  show "rop_targets rop \<union> rop_unavailable rop =
+          rt_in_sync (sys_tracker st) - set_option (srv_primary (sys_routing st))"
+    using group by (simp add: rop mark_primary_applied_group)
+  show "rop_targets rop =
+          rt_in_sync (sys_tracker st) \<inter> srv_assigned (sys_routing st)
+          - set_option (srv_primary (sys_routing st))"
+    by (simp add: rop mark_primary_applied_fields system_replication_targets_def)
+  show "replication_may_ack rop \<longleftrightarrow>
+          rt_in_sync (sys_tracker st) - set_option (srv_primary (sys_routing st)) = {}"
+    using group
+    by (simp add: rop mark_primary_applied_may_ack_iff replication_operation_initial_def)
+qed
+
+text \<open>
+  Right after the primary op completes, a write whose group still holds any
+  in-sync copy cannot be acked: no copy has been contacted yet.
+\<close>
+
+corollary no_ack_right_after_mark_primary:
+  assumes "system_step st st'"
+    and "sys_replications st w = None"
+    and "sys_replications st' w = Some rop"
+    and "rt_in_sync (sys_tracker st) - set_option (srv_primary (sys_routing st)) \<noteq> {}"
+  shows "\<not> system_ack_ok st' w"
+proof
+  assume "system_ack_ok st' w"
+  then have "replication_may_ack rop"
+    using assms(3) by (simp add: system_ack_ok_def)
+  with system_step_new_replication_group(3)[OF assms(1-3)] assms(4) show False by simp
+qed
+
+lemma system_step_keeps_replication_group:
+  assumes step: "system_step st st'"
+    and old: "sys_replications st w = Some rop"
+    and new: "sys_replications st' w = Some rop'"
+  shows "rop_targets rop' = rop_targets rop \<and> rop_unavailable rop' = rop_unavailable rop"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_replica_apply_success w0 rop0 aid rop0')
+  then show ?thesis
+    using old new copy_steps_keep_group(2,3)[of aid Replica_success rop0 rop0']
+    by (auto split: if_splits)
+next
+  case (sys_replication_record_failure w0 rop0 aid rop0')
+  then show ?thesis
+    using old new copy_steps_keep_group(2,3)[of aid Replica_failure rop0 rop0']
+    by (auto split: if_splits)
+next
+  case (sys_replication_no_longer_primary w0 rop0 aid rop0')
+  then show ?thesis
+    using old new copy_steps_keep_group(2,3)[of aid Replica_success rop0 rop0']
+    by (auto split: if_splits)
+next
+  case (sys_replication_complete_mark_stale w0 rop0 aid rop0')
+  then show ?thesis
+    using old new copy_steps_keep_group(2,3)[of aid Replica_success rop0 rop0']
+    by (auto split: if_splits)
+next
+  case (sys_replication_complete_fail_shard w0 rop0 aid rop0')
+  then show ?thesis
+    using old new copy_steps_keep_group(2,3)[of aid Replica_success rop0 rop0']
+    by (auto split: if_splits)
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  with old new show ?thesis
+    by (simp add: system_apply_replica_permit_preserves_replication)
+qed (use old new in \<open>auto simp: system_set_cs_observer_def
+                                 system_apply_primary_write_preserves_replication
+                           split: if_splits\<close>)
+
+text \<open>An ack event needs the write's own operation to allow it.\<close>
+
+lemma system_step_ack_event:
+  assumes step: "system_step st st'"
+    and before: "w \<notin> sys_acked_writes st"
+    and after: "w \<in> sys_acked_writes st'"
+  shows "system_ack_ok st w"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  with before after show ?thesis
+    by (simp add: system_apply_replica_permit_preserves_receipts)
+qed (use before after in \<open>auto simp: system_set_cs_observer_def
+                                     system_apply_primary_write_preserves_receipt_fields\<close>)
 
 end
 

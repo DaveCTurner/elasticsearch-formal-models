@@ -1132,4 +1132,77 @@ next
   qed
 qed
 
+subsection \<open>In-sync growth (M93, FIDELITY_GAPS A3)\<close>
+
+text \<open>Which allocation ids each tracker step can add to the in-sync set.\<close>
+
+lemma remove_in_sync_in_sync [simp]:
+  "rt_in_sync (remove_in_sync allocation_id tracker) = rt_in_sync tracker - {allocation_id}"
+  by (simp add: remove_in_sync_def)
+
+lemma activate_primary_in_sync:
+  assumes "activate_primary_mode primary_aid local_checkpoint tracker = Some tracker'"
+  shows "rt_in_sync tracker' = insert primary_aid (rt_in_sync tracker)"
+  using assms
+  by (auto simp: activate_primary_mode_def advance_global_checkpoint_def
+                 update_local_checkpoint_def add_in_sync_def clear_pending_in_sync_def
+           split: if_splits)
+
+lemma relocation_handoff_keeps_in_sync:
+  shows "start_relocation_handoff tracker = Some tracker' \<Longrightarrow>
+           rt_in_sync tracker' = rt_in_sync tracker"
+    and "abort_relocation_handoff tracker = Some tracker' \<Longrightarrow>
+           rt_in_sync tracker' = rt_in_sync tracker"
+    and "complete_relocation_handoff tracker = Some tracker' \<Longrightarrow>
+           rt_in_sync tracker' = rt_in_sync tracker"
+  by (auto simp: start_relocation_handoff_def abort_relocation_handoff_def
+                 complete_relocation_handoff_def
+           split: if_splits)
+
+lemma begin_mark_in_sync_subset:
+  assumes "begin_mark_allocation_in_sync allocation_id local_checkpoint tracker =
+             Some (tracker', waiting)"
+  shows "rt_in_sync tracker' \<subseteq> insert allocation_id (rt_in_sync tracker)"
+  using assms
+  by (auto simp: begin_mark_allocation_in_sync_def update_local_checkpoint_def
+                 advance_global_checkpoint_def add_in_sync_def clear_pending_in_sync_def
+                 mark_pending_in_sync_def Let_def
+           split: if_splits)
+
+lemma notify_in_sync_subset:
+  assumes "update_local_checkpoint_may_notify allocation_id local_checkpoint tracker =
+             Some tracker'"
+  shows "rt_in_sync tracker' \<subseteq> insert allocation_id (rt_in_sync tracker)"
+  using assms
+  by (auto simp: update_local_checkpoint_may_notify_def update_local_checkpoint_def
+                 advance_global_checkpoint_def add_in_sync_def clear_pending_in_sync_def
+                 Let_def
+           split: if_splits)
+
+lemma interrupt_keeps_in_sync:
+  "rt_in_sync (interrupt_pending_in_sync_wait allocation_id tracker) = rt_in_sync tracker"
+  by (simp add: interrupt_pending_in_sync_wait_def advance_global_checkpoint_def
+                clear_pending_in_sync_def)
+
+lemma update_from_master_in_sync_subset:
+  assumes step: "update_from_master version in_sync_ids initializing_ids tracker =
+                   Some tracker'"
+  shows "rt_in_sync tracker' \<subseteq> rt_in_sync tracker \<union> in_sync_ids"
+proof (cases "version \<le> rt_applied_cluster_state_version tracker")
+  case True
+  with step have "tracker' = tracker" by (simp add: update_from_master_def)
+  then show ?thesis by simp
+next
+  case False
+  obtain t1 removed where
+    rm: "remove_unknown_allocations (in_sync_ids \<union> initializing_ids) tracker = (t1, removed)"
+    by (cases "remove_unknown_allocations (in_sync_ids \<union> initializing_ids) tracker") auto
+  have t1_sub: "rt_in_sync t1 \<subseteq> rt_in_sync tracker"
+    using rm by (auto simp: remove_unknown_allocations_def Let_def)
+  from step False rm t1_sub show ?thesis
+    by (auto simp: update_from_master_def Let_def add_initializing_ids_primary_def
+                   advance_global_checkpoint_def
+             split: if_splits)
+qed
+
 end

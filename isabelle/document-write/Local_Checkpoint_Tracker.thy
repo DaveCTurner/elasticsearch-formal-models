@@ -334,4 +334,37 @@ lemma lcp_set_processed_filters_pending:
       s > cp"
   by (simp add: lcp_set_processed_checkpoint_def)
 
+lemma lcp_has_processed_ignores_max [simp]:
+  "lcp_has_processed (tracker\<lparr>lcp_max_seq_no := m\<rparr>) s = lcp_has_processed tracker s"
+  by (simp add: lcp_has_processed_def)
+
+lemma lcp_mark_processed_keeps_processed:
+  assumes "lcp_has_processed tracker s"
+  shows "lcp_has_processed (lcp_mark_processed seq_no tracker) s"
+proof (cases "seq_no ≤ lcp_processed_checkpoint tracker")
+  case True
+  then show ?thesis
+    using assms by (simp add: lcp_mark_processed_def lcp_has_processed_def Let_def)
+next
+  case False
+  let ?pending1 = "insert seq_no (lcp_processed_pending tracker)"
+  let ?adv = "advance_processed_checkpoint (lcp_processed_checkpoint tracker) ?pending1"
+  have cp: "lcp_processed_checkpoint (lcp_mark_processed seq_no tracker) = fst ?adv"
+    and pending: "lcp_processed_pending (lcp_mark_processed seq_no tracker) = snd ?adv"
+    using False by (simp_all add: lcp_mark_processed_def Let_def split_beta)
+  have mono: "lcp_processed_checkpoint tracker ≤ fst ?adv"
+    by (rule advance_processed_checkpoint_monotone)
+  show ?thesis
+  proof (cases "s ≤ lcp_processed_checkpoint tracker")
+    case True
+    with mono cp show ?thesis by (simp add: lcp_has_processed_def)
+  next
+    case False
+    with assms have mem: "s ∈ ?pending1" by (simp add: lcp_has_processed_def)
+    have "s ∈ snd ?adv ∨ s ≤ fst ?adv"
+      using advance_processed_removes_only_absorbed[OF mem] by blast
+    with cp pending show ?thesis by (auto simp: lcp_has_processed_def)
+  qed
+qed
+
 end
