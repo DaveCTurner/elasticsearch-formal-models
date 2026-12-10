@@ -1,5 +1,5 @@
 theory Safety
-  imports System Restart_Durability Failover Predicates_System Safe_Commit
+  imports System Restart_Durability Failover Line_Copies Predicates_System Safe_Commit
 begin
 
 section \<open>Headline safety theorems\<close>
@@ -2967,7 +2967,9 @@ definition two_copy_state ::
      \<and> sys_promotion st = None \<and> sys_relocation st = None
      \<and> (\<exists>rr. sys_recoveries st r = Some rr \<and> prc_phase rr = Recovery_done
             \<and> prc_source rr = p)
-     \<and> r \<in> sys_peer_allocations st"
+     \<and> (\<forall>a. a \<noteq> r \<longrightarrow> sys_recoveries st a = None)
+     \<and> r \<in> sys_peer_allocations st \<and> sys_used_allocations st = {p, r}
+     \<and> r \<in> sys_line_copies st"
 
 lemma a4_recovery_witness:
   fixes t :: primary_term and p r :: allocation_id
@@ -3282,10 +3284,15 @@ proof -
        (simp_all add: system_initializing_copies_def s9_simps routing3 rp rr4_fields)
   with r9 have r10: "system_reachable s10"
     by (rule document_write_system.reachable_step)
+  have s10_extra: "\<forall>a. a \<noteq> r \<longrightarrow> sys_recoveries s10 a = None"
+    "sys_used_allocations s10 = {p, r}" "r \<in> sys_line_copies s10"
+    by (simp_all add: s10_def s9_def s8_def s7_def s6_def s5_def s4_def s3_def s4_simps
+                      s2_simps insert_commute)
   show "\<exists>st. system_reachable st \<and> two_copy_state p r t st"
   proof (intro exI conjI)
     show "system_reachable s10" by (rule r10)
     show "two_copy_state p r t s10"
+      using s10_extra
       by (simp add: two_copy_state_def s10_def s9_simps routing3 rr4_fields T4_fields T4_gcp
                     insert_commute)
   qed
@@ -4181,6 +4188,10 @@ lemma a9_msu_witness:
     and "\<exists>st w rop w'. system_reachable st \<and> sys_replications st w = Some rop
            \<and> w' \<in> sys_accepted_writes st \<and> wr_id w' = wr_id w
            \<and> wr_seq_no w < wr_seq_no w' \<and> sys_replica_after_writes st r w' \<noteq> None"
+    and "\<exists>st w w'. system_reachable st \<and> r \<in> sys_line_copies st
+           \<and> w \<in> sys_accepted_writes st \<and> copy_has_processed st r w
+           \<and> w' \<in> sys_accepted_writes st \<and> wr_id w' = wr_id w
+           \<and> wr_seq_no w' < wr_seq_no w \<and> \<not> copy_has_processed st r w'"
 proof -
   define req where "req =
     \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
@@ -4472,6 +4483,332 @@ proof -
     show "wr_id w2 = wr_id w" by (simp add: id_w id_w2)
     show "wr_seq_no w < wr_seq_no w2" by (simp add: seq_w seq_w2)
     show "sys_replica_after_writes s11 r w2 \<noteq> None" by (simp add: s11_def)
+  qed
+  have processed11: "lcp_has_processed (res_lcp (sys_replicas s11 r)) s \<longleftrightarrow>
+                       lcp_has_processed lcp_initial s \<or> s = 1" for s
+  proof -
+    have "lcp_bounded (res_lcp (replica_advance_msu (rop_msu op10) replica_engine_initial))"
+      by (simp add: replica_engine_initial_def lcp_bounded_initial)
+    from replica_apply_step_processed_iff[OF this, of "replica_op_of_receipt w2" s]
+    show ?thesis
+      by (simp add: s11_def s10_def s9_simps replica_engine_initial_def
+                    replica_op_of_receipt_def seq_w2)
+  qed
+  show "\<exists>st w w'. system_reachable st \<and> r \<in> sys_line_copies st
+          \<and> w \<in> sys_accepted_writes st \<and> copy_has_processed st r w
+          \<and> w' \<in> sys_accepted_writes st \<and> wr_id w' = wr_id w
+          \<and> wr_seq_no w' < wr_seq_no w \<and> \<not> copy_has_processed st r w'"
+  proof (intro exI conjI)
+    show "system_reachable s11" by (rule r11)
+    show "r \<in> sys_line_copies s11"
+      by (simp add: s11_def s10_def s9_def s8_def s7_def s6_def s5_def s4_facts)
+    show "w2 \<in> sys_accepted_writes s11" by (simp add: s11_def s10_simps)
+    show "copy_has_processed s11 r w2"
+      by (simp add: copy_has_processed_def processed11 seq_w2)
+    show "w \<in> sys_accepted_writes s11" by (simp add: s11_def s10_simps)
+    show "wr_id w = wr_id w2" by (simp add: id_w id_w2)
+    show "wr_seq_no w < wr_seq_no w2" by (simp add: seq_w seq_w2)
+    have "\<not> lcp_has_processed lcp_initial 0"
+      by (simp add: lcp_has_processed_def lcp_initial_def no_ops_performed_def)
+    then show "\<not> copy_has_processed s11 r w"
+      by (simp add: copy_has_processed_def processed11 seq_w)
+  qed
+qed
+
+text \<open>
+  Non-vacuity of the M110 line copies (FIDELITY_GAPS A9). For three distinct
+  copies \<open>p\<close>, \<open>r\<close> and \<open>q\<close>, \<open>p\<close> indexes document \<open>d\<close> at seqno 0 while \<open>r\<close> is
+  in sync, and \<open>r\<close> has not applied the write yet. The master then adds \<open>q\<close>,
+  which recovers from \<open>p\<close>: its engine starts from \<open>p\<close>'s, which processed the
+  write, and \<open>q\<close> joins the copies of the line. The master fails \<open>p\<close> and
+  promotes \<open>r\<close>. \<open>r\<close>'s engine did not process the write, so \<open>r\<close>'s takeover
+  leaves \<open>q\<close> out of the new line and keeps \<open>r\<close> in it. Java would roll \<open>q\<close>
+  back to the global checkpoint and resync it (FIDELITY_GAPS B9, B10).
+\<close>
+
+lemma a9_line_copies_witness:
+  fixes t :: primary_term and d :: document_id and c :: document_content
+    and orig :: operation_origin and p r q :: allocation_id
+  assumes pr: "p \<noteq> r" and pq: "p \<noteq> q" and rq: "r \<noteq> q" and t: "0 < t"
+  shows "\<exists>st w. system_reachable st \<and> q \<in> sys_line_copies st
+           \<and> w \<in> sys_accepted_writes st \<and> copy_has_processed st q w"
+    and "\<exists>st w. system_reachable st \<and> system_step st (system_hand_over_primary r st)
+           \<and> w \<in> sys_accepted_writes st \<and> q \<in> sys_line_copies st
+           \<and> copy_has_processed st q w \<and> \<not> copy_has_processed st r w
+           \<and> q \<notin> sys_line_copies (system_hand_over_primary r st)
+           \<and> r \<in> sys_line_copies (system_hand_over_primary r st)"
+proof -
+  have qp: "q \<noteq> p" and qr: "q \<noteq> r" using pq rq by auto
+  define req where "req =
+    \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
+     pwr_if_primary_term = None,
+     pwr_auto_id_timestamp = unset_auto_generated_timestamp,
+     pwr_is_retry = False, pwr_origin = orig,
+     pwr_version_type = Version_internal, pwr_version = versions_match_any,
+     pwr_content = c, pwr_refresh_policy = Refresh_none\<rparr>"
+  have req_fields: "pwr_id req = d" "pwr_kind req = Primary_index"
+    by (simp_all add: req_def)
+  have mode: "fst (primary_auto_id_step req a) = None" for a
+    by (simp add: req_def primary_auto_id_step_def plan_auto_id_index_mode_def
+                  can_optimize_add_document_def has_auto_generated_id_def)
+  have fresh: "primary_append_only_fresh req pes" for pes
+    by (simp add: primary_append_only_fresh_def mode)
+  define w where
+    "w = write_receipt_of req t 0 (primary_assigned_version req primary_engine_initial)"
+  have max0: "lcp_max_seq_no (pes_lcp primary_engine_initial) = -1"
+    by (simp add: primary_engine_initial_def lcp_initial_def no_ops_performed_def)
+  have seq_w: "wr_seq_no w = 0" by (simp add: w_def write_receipt_of_def)
+  obtain s4 where r4: "system_reachable s4" and tc4: "two_copy_state p r t s4"
+    using a4_recovery_witness(3)[OF pr t] by blast
+  note s4_facts = tc4[unfolded two_copy_state_def]
+  define s5 where "s5 = s4\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s4)\<rparr>"
+  have "system_step s4 s5"
+    unfolding s5_def
+    by (rule sys_acquire_doc_lock) (simp add: s4_facts holds_doc_id_lock_def)
+  with r4 have r5: "system_reachable s5"
+    by (rule document_write_system.reachable_step)
+  define s6 where "s6 =
+    s5\<lparr>sys_permits := (sys_permits s5)\<lparr>op_active := op_active (sys_permits s5) + 1\<rparr>\<rparr>"
+  have "system_step s5 s6"
+    unfolding s6_def
+    by (rule sys_permits_try_acquire[where acquired = True])
+       (simp_all add: s5_def s4_facts operation_permits_initial_def try_acquire_permit_def)
+  with r5 have r6: "system_reachable s6"
+    by (rule document_write_system.reachable_step)
+  have s6_simps:
+    "sys_held_doc_ids s6 = {d}" "op_active (sys_permits s6) = 1"
+    "sys_terms s6 = primary_terms_initial t" "sys_primary s6 = primary_engine_initial"
+    "sys_tracker s6 = sys_tracker s4" "sys_routing s6 = sys_routing s4"
+    "sys_replicas s6 = (\<lambda>aid. replica_engine_initial)"
+    "sys_used_allocations s6 = {p, r}" "sys_recoveries s6 = sys_recoveries s4"
+    "sys_line_copies s6 = sys_line_copies s4" "sys_peer_allocations s6 = sys_peer_allocations s4"
+    "sys_accepted_writes s6 = {}" "sys_retired_allocations s6 = {}"
+    "sys_primary_aid s6 = Some p" "sys_crashed_copies s6 = {}"
+    "permit_available (sys_permits s6)"
+    by (simp_all add: s6_def s5_def s4_facts operation_permits_initial_def permit_available_def)
+  define s7 where "s7 = system_apply_primary_write req t s6"
+  have "system_step s6 s7"
+    unfolding s7_def
+  proof (rule sys_primary_write_locked)
+    show "holds_doc_id_lock (sys_held_doc_ids s6) (pwr_id req)"
+      by (simp add: s6_simps req_fields holds_doc_id_lock_def)
+    show "op_active (sys_permits s6) > 0"
+      by (simp add: s6_simps)
+    show "rt_primary_mode (sys_tracker s6)"
+      by (simp add: s6_simps s4_facts)
+    show "t = pts_operation (sys_terms s6)"
+      by (simp add: s6_simps primary_terms_initial_def)
+    show "primary_append_only_fresh req (sys_primary s6)"
+      by (rule fresh)
+  qed
+  with r6 have r7: "system_reachable s7"
+    by (rule document_write_system.reachable_step)
+  have occ: "primary_write_ok (sys_primary s6) req"
+    by (simp add: s6_simps req_def primary_write_ok_def primary_occ_ok_def
+                  primary_if_seq_ok_def primary_version_ok_def
+                  is_version_conflict_for_writes_def)
+  have acc7: "sys_accepted_writes s7 = {w}"
+    using system_apply_primary_write_accept(2)[OF occ, of t]
+    by (simp add: s7_def w_def s6_simps max0)
+  have processed7: "lcp_has_processed (pes_lcp (sys_primary s7)) 0"
+    using system_reachable_primary_processed_ok[OF r7] acc7 seq_w
+    by (simp add: system_primary_processed_ok_def)
+  have s7_simps:
+    "sys_tracker s7 = sys_tracker s4" "sys_routing s7 = sys_routing s4"
+    "sys_replicas s7 = (\<lambda>aid. replica_engine_initial)"
+    "sys_used_allocations s7 = {p, r}" "sys_recoveries s7 = sys_recoveries s4"
+    "sys_line_copies s7 = sys_line_copies s4" "sys_peer_allocations s7 = sys_peer_allocations s4"
+    "sys_retired_allocations s7 = {}" "sys_primary_aid s7 = Some p"
+    "sys_crashed_copies s7 = {}" "sys_terms s7 = primary_terms_initial t"
+    "permit_available (sys_permits s7)"
+    by (simp_all add: s7_def s6_simps system_apply_primary_write_def Let_def
+               split: prod.splits)
+  text \<open>The master adds \<open>q\<close>, and \<open>p\<close> applies that routing.\<close>
+  define s8 where "s8 =
+    s7\<lparr>sys_routing := initialize_replica q (sys_routing s7),
+        sys_used_allocations := insert q (sys_used_allocations s7),
+        sys_peer_allocations := insert q (sys_peer_allocations s7)\<rparr>"
+  have "system_step s7 s8"
+    unfolding s8_def
+    by (rule sys_master_initialize_replica[where p = p])
+       (simp_all add: s7_simps s4_facts qp qr)
+  with r7 have r8: "system_reachable s8"
+    by (rule document_write_system.reachable_step)
+  have routing8: "sys_routing s8 = initialize_replica q (sys_routing s4)"
+    by (simp add: s8_def s7_simps)
+  have init8: "system_initializing_copies s8 = {q}"
+    using qp qr by (auto simp: system_initializing_copies_def routing8 s4_facts)
+  have in_sync8: "rt_in_sync (srv_tracker (sys_routing s8)) = {p, r}"
+    by (simp add: routing8 s4_facts)
+  have s8_simps: "sys_tracker s8 = sys_tracker s4" "sys_retired_allocations s8 = {}"
+    by (simp_all add: s8_def s7_simps)
+  define v where "v = Suc (rt_applied_cluster_state_version (sys_tracker s4))"
+  have "\<exists>T. update_from_master v {p, r} {q} (sys_tracker s4) = Some T"
+    by (simp add: update_from_master_def v_def master_in_sync_ids_locally_known_def s4_facts
+                  remove_unknown_allocations_def Let_def)
+  then obtain T9 where T9: "update_from_master v {p, r} {q} (sys_tracker s4) = Some T9"
+    by blast
+  have T9_fields: "rt_primary_mode T9" "\<not> rt_handoff_in_progress T9"
+    "rt_local_checkpoints T9 q \<noteq> None"
+    using T9 s4_facts
+    by (auto simp: update_from_master_def v_def master_in_sync_ids_locally_known_def
+                   remove_unknown_allocations_def add_initializing_ids_primary_def
+                   advance_global_checkpoint_def Let_def
+             split: if_splits)
+  define s9 where "s9 = s8\<lparr>sys_tracker := T9\<rparr>"
+  have "system_step s8 s9"
+    unfolding s9_def
+  proof (rule sys_tracker_update_from_master[where version = v])
+    show "update_from_master v (rt_in_sync (srv_tracker (sys_routing s8)))
+            (system_initializing_copies s8) (sys_tracker s8) = Some T9"
+      using T9 by (simp add: in_sync8 init8 s8_simps)
+    show "rt_in_sync (srv_tracker (sys_routing s8)) \<inter> sys_retired_allocations s8 = {}"
+      by (simp add: in_sync8 s8_simps)
+  qed
+  with r8 have r9: "system_reachable s9"
+    by (rule document_write_system.reachable_step)
+  have s9_simps: "sys_tracker s9 = T9" "sys_routing s9 = initialize_replica q (sys_routing s4)"
+    "sys_recoveries s9 = sys_recoveries s4" "sys_retired_allocations s9 = {}"
+    "sys_crashed_copies s9 = {}" "sys_primary_aid s9 = Some p"
+    "permit_available (sys_permits s9)"
+    "sys_replicas s9 = (\<lambda>aid. replica_engine_initial)" "sys_primary s9 = sys_primary s7"
+    "sys_line_copies s9 = sys_line_copies s4" "sys_accepted_writes s9 = {w}"
+    "sys_terms s9 = primary_terms_initial t"
+    by (simp_all add: s9_def s8_def s7_simps acc7)
+  text \<open>\<open>q\<close> recovers from \<open>p\<close>; its engine starts from \<open>p\<close>'s.\<close>
+  define rr0 where
+    "rr0 = peer_recovery_initial p (srv_relocation_target (sys_routing s9) = Some q)"
+  define s10 where "s10 = s9\<lparr>sys_recoveries := (sys_recoveries s9)(q \<mapsto> rr0)\<rparr>"
+  have "system_step s9 s10"
+    unfolding s10_def rr0_def
+    by (rule sys_recovery_start) (simp_all add: s9_simps s4_facts T9_fields qp qr)
+  with r9 have r10: "system_reachable s10"
+    by (rule document_write_system.reachable_step)
+  define T11 where "T11 = T9\<lparr>rt_tracked := insert q (rt_tracked T9)\<rparr>"
+  have it: "initiate_tracking q (sys_tracker s10) = Some T11"
+    by (simp add: initiate_tracking_def T11_def s10_def s9_simps T9_fields)
+  define s11 where "s11 =
+    s10\<lparr>sys_tracker := T11,
+        sys_replicas := (sys_replicas s10)(q :=
+          replica_engine_of_primary (sys_primary s10) (rt_global_checkpoint (sys_tracker s10))
+            (res_translog (sys_replicas s10 q))),
+        sys_stores := (sys_stores s10)(q :=
+          (primary_commit (sys_primary s10))\<lparr>
+            db_translog := translog_durable (res_translog (sys_replicas s10 q))\<rparr>),
+        sys_recoveries := (sys_recoveries s10)(q \<mapsto> rr0\<lparr>prc_phase := Recovery_tracked\<rparr>),
+        sys_own_stores := sys_own_stores s10 - {q},
+        sys_line_copies := insert q (sys_line_copies s10)\<rparr>"
+  have "system_step s10 s11"
+    unfolding s11_def
+    by (rule sys_recovery_initiate_tracking[OF _ _ _ _ _ _ _ it])
+       (simp_all add: s10_def s9_simps s4_facts rr0_def)
+  with r10 have r11: "system_reachable s11"
+    by (rule document_write_system.reachable_step)
+  have s11_simps: "sys_routing s11 = initialize_replica q (sys_routing s4)"
+    "q \<in> sys_line_copies s11" "sys_accepted_writes s11 = {w}"
+    "sys_primary_aid s11 = Some p" "sys_terms s11 = primary_terms_initial t"
+    "sys_crashed_copies s11 = {}" "sys_replicas s11 r = replica_engine_initial"
+    "res_lcp (sys_replicas s11 q) = pes_lcp (sys_primary s7)"
+    using rq by (simp_all add: s11_def s10_def s9_simps replica_engine_of_primary_def)
+  have processed_q: "copy_has_processed s11 q w"
+    using processed7 by (simp add: copy_has_processed_def s11_simps seq_w)
+  show "\<exists>st w. system_reachable st \<and> q \<in> sys_line_copies st
+          \<and> w \<in> sys_accepted_writes st \<and> copy_has_processed st q w"
+  proof (intro exI conjI)
+    show "system_reachable s11" by (rule r11)
+    show "q \<in> sys_line_copies s11" by (simp add: s11_simps)
+    show "w \<in> sys_accepted_writes s11" by (simp add: s11_simps)
+    show "copy_has_processed s11 q w" by (rule processed_q)
+  qed
+  text \<open>The master fails \<open>p\<close> and promotes \<open>r\<close>, which takes over.\<close>
+  define cv where "cv = cluster_state_value (srv_cluster (sys_routing s11))"
+  define s12 where "s12 =
+    s11\<lparr>sys_routing :=
+          fail_and_promote p (Some r) (\<lambda>x. Some x) (Cluster_state_success cv)
+            (sys_routing s11)\<rparr>"
+  have st12: "system_step s11 s12"
+    unfolding s12_def by (rule sys_fail_shard_copy)
+  from r11 st12 have r12: "system_reachable s12"
+    by (rule document_write_system.reachable_step)
+  have cand: "r \<in> promotion_candidates p (sys_routing s11)"
+    using pr by (simp add: promotion_candidates_def s11_simps s4_facts)
+  have active: "active_primary_fails p (\<lambda>x. Some x) (Cluster_state_success cv) (sys_routing s11)"
+    by (simp add: active_primary_fails_def copy_failure_applies_def cv_def s11_simps s4_facts
+                  cluster_state_rmw_allowed_def)
+  have routing12: "srv_primary (sys_routing s12) = Some r"
+    "srv_primary_term (sys_routing s12) = Suc t" "r \<in> srv_serving (sys_routing s12)"
+    using pr promoted_copy_named[OF cand] active
+    by (simp_all add: s12_def cv_def fail_and_promote_def fail_shard_copy_def s11_simps
+                      s4_facts cluster_state_rmw_allowed_def in_sync_after_removal_def
+                      remove_from_in_sync_def copies_failed_with_def
+                      relocation_after_removal_def initialize_replica_def)
+  have s12_simps: "sys_primary_aid s12 = Some p" "sys_terms s12 = primary_terms_initial t"
+    "sys_crashed_copies s12 = {}" "sys_replicas s12 = sys_replicas s11"
+    "sys_line_copies s12 = sys_line_copies s11" "sys_history s12 = sys_history s11"
+    "sys_accepted_writes s12 = {w}"
+    by (simp_all add: s12_def s11_simps)
+  have st13: "system_step s12 (system_hand_over_primary r s12)"
+    by (rule sys_start_promotion) (simp_all add: routing12 s12_simps primary_terms_initial_def pr)
+  have e_r: "sys_replicas s12 r = replica_engine_initial"
+    by (simp add: s12_simps s11_simps)
+  have not_r: "\<not> copy_has_processed s12 r w"
+    by (simp add: copy_has_processed_def e_r seq_w replica_engine_initial_def
+                  lcp_has_processed_def lcp_initial_def no_ops_performed_def)
+  have max_r: "lcp_max_seq_no (pes_lcp (engine_of_replica (sys_replicas s12 r))) = -1"
+    by (simp add: e_r engine_of_replica_def replica_engine_initial_def
+                  lcp_initial_def no_ops_performed_def)
+  have q_out: "q \<notin> sys_line_copies (system_hand_over_primary r s12)"
+  proof
+    assume "q \<in> sys_line_copies (system_hand_over_primary r s12)"
+    then have bound: "lcp_has_processed (res_lcp (sys_replicas s12 q)) s \<Longrightarrow>
+                        s \<le> lcp_max_seq_no (pes_lcp (engine_of_replica (sys_replicas s12 r)))"
+      for s
+      by (simp add: system_hand_over_primary_def line_start_copies_def line_start_ok_def)
+    have "lcp_has_processed (res_lcp (sys_replicas s12 q)) 0"
+      using processed7 by (simp add: s12_simps s11_simps)
+    from bound[OF this] show False by (simp add: max_r)
+  qed
+  have r_in: "r \<in> sys_line_copies (system_hand_over_primary r s12)"
+  proof -
+    have "line_start_ok (engine_of_replica (sys_replicas s12 r)) (takeover_kept_writes r s12)
+            (sys_history s12) (sys_replicas s12 r)"
+      unfolding line_start_ok_def
+    proof (intro conjI allI impI ballI)
+      fix s
+      assume "lcp_has_processed (res_lcp (sys_replicas s12 r)) s"
+      then show "s \<le> lcp_max_seq_no (pes_lcp (engine_of_replica (sys_replicas s12 r)))"
+        by (simp add: e_r engine_of_replica_def replica_engine_initial_def
+                      lcp_has_processed_def lcp_initial_def no_ops_performed_def)
+    next
+      fix d
+      show "resolve_doc_version (res_version_map (sys_replicas s12 r))
+              (res_lucene (sys_replicas s12 r)) d =
+            primary_current_version (engine_of_replica (sys_replicas s12 r)) d"
+        by (simp add: primary_current_version_def engine_of_replica_def)
+    next
+      fix k
+      assume "k \<in> takeover_kept_writes r s12"
+      then show "engine_covers_write (sys_history s12) (sys_replicas s12 r) k"
+        by (simp add: takeover_kept_writes_def)
+    qed
+    then show ?thesis
+      by (simp add: system_hand_over_primary_def line_start_copies_def)
+  qed
+  show "\<exists>st w. system_reachable st \<and> system_step st (system_hand_over_primary r st)
+          \<and> w \<in> sys_accepted_writes st \<and> q \<in> sys_line_copies st
+          \<and> copy_has_processed st q w \<and> \<not> copy_has_processed st r w
+          \<and> q \<notin> sys_line_copies (system_hand_over_primary r st)
+          \<and> r \<in> sys_line_copies (system_hand_over_primary r st)"
+  proof (intro exI conjI)
+    show "system_reachable s12" by (rule r12)
+    show "system_step s12 (system_hand_over_primary r s12)" by (rule st13)
+    show "w \<in> sys_accepted_writes s12" by (simp add: s12_simps)
+    show "q \<in> sys_line_copies s12" by (simp add: s12_simps s11_simps)
+    show "copy_has_processed s12 q w"
+      using processed_q by (simp add: copy_has_processed_def s12_simps)
+    show "\<not> copy_has_processed s12 r w" by (rule not_r)
+    show "q \<notin> sys_line_copies (system_hand_over_primary r s12)" by (rule q_out)
+    show "r \<in> sys_line_copies (system_hand_over_primary r s12)" by (rule r_in)
   qed
 qed
 
