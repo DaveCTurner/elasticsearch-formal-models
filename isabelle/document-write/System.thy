@@ -123,6 +123,7 @@ record system_state =
   sys_ack_history :: "write_receipt set"
   sys_own_stores :: "allocation_id set"
   sys_kept_writes :: "write_receipt set"
+  sys_line_copies :: "allocation_id set"
 
 definition system_initial ::
   "nat \<Rightarrow> seq_no \<Rightarrow> primary_term \<Rightarrow> cluster_state \<Rightarrow> system_state"
@@ -161,7 +162,8 @@ definition system_initial ::
        sys_history = {},
        sys_ack_history = {},
        sys_own_stores = {},
-       sys_kept_writes = {}
+       sys_kept_writes = {},
+       sys_line_copies = UNIV
      \<rparr>"
 
 definition system_cs_observer :: "system_state \<Rightarrow> cluster_state_observer" where
@@ -1278,6 +1280,31 @@ definition takeover_kept_writes :: "allocation_id \<Rightarrow> system_state \<R
   "takeover_kept_writes aid st =
      {w \<in> sys_history st. engine_covers_write (sys_history st) (sys_replicas st aid) w}"
 
+text \<open>
+  M110 (FIDELITY_GAPS A9): a copy agrees with a line that starts from engine
+  \<open>p\<close> keeping writes \<open>ks\<close> when it processed nothing above \<open>p\<close>'s max seqno,
+  resolves every document to the version \<open>p\<close> resolves, and covers every kept
+  write. The line's copies (\<open>sys_line_copies\<close>) are the copies that agreed
+  when the line started and those recovered from its primary since. Only
+  they can be promoted without the resync and rollback that follow a Java
+  promotion (\<^verbatim>\<open>IndexShard.java:751-800\<close>; FIDELITY_GAPS B9, B10).
+\<close>
+
+definition line_start_ok ::
+  "primary_engine_state \<Rightarrow> write_receipt set \<Rightarrow> write_receipt set \<Rightarrow> replica_engine_state \<Rightarrow>
+     bool"
+  where
+  "line_start_ok p ks ws res \<longleftrightarrow>
+     (\<forall>s. lcp_has_processed (res_lcp res) s \<longrightarrow> s \<le> lcp_max_seq_no (pes_lcp p))
+     \<and> (\<forall>d. resolve_doc_version (res_version_map res) (res_lucene res) d =
+            primary_current_version p d)
+     \<and> (\<forall>k \<in> ks. engine_covers_write ws res k)"
+
+definition line_start_copies ::
+  "primary_engine_state \<Rightarrow> write_receipt set \<Rightarrow> system_state \<Rightarrow> allocation_id set"
+  where
+  "line_start_copies p ks st = {aid. line_start_ok p ks (sys_history st) (sys_replicas st aid)}"
+
 lemma takeover_listeners_fields [simp]:
   "rls_allowed (takeover_listeners lu)"
   "rls_listeners (takeover_listeners lu) = []"
@@ -1353,7 +1380,9 @@ definition system_hand_over_primary ::
        sys_stores := closed_primary_stores st,
        sys_crashed_copies := closed_primary_copies st,
        sys_own_stores := sys_own_stores st - {aid},
-       sys_kept_writes := takeover_kept_writes aid st
+       sys_kept_writes := takeover_kept_writes aid st,
+       sys_line_copies :=
+         line_start_copies (engine_of_replica (sys_replicas st aid)) (takeover_kept_writes aid st) st
      \<rparr>"
 
 text \<open>
@@ -1392,7 +1421,8 @@ definition system_recover_from_store :: "allocation_id \<Rightarrow> system_stat
        sys_refreshed_writes := {},
        sys_restored_versions := Map.empty,
        sys_own_stores := insert aid (sys_own_stores st - set_option (sys_primary_aid st)),
-       sys_kept_writes := {}
+       sys_kept_writes := {},
+       sys_line_copies := line_start_copies primary_engine_initial {} st
      \<rparr>"
 
 text \<open>
@@ -1470,7 +1500,8 @@ definition system_complete_relocation_handoff ::
        sys_promotion := None,
        sys_relocation := None,
        sys_held_doc_ids := {},
-       sys_own_stores := sys_own_stores st - {source, target}
+       sys_own_stores := sys_own_stores st - {source, target},
+       sys_line_copies := insert source (sys_line_copies st)
      \<rparr>"
 
 text \<open>
@@ -1710,7 +1741,12 @@ definition system_restart_from_store ::
        sys_refreshed_writes := {},
        sys_restored_versions := primary_current_version (restarted_primary (sys_stores st aid) locs),
        sys_crashed_copies := sys_crashed_copies st - {aid},
-       sys_kept_writes := restart_kept_writes aid st
+       sys_kept_writes := restart_kept_writes aid st,
+       sys_line_copies :=
+         line_start_copies
+           ((restarted_primary (sys_stores st aid) locs)\<lparr>
+              pes_lcp := fill_seq_no_gaps_lcp (pes_lcp (restarted_primary (sys_stores st aid) locs))\<rparr>)
+           (restart_kept_writes aid st) st
      \<rparr>"
 
 text \<open>
@@ -1825,7 +1861,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
              (primary_commit (sys_primary st))\<lparr>
                db_translog := translog_durable (res_translog (sys_replicas st aid))\<rparr>),
            sys_recoveries := (sys_recoveries st)(aid \<mapsto> rr\<lparr>prc_phase := Recovery_tracked\<rparr>),
-           sys_own_stores := sys_own_stores st - {aid}\<rparr>)"
+           sys_own_stores := sys_own_stores st - {aid},
+           sys_line_copies := insert aid (sys_line_copies st)\<rparr>)"
 | sys_recovery_mark_in_sync:
     "sys_recoveries st aid = Some rr \<Longrightarrow>
      prc_phase rr = Recovery_tracked \<Longrightarrow>
@@ -2130,7 +2167,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
           sys_acked_writes := {},
           sys_refreshed_writes := {},
           sys_restored_versions := Map.empty,
-          sys_kept_writes := {}
+          sys_kept_writes := {},
+          sys_line_copies := line_start_copies primary_engine_initial {} st
         \<rparr>)"
 | sys_crash_replica:
     "r \<in> sys_used_allocations st \<Longrightarrow>
@@ -5425,7 +5463,8 @@ next
                          db_translog := translog_durable (res_translog (sys_replicas st aid))\<rparr>),
                      sys_recoveries := (sys_recoveries st)(aid \<mapsto>
                        rr\<lparr>prc_phase := Recovery_tracked\<rparr>),
-                     sys_own_stores := sys_own_stores st - {aid}\<rparr>"
+                     sys_own_stores := sys_own_stores st - {aid},
+                     sys_line_copies := insert aid (sys_line_copies st)\<rparr>"
     and it: "initiate_tracking aid (sys_tracker st) = Some tracker'"
     by simp_all
   have accepted: "w \<in> sys_accepted_writes st" if "sys_replications st w = Some rop" for w rop

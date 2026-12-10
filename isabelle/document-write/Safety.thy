@@ -1803,7 +1803,8 @@ proof -
       sys_acked_writes := {},
       sys_refreshed_writes := {},
       sys_restored_versions := Map.empty,
-      sys_kept_writes := {}
+      sys_kept_writes := {},
+      sys_line_copies := line_start_copies primary_engine_initial {} s0
     \<rparr>"
   have st1: "system_step s0 s1"
     unfolding s1_def by (rule sys_crash_primary[OF s0(1)])
@@ -2402,7 +2403,8 @@ proof -
       sys_acked_writes := {},
       sys_refreshed_writes := {},
       sys_restored_versions := Map.empty,
-      sys_kept_writes := {}
+      sys_kept_writes := {},
+      sys_line_copies := line_start_copies primary_engine_initial {} s0
     \<rparr>"
   have st1: "system_step s0 s1"
     unfolding s1_def by (rule sys_crash_primary[OF s0(1)])
@@ -3121,7 +3123,8 @@ proof -
           (primary_commit (sys_primary s5))\<lparr>
             db_translog := translog_durable (res_translog (sys_replicas s5 r))\<rparr>),
         sys_recoveries := (sys_recoveries s5)(r \<mapsto> rr0\<lparr>prc_phase := Recovery_tracked\<rparr>),
-        sys_own_stores := sys_own_stores s5 - {r}\<rparr>"
+        sys_own_stores := sys_own_stores s5 - {r},
+        sys_line_copies := insert r (sys_line_copies s5)\<rparr>"
   have "system_step s5 s6"
     unfolding s6_def
     by (rule sys_recovery_initiate_tracking[OF _ _ _ _ _ _ _ it])
@@ -4779,7 +4782,8 @@ proof -
            (primary_commit (sys_primary s9s))\<lparr>
              db_translog := translog_durable (res_translog (sys_replicas s9s q))\<rparr>),
          sys_recoveries := (sys_recoveries s9s)(q \<mapsto> rq0\<lparr>prc_phase := Recovery_tracked\<rparr>),
-         sys_own_stores := sys_own_stores s9s - {q}\<rparr>"
+         sys_own_stores := sys_own_stores s9s - {q},
+         sys_line_copies := insert q (sys_line_copies s9s)\<rparr>"
   have st9t: "system_step s9s s9t"
     unfolding s9t_def
     by (rule sys_recovery_initiate_tracking[OF _ _ _ _ _ _ _ it9])
