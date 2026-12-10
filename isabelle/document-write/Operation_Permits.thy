@@ -79,6 +79,28 @@ definition release_block_operations ::
          in Some st1))"
 
 text \<open>
+  M95: a queued block that never acquired the permits, because acquiring them
+  failed or timed out, releases the delayed operations all the same
+  (\<^verbatim>\<open>IndexShardOperationPermits.waitUntilBlocked\<close>,
+  \<^verbatim>\<open>IndexShardOperationPermits.java:93-127\<close>).
+\<close>
+
+definition abandon_block_operations ::
+  "operation_permits \<Rightarrow> operation_permits option"
+  where
+  "abandon_block_operations st =
+     (if op_block_held st \<or> op_queued_blocks st = 0 then None
+      else
+        (let blocks' = op_queued_blocks st - 1
+         in Some (st\<lparr>
+                    op_queued_blocks := blocks',
+                    op_delayed := (if blocks' = 0 then 0 else op_delayed st),
+                    op_active :=
+                      (if blocks' = 0 then op_active st + op_delayed st
+                       else op_active st)
+                  \<rparr>)))"
+
+text \<open>
   Java \<^verbatim>\<open>blockOperations\<close> waits until in-flight permits drain
   (\<^verbatim>\<open>IndexShardOperationPermits.acquireAll\<close>). Do \<^emph>\<open>not\<close> invent
   \<open>op_active := 0\<close> (FIDELITY_GAPS B15). Callers step

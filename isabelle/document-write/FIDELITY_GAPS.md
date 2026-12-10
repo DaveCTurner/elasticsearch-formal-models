@@ -280,7 +280,7 @@ actually mutates) unblocks most of the rest.
 - Attempted since review (M79): `sys_start_promotion` / `sys_start_relocation`
   create the component state from `None` (only guard: currently `None`);
   `sys_promotion_bump_term_step` performs a successful CS term bump from
-  `Promotion_idle`.
+  `Promotion_idle`. (Both replaced: promotion in M94, relocation in M95.)
 - Attempted (M94, promotion half): the routing view carries the primary term
   (`srv_primary_term`). `sys_master_promote_replica` promotes a serving,
   non-failed, non-retired copy that is in-sync in the master's view when the
@@ -308,17 +308,55 @@ actually mutates) unblocks most of the rest.
   content (run: p writes, r applies, ack, master fails p and promotes r, r
   takes over and activates); and a reachable state exists where r, at term
   t + 1, has accepted a write conditional on (seqno 0, term t) with seqno 1.
-- Not met: relocation is still created from nothing (`sys_start_relocation`
-  only checks `sys_relocation = None`), and its handoff does not move the
-  acting primary, the tracker or the routing; recovery is still created once
-  via reassign (`sys_recovery` never returns to `None`) on private copies.
-  When the routing has no primary, `sys_assign_shard_copy` makes the assigned
-  copy routing primary at the same term, serving and in-sync at once; Java
-  bumps the term when a primary initializes
+- Attempted (M95, relocation half): the routing view carries the relocation
+  target (`srv_relocation_target`). `sys_master_start_relocation` moves a
+  serving, non-failed routing primary to relocating and assigns a fresh,
+  unretired target (Java `RoutingNodes.relocateShard:519-541`);
+  `sys_master_complete_relocation` starts the target once it is the acting
+  primary, removes the source and moves the in-sync id
+  (`RoutingNodes.startShard:552-572`, `IndexMetadataUpdater:71, 102-103`).
+  The term does not change. Failing or unassigning either end clears the
+  relocation, and failing the source also fails the target
+  (`RoutingNodes.failShard:665-702`, D27). On the node, only
+  `sys_relocation_block_operations` creates `sys_relocation`: the acting
+  primary is the routing primary, the routing names the target, the target
+  is in-sync in the tracker (stand-in for `finalizeRecovery`, D28), the
+  tracker is in primary mode, and the block is queued on the shared
+  `sys_permits` (`IndexShard.relocated:874-968`). `sys_relocation_drain`
+  acquires the block once no permit is active and every accepted write's
+  replication and after-write are done (D28). `sys_relocation_start_handoff`
+  checks the routing, that no resync runs, that the target is tracked, and
+  `start_relocation_handoff` (`verifyRelocatingState:970-999`,
+  `ReplicationTracker.startRelocationHandoff:1398-1419`).
+  `sys_relocation_complete_handoff` makes the target the acting primary: the
+  tracker takes `activate_with_primary_context`
+  (`ReplicationTracker.activateWithPrimaryContext:1457-1477`), the target
+  gets fresh permits, the source's engine continues as the target's replica,
+  and the primary engine and write history carry over at the same term
+  (D26). Abort clears the handoff flag and releases the block; a block that
+  fails before or after draining releases the delayed operations
+  (`abandon_block_operations`, `release_block_operations`). The private
+  relocation copies (`rel_searcher`, `rel_listeners`, `rel_tracker`,
+  `rel_inflight`) are gone. Invariant `system_relocation_ok` and theorem
+  `relocation_blocks_writes`: from the drain until the relocation ends no
+  permit is active and no step accepts a write. Witness
+  `a4_relocation_witness`: from p's acked write of d (seqno 0, term t) the
+  system reaches a state where q is routing and acting primary, p has left
+  the routing, routing and operation terms are still t, the tracker is in
+  primary mode with q in-sync, p's engine (now a replica) has processed the
+  write and realtime get returns p's content; the drained and handoff states
+  are reachable; and q, at term t, accepts a write conditional on (seqno 0,
+  term t) with seqno 1.
+- Not met: recovery is still created once via reassign (`sys_recovery` never
+  returns to `None`) on private copies, and a relocation target joins
+  in-sync by a free `begin_mark_allocation_in_sync`, not by a recovery
+  (B11, B12); taking the target's engine to be the source's (D26) needs that
+  recovery. When the routing has no primary, `sys_assign_shard_copy` makes
+  the assigned copy routing primary at the same term, serving and in-sync at
+  once; Java bumps the term when a primary initializes
   (`IndexMetadataUpdater.shardInitialized:53-56`) and the copy recovers from
   its store (B12). The node never takes over from such a copy (no term rise,
-  no store recovery). Planned as M95 (relocation) and M96 (recovery and
-  primary allocation).
+  no store recovery). Planned as M96 (recovery and primary allocation).
 
 ### A5. No translog, Lucene write or replica apply in the System write path — **OPEN**
 - Model: `apply_primary_accept` (`Primary_Write.thy:111-135`) = LCP generate+mark,
@@ -462,6 +500,19 @@ actually mutates) unblocks most of the rest.
   running at the old term until it learns the new routing, and its
   replication to a copy with the newer term fails the term check (B9, B13).
   Recovery and resync still act on private copies.
+- Since M95 (A4) relocation uses them too. `Relocation` keeps only its phase
+  and target; `rel_searcher`, `rel_listeners`, `rel_tracker` and
+  `rel_inflight` are gone. The block is on the shared `sys_permits`, the
+  handoff flag on `sys_tracker`, and the end of the handoff moves
+  `sys_primary_aid` to the target, gives the tracker the target's primary
+  context and puts the source's engine into `sys_replicas` as the target's
+  replica. The target's primary engine is the source's engine (D26, O6), so
+  the engine, `sys_realtime`, `sys_listeners` and the per-write history carry
+  over: unlike failover, relocation does not restart the history, and T1–T3
+  and A3 hold across it. That rests on recovery giving the target every
+  operation the source processed (B11, M96). The target's own entry in
+  `sys_replicas` is not read while it is the acting primary. Items (a)–(d)
+  above are unchanged.
 
 ### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **OPEN**
 - `sys_primary_write_locked` takes a free `pt`; no `pts_operation`, permit,
@@ -482,10 +533,9 @@ actually mutates) unblocks most of the rest.
   stored term is the operation term at acceptance; accepted terms are monotone
   in seqno on reachable states (`system_occ_history_ok`, A2), so the stored term
   no longer goes backwards between crashes.
-- Not met: no `rt_primary_mode` / routing-primary / relocation-complete
-  refusal; relocation drain still uses `rel_inflight`, not `sys_permits`; the
-  request term is not checked against the pending term separately (the write
-  and `bump_terms_under_block` are atomic, B15).
+- Not met: no `rt_primary_mode` / routing-primary refusal; the request term
+  is not checked against the pending term separately (the write and
+  `bump_terms_under_block` are atomic, B15).
 - Also (M93, A3): a write's replication operation holds no primary operation
   permit, so its steps can interleave with a term bump. Java holds the permit
   until the whole `ReplicationOperation` completes, so `blockOperations` waits
@@ -498,6 +548,17 @@ actually mutates) unblocks most of the rest.
   can be acquired). Java refuses both (`ShardNotInPrimaryModeException`,
   `IndexShard.java:4345-4349`, and a request at the new term waits for the
   bump); the primary-mode refusal this gap asks for removes both.
+- Since M95 (A4): relocation blocks the shared `sys_permits`. While the block
+  is queued new permits are delayed, and from the drain until the relocation
+  ends no permit is active, so no write is accepted
+  (`relocation_blocks_writes`). After the handoff the target is the acting
+  primary and writes run on it; Java's relocated source forwards them
+  (`TransportReplicationAction.java:565-585`), the model's client reaches
+  the acting primary directly. The drain also waits until every accepted
+  write's replication and after-write are done (`system_writes_finished`).
+  This stands in for the permit a Java write holds until its
+  `ReplicationOperation` and post-write actions finish (D28, O7); the general
+  coupling (M93 note above) is still open.
 
 ### A11. Message_Bag / A3 is inert
 - `Message_Bag.thy:11` opaque payloads; `drop_message = deliver_message`; no step
@@ -637,8 +698,9 @@ actually mutates) unblocks most of the rest.
 - Since M94 (A4): the resync starts in the promoted copy's blocked step, from
   the tracker's GCP + 1 to the engine's max seqno (for a primary Java's
   `getLastKnownGlobalCheckpoint` is the tracker's GCP); the start is no
-  longer free. Still seqno sets only, no trim, no replica side, and
-  `primaryReplicaResyncInProgress` does not hold back relocation (B16).
+  longer free. Still seqno sets only, no trim, no replica side. Since M95 a
+  running resync holds back the relocation handoff, as
+  `primaryReplicaResyncInProgress` does in Java (B16).
 
 ### B11. Peer recovery divergences (High)
 - Always does phase 1 `lucene_disk_copy` (copies *all* docs incl. unflushed);
@@ -662,6 +724,13 @@ actually mutates) unblocks most of the rest.
   received the write by replication (tracked from recovery start) or by phase-2
   replay before `markAllocationIdAsInSync`; once recovery and tracking are
   modelled, re-prove the A3 invariant for every copy in-sync at any later state.
+- Carried from A4 (M95): at the end of a relocation handoff the target's
+  primary engine is taken to be the source's engine (D26, O6). In Java the
+  target's engine is the one its recovery built (files, then operations,
+  then the operations replicated to it once tracked), and the handoff waits
+  for every in-flight operation, so it holds every operation the source
+  processed. Recovery modelled per copy (M96) must show this, or the handoff
+  must install the target's own engine.
 
 ### B12. Copies enter in-sync/serving at allocation time with arbitrary LCP (High)
 - `sys_assign_shard_copy`, `reassign_shard_copy` (`Shard_Failure.thy:228-250`)
@@ -676,6 +745,13 @@ actually mutates) unblocks most of the rest.
   primary; Java's targets also include tracked initializing copies and
   relocation targets (`ReplicationGroup.java:47-73`). `update_from_master`
   still takes a free in-sync set (only retired ids are refused, D19).
+- Since M95 (A4): a relocation target is assigned by the master's relocation
+  step but neither serving nor in-sync; the source's block step needs it
+  in-sync in the tracker, which a free `begin_mark_allocation_in_sync` with
+  a free local checkpoint (in-sync at once if it is at least the GCP,
+  otherwise pending until a later update) provides in place of recovery's
+  `markAllocationIdAsInSync` (`RecoverySourceHandler.java:1197`, D28). The
+  master makes it serving and in-sync when it completes the relocation.
 
 ### B13. Master-side failure handling is abstract and lacks term checks (High)
 - `Cluster_State` is `typedecl` with opaque `modify_step`; `fail_shard_copy` has no
@@ -703,6 +779,21 @@ actually mutates) unblocks most of the rest.
   `activate_primary_mode` adds the entry unconditionally (Java asserts an existing
   in-sync entry); Java asserts become model refusals that silently shrink
   reachability, with no stated rely.
+- Since M95 (A4): System no longer uses `complete_relocation_handoff`. The
+  source's tracker after the handoff is not modelled; the shared tracker
+  becomes the target's by `activate_with_primary_context` (in-sync set,
+  checkpoints and pending set kept, primary mode on, handoff and relocated
+  off, GCP advanced; `ReplicationTracker.java:1457-1477`), so the
+  `Map.empty` point above concerns the component only. The model takes the
+  context as it is at the end of the handoff; Java copies it at the start
+  (`:1398-1419`). With operations blocked only a cluster-state update can
+  change it in between, and the target re-applies its latest cluster state
+  after activating (`:1460`, `:1474`, best effort).
+  `start_relocation_handoff` refuses while a copy is pending
+  in-sync, where Java asserts that none is: Java marks in-sync under a
+  primary permit (`RecoverySourceHandler.java:1190-1201`), so the drain
+  excludes it. The model's mark holds no permit, so this refusal only
+  delays the handoff.
 
 ### B15. Permits: `bump_terms_under_block` atomic and zeroes `op_active` (Medium) — **OPEN**
 - Hides the `pending > operation` window with in-flight ops; discards held
@@ -728,6 +819,27 @@ actually mutates) unblocks most of the rest.
   `ReplicationTracker:1398-1449`). No target `activateWithPrimaryContext` (`:1457`).
   `forceRefreshes()` held across drain (`IndexShard.java:880-897`) missing; the
   model's post-drain refresh is on a detached copy.
+- Since M95 (A4): abort clears the handoff flag and releases the block; a
+  block that fails after draining releases it (`release_block_operations`),
+  and one that fails before releases the delayed operations
+  (`abandon_block_operations`, `IndexShardOperationPermits.java:93-127`).
+  The handoff start checks the routing, that no resync runs, that the target
+  is tracked, and `start_relocation_handoff` (primary mode, no handoff yet,
+  nothing pending in-sync). The end activates the target with the primary
+  context (B14). The detached post-drain refresh is gone. Still different
+  from Java:
+  (a) `forceRefreshes()` is missing. In Java it stops a write that waits
+  for a refresh from holding its permit and stalling the drain; refresh in
+  the model is a free step, so its absence only affects progress;
+  (b) a block that times out (30 min) makes Java fail the source shard
+  (`IndexShard.java:946-955`); the model only abandons the block;
+  (c) the end of the handoff does not re-check the routing. Java re-checks
+  the source's applied routing (`:911-913`), which can lag the master's, so
+  skipping the check covers every lag (D29);
+  (d) a routing change after the handoff makes Java fail the relocated
+  source (`IndexShard.updateShardState:653-663`, `IndexShardRelocatedException`).
+  The model leaves the source to a later master fail step, and until then it
+  stays a replica of the target (D29, O8).
 
 ### B17. Recovery fail/cancel decoupled from routing (Medium)
 - `fail_shard_copy`/`unassign` don't affect `sys_recovery`; a failed/unassigned

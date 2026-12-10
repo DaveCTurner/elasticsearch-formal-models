@@ -88,7 +88,8 @@ Not a substitute for theory text.
 | Guarantee | Unblocked acquire increments active; queued block delays acquire. |
 | Guarantee | Block held only after drain (active=0); release of last block flushes delayed into active. |
 | Guarantee | Closed refuses acquire; `bump_terms_under_block` aligns terms when idle+drained. |
-| Rely | Callers compose with Primary_Terms / Relocation. |
+| Guarantee | Abandon (M95): a queued block that never acquired the permits leaves the queue; the last one releases the delayed operations. |
+| Rely | Callers own their blocks: relocation's steps and the promotion's blocked step are the only System users (M95, D30). |
 
 ## Replica_Permit_Effects (M69)
 
@@ -159,6 +160,8 @@ Not a substitute for theory text.
 | Guarantee | CS update (M65): allowed during handoff; primary refuses fabricated in-sync IDs; removes unknown aids from pending/checkpoints. |
 | Guarantee | In-sync growth (M93): only activate-primary (its id), begin-mark and notify (the id named) and CS update (ids it lists) add in-sync ids; handoff steps and interrupt keep the set. |
 | Guarantee | Replica-mode tracker (M94): `tracker_as_replica gcp` keeps the in-sync set, sets tracked local checkpoints to `UNASSIGNED`, takes the given GCP and clears primary mode, handoff, relocated and pending in-sync; it keeps `tracker_gcp_ok`. |
+| Guarantee | Primary context (M95): `activate_with_primary_context` keeps the in-sync set, checkpoints and pending set, sets primary mode, clears handoff and relocated and advances the GCP; it keeps `tracker_gcp_ok`. |
+| Guarantee | Mode flags (M95): begin-mark, notify, interrupt and CS update keep primary mode and the handoff flag; `activate_primary_mode` keeps the handoff flag and succeeds only outside primary mode. |
 | Rely | Callers maintain in-sync checkpoint map completeness. |
 
 ## Replication_Operation (M11 / M68)
@@ -222,16 +225,12 @@ Not a substitute for theory text.
 | Guarantee | Out-of-phase prepare/finalize/post are no-ops; finalize blocked while ops pending. |
 | Rely | Lucene / Translog / Refresh_Listeners / Replica_Apply / Safe_Commit. |
 
-## Relocation (M16 / M23 / M32)
+## Relocation (M16 / M23 / M32 / M95)
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | Order: block → drain (inflight=0) → force EXTERNAL refresh → start/complete handoff. |
-| Guarantee | Drain blocked while inflight writes remain (M32). |
-| Guarantee | Complete handoff clears primary mode; abort handoff restores refreshed. |
-| Guarantee | Fail before handed-off leaves primary mode; out-of-phase steps are no-ops. |
-| Guarantee | Fail after force-refresh retains EXTERNAL generation advance. |
-| Rely | Engine_Searcher / Refresh_Listeners / Replication_Tracker. |
+| Guarantee | State (M95): the phase (blocked, drained, handoff started) and the target's allocation id; `relocation_initial target` is blocked. |
+| Rely | System runs the block, drain, handoff and failures on the shard's permits, tracker, engines and routing (M95). The M16–M32 private copies (in-flight count, searcher, listeners, tracker) and their lemmas are gone. |
 
 ## Shard_Failure (M33 / M34)
 
@@ -244,6 +243,7 @@ Not a substitute for theory text.
 | Guarantee | Unassign (M35): leaves assigned/serving/in-sync; does not mark failed. |
 | Guarantee | Reassign (M36): adds assigned/serving/in-sync on success. |
 | Guarantee | Promotion (M94): `promote_replica_to_primary` makes the copy the routing primary and increments `srv_primary_term`. |
+| Guarantee | Relocation (M95): `start_primary_relocation` assigns the target and records it; `complete_primary_relocation` makes it routing primary, serving and in-sync and removes the source, at the same term. Failing or unassigning the routing primary also fails or unassigns its target; either end leaving clears the relocation (D27). |
 | Rely | Cluster_State RMW; Replication_Tracker in-sync sets. |
 
 ## System (M17 / M24)
@@ -255,13 +255,15 @@ Not a substitute for theory text.
 | Guarantee | Initial system satisfies the composition guarantee. |
 | Guarantee | Recovery fail preserves tracker/replication and listeners-allowed predicate. |
 | Guarantee | Failover (M94): the master promotes a serving, non-failed, non-retired, in-sync copy when the routing has no primary and bumps the routing term; a copy takes over when it is the routing primary with a term above the pending term: its engine becomes `sys_primary`, the tracker its replica-mode tracker, and the write history restarts; one blocked step bumps the operation term to the routing term, activates primary mode with the engine's processed checkpoint, fills gaps on the engine and starts the resync from GCP + 1. The operation term rises only there. |
-| Guarantee | Relocation fail before handoff keeps primary mode. |
+| Guarantee | Relocation (M95): the master relocates a serving, non-failed routing primary to a fresh, unretired target. The acting primary, when it is the routing primary, the target is in-sync and the tracker is in primary mode, queues a block on the shared permits (this alone creates `sys_relocation`); the drain acquires it once no permit is active and every write is finished; the handoff start checks routing, no resync, target tracked and `start_relocation_handoff`; the end makes the target the acting primary with the primary context and fresh permits, puts the source's engine into `sys_replicas`, and keeps the engine, history and term (D26). Abort and both failures release the block or the delayed operations. The master completes the relocation once the target is the acting primary. |
+| Guarantee | `system_relocation_ok` (M95, reachable): no handoff flag without a relocation; during one the tracker is in primary mode and a block is queued; from the drain on the block is held with no active permit; the handoff flag holds exactly in the handoff phase. `relocation_blocks_writes`: from the drain until the relocation ends, no permit is active and no step accepts a write. |
+| Guarantee | `system_primary_processed_ok` (M95, reachable): the primary engine has processed every accepted write; used for the source's engine at the end of the handoff. |
 | Guarantee | `system_reachable` ⇒ `system_guarantee_holds` (M26 LTS skeleton). |
 | Guarantee | Acquire only when `¬ holds_doc_id_lock`; locked primary write requires hold (M27 / A5). |
 | Guarantee | PrimaryReplicaSyncer send / ack / complete steps (M29); the resync starts in the promotion's blocked step (M94). |
 | Guarantee | Peer-recovery prepare / send / ack / complete file-phase steps (M30). |
 | Guarantee | Peer-recovery prepare-translog / index / finalize / post steps (M31). |
-| Guarantee | Relocation block / drain / refresh / handoff steps (M32). |
+| Guarantee | Relocation steps (M32, replaced in M95 by the routing-driven steps above). |
 | Guarantee | Assign / fail shard-copy routing steps (M33); no silent serve after fail. |
 | Guarantee | Fail-node-copies step (M34). |
 | Guarantee | Unassign shard-copy step (M35). |
@@ -350,13 +352,13 @@ Not a substitute for theory text.
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | `acked_realtime_get_visible_on_reachable` (M90) — on reachable states, every write acked since the last crash or primary change (M94): realtime get returns its result or that of a later accepted write to the same id. |
+| Guarantee | `acked_realtime_get_visible_on_reachable` (M90) — on reachable states, every write acked since the last crash or failover takeover (M94; a relocation keeps the history, M95): realtime get returns its result or that of a later accepted write to the same id. |
 
 ## Safety / T1 (M20)
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | `acked_refreshed_search_visible_on_reachable` (M91) — on reachable states, every write acked and covered by a later EXTERNAL refresh since the last crash or primary change (M94): EXTERNAL search returns its result unless a later write to the same id was accepted. |
+| Guarantee | `acked_refreshed_search_visible_on_reachable` (M91) — on reachable states, every write acked and covered by a later EXTERNAL refresh since the last crash or failover takeover (M94; a relocation keeps the history, M95): EXTERNAL search returns its result unless a later write to the same id was accepted. |
 | Guarantee | IMMEDIATE refresh after index exposes doc on EXTERNAL. |
 
 ## Safety / ack and replication group (M93, FIDELITY_GAPS A3)
@@ -366,7 +368,7 @@ Not a substitute for theory text.
 | Guarantee | `acked_write_replicated_or_removed` — on reachable states, an acked write's operation may ack, and every copy in its sampled group has processed the write's seqno on its own engine or was removed from in-sync by the master and retired. |
 | Guarantee | `acked_write_on_in_sync_copies` — every sampled copy still in-sync has processed an acked write. |
 | Guarantee | `system_step_ack_event` — a write is acked only by a step where `system_ack_ok st w` holds; `no_ack_right_after_mark_primary` — not right after the primary op while any other in-sync copy exists. |
-| Rely | Copies that become in-sync after the group was sampled are not covered (B11, B12); acks since the last crash (A6) or primary change (A9, D23). |
+| Rely | Copies that become in-sync after the group was sampled are not covered (B11, B12); acks since the last crash (A6) or failover takeover (A9, D23); a relocation keeps them (D26). |
 
 ## Safety / failover witness (M94, FIDELITY_GAPS A4)
 
@@ -376,10 +378,18 @@ Not a substitute for theory text.
 | Guarantee | `a4_failover_witness` (2) — there is a reachable state where r is the routing and acting primary at operation term t + 1 and has accepted a write of d conditional on (seqno 0, term t), at term t + 1 with seqno 1, and realtime get of d returns its content. The CAS passes only because r's engine holds p's write at (0, t). |
 | Rely | Non-vacuity only: survival of acked writes across failover as an invariant is A9 (D23). |
 
+## Safety / relocation witness (M95, FIDELITY_GAPS A4)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | `a4_relocation_witness` (1) — for copies p ≠ q there is a reachable state with an acked write of d (content c, seqno 0, term t) and a state reachable from it where q is the routing and acting primary, p has left the routing, no relocation is recorded in the routing or on the node, the routing and operation terms are still t, the write is still acked, p's engine has processed it, the tracker is in primary mode with q in-sync, and realtime get of d returns c. The run: p writes and acks, the master relocates p to q, q is marked in-sync, p blocks, drains, starts and completes the handoff, the master completes the relocation. |
+| Guarantee | `a4_relocation_witness` (2), (3) — reachable states with the relocation drained and with the handoff started, so `relocation_blocks_writes` constrains reachable states. |
+| Guarantee | `a4_relocation_witness` (4) — there is a reachable state where q is the routing and acting primary at operation term t and has accepted a write of d conditional on (seqno 0, term t), at term t with seqno 1, and realtime get of d returns its content. |
+| Rely | Non-vacuity only. The history carries over because the target's engine is the source's (D26, O6). |
+
 ## Safety / Phase-F independence (M24)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | T3 OCC predicate ignores recovery/promotion fields. |
-| Guarantee | T2 acked-live predicate ignores relocation field. |
-| Guarantee | T1 acked-refreshed predicate stable under recovery/relocation fail updates. |
+| Guarantee | The ack condition ignores the relocation field (`system_ack_ok_ignores_relocation`, System). The M24 T2 and T1 independence lemmas went with the predicates they were about (M90, M91). |

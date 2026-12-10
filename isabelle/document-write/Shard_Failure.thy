@@ -14,6 +14,10 @@ text \<open>
   M94: the routing view carries the shard's primary term
   (\<^verbatim>\<open>IndexMetadata.primaryTerm\<close>), which the master bumps when it promotes a
   replica.
+
+  M95: it also carries the target of the primary's relocation, if any. The
+  target is assigned but not serving (Java: an initializing relocation target)
+  until the master starts it.
 \<close>
 
 record shard_routing_view =
@@ -22,6 +26,7 @@ record shard_routing_view =
   srv_failed :: "allocation_id set"
   srv_primary :: "allocation_id option"
   srv_primary_term :: primary_term
+  srv_relocation_target :: "allocation_id option"
   srv_tracker :: replication_tracker
   srv_cluster :: cluster_state_register
 
@@ -35,9 +40,27 @@ definition shard_routing_initial ::
        srv_failed  = {},
        srv_primary = None,
        srv_primary_term = term,
+       srv_relocation_target = None,
        srv_tracker = replication_tracker_initial initial_gcp,
        srv_cluster = \<lparr>cluster_state_value = initial_cs\<rparr>
      \<rparr>"
+
+text \<open>
+  When a copy leaves the routing, Java \<^verbatim>\<open>RoutingNodes.failShard\<close>
+  (\<^verbatim>\<open>RoutingNodes.java:665-710\<close>) also removes the target of a relocating
+  primary, and cancels the relocation whose target it is.
+\<close>
+
+definition relocation_peers :: "allocation_id \<Rightarrow> shard_routing_view \<Rightarrow> allocation_id set" where
+  "relocation_peers aid st =
+     (if srv_primary st = Some aid then set_option (srv_relocation_target st) else {})"
+
+definition relocation_after_removal ::
+  "allocation_id \<Rightarrow> shard_routing_view \<Rightarrow> allocation_id option"
+  where
+  "relocation_after_removal aid st =
+     (if srv_primary st = Some aid \<or> srv_relocation_target st = Some aid then None
+      else srv_relocation_target st)"
 
 definition remove_from_in_sync ::
   "allocation_id \<Rightarrow> replication_tracker \<Rightarrow> replication_tracker"
@@ -62,10 +85,11 @@ definition fail_shard_copy ::
            then st
       else
         st\<lparr>
-          srv_serving := srv_serving st - {aid},
-          srv_failed  := insert aid (srv_failed st),
+          srv_serving := srv_serving st - insert aid (relocation_peers aid st),
+          srv_failed  := insert aid (srv_failed st) \<union> relocation_peers aid st,
           srv_primary :=
             (if srv_primary st = Some aid then None else srv_primary st),
+          srv_relocation_target := relocation_after_removal aid st,
           srv_tracker := remove_from_in_sync aid (srv_tracker st),
           srv_cluster :=
             srv_cluster st\<lparr>cluster_state_value :=
@@ -206,10 +230,11 @@ definition unassign_shard_copy ::
            then st
       else
         st\<lparr>
-          srv_assigned := srv_assigned st - {aid},
-          srv_serving  := srv_serving st - {aid},
+          srv_assigned := srv_assigned st - insert aid (relocation_peers aid st),
+          srv_serving  := srv_serving st - insert aid (relocation_peers aid st),
           srv_primary :=
             (if srv_primary st = Some aid then None else srv_primary st),
+          srv_relocation_target := relocation_after_removal aid st,
           srv_tracker := remove_from_in_sync aid (srv_tracker st),
           srv_cluster :=
             srv_cluster st\<lparr>cluster_state_value :=
@@ -317,5 +342,47 @@ lemma promote_replica_sets_primary:
   "srv_primary (promote_replica_to_primary aid st) = Some aid"
   "srv_primary_term (promote_replica_to_primary aid st) = Suc (srv_primary_term st)"
   by (simp_all add: promote_replica_to_primary_def)
+
+subsection \<open>Primary relocation (M95)\<close>
+
+text \<open>
+  Java \<^verbatim>\<open>RoutingNodes.relocateShard\<close> (\<^verbatim>\<open>RoutingNodes.java:519-541\<close>) moves
+  a started shard to relocating and assigns an initializing target with a fresh
+  allocation id. \<^verbatim>\<open>RoutingNodes.startShard\<close> (\<^verbatim>\<open>RoutingNodes.java:552-572\<close>)
+  starts the target and removes the source; \<^verbatim>\<open>IndexMetadataUpdater\<close> adds the
+  target's id to the in-sync set (\<^verbatim>\<open>shardStarted\<close>, line 71) and removes the
+  source's (\<^verbatim>\<open>relocationCompleted\<close>, lines 102-103). The primary term does not
+  change.
+\<close>
+
+definition start_primary_relocation ::
+  "allocation_id \<Rightarrow> shard_routing_view \<Rightarrow> shard_routing_view"
+  where
+  "start_primary_relocation target st =
+     st\<lparr>srv_assigned := insert target (srv_assigned st),
+        srv_relocation_target := Some target\<rparr>"
+
+definition complete_primary_relocation :: "shard_routing_view \<Rightarrow> shard_routing_view" where
+  "complete_primary_relocation st =
+     (case (srv_primary st, srv_relocation_target st) of
+        (Some source, Some target) \<Rightarrow>
+          st\<lparr>
+            srv_primary := Some target,
+            srv_assigned := srv_assigned st - {source},
+            srv_serving := insert target (srv_serving st - {source}),
+            srv_relocation_target := None,
+            srv_tracker := add_in_sync target (remove_from_in_sync source (srv_tracker st))
+          \<rparr>
+      | _ \<Rightarrow> st)"
+
+lemma complete_primary_relocation_fields:
+  assumes "srv_primary st = Some source"
+    and "srv_relocation_target st = Some target"
+  shows "srv_primary (complete_primary_relocation st) = Some target"
+    and "srv_assigned (complete_primary_relocation st) = srv_assigned st - {source}"
+    and "srv_serving (complete_primary_relocation st) = insert target (srv_serving st - {source})"
+    and "srv_relocation_target (complete_primary_relocation st) = None"
+    and "srv_primary_term (complete_primary_relocation st) = srv_primary_term st"
+  using assms by (simp_all add: complete_primary_relocation_def)
 
 end

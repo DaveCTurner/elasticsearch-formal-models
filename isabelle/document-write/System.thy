@@ -231,16 +231,6 @@ lemma system_recovery_fail_keeps_listeners:
               \<rparr>))"
   using assms by (simp add: recovery_fail_def)
 
-lemma system_relocation_fail_keeps_primary:
-  assumes "sys_relocation st = Some rel"
-    and "rel_phase rel \<noteq> Relocation_handed_off"
-    and "rel_phase rel \<noteq> Relocation_failed"
-    and "rel_primary_mode rel"
-  shows "rel_primary_mode
-           (the (sys_relocation
-              (st\<lparr>sys_relocation := Some (relocation_fail rel)\<rparr>)))"
-  using assms by (simp add: relocation_fail_def)
-
 lemma system_recovery_fail_preserves_replication_tracker:
   assumes "sys_recovery st = Some rec"
     and "rec_phase rec \<noteq> Recovery_post_recovery"
@@ -1185,6 +1175,69 @@ definition system_hand_over_primary ::
        sys_restored_versions := primary_current_version (engine_of_replica (sys_replicas st aid))
      \<rparr>"
 
+text \<open>
+  M95: a primary relocation (\<^verbatim>\<open>IndexShard.relocated\<close>,
+  \<^verbatim>\<open>IndexShard.java:874-968\<close>) starts once the target's recovery has marked it
+  in-sync (\<^verbatim>\<open>RecoverySourceHandler.finalizeRecovery\<close>,
+  \<^verbatim>\<open>RecoverySourceHandler.java:1182-1232\<close>). It blocks the shard's operation
+  permits and waits for them to drain. A primary write holds its permit until its
+  replication operation and after-write actions are done, so the drain also waits
+  for those. The handoff then checks the routing and that no primary-replica
+  resync runs (\<^verbatim>\<open>verifyRelocatingState\<close>, \<^verbatim>\<open>IndexShard.java:970-999\<close>), and
+  that the tracker still knows the target
+  (\<^verbatim>\<open>ReplicationTracker.startRelocationHandoff\<close>).
+\<close>
+
+definition system_writes_finished :: "system_state \<Rightarrow> bool" where
+  "system_writes_finished st \<longleftrightarrow>
+     sys_after_write st = None
+     \<and> (\<forall>w \<in> sys_accepted_writes st.
+          \<exists>rop. sys_replications st w = Some rop \<and> rop_finished rop)"
+
+definition system_resync_in_progress :: "system_state \<Rightarrow> bool" where
+  "system_resync_in_progress st \<longleftrightarrow>
+     (\<exists>pps. sys_promotion st = Some pps \<and> pps_phase pps = Promotion_resyncing)"
+
+text \<open>
+  M95: the end of the handoff. The target activates with the source's primary
+  context (\<^verbatim>\<open>IndexShard.activateWithPrimaryContext\<close>) and is now the copy
+  acting as primary. The source's tracker goes to replica mode
+  (\<^verbatim>\<open>completeRelocationHandoff\<close>), and its engine serves as a replica of the
+  target until the master removes it. The target's engine is taken to be the
+  source's engine at the handoff (doc/decisions.md D26): the model does not
+  replay the recovery that brought the target up to date (FIDELITY_GAPS B11),
+  so the primary engine, its realtime map and listeners, the write history and
+  the operation term carry over. A relocation does not change the primary term.
+  The target has its own operation permits, uid locks and no promotion state.
+\<close>
+
+definition replica_engine_of_primary ::
+  "primary_engine_state \<Rightarrow> seq_no \<Rightarrow> replica_engine_state"
+  where
+  "replica_engine_of_primary pes gcp =
+     \<lparr>
+       res_version_map       = pes_version_map pes,
+       res_lcp               = pes_lcp pes,
+       res_msu               = pes_msu pes,
+       res_global_checkpoint = gcp,
+       res_lucene            = pes_lucene pes
+     \<rparr>"
+
+definition system_complete_relocation_handoff ::
+  "allocation_id \<Rightarrow> allocation_id \<Rightarrow> system_state \<Rightarrow> system_state"
+  where
+  "system_complete_relocation_handoff source target st =
+     st\<lparr>
+       sys_primary_aid := Some target,
+       sys_tracker := activate_with_primary_context (sys_tracker st),
+       sys_replicas := (sys_replicas st)(source :=
+         replica_engine_of_primary (sys_primary st) (rt_global_checkpoint (sys_tracker st))),
+       sys_permits := operation_permits_initial,
+       sys_promotion := None,
+       sys_relocation := None,
+       sys_held_doc_ids := {}
+     \<rparr>"
+
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
   sys_mark_primary_applied:
     "w \<in> sys_accepted_writes st \<Longrightarrow>
@@ -1298,14 +1351,75 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
             Some (start_primary_replica_sync (rt_global_checkpoint tracker' + 1)
                     (lcp_max_seq_no (pes_lcp (sys_primary st))) pps)
         \<rparr>)"
-| sys_start_relocation:
-    "sys_relocation st = None \<Longrightarrow>
+| sys_master_start_relocation:
+    "srv_primary (sys_routing st) = Some source \<Longrightarrow>
+     source \<in> srv_serving (sys_routing st) \<Longrightarrow>
+     source \<notin> srv_failed (sys_routing st) \<Longrightarrow>
+     srv_relocation_target (sys_routing st) = None \<Longrightarrow>
+     target \<notin> srv_assigned (sys_routing st) \<Longrightarrow>
+     target \<notin> srv_failed (sys_routing st) \<Longrightarrow>
+     target \<notin> sys_retired_allocations st \<Longrightarrow>
      system_step st
-       (st\<lparr>sys_relocation :=
-             Some (relocation_initial
-                     (rls_searcher (sys_listeners st))
-                     (sys_listeners st)
-                     (rt_global_checkpoint (sys_tracker st)))\<rparr>)"
+       (st\<lparr>sys_routing := start_primary_relocation target (sys_routing st)\<rparr>)"
+| sys_relocation_block_operations:
+    "sys_relocation st = None \<Longrightarrow>
+     sys_primary_aid st = Some source \<Longrightarrow>
+     srv_primary (sys_routing st) = Some source \<Longrightarrow>
+     srv_relocation_target (sys_routing st) = Some target \<Longrightarrow>
+     target \<in> rt_in_sync (sys_tracker st) \<Longrightarrow>
+     rt_primary_mode (sys_tracker st) \<Longrightarrow>
+     begin_block_operations (sys_permits st) = Some permits' \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_permits := permits', sys_relocation := Some (relocation_initial target)\<rparr>)"
+| sys_relocation_drain:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_phase rel = Relocation_blocked \<Longrightarrow>
+     acquire_block_when_drained (sys_permits st) = Some permits' \<Longrightarrow>
+     system_writes_finished st \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_permits := permits',
+           sys_relocation := Some (rel\<lparr>rel_phase := Relocation_drained\<rparr>)\<rparr>)"
+| sys_relocation_start_handoff:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_phase rel = Relocation_drained \<Longrightarrow>
+     sys_primary_aid st = Some source \<Longrightarrow>
+     srv_primary (sys_routing st) = Some source \<Longrightarrow>
+     source \<in> srv_serving (sys_routing st) \<Longrightarrow>
+     srv_relocation_target (sys_routing st) = Some (rel_target rel) \<Longrightarrow>
+     \<not> system_resync_in_progress st \<Longrightarrow>
+     rt_local_checkpoints (sys_tracker st) (rel_target rel) \<noteq> None \<Longrightarrow>
+     start_relocation_handoff (sys_tracker st) = Some tracker' \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_tracker := tracker',
+           sys_relocation := Some (rel\<lparr>rel_phase := Relocation_handoff_started\<rparr>)\<rparr>)"
+| sys_relocation_complete_handoff:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_phase rel = Relocation_handoff_started \<Longrightarrow>
+     sys_primary_aid st = Some source \<Longrightarrow>
+     system_step st (system_complete_relocation_handoff source (rel_target rel) st)"
+| sys_relocation_abort_handoff:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_phase rel = Relocation_handoff_started \<Longrightarrow>
+     abort_relocation_handoff (sys_tracker st) = Some tracker' \<Longrightarrow>
+     release_block_operations (sys_permits st) = Some permits' \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_tracker := tracker', sys_permits := permits', sys_relocation := None\<rparr>)"
+| sys_relocation_fail_blocked:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_phase rel = Relocation_blocked \<Longrightarrow>
+     abandon_block_operations (sys_permits st) = Some permits' \<Longrightarrow>
+     system_step st (st\<lparr>sys_permits := permits', sys_relocation := None\<rparr>)"
+| sys_relocation_fail_drained:
+    "sys_relocation st = Some rel \<Longrightarrow>
+     rel_phase rel = Relocation_drained \<Longrightarrow>
+     release_block_operations (sys_permits st) = Some permits' \<Longrightarrow>
+     system_step st (st\<lparr>sys_permits := permits', sys_relocation := None\<rparr>)"
+| sys_master_complete_relocation:
+    "srv_relocation_target (sys_routing st) = Some target \<Longrightarrow>
+     srv_primary (sys_routing st) \<noteq> None \<Longrightarrow>
+     sys_primary_aid st = Some target \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_routing := complete_primary_relocation (sys_routing st)\<rparr>)"
 | sys_resync_send_one:
     "sys_promotion st = Some pps \<Longrightarrow>
      pps_phase pps = Promotion_resyncing \<Longrightarrow>
@@ -1325,55 +1439,6 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      pps_resync_in_flight pps = {} \<Longrightarrow>
      system_step st
        (st\<lparr>sys_promotion := Some (complete_primary_replica_sync pps)\<rparr>)"
-| sys_relocation_fail_step:
-    "sys_relocation st = Some rel \<Longrightarrow>
-     rel_phase rel \<noteq> Relocation_handed_off \<Longrightarrow>
-     rel_phase rel \<noteq> Relocation_failed \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_relocation := Some (relocation_fail rel)\<rparr>)"
-| sys_relocation_begin_write:
-    "sys_relocation st = Some rel \<Longrightarrow>
-     rel_phase rel = Relocation_idle \<Longrightarrow>
-     rel_primary_mode rel \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_relocation := Some (relocation_begin_write rel)\<rparr>)"
-| sys_relocation_end_write:
-    "sys_relocation st = Some rel \<Longrightarrow>
-     rel_inflight rel \<noteq> 0 \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_relocation := Some (relocation_end_write rel)\<rparr>)"
-| sys_relocation_block_operations:
-    "sys_relocation st = Some rel \<Longrightarrow>
-     rel_phase rel = Relocation_idle \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_relocation := Some (relocation_block_operations rel)\<rparr>)"
-| sys_relocation_drain:
-    "sys_relocation st = Some rel \<Longrightarrow>
-     rel_phase rel = Relocation_blocked \<Longrightarrow>
-     rel_inflight rel = 0 \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_relocation := Some (relocation_drain rel)\<rparr>)"
-| sys_relocation_force_refreshes:
-    "sys_relocation st = Some rel \<Longrightarrow>
-     rel_phase rel = Relocation_drained \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_relocation := Some (relocation_force_refreshes rel)\<rparr>)"
-| sys_relocation_start_handoff:
-    "sys_relocation st = Some rel \<Longrightarrow>
-     rel_phase rel = Relocation_refreshed \<Longrightarrow>
-     rel_primary_mode rel \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_relocation := Some (relocation_start_handoff target rel)\<rparr>)"
-| sys_relocation_complete_handoff:
-    "sys_relocation st = Some rel \<Longrightarrow>
-     rel_phase rel = Relocation_handoff_started \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_relocation := Some (relocation_complete_handoff rel)\<rparr>)"
-| sys_relocation_abort_handoff:
-    "sys_relocation st = Some rel \<Longrightarrow>
-     rel_phase rel = Relocation_handoff_started \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_relocation := Some (relocation_abort_handoff rel)\<rparr>)"
 | sys_assign_shard_copy:
     "aid \<notin> srv_failed (sys_routing st) \<Longrightarrow>
      system_step st
@@ -1550,15 +1615,6 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_permits_release:
     "release_permit (sys_permits st) = Some permits' \<Longrightarrow>
      system_step st (st\<lparr>sys_permits := permits'\<rparr>)"
-| sys_permits_begin_block:
-    "begin_block_operations (sys_permits st) = Some permits' \<Longrightarrow>
-     system_step st (st\<lparr>sys_permits := permits'\<rparr>)"
-| sys_permits_acquire_block:
-    "acquire_block_when_drained (sys_permits st) = Some permits' \<Longrightarrow>
-     system_step st (st\<lparr>sys_permits := permits'\<rparr>)"
-| sys_permits_release_block:
-    "release_block_operations (sys_permits st) = Some permits' \<Longrightarrow>
-     system_step st (st\<lparr>sys_permits := permits'\<rparr>)"
 | sys_replica_permit_acquire:
     "system_apply_replica_permit aid op_term gcp msu_marker st = (outcome, st') \<Longrightarrow>
      system_step st st'"
@@ -1613,15 +1669,6 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      sys_primary_aid st = None \<or> sys_primary_aid st = Some primary_aid \<Longrightarrow>
      sys_promotion st = None \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker', sys_primary_aid := Some primary_aid\<rparr>)"
-| sys_tracker_start_handoff:
-    "start_relocation_handoff (sys_tracker st) = Some tracker' \<Longrightarrow>
-     system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
-| sys_tracker_abort_handoff:
-    "abort_relocation_handoff (sys_tracker st) = Some tracker' \<Longrightarrow>
-     system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
-| sys_tracker_complete_handoff:
-    "complete_relocation_handoff (sys_tracker st) = Some tracker' \<Longrightarrow>
-     system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 | sys_tracker_begin_mark_in_sync:
     "begin_mark_allocation_in_sync allocation_id local_checkpoint (sys_tracker st) =
        Some (tracker', waiting) \<Longrightarrow>
@@ -1715,32 +1762,29 @@ proof -
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case (sys_tracker_start_handoff tracker')
+    case (sys_relocation_start_handoff rel source tracker')
     then have ho: "start_relocation_handoff (sys_tracker st) = Some tracker'"
-      and "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp_all
+      and tr': "sys_tracker st' = tracker'" by simp_all
     from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
     then have "tracker_gcp_ok tracker'"
       using ho by (rule start_handoff_preserves_tracker_gcp_ok)
-    then show ?thesis using \<open>st' = st\<lparr>sys_tracker := tracker'\<rparr>\<close>
-      by (simp add: system_gcp_ok_def)
+    then show ?thesis using tr' by (simp add: system_gcp_ok_def)
   next
-    case (sys_tracker_abort_handoff tracker')
+    case (sys_relocation_abort_handoff rel tracker' permits')
     then have ho: "abort_relocation_handoff (sys_tracker st) = Some tracker'"
-      and "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp_all
+      and tr': "sys_tracker st' = tracker'" by simp_all
     from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
     then have "tracker_gcp_ok tracker'"
       using ho by (rule abort_handoff_preserves_tracker_gcp_ok)
-    then show ?thesis using \<open>st' = st\<lparr>sys_tracker := tracker'\<rparr>\<close>
-      by (simp add: system_gcp_ok_def)
+    then show ?thesis using tr' by (simp add: system_gcp_ok_def)
   next
-    case (sys_tracker_complete_handoff tracker')
-    then have ho: "complete_relocation_handoff (sys_tracker st) = Some tracker'"
-      and "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp_all
+    case (sys_relocation_complete_handoff rel source)
+    then have tr': "sys_tracker st' = activate_with_primary_context (sys_tracker st)"
+      by (simp add: system_complete_relocation_handoff_def)
     from gcp0 have "tracker_gcp_ok (sys_tracker st)" by (simp add: system_gcp_ok_def)
-    then have "tracker_gcp_ok tracker'"
-      using ho by (rule complete_handoff_preserves_tracker_gcp_ok)
-    then show ?thesis using \<open>st' = st\<lparr>sys_tracker := tracker'\<rparr>\<close>
-      by (simp add: system_gcp_ok_def)
+    then have "tracker_gcp_ok (activate_with_primary_context (sys_tracker st))"
+      by (rule activate_with_primary_context_preserves_tracker_gcp_ok)
+    then show ?thesis using tr' by (simp add: system_gcp_ok_def)
   next
     case (sys_tracker_begin_mark_in_sync allocation_id local_checkpoint tracker' waiting)
     then have bm: "begin_mark_allocation_in_sync allocation_id local_checkpoint
@@ -1837,7 +1881,27 @@ proof -
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
-    case sys_start_relocation
+    case (sys_master_start_relocation source target)
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
+    case (sys_relocation_block_operations source target permits')
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
+    case (sys_relocation_drain rel permits')
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
+    case (sys_relocation_fail_blocked rel permits')
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
+    case (sys_relocation_fail_drained rel permits')
+    then have "sys_tracker st' = sys_tracker st" by simp
+    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
+  next
+    case (sys_master_complete_relocation target)
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
@@ -1850,42 +1914,6 @@ proof -
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
     case (sys_complete_primary_replica_sync pps)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_fail_step rel)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_begin_write rel)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_end_write rel)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_block_operations rel)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_drain rel)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_force_refreshes rel)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_start_handoff rel target)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_complete_handoff rel)
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_relocation_abort_handoff rel)
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
@@ -1999,18 +2027,6 @@ proof -
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
     case (sys_permits_release permits')
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_permits_begin_block permits')
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_permits_acquire_block permits')
-    then have "sys_tracker st' = sys_tracker st" by simp
-    then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
-  next
-    case (sys_permits_release_block permits')
     then have "sys_tracker st' = sys_tracker st" by simp
     then show ?thesis using gcp0 by (simp add: system_gcp_ok_def)
   next
@@ -2166,7 +2182,72 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case sys_start_relocation
+  case (sys_master_start_relocation source target)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_block_operations source target permits')
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_drain rel permits')
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_start_handoff rel source tracker')
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_complete_handoff rel source)
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st"
+    by (simp_all add: system_complete_relocation_handoff_def)
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_abort_handoff rel tracker' permits')
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_fail_blocked rel permits')
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_relocation_fail_drained rel permits')
+  then have eqs: "sys_recovery st' = sys_recovery st"
+                   "sys_listeners st' = sys_listeners st" by simp_all
+  from eqs have "system_listeners_allowed_after_recovery st' =
+                 system_listeners_allowed_after_recovery st"
+    by (rule system_listeners_allowed_cong)
+  with assms(1) show ?thesis by simp
+next
+  case (sys_master_complete_relocation target)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2191,78 +2272,6 @@ next
   with assms(1) show ?thesis by simp
 next
   case (sys_complete_primary_replica_sync pps)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_relocation_fail_step rel)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_relocation_begin_write rel)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_relocation_end_write rel)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_relocation_block_operations rel)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_relocation_drain rel)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_relocation_force_refreshes rel)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_relocation_start_handoff rel target)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_relocation_complete_handoff rel)
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_relocation_abort_handoff rel)
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2508,30 +2517,6 @@ next
     by (rule system_listeners_allowed_cong)
   with assms(1) show ?thesis by simp
 next
-  case (sys_permits_begin_block permits')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_permits_acquire_block permits')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_permits_release_block permits')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
   case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
   then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
     by (metis snd_conv)
@@ -2593,30 +2578,6 @@ next
   with assms(1) show ?thesis by simp
 next
   case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_tracker_start_handoff tracker')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_tracker_abort_handoff tracker')
-  then have eqs: "sys_recovery st' = sys_recovery st"
-                   "sys_listeners st' = sys_listeners st" by simp_all
-  from eqs have "system_listeners_allowed_after_recovery st' =
-                 system_listeners_allowed_after_recovery st"
-    by (rule system_listeners_allowed_cong)
-  with assms(1) show ?thesis by simp
-next
-  case (sys_tracker_complete_handoff tracker')
   then have eqs: "sys_recovery st' = sys_recovery st"
                    "sys_listeners st' = sys_listeners st" by simp_all
   from eqs have "system_listeners_allowed_after_recovery st' =
@@ -2913,6 +2874,7 @@ proof -
       using terms0 system_apply_replica_permit_preserves_terms
       by (metis snd_conv)
   qed (simp_all add: system_set_cs_observer_def system_hand_over_primary_def
+                     system_complete_relocation_handoff_def
                      system_apply_primary_write_preserves_terms)
   from listeners gcp terms show ?thesis
     by (simp add: system_guarantee_holds_def)
@@ -3113,7 +3075,8 @@ next
     using sys_replication_complete_fail_shard inv
     by (auto simp: system_write_receipts_ok_def system_realtime_get_def)
 qed (simp_all add: system_write_receipts_ok_def system_realtime_get_def
-                   system_set_cs_observer_def system_hand_over_primary_def)
+                   system_set_cs_observer_def system_hand_over_primary_def
+                   system_complete_relocation_handoff_def)
 
 lemma system_reachable_write_receipts_ok:
   "system_reachable st \<Longrightarrow> system_write_receipts_ok st"
@@ -3552,7 +3515,8 @@ next
     using inv
     by (simp add: system_search_receipts_ok_def search_receipts_ok_def
                   system_hand_over_primary_def)
-qed (simp_all add: system_search_receipts_ok_def system_set_cs_observer_def)
+qed (simp_all add: system_search_receipts_ok_def system_set_cs_observer_def
+                   system_complete_relocation_handoff_def)
 
 lemma system_reachable_search_receipts_ok:
   "system_reachable st \<Longrightarrow> system_search_receipts_ok st"
@@ -3604,7 +3568,8 @@ next
                   system_apply_replica_permit_preserves_listeners)
 qed (auto simp: system_refreshed_allowed_def system_set_cs_observer_def
                 public_shard_refresh_preserves_allowed force_refresh_preserves_allowed
-                rls_allowed_post_write_refresh system_hand_over_primary_def)
+                rls_allowed_post_write_refresh system_hand_over_primary_def
+                system_complete_relocation_handoff_def)
 
 lemma system_reachable_refreshed_allowed:
   "system_reachable st \<Longrightarrow> system_refreshed_allowed st"
@@ -3676,7 +3641,7 @@ next
     by (metis snd_conv)
   then show ?thesis by (simp add: system_apply_replica_permit_preserves_terms)
 qed (simp_all add: system_set_cs_observer_def system_apply_primary_write_preserves_terms
-                   system_hand_over_primary_def)
+                   system_hand_over_primary_def system_complete_relocation_handoff_def)
 
 lemma system_occ_history_initial:
   "system_occ_history_ok (system_initial required initial_gcp term initial_cs)"
@@ -3911,7 +3876,8 @@ next
                   system_apply_replica_permit_preserves_receipts
                   system_apply_replica_permit_preserves_terms)
 qed (simp_all add: system_occ_history_ok_def system_current_version_def
-                   primary_current_version_def system_set_cs_observer_def)
+                   primary_current_version_def system_set_cs_observer_def
+                   system_complete_relocation_handoff_def)
 
 lemma system_reachable_occ_history_ok:
   "system_reachable st \<Longrightarrow> system_occ_history_ok st"
@@ -3971,7 +3937,104 @@ next
     by (metis snd_conv)
   with new show ?thesis
     by (simp add: system_apply_replica_permit_preserves_receipts)
-qed (use new in \<open>simp_all add: system_set_cs_observer_def system_hand_over_primary_def\<close>)
+qed (use new in \<open>simp_all add: system_set_cs_observer_def system_hand_over_primary_def
+                                system_complete_relocation_handoff_def\<close>)
+
+subsection \<open>The primary engine has processed every accepted write (M95)\<close>
+
+text \<open>
+  A write marks its own seqno processed, and filling gaps at promotion only
+  moves the processed checkpoint up, so the primary engine has processed every
+  write accepted since the last crash or primary change. When the source of a
+  relocation becomes a replica of the target, its engine therefore holds every
+  write that an operation recorded it as having replicated.
+\<close>
+
+definition system_primary_processed_ok :: "system_state \<Rightarrow> bool" where
+  "system_primary_processed_ok st \<longleftrightarrow>
+     (\<forall>w \<in> sys_accepted_writes st.
+        lcp_has_processed (pes_lcp (sys_primary st)) (wr_seq_no w))"
+
+lemma apply_primary_accept_lcp:
+  "pes_lcp (snd (apply_primary_accept req pt pes)) =
+     lcp_mark_processed (lcp_max_seq_no (pes_lcp pes) + 1)
+       ((pes_lcp pes)\<lparr>lcp_max_seq_no := lcp_max_seq_no (pes_lcp pes) + 1\<rparr>)"
+  by (simp add: apply_primary_accept_def lcp_generate_seq_no_def Let_def split: prod.splits)
+
+lemma apply_primary_accept_processed:
+  shows "lcp_has_processed (pes_lcp (snd (apply_primary_accept req pt pes)))
+           (lcp_max_seq_no (pes_lcp pes) + 1)"
+    and "lcp_has_processed (pes_lcp pes) s \<Longrightarrow>
+           lcp_has_processed (pes_lcp (snd (apply_primary_accept req pt pes))) s"
+  by (simp_all add: apply_primary_accept_lcp lcp_mark_processed_records_or_below
+                    lcp_mark_processed_keeps_processed)
+
+lemma fill_seq_no_gaps_keeps_processed:
+  assumes "lcp_has_processed lcp s"
+  shows "lcp_has_processed (fill_seq_no_gaps_lcp lcp) s"
+  using assms
+  by (auto simp: fill_seq_no_gaps_lcp_def lcp_apply_gap_noops_def
+                 lcp_set_processed_checkpoint_def lcp_mark_persisted_def lcp_has_processed_def
+                 Let_def)
+
+lemma system_step_preserves_primary_processed:
+  assumes inv: "system_primary_processed_ok st"
+    and step: "system_step st st'"
+  shows "system_primary_processed_ok st'"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_primary_write_locked req pt)
+  then have st': "st' = system_apply_primary_write req pt st" by simp
+  show ?thesis
+  proof (cases "primary_write_ok (sys_primary st) req")
+    case True
+    have prim: "sys_primary st' = snd (apply_primary_accept req pt (sys_primary st))"
+      and acc: "sys_accepted_writes st' =
+                  insert (write_receipt_of req pt (lcp_max_seq_no (pes_lcp (sys_primary st)) + 1)
+                            (primary_assigned_version req (sys_primary st)))
+                    (sys_accepted_writes st)"
+      using True unfolding st' by (rule system_apply_primary_write_accept)+
+    show ?thesis
+      using inv
+      by (auto simp: system_primary_processed_ok_def prim acc write_receipt_of_def
+                     apply_primary_accept_processed)
+  next
+    case False
+    then show ?thesis
+      using inv unfolding st'
+      by (simp add: system_primary_processed_ok_def system_apply_primary_write_reject)
+  qed
+next
+  case (sys_promotion_activate pps aid terms' permits' tracker1 tracker')
+  then show ?thesis
+    using inv by (simp add: system_primary_processed_ok_def fill_seq_no_gaps_keeps_processed)
+next
+  case (sys_after_write_sync awa)
+  then show ?thesis
+    using inv
+    by (simp add: system_primary_processed_ok_def lcp_mark_persisted_def lcp_has_processed_def)
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  then show ?thesis
+    using inv
+    by (simp add: system_primary_processed_ok_def system_apply_replica_permit_preserves_receipts)
+qed (use inv in \<open>simp_all add: system_primary_processed_ok_def system_set_cs_observer_def
+                               system_hand_over_primary_def
+                               system_complete_relocation_handoff_def\<close>)
+
+lemma system_reachable_primary_processed_ok:
+  "system_reachable st \<Longrightarrow> system_primary_processed_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def
+    by (auto simp: system_primary_processed_ok_def system_initial_def)
+next
+  case (reachable_step state state')
+  then show ?case using system_step_preserves_primary_processed by blast
+qed
 
 subsection \<open>Replication operations and in-sync copies (M93, FIDELITY_GAPS A3)\<close>
 
@@ -4154,6 +4217,8 @@ qed
 
 lemma system_step_preserves_replication_ok:
   assumes inv: "system_replication_ok st"
+    and wr: "system_write_receipts_ok st"
+    and pp: "system_primary_processed_ok st"
     and step: "system_step st st'"
   shows "system_replication_ok st'"
   using step
@@ -4378,29 +4443,68 @@ next
     using sys_promotion_activate by (simp only:) (rule system_replication_ok_cong, simp_all)
   ultimately show ?thesis by simp
 next
-  case (sys_tracker_start_handoff tracker')
-  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp
-  from sys_tracker_start_handoff
-  have sub: "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {}"
+  case (sys_relocation_start_handoff rel source tracker')
+  then have ho: "start_relocation_handoff (sys_tracker st) = Some tracker'" by simp
+  then have sub: "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {}"
     using relocation_handoff_keeps_in_sync(1) by simp
-  from inv sub show ?thesis
-    unfolding st' by (rule system_replication_ok_tracker_update) simp
+  with inv have "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
+    by (rule system_replication_ok_tracker_update) simp
+  moreover have "system_replication_ok st' =
+                   system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
+    using sys_relocation_start_handoff
+    by (simp only:) (rule system_replication_ok_cong, simp_all)
+  ultimately show ?thesis by simp
 next
-  case (sys_tracker_abort_handoff tracker')
-  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp
-  from sys_tracker_abort_handoff
-  have sub: "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {}"
+  case (sys_relocation_abort_handoff rel tracker' permits')
+  then have ho: "abort_relocation_handoff (sys_tracker st) = Some tracker'" by simp
+  then have sub: "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {}"
     using relocation_handoff_keeps_in_sync(2) by simp
-  from inv sub show ?thesis
-    unfolding st' by (rule system_replication_ok_tracker_update) simp
+  with inv have "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
+    by (rule system_replication_ok_tracker_update) simp
+  moreover have "system_replication_ok st' =
+                   system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
+    using sys_relocation_abort_handoff
+    by (simp only:) (rule system_replication_ok_cong, simp_all)
+  ultimately show ?thesis by simp
 next
-  case (sys_tracker_complete_handoff tracker')
-  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp
-  from sys_tracker_complete_handoff
-  have sub: "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {}"
-    using relocation_handoff_keeps_in_sync(3) by simp
-  from inv sub show ?thesis
-    unfolding st' by (rule system_replication_ok_tracker_update) simp
+  case (sys_relocation_complete_handoff rel source)
+  then have st': "st' = system_complete_relocation_handoff source (rel_target rel) st"
+    by simp
+  have accepted: "w \<in> sys_accepted_writes st" if "sys_replications st w = Some rop" for w rop
+    using wr that by (auto simp: system_write_receipts_ok_def)
+  have processed: "lcp_has_processed (pes_lcp (sys_primary st)) (wr_seq_no w)"
+    if "w \<in> sys_accepted_writes st" for w
+    using pp that by (simp add: system_primary_processed_ok_def)
+  have ok': "replication_copies_ok st' w rop" if r: "sys_replications st' w = Some rop" for w rop
+  proof -
+    from r st' have r0: "sys_replications st w = Some rop"
+      by (simp add: system_complete_relocation_handoff_def)
+    with inv have ok: "replication_copies_ok st w rop"
+      by (simp add: system_replication_ok_def)
+    have "copy_has_processed st' aid w" if "rop_copies rop aid = Some Copy_replicated" for aid
+    proof (cases "aid = source")
+      case True
+      then show ?thesis
+        using processed[OF accepted[OF r0]] st'
+        by (simp add: copy_has_processed_def system_complete_relocation_handoff_def
+                      replica_engine_of_primary_def)
+    next
+      case False
+      then show ?thesis
+        using ok that st'
+        by (simp add: replication_copies_ok_def copy_has_processed_def
+                      system_complete_relocation_handoff_def)
+    qed
+    with ok st' show ?thesis
+      by (simp add: replication_copies_ok_def system_complete_relocation_handoff_def)
+  qed
+  have acked': "\<forall>w \<in> sys_acked_writes st'.
+                  \<exists>rop. sys_replications st' w = Some rop \<and> replication_may_ack rop"
+    using inv st' by (simp add: system_replication_ok_def system_complete_relocation_handoff_def)
+  have retired': "sys_retired_allocations st' \<inter> rt_in_sync (sys_tracker st') = {}"
+    using inv st' by (simp add: system_replication_ok_def system_complete_relocation_handoff_def)
+  from ok' acked' retired' show ?thesis
+    by (simp add: system_replication_ok_def)
 next
   case (sys_tracker_begin_mark_in_sync allocation_id local_checkpoint tracker' waiting)
   then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>"
@@ -4471,7 +4575,10 @@ proof (induction rule: document_write_system.reachable.induct)
     unfolding system_is_initial_def by (auto simp: system_replication_initial)
 next
   case (reachable_step state state')
-  then show ?case using system_step_preserves_replication_ok by blast
+  then show ?case
+    using system_step_preserves_replication_ok system_reachable_write_receipts_ok
+          system_reachable_primary_processed_ok
+    by blast
 qed
 
 text \<open>
@@ -4548,6 +4655,7 @@ proof -
   qed (use none some in \<open>auto simp: system_set_cs_observer_def
                                      system_apply_primary_write_preserves_replication
                                      system_hand_over_primary_def
+                                     system_complete_relocation_handoff_def
                                split: if_splits\<close>)
   then show "rop = mark_primary_applied (system_replication_targets st)
                      (system_unavailable_in_sync st) replication_operation_initial"
@@ -4643,6 +4751,7 @@ next
 qed (use old new in \<open>auto simp: system_set_cs_observer_def
                                  system_apply_primary_write_preserves_replication
                                  system_hand_over_primary_def
+                                 system_complete_relocation_handoff_def
                            split: if_splits\<close>)
 
 text \<open>An ack event needs the write's own operation to allow it.\<close>
@@ -4661,7 +4770,224 @@ proof (cases rule: system_step.cases)
     by (simp add: system_apply_replica_permit_preserves_receipts)
 qed (use before after in \<open>auto simp: system_set_cs_observer_def
                                      system_apply_primary_write_preserves_receipt_fields
-                                     system_hand_over_primary_def\<close>)
+                                     system_hand_over_primary_def
+                                     system_complete_relocation_handoff_def\<close>)
+
+subsection \<open>Relocation holds the operation block (M95, FIDELITY_GAPS A4)\<close>
+
+text \<open>
+  While a relocation is under way the tracker stays in primary mode and the
+  relocation's block stays queued, so every new permit is delayed
+  (\<^verbatim>\<open>IndexShardOperationPermits.java:129-155\<close>). Once drained the block is
+  held and no permit is active, and the tracker's handoff flag is set exactly in
+  the handoff phase. Outside a relocation no handoff is in progress.
+\<close>
+
+definition system_relocation_ok :: "system_state \<Rightarrow> bool" where
+  "system_relocation_ok st \<longleftrightarrow>
+     (sys_relocation st = None \<longrightarrow> \<not> rt_handoff_in_progress (sys_tracker st))
+     \<and> (\<forall>rel. sys_relocation st = Some rel \<longrightarrow>
+          rt_primary_mode (sys_tracker st)
+          \<and> 0 < op_queued_blocks (sys_permits st)
+          \<and> (rel_phase rel \<noteq> Relocation_blocked \<longrightarrow>
+               op_block_held (sys_permits st) \<and> op_active (sys_permits st) = 0)
+          \<and> (rt_handoff_in_progress (sys_tracker st) \<longleftrightarrow>
+               rel_phase rel = Relocation_handoff_started))"
+
+lemma try_acquire_permit_while_blocked:
+  assumes "try_acquire_permit p = Some (p', acquired)"
+    and "0 < op_queued_blocks p"
+  shows "op_queued_blocks p' = op_queued_blocks p"
+    and "op_block_held p' = op_block_held p"
+    and "op_active p' = op_active p"
+  using assms by (auto simp: try_acquire_permit_def split: if_splits)
+
+lemma system_apply_replica_permit_while_blocked:
+  assumes "0 < op_queued_blocks (sys_permits st)"
+  shows "op_queued_blocks
+           (sys_permits (snd (system_apply_replica_permit aid op_term gcp msu_marker st))) =
+           op_queued_blocks (sys_permits st)"
+    and "op_block_held
+           (sys_permits (snd (system_apply_replica_permit aid op_term gcp msu_marker st))) =
+           op_block_held (sys_permits st)"
+    and "op_active
+           (sys_permits (snd (system_apply_replica_permit aid op_term gcp msu_marker st))) =
+           op_active (sys_permits st)"
+  using assms
+  by (auto simp: system_apply_replica_permit_def system_replica_permit_view_def
+                 acquire_replica_permit_with_effects_def try_acquire_permit_def Let_def
+           split: prod.splits if_splits)
+
+lemma system_apply_replica_permit_preserves_relocation:
+  "sys_relocation (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_relocation st"
+  by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
+
+lemma system_apply_primary_write_preserves_permits:
+  "sys_permits (system_apply_primary_write req pt st) = sys_permits st"
+  "sys_relocation (system_apply_primary_write req pt st) = sys_relocation st"
+  by (simp_all add: system_apply_primary_write_def Let_def split: prod.splits)
+
+lemma system_relocation_ok_initial:
+  "system_relocation_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_relocation_ok_def system_initial_def replication_tracker_initial_def)
+
+lemma system_step_preserves_relocation_ok:
+  assumes inv: "system_relocation_ok st"
+    and step: "system_step st st'"
+  shows "system_relocation_ok st'"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_relocation_block_operations source target permits')
+  then show ?thesis
+    using inv
+    by (auto simp: system_relocation_ok_def begin_block_operations_def split: if_splits)
+next
+  case (sys_relocation_drain rel permits')
+  then show ?thesis
+    using inv
+    by (auto simp: system_relocation_ok_def acquire_block_when_drained_def split: if_splits)
+next
+  case (sys_relocation_start_handoff rel source tracker')
+  then show ?thesis
+    using inv
+    by (auto simp: system_relocation_ok_def start_relocation_handoff_def split: if_splits)
+next
+  case (sys_relocation_complete_handoff rel source)
+  then show ?thesis
+    by (simp add: system_relocation_ok_def system_complete_relocation_handoff_def)
+next
+  case (sys_relocation_abort_handoff rel tracker' permits')
+  then show ?thesis
+    by (auto simp: system_relocation_ok_def abort_relocation_handoff_def split: if_splits)
+next
+  case (sys_relocation_fail_blocked rel permits')
+  then show ?thesis
+    using inv by (simp add: system_relocation_ok_def)
+next
+  case (sys_relocation_fail_drained rel permits')
+  then show ?thesis
+    using inv by (simp add: system_relocation_ok_def)
+next
+  case (sys_permits_try_acquire permits' acquired)
+  then show ?thesis
+    using inv try_acquire_permit_while_blocked[of "sys_permits st" permits' acquired]
+    by (auto simp: system_relocation_ok_def split: option.splits)
+next
+  case (sys_permits_release permits')
+  then show ?thesis
+    using inv
+    by (auto simp: system_relocation_ok_def release_permit_def split: option.splits if_splits)
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have st': "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  show ?thesis
+    using inv system_apply_replica_permit_while_blocked[of st aid op_term gcp msu_marker]
+    unfolding st'
+    by (auto simp: system_relocation_ok_def system_apply_replica_permit_preserves_tracker
+                   system_apply_replica_permit_preserves_relocation
+             split: option.splits)
+next
+  case (sys_promotion_activate pps aid terms' permits' tracker1 tracker')
+  have act: "\<not> rt_primary_mode (sys_tracker st)"
+    "rt_handoff_in_progress tracker1 = rt_handoff_in_progress (sys_tracker st)"
+    using activate_primary_flags sys_promotion_activate by blast+
+  have "rt_handoff_in_progress tracker' = rt_handoff_in_progress tracker1"
+    using notify_keeps_flags(2) sys_promotion_activate by blast
+  with act inv sys_promotion_activate show ?thesis
+    by (auto simp: system_relocation_ok_def split: option.splits)
+next
+  case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
+  have act: "\<not> rt_primary_mode (sys_tracker st)"
+    "rt_handoff_in_progress tracker' = rt_handoff_in_progress (sys_tracker st)"
+    using activate_primary_flags sys_tracker_activate_primary by blast+
+  with inv sys_tracker_activate_primary show ?thesis
+    by (auto simp: system_relocation_ok_def split: option.splits)
+next
+  case (sys_tracker_begin_mark_in_sync allocation_id local_checkpoint tracker' waiting)
+  then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    "rt_handoff_in_progress tracker' = rt_handoff_in_progress (sys_tracker st)"
+    using begin_mark_keeps_flags by blast+
+  with inv sys_tracker_begin_mark_in_sync show ?thesis
+    by (simp add: system_relocation_ok_def)
+next
+  case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
+  then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+    "rt_handoff_in_progress tracker' = rt_handoff_in_progress (sys_tracker st)"
+    using notify_keeps_flags by blast+
+  with inv sys_tracker_lcp_may_notify show ?thesis
+    by (simp add: system_relocation_ok_def)
+next
+  case (sys_tracker_update_from_master version in_sync_ids initializing_ids tracker')
+  then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)
+             \<and> rt_handoff_in_progress tracker' = rt_handoff_in_progress (sys_tracker st)"
+    using update_from_master_keeps_flags by blast
+  with inv sys_tracker_update_from_master show ?thesis
+    by (simp add: system_relocation_ok_def)
+qed (use inv in \<open>simp_all add: system_relocation_ok_def system_set_cs_observer_def
+                               system_hand_over_primary_def tracker_as_replica_def
+                               system_apply_primary_write_preserves_tracker
+                               system_apply_primary_write_preserves_permits
+                               interrupt_keeps_flags remove_in_sync_def\<close>)
+
+lemma system_reachable_relocation_ok:
+  "system_reachable st \<Longrightarrow> system_relocation_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def using system_relocation_ok_initial by auto
+next
+  case (reachable_step state state')
+  then show ?case using system_step_preserves_relocation_ok by blast
+qed
+
+text \<open>Every newly accepted write runs under a primary operation permit.\<close>
+
+lemma system_step_new_accepted_needs_permit:
+  assumes step: "system_step st st'"
+    and new: "w \<in> sys_accepted_writes st'" "w \<notin> sys_accepted_writes st"
+  shows "0 < op_active (sys_permits st)"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  with new show ?thesis
+    by (simp add: system_apply_replica_permit_preserves_receipts)
+qed (use new in \<open>simp_all add: system_set_cs_observer_def system_hand_over_primary_def
+                               system_complete_relocation_handoff_def\<close>)
+
+text \<open>
+  Once a relocation has drained the source's permits, the source accepts no
+  write until the relocation completes or is abandoned
+  (\<^verbatim>\<open>IndexShard.java:874-968\<close>): every write needs a permit, and the held
+  block leaves none active.
+\<close>
+
+theorem relocation_blocks_writes:
+  assumes reach: "system_reachable st"
+    and rel: "sys_relocation st = Some rel"
+    and phase: "rel_phase rel \<noteq> Relocation_blocked"
+  shows "op_active (sys_permits st) = 0"
+    and "system_step st st' \<Longrightarrow> sys_accepted_writes st' \<subseteq> sys_accepted_writes st"
+proof -
+  have "system_relocation_ok st" using reach by (rule system_reachable_relocation_ok)
+  then show active: "op_active (sys_permits st) = 0"
+    using rel phase by (simp add: system_relocation_ok_def)
+  show "sys_accepted_writes st' \<subseteq> sys_accepted_writes st" if step: "system_step st st'"
+  proof
+    fix w
+    assume new: "w \<in> sys_accepted_writes st'"
+    show "w \<in> sys_accepted_writes st"
+    proof (rule ccontr)
+      assume "w \<notin> sys_accepted_writes st"
+      with step new have "0 < op_active (sys_permits st)"
+        by (rule system_step_new_accepted_needs_permit)
+      with active show False by simp
+    qed
+  qed
+qed
 
 end
 

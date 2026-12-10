@@ -197,6 +197,34 @@ definition complete_relocation_handoff ::
                    rt_local_checkpoints   := Map.empty
                  \<rparr>))"
 
+text \<open>
+  M95: the relocation target's tracker after the handoff
+  (\<^verbatim>\<open>ReplicationTracker.activateWithPrimaryContext\<close>,
+  \<^verbatim>\<open>ReplicationTracker.java:1457-1477\<close>): primary mode, with the source's
+  checkpoints, then \<^verbatim>\<open>updateGlobalCheckpointOnPrimary\<close>. The argument is the
+  source's tracker during the handoff.
+\<close>
+
+definition activate_with_primary_context ::
+  "replication_tracker \<Rightarrow> replication_tracker"
+  where
+  "activate_with_primary_context context =
+     advance_global_checkpoint
+       (context\<lparr>
+          rt_primary_mode        := True,
+          rt_handoff_in_progress := False,
+          rt_relocated           := False
+        \<rparr>)"
+
+lemma activate_with_primary_context_fields [simp]:
+  "rt_in_sync (activate_with_primary_context t) = rt_in_sync t"
+  "rt_local_checkpoints (activate_with_primary_context t) = rt_local_checkpoints t"
+  "rt_pending_in_sync (activate_with_primary_context t) = rt_pending_in_sync t"
+  "rt_primary_mode (activate_with_primary_context t)"
+  "\<not> rt_handoff_in_progress (activate_with_primary_context t)"
+  "\<not> rt_relocated (activate_with_primary_context t)"
+  by (simp_all add: activate_with_primary_context_def advance_global_checkpoint_def)
+
 definition try_update_local_checkpoint ::
   "allocation_id \<Rightarrow> seq_no \<Rightarrow> replication_tracker \<Rightarrow> replication_tracker option"
   where
@@ -761,6 +789,18 @@ lemma mode_flag_preserves_tracker_gcp_ok:
   using assms
   by (simp add: tracker_gcp_ok_def assigned_in_sync_checkpoints_def)
 
+lemma activate_with_primary_context_preserves_tracker_gcp_ok:
+  assumes "tracker_gcp_ok tracker"
+  shows "tracker_gcp_ok (activate_with_primary_context tracker)"
+proof -
+  have "tracker_gcp_ok
+          (tracker\<lparr>rt_primary_mode := True, rt_handoff_in_progress := False,
+                   rt_relocated := False\<rparr>)"
+    using assms by (simp add: tracker_gcp_ok_def assigned_in_sync_checkpoints_def)
+  then show ?thesis
+    unfolding activate_with_primary_context_def by (rule advance_preserves_tracker_gcp_ok)
+qed
+
 lemma local_checkpoint_ne_unassigned_of_ge_no_ops:
   assumes "\<not> local_checkpoint < no_ops_performed"
   shows "local_checkpoint \<noteq> unassigned_seq_no"
@@ -1241,5 +1281,74 @@ next
                    advance_global_checkpoint_def
              split: if_splits)
 qed
+
+subsection \<open>Primary mode and handoff flags (M95)\<close>
+
+text \<open>
+  Only activation, the relocation handoff and taking over as a promoted replica
+  change these flags; the checkpoint and cluster-state updates leave them alone.
+\<close>
+
+lemma begin_mark_keeps_flags:
+  assumes "begin_mark_allocation_in_sync allocation_id local_checkpoint tracker =
+             Some (tracker', waiting)"
+  shows "rt_primary_mode tracker' = rt_primary_mode tracker"
+    and "rt_handoff_in_progress tracker' = rt_handoff_in_progress tracker"
+  using assms
+  by (auto simp: begin_mark_allocation_in_sync_def update_local_checkpoint_def
+                 add_in_sync_def clear_pending_in_sync_def mark_pending_in_sync_def
+                 advance_global_checkpoint_def Let_def
+           split: if_splits)
+
+lemma notify_keeps_flags:
+  assumes "update_local_checkpoint_may_notify allocation_id local_checkpoint tracker =
+             Some tracker'"
+  shows "rt_primary_mode tracker' = rt_primary_mode tracker"
+    and "rt_handoff_in_progress tracker' = rt_handoff_in_progress tracker"
+  using assms
+  by (auto simp: update_local_checkpoint_may_notify_def update_local_checkpoint_def
+                 add_in_sync_def clear_pending_in_sync_def advance_global_checkpoint_def
+                 Let_def
+           split: if_splits)
+
+lemma interrupt_keeps_flags:
+  "rt_primary_mode (interrupt_pending_in_sync_wait allocation_id tracker) =
+     rt_primary_mode tracker"
+  "rt_handoff_in_progress (interrupt_pending_in_sync_wait allocation_id tracker) =
+     rt_handoff_in_progress tracker"
+  by (simp_all add: interrupt_pending_in_sync_wait_def advance_global_checkpoint_def
+                    clear_pending_in_sync_def)
+
+lemma update_from_master_keeps_flags:
+  assumes step: "update_from_master version in_sync_ids initializing_ids tracker =
+                   Some tracker'"
+  shows "rt_primary_mode tracker' = rt_primary_mode tracker
+         \<and> rt_handoff_in_progress tracker' = rt_handoff_in_progress tracker"
+proof (cases "version \<le> rt_applied_cluster_state_version tracker")
+  case True
+  with step have "tracker' = tracker" by (simp add: update_from_master_def)
+  then show ?thesis by simp
+next
+  case False
+  obtain t1 removed where
+    rm: "remove_unknown_allocations (in_sync_ids \<union> initializing_ids) tracker = (t1, removed)"
+    by (cases "remove_unknown_allocations (in_sync_ids \<union> initializing_ids) tracker") auto
+  have t1: "rt_primary_mode t1 = rt_primary_mode tracker"
+    "rt_handoff_in_progress t1 = rt_handoff_in_progress tracker"
+    using rm by (auto simp: remove_unknown_allocations_def Let_def)
+  from step False rm t1 show ?thesis
+    by (auto simp: update_from_master_def Let_def add_initializing_ids_primary_def
+                   advance_global_checkpoint_def
+             split: if_splits)
+qed
+
+lemma activate_primary_flags:
+  assumes "activate_primary_mode primary_aid local_checkpoint tracker = Some tracker'"
+  shows "\<not> rt_primary_mode tracker"
+    and "rt_handoff_in_progress tracker' = rt_handoff_in_progress tracker"
+  using assms
+  by (auto simp: activate_primary_mode_def advance_global_checkpoint_def
+                 update_local_checkpoint_def add_in_sync_def clear_pending_in_sync_def
+           split: if_splits)
 
 end

@@ -275,3 +275,101 @@ failure, so every promoted primary gets the term Java gives it; a primary
 failed with no promotable copy is a routing without a primary until a copy is
 assigned, and assigning one does not bump the term (Java bumps it at primary
 initialization, `IndexMetadataUpdater.shardInitialized:53-56`; A4, M96).
+
+## D26 — Relocation hands the source's engine and history to the target
+
+(Agent, M95, unattended.) In Java the relocation target is a separate copy
+whose engine its peer recovery built: files, then the operations above the
+starting seqno, then the operations replicated to it once it is tracked.
+`RecoverySourceHandler.finalizeRecovery` marks it in-sync (`:1196-1201`) and
+then calls `IndexShard.relocated` (`:1229`), which blocks every permit, so at
+the handoff the target holds every operation the source processed. The model
+does not build the target's engine (recovery is a private copy, B11). At the
+end of the handoff (`system_complete_relocation_handoff`) the target's
+primary engine is therefore the source's engine: `sys_primary`,
+`sys_realtime`, `sys_listeners`, `sys_terms` and the per-write history
+(accepted, acked and refreshed writes and their replication operations)
+carry over, and the primary term does not change (Java never bumps it for a
+relocation). The source's engine continues in `sys_replicas` as a replica
+(`replica_engine_of_primary`, at the tracker's GCP): Java's target keeps
+replicating to the relocated source until the master removes it
+(`ReplicationGroup.java:47-73`, `ReplicationOperation.java:252-267`;
+`IndexShard.assertReplicationTarget:2875-2878` excludes only copies in
+primary mode). The target gets fresh permits, no uid locks and no promotion
+state, as a new `IndexShard`. Unlike a failover (D23) the history does not
+restart, so T1–T3 and A3 hold across relocation. That rests on recovery
+delivering every operation to the target, which M96 must show or replace by
+installing the target's own engine (O6).
+
+## D27 — The master cancels a relocation by failing its target
+
+(Agent, M95, unattended.) Java `RoutingNodes.failShard` removes the
+initializing target when a relocating primary fails (`:665-679`), and cancels
+or fails the source's relocation and removes the target when the target
+fails (`:683-702`; `cancelRelocation`, `:793`). The model has one master fail
+step and one unassign step and gives them these effects: failing or
+unassigning the routing primary also fails or unassigns the target and clears
+`srv_relocation_target` (`relocation_peers`); failing or unassigning the
+target clears `srv_relocation_target` and leaves the source primary
+(`relocation_after_removal`). A cancellation is a fail of the target. Failed
+copies stay in `srv_assigned` with `srv_failed`, the existing convention,
+so a new relocation needs a fresh target id. The master's change does not
+reach the node's relocation directly: the source finds out at its next
+routing check (block, handoff start) or its block fails
+(`sys_relocation_fail_blocked`, `sys_relocation_fail_drained`), as Java's
+cancelled recovery fails `relocated`'s listener.
+
+## D28 — Relocation needs the target in-sync and every write finished
+
+(Agent, M95, unattended.) Two guards stand in for Java mechanisms the model
+does not have yet.
+(1) `sys_relocation_block_operations` needs the target in-sync in the shard's
+tracker and the tracker in primary mode. Java calls `relocated` only from
+`finalizeRecovery`, after `markAllocationIdAsInSync`, which runs under a
+primary permit and so in primary mode. Until recovery is per copy (M96) a
+free `begin_mark_allocation_in_sync` puts the target in-sync (B12).
+(2) `sys_relocation_drain` needs `system_writes_finished`: no after-write
+action pending and every accepted write's replication operation finished. A
+Java primary write releases its permit only when its `ReplicationOperation`,
+including the post-replication actions, completes
+(`TransportReplicationAction.java:613-640`, release at `:635`;
+`ReplicationOperation.java:203`), so no write is in flight when the block is
+acquired. The model's writes hold no permit across replication (A10, M93),
+so the drain checks the write history instead. This removes no Java
+behaviour; it removes model runs where a write's replication or after-write
+would continue during or after the handoff (O7).
+
+## D29 — The node checks the master's routing before the handoff, not after
+
+(Agent, M95, unattended.) Java's `verifyRelocatingState`
+(`IndexShard.java:970-999`) reads the source's applied routing, which can lag
+the master's; the model has one routing, the master's. The block and
+handoff-start steps check it. A Java run where the master cancels and the
+lagging source still starts the handoff has the same effect as the model's
+run with the start first, because the cancel changes only the routing and
+the start only the node's tracker and relocation. The end of the handoff does
+not check it: Java re-checks the lagging routing (`:910-913`), which can still
+pass after a cancel, and the cancelled target then acts as primary; the model
+allows the same. After that, Java fails the relocated source as soon as it
+applies a routing change (`updateShardState:653-663`,
+`IndexShardRelocatedException`). The model leaves the source as the target's
+replica until a master fail step removes it (O8). A block that times out
+(30 min) makes Java fail the source shard (`:946-955`); other block failures
+only fail the listener. The model's fail steps (abandon or release) cover
+the second, and the shard failure is a separate master fail step.
+
+## D30 — Operation blocks and tracker handoffs belong to their callers
+
+(Agent, M95, unattended.) M70 added free steps that queued, acquired or
+released a permit block (`sys_permits_begin_block`, `_acquire_block`,
+`_release_block`) and started, aborted or completed a tracker handoff
+(`sys_tracker_start_handoff`, `_abort_handoff`, `_complete_handoff`), with no
+owner. In Java the tracker's handoff methods are called only from
+`IndexShard.relocated`, and a block is released only by whoever holds it. A
+free release could drop the relocation's block, and a free complete could
+leave primary mode with no copy taking over. M95 removes these steps, and
+relocation's own steps do this work. Java's other blockers are the
+promotion's term bump (one step under the block, D22), the replica-side term
+bump (the model keeps one term pair per shard, A9) and index-level actions
+such as close and add-block verification (`acquireAllPrimaryOperationsPermits`).
+Those are out of scope and only delay operations.
