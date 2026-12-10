@@ -9,8 +9,8 @@ below) were re-checked by grep. Items marked *(single reviewer)* were not
 independently re-verified. Nothing was run in Isabelle.
 
 **Status: every gap below is OPEN except A1 (closed after M91), A2 (closed
-after M92), A3 (closed after M93), A4 (closed after M99) and A5 (closed
-after M100).** *Attempted*
+after M92), A3 (closed after M93), A4 (closed after M99), A5 (closed
+after M100) and A6 (closed after M105).** *Attempted*
 notes record model changes made after the review (M74 onward); an attempt does
 not close a gap. A gap may be marked closed only after its key theorem
 statements are quoted and checked: no premise assumes the conclusion,
@@ -671,7 +671,7 @@ actually mutates) unblocks most of the rest.
   place and the durability criterion holds on reachable states; the limits
   above belong to the gaps named, as for A4 (D49).
 
-### A6. Crash model is detached; durability claims untested
+### A6. Crash model is detached; durability claims untested — **CLOSED** (M101–M105; the primary's REQUEST durability is A7; restarts of stores outside the own line are B9/B10/B11; acks across failover are A9)
 - Model: `System.thy:831-841`, `Crash_Durability.thy:28-66`. `sys_crash` resets
   `sys_primary`, locks, `sys_realtime`; leaves `sys_listeners` (searcher, `rls_allowed`),
   `sys_replication`, `sys_after_write`, `sys_permits`, `sys_tracker`, `sys_terms`.
@@ -777,7 +777,8 @@ actually mutates) unblocks most of the rest.
     the routing term; `ShardStartedTaskExecutor.java:113-133`), so an older
     shard of a re-allocated id is never started.
   - Theorems: `existing_store_primary_enabled`, `restart_from_store_enabled`
-    (needs the store's replay set to be finite, O21), `restart_replays_store`
+    (needs the store's replay set to be finite, O21; M105 shows it is on
+    every reachable state), `restart_replays_store`
     (on reachable states a step that brings a crashed copy back is such a
     restart; afterwards the copy acts as primary at the routing term, its
     translog holds the store's operations in a new generation, every
@@ -905,6 +906,71 @@ actually mutates) unblocks most of the rest.
     the source's commit with the target's own translog (B11). The primary's
     own REQUEST durability needs A7's location; acks across a failover need
     A9, B9 and B13. O20, O21 and B8 are as after M102.
+- Since M105 (part 5, D57):
+  - Every translog of the primary engine, of a replica engine and of a
+    store holds finitely many operations (`system_translogs_finite`), so
+    every store's replay set is finite (`reachable_store_replay_finite`)
+    and O21 is resolved. On reachable states the restart needs only its
+    own guards (`reachable_restart_enabled`).
+  - With no routing primary, no started copy and no acting primary, the
+    master can allocate a crashed in-sync copy as primary from its store,
+    and the copy restarts in the next step (`crashed_in_sync_copy_restarts`).
+    A copy of its own line then keeps every acked write whose operation its
+    store holds, and a realtime get returns it or a later write of its id
+    (`crashed_copy_restart_keeps_acks`).
+- Bar check after M105 (D13):
+  1. No premise assumes a conclusion. The crash theorems assume a step that
+     crashes a copy. The restart theorems assume the master's and the
+     restart's guards: no routing primary, no started copy, no acting
+     primary, a crashed in-sync copy. The ack theorems assume an ack in the
+     ack record and its operation in the store the restart reads, or an
+     acked write, a targeted in-sync live replica and REQUEST.
+  2. Reachability does the work. `system_crashed_ok`, `system_idle_ok`,
+     `system_history_sets_ok`, `system_history_terms_ok`,
+     `system_provenance_ok`, `system_own_stores_ok`, `system_kept_writes_ok`,
+     `system_kept_search_ok` and `system_translogs_finite` are each proved
+     by induction over every step. Each part has a non-vacuity witness
+     from index creation (`a6_crash_durability_witness`,
+     `a6_restart_witness`, `a6_history_witness`,
+     `a6_async_replica_loss_witness`, `a5_replica_durability_witness`).
+  3. The criterion, item by item:
+     - "Unsynced docs survive crash": a crash keeps the last commit and the
+       synced part of the translog; an unsynced ASYNC ack is in neither
+       (M101).
+     - "A crashed primary can regenerate seqnos from 0 over replicated
+       history": it reissues a seqno only at a higher term, so no seqno and
+       term name two writes, and T3 holds over the whole history (M103).
+     - "REQUEST vs ASYNC difference never shows": on replicas REQUEST keeps
+       an acked write's operation through the replica's crash and ASYNC can
+       lose it (M104); on the primary ASYNC loses an unsynced ack and a
+       sync keeps it (M101). The primary's own REQUEST guarantee is A7's.
+     - "No 'acked survives crash' theorem": `restart_keeps_durable_acks`,
+       `crashed_copy_restart_keeps_acks`,
+       `acked_request_write_survives_replica_crash`.
+     - Fill, "crash restores from commit + synced translog and marks the
+       copy failed": the restart replays the synced translog over the
+       commit (`restart_replays_store`) and is possible once the master
+       allocates the copy (`crashed_in_sync_copy_restarts`); a crashed copy
+       takes no step until then.
+     - The required semantics: one node's memory resets and its durable
+       state stays, at any time (`crash_enabled`,
+       `crash_resets_primary_node`, `crash_keeps_durable_stores`); the ack
+       record survives every crash (`history_keeps_writes`); T1 and T2 hold
+       across restarts for the acks a store of the copy's own line keeps
+       (M104); after a crash writes use a higher term (M103).
+- Limits: (a) the primary's own REQUEST durability needs the after-write
+  location tied to the write (A7). (b) T1 and T2 across restarts of a
+  promoted copy's, a relocation target's or a recovery target's store:
+  there the model, not Java, is wrong, and the fix is the engine rollback,
+  the translog trim and the recovery target's own translog (B9, B10, B11;
+  O19). (c) Acks across a failover need A9, B9 and B13 (O4). (d) The
+  restart's global checkpoint is `NO_OPS_PERFORMED` (B19, O20). (e) Gap
+  no-ops write no translog entries (B8). (f) The kept writes come from the
+  translog alone, which holds while nothing trims it (B10).
+- Closed after M105 (agent decision D57, unattended mode): the fill is in
+  place and the criterion holds on reachable states for stores of the
+  copy's own line; the limits above belong to the gaps named, as for A4
+  (D49) and A5 (D51).
 
 ### A7. After-write action is free-floating
 - Model: `System.thy:872-893`, `Write_Durability.thy:36-90`. `loc`, `needs_refresh`,
@@ -925,6 +991,11 @@ actually mutates) unblocks most of the rest.
   finished action means the location is synced (`system_replica_after_writes_ok`).
   The primary's `sys_after_write` is unchanged: one global action with a free
   location, `needs_refresh` and translog snapshot.
+- From A6 (D57): once the primary's location is the write's own, prove the
+  primary's counterpart of `acked_request_write_survives_replica_crash`:
+  under REQUEST an acked write's operation is in the acting primary's
+  durable store, so the primary's crash keeps it and
+  `restart_keeps_durable_acks` applies to it.
 
 ### A8. Ack not coupled to refresh policy (T1's central obligation absent)
 - Model: WAIT_UNTIL/IMMEDIATE can be acked with `needs_refresh=False`, or after

@@ -4,6 +4,7 @@ Index of modelling decisions. Newest first in the index; full text below.
 
 | Id | Title | Settled |
 | --- | --- | --- |
+| D57 | A6 closed after M105; the primary's REQUEST durability moves to A7, other stores to B9/B10/B11, acks across failover to A9 | after M105 (agent, D16) |
 | D56 | M104 proves T1 and T2 across restarts for stores of the copy's own line | M104 (agent, D16) |
 | D55 | Commit and push every green checkpoint | during M104 (David) |
 | D54 | M103 keeps a write history and an ack record across crashes; A6 gets a fourth part | M103 (agent, D16) |
@@ -1108,3 +1109,40 @@ closes it.
   primary's own after-write location is A7's. A copy that was removed
   from the in-sync set may not have finished the write
   (`acked_write_durable_on_replicas`), as in Java.
+
+## D57 — A6 closed after M105; the primary's REQUEST durability moves to A7, other stores to B9/B10/B11, acks across failover to A9
+
+(Agent, M105, unattended, D16, D46.) M105 is A6's fifth part and its
+closure review. It proves that every reachable translog holds finitely many
+operations (`system_translogs_finite`), which resolves O21: on reachable
+states the restart needs only its own guards (`reachable_restart_enabled`).
+With no routing primary, no started copy and no acting primary, a crashed
+in-sync copy can be allocated from its store and restart
+(`crashed_in_sync_copy_restarts`), keeping, when it is of its own line,
+every acked write whose operation its store holds
+(`crashed_copy_restart_keeps_acks`).
+
+A6's fill and required semantics then hold on reachable states:
+
+- Any copy can crash in any state. The crash resets that node's memory and
+  keeps every copy's durable store: its last commit and the synced part of
+  its translog. An unsynced ASYNC ack is lost (M101, M104).
+- A crashed copy takes no step until the master allocates it from its store
+  and it restarts, replaying the synced translog over the commit (M102,
+  M105).
+- The ack record and the write history survive every crash. After a crash
+  a copy takes writes only at a higher term, so no seqno and term name two
+  writes, and T3 holds over the whole history (M103).
+- T1 and T2 hold across a restart for the acks the store keeps, for stores
+  of the copy's own line; under REQUEST an acked write survives the crash
+  of every in-sync live replica it targeted, and under ASYNC it can be lost
+  there (M104).
+
+What is left needs other gaps. The primary's own REQUEST durability needs
+the after-write location tied to the write (A7), which now has a note to
+prove it. T1 and T2 across restarts of other stores need the engine
+rollback, the translog trim and the recovery target's own translog (B9,
+B10, B11; O19): there the model, not Java, is wrong. Acks across a failover
+need A9, B9 and B13 (O4). The restart's global checkpoint is B19 (O20); gap
+no-ops' translog entries are B8. This is the same pattern as D49 and D51;
+O22 records the closure for a second look.
