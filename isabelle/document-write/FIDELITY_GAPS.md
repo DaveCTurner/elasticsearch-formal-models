@@ -8,7 +8,8 @@ references are from the reviewers; the headline structural findings (A1, A2, A4
 below) were re-checked by grep. Items marked *(single reviewer)* were not
 independently re-verified. Nothing was run in Isabelle.
 
-**Status: every gap below is OPEN except A1 (closed after M91).** *Attempted*
+**Status: every gap below is OPEN except A1 (closed after M91) and A2 (closed
+after M92).** *Attempted*
 notes record model changes made after the review (M74 onward); an attempt does
 not close a gap. A gap may be marked closed only after its key theorem
 statements are quoted and checked: no premise assumes the conclusion,
@@ -101,7 +102,7 @@ actually mutates) unblocks most of the rest.
 - Closed after M91 (David, 2026-12-09): T1/T2 as stated meet A1; crash
   resilience is deferred to A6.
 
-### A2. T3 only restates the definition of the primary step — **OPEN**
+### A2. T3 only restates the definition of the primary step — **CLOSED** (M92; crash survival is A6)
 - Model: `Safety.thy:15-57` proves `accept ⟷ primary_occ_ok`, where
   `plan_as_primary` is literally `if primary_occ_ok …`. `seqno_occ_correct_on_reachable`
   assumes `system_reachable` and never uses it. The live map is the oracle.
@@ -159,6 +160,8 @@ actually mutates) unblocks most of the rest.
   matches the new write. Java rules this out: the restarted copy takes writes
   again only as a newly assigned primary with a higher term. Needs A6's crash
   semantics (and re-assignment, A4).
+- Closed after M92 (David, 2026-12-10): T3 as stated meets A2; the cross-crash
+  case is deferred to A6.
 
 ### A3. Ack is a global flag, not an event tied to a write and a replication group — **OPEN**
 - Model: `System.thy:97-101` (`system_ack_ok`), `sys_mark_primary_applied` (~606)
@@ -284,6 +287,9 @@ actually mutates) unblocks most of the rest.
   and seqnos not captured before it are issued again: the same (seqno, term)
   can name two different writes across a crash, so T3 holds only since the last
   crash (A2).
+- Required for A2's crash case (David, 2026-12-10): after a crash the copy takes
+  writes again only at a higher primary term, so no (seqno, term) names two
+  writes, and T3 is re-proved over a write history that a crash does not clear.
 
 ### A7. After-write action is free-floating
 - Model: `System.thy:872-893`, `Write_Durability.thy:36-90`. `loc`, `needs_refresh`,
