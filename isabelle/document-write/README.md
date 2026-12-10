@@ -209,6 +209,9 @@ theorem restart_replays_store: (* a restart opens the commit, replays the synced
 theorem history_seqno_term_unique: (* no (seqno, term) names two writes of the whole run's history — M103 *)
 theorem writes_after_crash_use_higher_term: (* after a crash every new write has a higher term than every earlier one — M103 *)
 theorem seqno_occ_on_history: (* T3 over the whole run's history, across crashes and restarts — M103 *)
+theorem restart_keeps_durable_acks: (* a restart from the copy's own store keeps the acks it holds, realtime-visible — M104 *)
+theorem kept_write_search_visible: (* T1 for the writes a restart kept, once reads are allowed — M104 *)
+theorem acked_request_write_durable_in_replica_stores: (* REQUEST: acked ⇒ on disk at every in-sync replica it targeted — M104 *)
 ```
 
 ## 5. Assumptions (initial A\*)
@@ -218,7 +221,7 @@ theorem seqno_occ_on_history: (* T3 over the whole run's history, across crashes
 | A1 | Single logical shard for the subject model. |
 | A2 | Register contents obey sensible allocation/primary-term discipline; register **mechanics** are M2. |
 | A3 | Replication/recovery messages may be delayed, reordered, duplicated, or dropped. |
-| A4 | Crash loses only non-durable state per durability model; the last commit + synced translog = recovery baseline (per copy since M101); a crashed copy restarts from it (M102). Clients keep the acks they saw: the ack record is not node state (M103). |
+| A4 | Crash loses only non-durable state per durability model; the last commit + synced translog = recovery baseline (per copy since M101); a crashed copy restarts from it (M102). Clients keep the acks they saw: the ack record is not node state (M103). A restart from the copy's own store keeps the acked writes whose operation it holds (M104). |
 | A5 | Same-id primary mutates serialize under uid lock. |
 | A6 | Replica/recovery ops never carry `ifSeqNo`/`ifPrimaryTerm`. |
 | A7 | Primary seqno assign only after successful OCC plan. |

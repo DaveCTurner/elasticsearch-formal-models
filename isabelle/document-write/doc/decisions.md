@@ -4,6 +4,7 @@ Index of modelling decisions. Newest first in the index; full text below.
 
 | Id | Title | Settled |
 | --- | --- | --- |
+| D56 | M104 proves T1 and T2 across restarts for stores of the copy's own line | M104 (agent, D16) |
 | D55 | Commit and push every green checkpoint | during M104 (David) |
 | D54 | M103 keeps a write history and an ack record across crashes; A6 gets a fourth part | M103 (agent, D16) |
 | D53 | M102 restarts a crashed copy from its store, and the master allocates it there | M102 (agent, D16) |
@@ -1069,3 +1070,41 @@ wait for a FIDELITY_GAPS item to close, and do not keep a large green tree
 uncommitted. A checkpoint commit names its milestone and says
 "checkpoint"; the milestone's own commit, with its R and C files, still
 closes it.
+
+## D56 — M104 proves T1 and T2 across restarts for stores of the copy's own line
+
+(Agent, M104, unattended, D16, D46.) Part 4 of A6 (D54).
+
+- Scope. Java keeps an acked write over a restart when its operation is
+  durable in the store the restart reads. The model proves that for a
+  store of the copy's own line (`sys_own_stores`): one that, since an
+  empty-store recovery, only that copy's primary engine has written. For
+  other stores the model, not Java, is wrong. A replica's translog can
+  hold two operations with one seqno after a promotion that reissues a
+  seqno at a higher term, because the model has no engine rollback (B9)
+  and no trim (B10), and a recovery target's store is the source's commit
+  with the target's own translog (B11). Such stores leave the own line at
+  the hand-over, the relocation handoff and the start of recovery
+  tracking, and T1 and T2 across their restarts move to B9, B10 and B11.
+- Kept writes. The restarted engine shows the store's writes, but the
+  engine's write sets restart (D54). The ghost `sys_kept_writes` holds the
+  history writes whose operation is in the own-line store at the restart,
+  and T1 and T2 are proved for them as for accepted writes until the
+  engine ends. A restart from any other store keeps nothing, so the
+  theorems claim nothing there.
+- Commit and translog. No translog generation is ever trimmed in the
+  model, so a consistent store's commit has no history write its
+  translog lacks (`store_commit_has_op`). The kept writes are therefore
+  read from the translog alone; when B10 models trimming, they must also
+  come from the commit.
+- Searcher. The restart now opens the listeners' searcher on the
+  restarted engine's Lucene, as Java opens its reader managers on the
+  engine's index writer (`InternalEngine.java:329`, `:856-864`). Before
+  M104 the restart kept the initial searcher, so a search after the
+  post-recovery refresh showed none of the replayed documents.
+- REQUEST against ASYNC on replicas. The theorem covers an in-sync, live
+  copy other than the acting primary. A relocation target can be the
+  acting primary while it is still a target of earlier writes; the
+  primary's own after-write location is A7's. A copy that was removed
+  from the in-sync set may not have finished the write
+  (`acked_write_durable_on_replicas`), as in Java.

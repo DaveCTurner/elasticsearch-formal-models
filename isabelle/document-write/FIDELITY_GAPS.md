@@ -845,6 +845,66 @@ actually mutates) unblocks most of the rest.
     against ASYNC on replica stores (D52, D54). The primary's own REQUEST
     durability needs A7's location; acks across a failover need A9, B9 and
     B13. O20, O21 and B8 are as after M102.
+- Since M104 (part 4, D56):
+  - A store is of its copy's own line when, since an empty-store recovery,
+    only that copy's primary engine has written it, through its crashes and
+    restarts (ghost `sys_own_stores`). The empty-store recovery adds the
+    copy and drops the copy that acted before it. A promotion's hand-over
+    drops the promoted copy, a relocation handoff drops source and target,
+    and the start of recovery tracking drops the target, because their
+    engine or store then came from another copy.
+  - A restart from a store of the copy's own line keeps, as the ghost
+    `sys_kept_writes`, every history write whose operation is in the
+    store's translog. Every other restart keeps nothing; a crash of the
+    primary, a hand-over and a store recovery end the kept writes with the
+    engine. The restart opens the listeners' searcher on the restarted
+    engine's Lucene, as Java opens its reader managers on the engine's
+    index writer (`InternalEngine.java:329`, `:856-864`), so the
+    post-recovery refresh shows the replayed documents.
+  - New theory `Restart_Durability`. A store is consistent
+    (`store_consistent`) when its translog has one operation per seqno,
+    each document of the commit has its operation in the translog at a
+    synced location, and a document whose operations are all at or below
+    the commit's local checkpoint shows the latest of them. A restart from
+    a consistent store shows each history write whose operation the store
+    holds, or a later write of its id whose operation the store holds too
+    (`restart_kept_shown`). Reachable invariant `system_own_stores_ok`: a
+    live copy of its own line is the acting primary, and its engine and
+    store agree (`engine_store_ok`) through writes, syncs, flushes and gap
+    fills; a crashed copy of its own line has a consistent store.
+  - T2 and T1 across restarts (Safety). `restart_keeps_durable_acks`: when
+    a crashed copy of its own line restarts, every write of the ack record
+    whose operation is in its store becomes a kept write, and a realtime get
+    on the restarted primary returns it or a later kept write of its id.
+    `restart_keeps_committed_acks`: the same holds for the acked writes the
+    store's commit shows, since a consistent store's commit has no history
+    write its translog lacks (no translog generation is trimmed, B10).
+    `kept_write_realtime_visible` (invariant `system_kept_writes_ok`) and
+    `kept_write_search_visible` (invariant `system_kept_search_ok`, once
+    reads are allowed again) give T2 and T1 for the kept writes on every
+    reachable state, through later writes, refreshes, syncs and flushes,
+    until the engine ends.
+  - REQUEST against ASYNC on replica stores.
+    `acked_request_write_durable_in_replica_stores`: an in-sync, live
+    replica that an acked write targeted has finished its after-write
+    action, and under REQUEST its durable store has the write's operation.
+    `acked_request_write_survives_replica_crash`: that replica's crash keeps
+    the operation in its store. `a6_async_replica_loss_witness`: under
+    ASYNC a replica answers before any sync, the write is acked, and the
+    replica's crash leaves its store without the operation.
+  - Witnesses. `a6_restart_witness` now also exhibits the restart of a
+    crashed copy of its own line with a synced ack in its store: the
+    restart keeps the write, a realtime get returns it, and after the
+    post-recovery refresh a search returns it. `a5_replica_durability_witness`
+    shows the REQUEST theorem's premises together on a reachable state.
+  - Still open: T1 and T2 across restarts of stores outside the copy's own
+    line (a promoted copy's, a relocation target's, a recovery target's).
+    There the model, not Java, is wrong: a replica's translog can hold two
+    operations with one seqno after a promotion that reissues seqnos (no
+    engine rollback, B9; no trim, B10), and a recovery target's store is
+    the source's commit with the target's own translog (B11). The primary's
+    own REQUEST durability needs A7's location; acks across a failover need
+    A9, B9 and B13. O20, O21 and B8 are as after M102.
 
 ### A7. After-write action is free-floating
 - Model: `System.thy:872-893`, `Write_Durability.thy:36-90`. `loc`, `needs_refresh`,
@@ -1144,6 +1204,16 @@ actually mutates) unblocks most of the rest.
   roll translog. Without rollback, `replica_apply_step` silently skips a *different*
   op at an already-processed seqno — exactly the divergence rollback prevents.
   `Origin_local_reset` is only an enum constant.
+- Since M104 (A6, D56): as in Java, a replica appends an operation it skips
+  as processed to its translog (`InternalEngine.java:2183-2191`,
+  `:1410-1413`); Java relies on the rollback for that operation to be the
+  one already processed. Without the rollback, after a promotion that
+  reissues a seqno at a higher term, the replica's translog can hold two
+  operations with one seqno, and a restart from that store can drop an
+  acked durable write. T1 and T2 across restarts are proved only for stores
+  of the copy's own line, which a promoted copy's store is not. With the
+  rollback modelled, re-prove `restart_keeps_durable_acks` for a promoted
+  copy's store.
 
 ### B10. Resync: free start seqno, no trim, no replica side (High)
 - `start_primary_replica_sync starting_seq_no` takes a free argument (can skip
@@ -1157,6 +1227,11 @@ actually mutates) unblocks most of the rest.
   longer free. Still seqno sets only, no trim, no replica side. Since M95 a
   running resync holds back the relocation handoff, as
   `primaryReplicaResyncInProgress` does in Java (B16).
+- Since M104 (A6, D56): no translog generation is ever trimmed, so a
+  consistent store's commit has no history write that its translog lacks
+  (`store_commit_has_op`), and the writes a restart keeps are read from the
+  translog alone. Once trimming (resync trim, translog retention) is
+  modelled, the kept writes must also come from the commit.
 
 ### B11. Peer recovery divergences (High)
 - Always does phase 1 `lucene_disk_copy` (copies *all* docs incl. unflushed);
@@ -1214,6 +1289,12 @@ actually mutates) unblocks most of the rest.
   them); the model's one-step copy adds nothing, so the target's translog
   holds only the writes replicated to it after tracking. That matters once
   a copy restarts from its own translog (A6).
+- Since M104 (A6, D56): a recovery target's store is the source's commit
+  with the target's own translog, and a relocation target takes the
+  source's engine (D26), so neither store is of the copy's own line and a
+  restart from it keeps no writes. T1 and T2 across such restarts need the
+  target's translog to hold the copied operations and the handoff to
+  install the target's own engine (O6).
 
 ### B12. Copies enter in-sync/serving at allocation time with arbitrary LCP (High)
 - `sys_assign_shard_copy`, `reassign_shard_copy` (`Shard_Failure.thy:228-250`)
