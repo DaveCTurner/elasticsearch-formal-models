@@ -235,7 +235,9 @@ Not a substitute for theory text.
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | Successful fail removes copy from serving and in-sync; records failed. |
+| Guarantee | Successful fail removes copy from serving and, unless that would empty the master's in-sync set or the copy is the only active primary (`in_sync_after_removal`, M97), from in-sync; records failed. |
+| Guarantee | In-sync retention (M97): removing a copy keeps every other in-sync id (`in_sync_after_removal_keeps`); failing or unassigning never empties a non-empty in-sync set (`fail_shard_copy_in_sync_nonempty`, `fail_node_copies_in_sync`, `unassign_shard_copy_in_sync`) and keeps active copies in-sync (`fail_shard_copy_serving_in_sync`). |
+| Guarantee | Primary allocation (M97): `initialize_primary` assigns the copy, makes it the routing primary and increments `srv_primary_term`; it changes nothing else. Failing, unassigning and starting a relocation keep the term (`routing_term_unchanged`), and they never add a routing primary (`removal_keeps_primary`). |
 | Guarantee | Failed copy does not `shard_copy_may_serve`. |
 | Guarantee | Failed/thrown cluster-state RMW leaves routing unchanged. |
 | Guarantee | Node failure (M34): fold shard-fail over the node's allocation list. |
@@ -260,12 +262,16 @@ Not a substitute for theory text.
 | Guarantee | Relocation (M95): the master relocates a serving, non-failed routing primary to a fresh, unretired target. The acting primary, when it is the routing primary, the target is in-sync, the target's recovery from it as a primary relocation is finalized (M96) and the tracker is in primary mode, queues a block on the shared permits (this alone creates `sys_relocation`); the drain acquires it once no permit is active and every write is finished; the handoff start checks routing, no resync, target tracked and `start_relocation_handoff`; the end makes the target the acting primary with the primary context and fresh permits, puts the source's engine into `sys_replicas`, and keeps the engine, history and term (D26). Abort and both failures release the block or the delayed operations. The master completes the relocation once the target is the acting primary and its recovery is done (M96). |
 | Guarantee | `system_relocation_ok` (M95, reachable): no handoff flag without a relocation; during one the tracker is in primary mode and a block is queued; from the drain on the block is held with no active permit; the handoff flag holds exactly in the handoff phase. `relocation_blocks_writes`: from the drain until the relocation ends, no permit is active and no step accepts a write. |
 | Guarantee | `system_primary_processed_ok` (M95, reachable): the primary engine has processed every accepted write; used for the source's engine at the end of the handoff. |
+| Guarantee | Primary allocation (M97): with no routing primary, no active copy and an empty in-sync set, the master allocates a fresh id as an initializing primary and bumps the routing term (D38). The node takes over from it only by a store recovery: a new shard at the routing term with an empty engine and baseline, a replica-mode tracker at GCP `NO_OPS_PERFORMED`, fresh permits, no promotion or relocation, listeners off and an empty write history (D39, D40). The master starts it once the node has taken over and run the post-recovery (D41). Activation needs the started routing primary at the routing term with no promotion (D42); promotion needs a started copy (D43). |
+| Guarantee | `system_terms_ok` and `system_serving_in_sync_ok` (M97, reachable): the shard's pending term and a promotion's term are at most the routing term (D45); active copies are in the master's in-sync set. The operation term never decreases on reachable states (`system_reachable_operation_term_monotone`). |
+| Guarantee | `in_sync_never_empty_after_start` (M97): once a copy is active, the master's in-sync set is never empty again, so no empty-store allocation follows; `new_primary_after_start`: after that, a new routing primary is a started in-sync copy promoted at a higher term or the relocation target at the same term. `system_step_new_acting_primary`: the node takes over only by a hand-over, a store recovery or a relocation handoff. |
+| Rely | A copy recovered from an empty store can ack writes before it is started, since primary permits do not check primary mode (A10); the store recovery that follows a failure before the start clears those acks (D40, O14; M98). An in-sync copy cannot become primary again from its existing store (D39, O16, A6). |
 | Guarantee | `system_reachable` ⇒ `system_guarantee_holds` (M26 LTS skeleton). |
 | Guarantee | Acquire only when `¬ holds_doc_id_lock`; locked primary write requires hold (M27 / A5). |
 | Guarantee | PrimaryReplicaSyncer send / ack / complete steps (M29); the resync starts in the promotion's blocked step (M94). |
 | Guarantee | Peer-recovery file-phase and translog-phase steps (M30, M31; replaced in M96 by the per-target steps above). |
 | Guarantee | Relocation steps (M32, replaced in M95 by the routing-driven steps above). |
-| Guarantee | Assign / fail shard-copy routing steps (M33); no silent serve after fail. |
+| Guarantee | Assign / fail shard-copy routing steps (M33; the assign step was replaced in M97 by primary allocation and store recovery); no silent serve after fail. |
 | Guarantee | Fail-node-copies step (M34). |
 | Guarantee | Unassign shard-copy step (M35). |
 | Guarantee | Reassign + start peer-recovery step (M36; replaced in M96 by replica allocation and per-target recovery). |
@@ -371,13 +377,22 @@ Not a substitute for theory text.
 | Guarantee | `system_step_ack_event` — a write is acked only by a step where `system_ack_ok st w` holds; `no_ack_right_after_mark_primary` — not right after the primary op while any other in-sync copy exists. |
 | Rely | Copies that become in-sync after the group was sampled are not covered (B11, B12). Since M96 such a copy got there through its recovery, and once tracked and in the routing it is a target of every later write. Acks since the last crash (A6) or failover takeover (A9, D23); a relocation keeps them (D26). |
 
+## Safety / index creation witnesses (M97, FIDELITY_GAPS A4)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | `index_created_witness` — for any term t and copy p there is a reachable `one_copy_state p (t + 1)`: p is the routing and acting primary at t + 1, serving and in-sync in the routing and in the tracker, the tracker is in primary mode at GCP `NO_OPS_PERFORMED`, listeners are enabled, nothing has been written. The run: from the initial state at t, the master allocates p, the node recovers it from the empty store and runs the post-recovery, the master starts it, p activates. |
+| Guarantee | `a4_reallocation_witness` — for p ≠ p2 there is a reachable state where p is failed, p2 is the routing and acting primary, the routing and operation terms are t + 2, and the in-sync set is empty: p is allocated and recovered from its store, fails before it starts, and p2 is allocated from an empty store and recovered. |
+| Guarantee | `a4_last_copy_failure_witness` — there is a reachable state where the only, started copy p has failed, there is no primary and no active copy, p is still the only in-sync id, and every state reachable from it has a non-empty in-sync set. |
+| Rely | Non-vacuity only. The A4 recovery, A3, failover and relocation witnesses start from `index_created_witness`, so they need a positive term. |
+
 ## Safety / recovery witness (M96, FIDELITY_GAPS A4)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | `a4_recovery_witness` (1) — for copies p ≠ r there is a reachable state where r is a replica the master allocated, its recovery is tracked, r is a replication target and r is not in-sync in the tracker. |
 | Guarantee | `a4_recovery_witness` (2) — a reachable state where r's recovery is marking, r is in-sync in the tracker, the master still lists r as initializing and r is not in the master's in-sync set. |
-| Guarantee | `a4_recovery_witness` (3) — a reachable `two_copy_state p r t`: p is the routing and acting primary at term t, p and r are serving and in-sync in the tracker and the routing, r's recovery from p is done, nothing has been written. The run: the index is created with p as primary, p activates, the master initializes r, p applies the routing, r's recovery starts, tracks, marks, finalizes and completes, the master starts r. |
+| Guarantee | `a4_recovery_witness` (3) — for a positive term t, a reachable `two_copy_state p r t`: p is the routing and acting primary at term t, p and r are serving and in-sync in the tracker and the routing, r's recovery from p is done, nothing has been written. The run: the index is created with p as its started and activated primary (`index_created_witness`, M97), the master initializes r, p applies the routing, r's recovery starts, tracks, marks, finalizes and completes, the master starts r. |
 | Rely | Non-vacuity only. `a3_replication_witnesses` and `a4_failover_witness` start from (3); no write happens before r's recovery here (the relocation witness has one), the mark never waits, and no two recoveries run at once. |
 
 ## Safety / failover witness (M94, FIDELITY_GAPS A4)

@@ -15,6 +15,9 @@ not close a gap. A gap may be marked closed only after its key theorem
 statements are quoted and checked: no premise assumes the conclusion,
 `system_reachable` carries real inductive content where claimed, and the
 ack/OCC criterion matches this file's wording under reachability alone.
+Where the model diverges from Java it is to follow Java (D46); each open
+decision is resolved when the gap it names in `doc/open-decisions.md` is
+worked.
 
 ## Summary
 
@@ -129,7 +132,10 @@ actually mutates) unblocks most of the rest.
   current version of every id is that of its last accepted write, or, with none
   since the last crash, the version that crash restored (ghost
   `sys_restored_versions`). The operation term never decreases
-  (`system_step_operation_term_monotone`). Key statements (`Safety.thy`):
+  (`system_step_operation_term_monotone`; since M97 a store recovery sets the
+  terms to the routing term, so the step lemma needs `system_terms_ok` and
+  the reachable form is `system_reachable_operation_term_monotone`). Key
+  statements (`Safety.thy`):
   `seqno_occ_correct_on_reachable`: `system_reachable st`, a CAS request
   (`ifSeqNo = s`, `ifPrimaryTerm = t`, internal versioning, MATCH_ANY, the only
   shape Java accepts, `DocWriteRequest.java:315-347`), and
@@ -393,17 +399,73 @@ actually mutates) unblocks most of the rest.
   started). The A3 and failover witnesses start from its two-copy state. In
   the relocation witness q recovers from p, and once tracked, before it is
   in-sync, q's own engine has processed p's acked write.
-- Not met (after M96): primary allocation. When the routing has no primary,
-  `sys_assign_shard_copy` makes a fresh copy routing primary at the same
-  term, serving and in-sync at once; Java bumps the term when a primary
-  initializes (`IndexMetadataUpdater.shardInitialized:53-56`) and the copy
-  recovers from its store (B12). The node never takes over from such a copy
-  (no term rise, no store recovery). Planned as M97. Recovery's own limits
-  are in B11 and B17: a recovery may continue on the source after the master
-  stops listing its target (node-local checks, D32), there is no
-  file/operations split, history-completeness check or retry for the same
-  id, and the relocation target's primary engine is still the source's at
-  the handoff (D26, O6).
+- Before M97: when the routing had no primary, `sys_assign_shard_copy` made
+  a fresh copy routing primary at the same term, serving and in-sync at
+  once, and the node never took over from it (no term rise, no store
+  recovery).
+- Attempted (M97, primary allocation): `sys_assign_shard_copy` is gone.
+  When the routing has no primary, no active copy and an empty in-sync set,
+  `sys_master_initialize_primary` assigns a fresh id as an initializing
+  primary and bumps the routing term
+  (`IndexMetadataUpdater.shardInitialized:53-68`,
+  `RoutingNodes.initializeShard:467-488`; D38). The node takes over from it
+  only by `sys_recover_from_store` (`IndexShard.recoverFromStore:3009-3016`):
+  a new shard with the routing term (`IndexShard` constructor `:464-473`), a
+  replica-mode tracker at GCP `NO_OPS_PERFORMED`, an empty engine and durable
+  store (`StoreRecovery.internalRecoverFromStore:452-463`), fresh permits, no
+  promotion or relocation, listeners off until its post-recovery, and a
+  fresh write history (D39, D40). `sys_master_start_primary` starts it once
+  the node has taken over and run the post-recovery, which adds it to the
+  master's in-sync set (`RoutingNodes.startShard:552-559`,
+  `IndexMetadataUpdater.java:71`; D41). `sys_tracker_activate_primary` needs
+  the acting primary to be the started routing primary at the routing term
+  with no promotion (`IndexShard.updateShardState:682-688`; D42), and
+  `sys_start_promotion` needs the promoted copy started (Java asserts it,
+  `IndexShard.java:704`; D43). Failing or unassigning a copy keeps the
+  master's in-sync set when it would become empty, or when the copy is the
+  active primary and no other copy is active
+  (`IndexMetadataUpdater.updateInSyncAllocations:262-276`; D44). Reachable
+  invariants `system_terms_ok` (the shard's pending term and a promotion's
+  term are at most the routing term; D45) and `system_serving_in_sync_ok`
+  (active copies are in the master's in-sync set). Theorems:
+  `in_sync_never_empty_after_start` (once a copy is active the master's
+  in-sync set is never empty again, so no empty-store allocation follows);
+  `new_primary_after_start` (after that, a new routing primary is a started
+  in-sync copy promoted at a higher term, or the relocation target at the
+  same term); `system_step_new_routing_primary` (any new routing primary is
+  promoted or freshly allocated at a higher term, or the relocation target);
+  `system_step_new_acting_primary` (the node takes over only by a hand-over,
+  a store recovery of an initializing routing primary with an empty in-sync
+  set, or a relocation handoff). Witnesses: `index_created_witness` (from
+  the initial state at term t the master allocates p at t + 1, the node
+  recovers it from the empty store and runs the post-recovery, the master
+  starts it, it activates), from which the A4 recovery, A3, failover and
+  relocation witnesses now start (their terms are positive);
+  `a4_reallocation_witness` (a first primary fails while initializing and a
+  second copy, allocated from an empty store at t + 2, is taken over at that
+  term); `a4_last_copy_failure_witness` (the only, started copy fails, keeps
+  its id in-sync, and the in-sync set is never empty again).
+- Not met (after M97): (a) a store-recovered primary can accept and ack
+  writes before the master starts it, because primary permits do not need
+  primary mode (A10). If it then fails while initializing, the next
+  empty-store allocation's store recovery resets the write history, and
+  those acked writes are gone without any theorem noticing. Java refuses a
+  primary permit outside primary mode (`IndexShard.java:4345-4349`) and
+  activates primary mode only once the copy is started, so nothing is acked
+  before the first start. Planned as M98: the primary-mode refusal for
+  permits, and a theorem that a store recovery discards no accepted or acked
+  write (O14). (b) Allocation from an existing store (an in-sync copy
+  allocated as primary after the last active copy failed) needs a durable
+  store per copy, which is crash recovery (A6, D39, O16). (c) Recovery's own
+  limits are in B11 and B17: there is no file/operations split,
+  history-completeness check or retry for the same id, and the relocation
+  target's primary engine is still the source's at the handoff (D26, O6,
+  O10). A recovery may continue on the source after the master stops
+  listing its target, as in Java (D32; O13 resolved). (d) The master fails
+  an active primary and promotes a replica in two steps, and the term rises
+  at the promotion or allocation, where Java promotes in the same routing
+  change and raises the term at the failure (D25, D38). Under D46 this is
+  resolved toward Java in M99 (O5).
 
 ### A5. No translog, Lucene write or replica apply in the System write path — **OPEN**
 - Model: `apply_primary_accept` (`Primary_Write.thy:111-135`) = LCP generate+mark,
@@ -602,8 +664,10 @@ actually mutates) unblocks most of the rest.
   until the whole `ReplicationOperation` completes, so `blockOperations` waits
   for it.
 - Also (M94, A4): the group skips the acting primary `sys_primary_aid`,
-  which the first activation sets. A write before any activation samples a
-  group that can contain the routing primary itself. After a promoted copy
+  which a store recovery, a hand-over or a relocation handoff sets (the
+  first activation set it before M97). A write before the node has taken
+  over from any copy samples a group that can contain the routing primary
+  itself. After a promoted copy
   takes over and before its blocked section runs, a write can still be
   accepted on its engine at the old operation term (permits restart empty but
   can be acquired). Java refuses both (`ShardNotInPrimaryModeException`,
@@ -620,6 +684,12 @@ actually mutates) unblocks most of the rest.
   This stands in for the permit a Java write holds until its
   `ReplicationOperation` and post-write actions finish (D28, O7); the general
   coupling (M93 note above) is still open.
+- Since M97 (A4): a copy recovered from an empty store accepts and acks
+  writes before the master starts it, since nothing checks primary mode; if
+  it fails while initializing, a second empty-store allocation's store
+  recovery resets the write history and loses them (A4, Not met (a)). Java
+  refuses the permit (`IndexShard.java:4345-4349`). M98 adds that refusal
+  to primary permits, ahead of the rest of this gap, because A4 needs it.
 
 ### A11. Message_Bag / A3 is inert
 - `Message_Bag.thy:11` opaque payloads; `drop_message = deliver_message`; no step
@@ -845,9 +915,17 @@ actually mutates) unblocks most of the rest.
   Replication targets are the tracked copies with a routing entry, minus the
   acting primary (`ReplicationGroup.java:47-73`). `update_from_master` takes
   the master's in-sync set and initializing copies, not free sets.
-  `reassign_shard_copy` is gone. Still open: primary allocation
-  (`sys_assign_shard_copy`) puts a fresh copy into serving and in-sync at
-  once, with a free checkpoint and no term bump (A4, M97).
+  `reassign_shard_copy` is gone. Still open before M97: primary allocation
+  (`sys_assign_shard_copy`) put a fresh copy into serving and in-sync at
+  once, with a free checkpoint and no term bump.
+- Since M97 (A4): a primary enters the routing as an initializing copy at a
+  higher term, and joins the master's in-sync set only when the master
+  starts it, after the node recovered it from its empty store and ran the
+  post-recovery. It joins the tracker's in-sync set at activation, with the
+  engine's processed checkpoint (`NO_OPS_PERFORMED` for an empty store).
+  `sys_assign_shard_copy` is gone, so no step puts a copy into serving or
+  in-sync at allocation. Whether B12 closes is decided when it is reached
+  in document order.
 
 ### B13. Master-side failure handling is abstract and lacks term checks (High)
 - `Cluster_State` is `typedecl` with opaque `modify_step`; `fail_shard_copy` has no
@@ -863,6 +941,15 @@ actually mutates) unblocks most of the rest.
   outcomes of a master task with a term check; completion does not update
   `sys_routing`, and no-longer-primary does not fail the primary shard
   (`ReplicationOperation.java:445-490` calls `primary.failShard`).
+- Since M97 (A4): failing or unassigning a copy keeps the master's in-sync
+  set when it would become empty, or when the copy is the active primary
+  and no other copy is active (`in_sync_after_removal`,
+  `IndexMetadataUpdater.java:262-276`), so the set is never emptied
+  (`system_step_master_in_sync_nonempty`, Java's assert at `:270-271`). The
+  term rises when a primary initializes or a replica is promoted, not when
+  an active primary fails (D38). Still open: stale-term fail requests, and
+  copies on a departed node leave the in-sync set where Java keeps them
+  until marked stale (O15).
 
 ### B14. Tracker details (Medium)
 - `update_local_checkpoint` overwrites (can *decrease* LCP, creates entries for

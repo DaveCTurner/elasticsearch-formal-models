@@ -77,6 +77,35 @@ definition remove_from_in_sync ::
        rt_pending_in_sync   := rt_pending_in_sync tracker - {aid}
      \<rparr>"
 
+text \<open>
+  M97: the master never writes an empty in-sync set once it is non-empty,
+  and keeps the id of a failed active primary when no other copy is active
+  (\<^verbatim>\<open>IndexMetadataUpdater.updateInSyncAllocations\<close>,
+  \<^verbatim>\<open>IndexMetadataUpdater.java:262-276\<close>). Otherwise the copy leaves the set, as
+  for a failure marked stale (\<^verbatim>\<open>AllocationService.applyFailedShards\<close>).
+\<close>
+
+definition in_sync_after_removal ::
+  "allocation_id \<Rightarrow> shard_routing_view \<Rightarrow> replication_tracker"
+  where
+  "in_sync_after_removal aid st =
+     (if rt_in_sync (srv_tracker st) \<subseteq> {aid}
+         \<or> (srv_primary st = Some aid \<and> srv_serving st = {aid})
+      then srv_tracker st
+      else remove_from_in_sync aid (srv_tracker st))"
+
+lemma in_sync_after_removal_subset:
+  "rt_in_sync (in_sync_after_removal aid st) \<subseteq> rt_in_sync (srv_tracker st)"
+  by (auto simp: in_sync_after_removal_def remove_from_in_sync_def)
+
+lemma in_sync_after_removal_keeps:
+  "rt_in_sync (srv_tracker st) - {aid} \<subseteq> rt_in_sync (in_sync_after_removal aid st)"
+  by (auto simp: in_sync_after_removal_def remove_from_in_sync_def)
+
+lemma in_sync_after_removal_nonempty:
+  "rt_in_sync (srv_tracker st) \<noteq> {} \<Longrightarrow> rt_in_sync (in_sync_after_removal aid st) \<noteq> {}"
+  by (auto simp: in_sync_after_removal_def remove_from_in_sync_def)
+
 definition fail_shard_copy ::
   "allocation_id \<Rightarrow> cluster_state_modify \<Rightarrow> cluster_state_outcome \<Rightarrow>
      shard_routing_view \<Rightarrow> shard_routing_view"
@@ -95,7 +124,7 @@ definition fail_shard_copy ::
           srv_primary :=
             (if srv_primary st = Some aid then None else srv_primary st),
           srv_relocation_target := relocation_after_removal aid st,
-          srv_tracker := remove_from_in_sync aid (srv_tracker st),
+          srv_tracker := in_sync_after_removal aid st,
           srv_cluster :=
             srv_cluster st\<lparr>cluster_state_value :=
               apply_cluster_state_rmw
@@ -154,11 +183,25 @@ lemma fail_removes_from_in_sync:
            (cluster_state_value (srv_cluster st))
            modify_step
            (Cluster_state_success new_state)"
+    and "\<not> rt_in_sync (srv_tracker st) \<subseteq> {aid}"
+    and "\<not> (srv_primary st = Some aid \<and> srv_serving st = {aid})"
   shows "aid \<notin> rt_in_sync
            (srv_tracker
               (fail_shard_copy aid modify_step
                  (Cluster_state_success new_state) st))"
-  using assms by (simp add: fail_shard_copy_def remove_from_in_sync_def)
+  using assms
+  by (auto simp: fail_shard_copy_def in_sync_after_removal_def remove_from_in_sync_def)
+
+lemma fail_shard_copy_in_sync_nonempty:
+  "rt_in_sync (srv_tracker st) \<noteq> {} \<Longrightarrow>
+   rt_in_sync (srv_tracker (fail_shard_copy aid modify_step outcome st)) \<noteq> {}"
+  using in_sync_after_removal_nonempty[of st aid] by (simp add: fail_shard_copy_def)
+
+lemma fail_shard_copy_serving_in_sync:
+  "srv_serving st \<subseteq> rt_in_sync (srv_tracker st) \<Longrightarrow>
+   srv_serving (fail_shard_copy aid modify_step outcome st)
+     \<subseteq> rt_in_sync (srv_tracker (fail_shard_copy aid modify_step outcome st))"
+  using in_sync_after_removal_keeps[of st aid] by (auto simp: fail_shard_copy_def)
 
 lemma fail_failed_or_thrown_noop:
   assumes "outcome = Cluster_state_failed \<or> outcome = Cluster_state_thrown"
@@ -215,11 +258,44 @@ lemma fail_node_cons_applies_head:
        (fail_shard_copy aid modify_step outcome st)"
   by (simp add: fail_node_copies_def)
 
+lemma fail_node_copies_in_sync:
+  "rt_in_sync (srv_tracker st) \<noteq> {} \<Longrightarrow>
+   rt_in_sync (srv_tracker (fail_node_copies aids modify_step outcome st)) \<noteq> {}"
+  "srv_serving st \<subseteq> rt_in_sync (srv_tracker st) \<Longrightarrow>
+   srv_serving (fail_node_copies aids modify_step outcome st)
+     \<subseteq> rt_in_sync (srv_tracker (fail_node_copies aids modify_step outcome st))"
+proof -
+  have "(rt_in_sync (srv_tracker st) \<noteq> {} \<longrightarrow>
+           rt_in_sync (srv_tracker (fold (\<lambda>aid s. fail_shard_copy aid modify_step outcome s)
+                                      aids st)) \<noteq> {})
+        \<and> (srv_serving st \<subseteq> rt_in_sync (srv_tracker st) \<longrightarrow>
+           srv_serving (fold (\<lambda>aid s. fail_shard_copy aid modify_step outcome s) aids st)
+             \<subseteq> rt_in_sync (srv_tracker
+                  (fold (\<lambda>aid s. fail_shard_copy aid modify_step outcome s) aids st)))"
+  proof (induction aids arbitrary: st)
+    case Nil
+    then show ?case by simp
+  next
+    case (Cons a aids)
+    from Cons.IH[of "fail_shard_copy a modify_step outcome st"]
+      fail_shard_copy_in_sync_nonempty[of st a modify_step outcome]
+      fail_shard_copy_serving_in_sync[of st a modify_step outcome]
+    show ?case by simp
+  qed
+  then show "rt_in_sync (srv_tracker st) \<noteq> {} \<Longrightarrow>
+             rt_in_sync (srv_tracker (fail_node_copies aids modify_step outcome st)) \<noteq> {}"
+    and "srv_serving st \<subseteq> rt_in_sync (srv_tracker st) \<Longrightarrow>
+         srv_serving (fail_node_copies aids modify_step outcome st)
+           \<subseteq> rt_in_sync (srv_tracker (fail_node_copies aids modify_step outcome st))"
+    by (simp_all add: fail_node_copies_def)
+qed
+
 subsection \<open>Unassign shard (M35)\<close>
 
 text \<open>
   Remove an assignment from routing without necessarily marking failed:
-  copy leaves assigned / serving / in-sync sets (cluster RMW).
+  copy leaves assigned / serving sets, and the in-sync set as for a failure
+  (cluster RMW).
 \<close>
 
 definition unassign_shard_copy ::
@@ -240,7 +316,7 @@ definition unassign_shard_copy ::
           srv_primary :=
             (if srv_primary st = Some aid then None else srv_primary st),
           srv_relocation_target := relocation_after_removal aid st,
-          srv_tracker := remove_from_in_sync aid (srv_tracker st),
+          srv_tracker := in_sync_after_removal aid st,
           srv_cluster :=
             srv_cluster st\<lparr>cluster_state_value :=
               apply_cluster_state_rmw
@@ -270,6 +346,15 @@ lemma unassign_failed_or_thrown_noop:
   assumes "outcome = Cluster_state_failed \<or> outcome = Cluster_state_thrown"
   shows "unassign_shard_copy aid modify_step outcome st = st"
   using assms by (auto simp: unassign_shard_copy_def)
+
+lemma unassign_shard_copy_in_sync:
+  "rt_in_sync (srv_tracker st) \<noteq> {} \<Longrightarrow>
+   rt_in_sync (srv_tracker (unassign_shard_copy aid modify_step outcome st)) \<noteq> {}"
+  "srv_serving st \<subseteq> rt_in_sync (srv_tracker st) \<Longrightarrow>
+   srv_serving (unassign_shard_copy aid modify_step outcome st)
+     \<subseteq> rt_in_sync (srv_tracker (unassign_shard_copy aid modify_step outcome st))"
+  using in_sync_after_removal_nonempty[of st aid] in_sync_after_removal_keeps[of st aid]
+  by (auto simp: unassign_shard_copy_def)
 
 subsection \<open>Replica allocation (M96)\<close>
 
@@ -315,6 +400,33 @@ lemma start_replica_fields [simp]:
   "rt_in_sync (srv_tracker (start_replica aid st)) = insert aid (rt_in_sync (srv_tracker st))"
   "srv_cluster (start_replica aid st) = srv_cluster st"
   by (simp_all add: start_replica_def add_in_sync_def clear_pending_in_sync_def)
+
+subsection \<open>Primary allocation (M97)\<close>
+
+text \<open>
+  With no primary and no active copy, the master initializes a copy with a
+  fresh allocation id as the primary (\<^verbatim>\<open>RoutingNodes.initializeShard\<close>) and
+  bumps the primary term (\<^verbatim>\<open>IndexMetadataUpdater.shardInitialized\<close>,
+  \<^verbatim>\<open>IndexMetadataUpdater.java:53-56\<close>). The master starts it with
+  \<^const>\<open>start_replica\<close>, the start of any initializing copy
+  (\<^verbatim>\<open>RoutingNodes.startShard\<close>).
+\<close>
+
+definition initialize_primary :: "allocation_id \<Rightarrow> shard_routing_view \<Rightarrow> shard_routing_view" where
+  "initialize_primary aid st =
+     st\<lparr>srv_assigned := insert aid (srv_assigned st), srv_primary := Some aid,
+        srv_primary_term := Suc (srv_primary_term st)\<rparr>"
+
+lemma initialize_primary_fields [simp]:
+  "srv_assigned (initialize_primary aid st) = insert aid (srv_assigned st)"
+  "srv_serving (initialize_primary aid st) = srv_serving st"
+  "srv_failed (initialize_primary aid st) = srv_failed st"
+  "srv_primary (initialize_primary aid st) = Some aid"
+  "srv_primary_term (initialize_primary aid st) = Suc (srv_primary_term st)"
+  "srv_relocation_target (initialize_primary aid st) = srv_relocation_target st"
+  "srv_tracker (initialize_primary aid st) = srv_tracker st"
+  "srv_cluster (initialize_primary aid st) = srv_cluster st"
+  by (simp_all add: initialize_primary_def)
 
 subsection \<open>Promote a replica (M94)\<close>
 
@@ -378,6 +490,51 @@ lemma complete_primary_relocation_fields:
     and "srv_primary_term (complete_primary_relocation st) = srv_primary_term st"
   using assms by (simp_all add: complete_primary_relocation_def)
 
+lemma complete_primary_relocation_in_sync:
+  "rt_in_sync (srv_tracker st) \<noteq> {} \<Longrightarrow>
+   rt_in_sync (srv_tracker (complete_primary_relocation st)) \<noteq> {}"
+  "srv_serving st \<subseteq> rt_in_sync (srv_tracker st) \<Longrightarrow>
+   srv_serving (complete_primary_relocation st)
+     \<subseteq> rt_in_sync (srv_tracker (complete_primary_relocation st))"
+  by (auto simp: complete_primary_relocation_def add_in_sync_def clear_pending_in_sync_def
+                 remove_from_in_sync_def split: option.splits)
+
+lemma complete_primary_relocation_term:
+  "srv_primary_term (complete_primary_relocation st) = srv_primary_term st"
+  by (simp add: complete_primary_relocation_def split: option.splits)
+
+lemma routing_term_unchanged [simp]:
+  "srv_primary_term (fail_shard_copy aid modify_step outcome st) = srv_primary_term st"
+  "srv_primary_term (unassign_shard_copy aid modify_step outcome st) = srv_primary_term st"
+  "srv_primary_term (start_primary_relocation target st) = srv_primary_term st"
+  by (simp_all add: fail_shard_copy_def unassign_shard_copy_def start_primary_relocation_def)
+
+lemma fail_node_copies_term [simp]:
+  "srv_primary_term (fail_node_copies aids modify_step outcome st) = srv_primary_term st"
+proof -
+  have "srv_primary_term (fold (\<lambda>aid s. fail_shard_copy aid modify_step outcome s) aids st)
+          = srv_primary_term st"
+    by (induction aids arbitrary: st) simp_all
+  then show ?thesis by (simp add: fail_node_copies_def)
+qed
+
+lemma removal_keeps_primary:
+  "srv_primary (fail_shard_copy aid modify_step outcome st) = Some a \<Longrightarrow> srv_primary st = Some a"
+  "srv_primary (unassign_shard_copy aid modify_step outcome st) = Some a \<Longrightarrow>
+   srv_primary st = Some a"
+  by (auto simp: fail_shard_copy_def unassign_shard_copy_def split: if_splits)
+
+lemma fail_node_copies_primary:
+  "srv_primary (fail_node_copies aids modify_step outcome st) = Some a \<Longrightarrow> srv_primary st = Some a"
+proof -
+  have "srv_primary (fold (\<lambda>aid s. fail_shard_copy aid modify_step outcome s) aids st) = Some a
+        \<longrightarrow> srv_primary st = Some a"
+    by (induction aids arbitrary: st) (auto dest: removal_keeps_primary(1))
+  then show "srv_primary (fail_node_copies aids modify_step outcome st) = Some a \<Longrightarrow>
+             srv_primary st = Some a"
+    by (simp add: fail_node_copies_def)
+qed
+
 subsection \<open>Allocation ids in the routing (M96)\<close>
 
 text \<open>
@@ -404,15 +561,17 @@ lemma routing_ids_cluster_update [simp]:
 lemma fail_shard_copy_ids:
   "routing_ids (fail_shard_copy aid modify_step outcome st) \<subseteq> routing_ids st"
   "routing_in_sync_ids (fail_shard_copy aid modify_step outcome st) \<subseteq> routing_in_sync_ids st"
+  using in_sync_after_removal_subset[of aid st]
   by (auto simp: fail_shard_copy_def routing_ids_def routing_in_sync_ids_def
-                 remove_from_in_sync_def relocation_after_removal_def split: if_splits)
+                 relocation_after_removal_def split: if_splits)
 
 lemma unassign_shard_copy_ids:
   "routing_ids (unassign_shard_copy aid modify_step outcome st) \<subseteq> routing_ids st"
   "routing_in_sync_ids (unassign_shard_copy aid modify_step outcome st) \<subseteq>
      routing_in_sync_ids st"
+  using in_sync_after_removal_subset[of aid st]
   by (auto simp: unassign_shard_copy_def routing_ids_def routing_in_sync_ids_def
-                 remove_from_in_sync_def relocation_after_removal_def split: if_splits)
+                 relocation_after_removal_def split: if_splits)
 
 lemma fail_node_copies_ids:
   "routing_ids (fail_node_copies aids modify_step outcome st) \<subseteq> routing_ids st"
@@ -441,6 +600,11 @@ qed
 lemma initialize_replica_ids [simp]:
   "routing_ids (initialize_replica aid st) = insert aid (routing_ids st)"
   "routing_in_sync_ids (initialize_replica aid st) = routing_in_sync_ids st"
+  by (auto simp: routing_ids_def routing_in_sync_ids_def)
+
+lemma initialize_primary_ids:
+  "routing_ids (initialize_primary aid st) \<subseteq> insert aid (routing_ids st)"
+  "routing_in_sync_ids (initialize_primary aid st) \<subseteq> insert aid (routing_in_sync_ids st)"
   by (auto simp: routing_ids_def routing_in_sync_ids_def)
 
 lemma start_replica_ids:

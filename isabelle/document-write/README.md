@@ -199,6 +199,7 @@ theorem acked_realtime_get_visible_on_reachable: (* T2 — M19, restated M90 *)
 theorem acked_refreshed_search_visible_on_reachable: (* T1 — M20, restated M91 *)
 theorem acked_write_on_in_sync_copies: (* ack ⇒ sampled in-sync copies applied — M93 *)
 theorem peer_copy_in_sync_only_after_recovery: (* replica in-sync only via its recovery — M96 *)
+theorem in_sync_never_empty_after_start: (* no empty-store primary once a copy was active — M97 *)
 ```
 
 ## 5. Assumptions (initial A\*)

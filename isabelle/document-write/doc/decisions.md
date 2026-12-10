@@ -4,6 +4,31 @@ Index of modelling decisions. Newest first in the index; full text below.
 
 | Id | Title | Settled |
 | --- | --- | --- |
+| D46 | Prefer Java where the model diverges | during M97 (David) |
+| D45 | The shard's terms never exceed the routing term | M97 (agent, D16) |
+| D44 | The master keeps the last in-sync id | M97 (agent, D16) |
+| D43 | Only a started copy is promoted | M97 (agent, D16) |
+| D42 | Activation needs the started routing primary at the routing term | M97 (agent, D16) |
+| D41 | The master starts a primary after the node's post-recovery | M97 (agent, D16) |
+| D40 | What a store recovery resets | M97 (agent, D16) |
+| D39 | A store recovery's source is the empty store | M97 (agent, D16) |
+| D38 | The term rises when a primary initializes or a replica is promoted | M97 (agent, D16; to be replaced per D46) |
+| D37 | A target's post-recovery leaves the primary's listeners alone | M96 (agent, D16) |
+| D36 | The mark needs a permit to start but holds none while it waits | M96 (agent, D16) |
+| D35 | The acting primary applies the master's current routing | M96 (agent, D16) |
+| D34 | Fresh allocation ids, tracked by two ghost sets | M96 (agent, D16) |
+| D33 | One recovery per allocation id; failure is final | M96 (agent, D16) |
+| D32 | Recovery steps check what the source node knows | M96 (agent, D16) |
+| D31 | A recovery copies the primary engine when tracking starts | M96 (agent, D16) |
+| D30 | Operation blocks and tracker handoffs belong to their callers | M95 (agent, D16) |
+| D29 | The node checks the master's routing before the handoff, not after | M95 (agent, D16) |
+| D28 | Relocation needs the target in-sync and every write finished | M95 (agent, D16) |
+| D27 | The master cancels a relocation by failing its target | M95 (agent, D16) |
+| D26 | Relocation hands the source's engine and history to the target | M95 (agent, D16) |
+| D25 | The master fails and promotes in two steps | M94 (agent, D16; to be replaced per D46) |
+| D24 | The acting primary is a copy; the group skips it | M94 (agent, D16) |
+| D23 | A primary change restarts the per-write history | M94 (agent, D16) |
+| D22 | A promoted copy's blocked section is one step | M94 (agent, D16) |
 | D21 | A3 closed after M93; copies that join in-sync later move to B11/B12 | after M93 (agent, D16) |
 | D20 | One replica engine per allocation id | M93 (agent, D16) |
 | D19 | Allocation ids are never reused; failed copies retire | M93 (agent, D16) |
@@ -273,8 +298,9 @@ one Java behaviour; the window in between, and the free choice among in-sync
 copies, only add interleavings. The term rises at promotion rather than at
 failure, so every promoted primary gets the term Java gives it; a primary
 failed with no promotable copy is a routing without a primary until a copy is
-assigned, and assigning one does not bump the term (Java bumps it at primary
-initialization, `IndexMetadataUpdater.shardInitialized:53-56`; A4, M96).
+allocated. Until M97 that allocation did not bump the term (Java bumps it at
+primary initialization, `IndexMetadataUpdater.shardInitialized:53-68`); since
+M97 it does (D38). Under D46 the two steps become one again in M99 (O5).
 
 ## D26 — Relocation hands the source's engine and history to the target
 
@@ -441,15 +467,17 @@ recovery (O11).
 `ShardRouting.reinitializeReplicaShard:645-664`). The ghost
 `sys_used_allocations` holds every id the master ever assigned.
 `sys_master_initialize_replica`, `sys_master_start_relocation` and
-`sys_assign_shard_copy` need an id outside it, which stands in for UUID
+`sys_assign_shard_copy` (since M97 `sys_master_initialize_primary`) need an
+id outside it, which stands in for UUID
 uniqueness and is the only guard that reads it. `system_used_ok`
 (reachable) says every id the tracker, routing, recoveries, relocation or
 acting primary mention is used, so a fresh id is unknown everywhere. The
 ghost `sys_peer_allocations` holds the ids assigned as replicas or
 relocation targets. These are the copies whose in-sync entries must come
 from a recovery (`system_peer_recovery_ok`). No guard reads it. Until M97,
-`sys_assign_shard_copy` assigns only when the routing has no primary, and
-only fresh ids; D19's retirement is unchanged.
+`sys_assign_shard_copy` assigned only when the routing had no primary, and
+only fresh ids; since M97 `sys_master_initialize_primary` also needs no
+active copy and an empty in-sync set (D39). D19's retirement is unchanged.
 
 ## D35 — The acting primary applies the master's current routing
 
@@ -501,3 +529,134 @@ conjunct; `system_guarantee_holds` is now `system_gcp_ok` and
 `primary_terms_well_formed`. The acting primary enables its own listeners in
 `sys_primary_post_recovery`. A replica's own searcher and listeners are not
 modelled (B18).
+
+## D38 — The term rises when a primary initializes or a replica is promoted
+
+(Agent, M97, unattended.) Java raises the term once per routing change in
+which a primary initializes (`IndexMetadataUpdater.shardInitialized:53-68`)
+or an active primary fails (`shardFailed:90-99`); `increasePrimaryTerm` sets
+a flag, so a failure and a promotion in one change raise it by one. The
+model splits failure and promotion (D25) and raises the term at
+`initialize_primary` and `promote_replica_to_primary`, not at the failure.
+For a failure followed by a promotion both reach the same term. When an
+active primary fails and no copy can be promoted, Java's term is one higher
+than the model's until the next allocation. That allocation reuses an
+in-sync copy's existing store, which the model does not have (D39), so the
+difference has no effect on any modelled step. Java's terms start at 0 for
+a new index and the first primary's initialization makes them 1, so the
+witnesses use positive terms. Under D46 the split goes: M99 raises the term
+at an active primary's failure, as Java does (O5).
+
+## D39 — A store recovery's source is the empty store
+
+(Agent, M97, unattended.) Java recovers a new primary from an empty store
+(`RecoverySource.EMPTY_STORE`) for a new index or a forced empty primary,
+and from its existing store otherwise (`ExistingStoreRecoverySource`). The
+model allocates a primary only when the master's in-sync set is empty, and
+`sys_recover_from_store` then builds an empty shard
+(`StoreRecovery.java:452-463`). An existing-store allocation, an in-sync
+copy taking over after the last active copy failed, needs a durable store
+per copy, which crash recovery adds (A6). Java's operator commands that
+force an empty or stale primary and reset the in-sync set
+(`IndexMetadataUpdater.java:193-224`) are left out; they accept data loss by
+design.
+
+## D40 — What a store recovery resets
+
+(Agent, M97, unattended.) `system_recover_from_store` gives the node a new
+shard: an empty engine and durable baseline, a replica-mode tracker at GCP
+`NO_OPS_PERFORMED`, primary terms from the routing (`IndexShard` constructor
+`:464-473`), fresh permits, no promotion or relocation, no held document
+locks, initial realtime, listener and max-seqno-of-updates state, and an
+empty write history (accepted, acked and refreshed writes, replication
+operations, restored versions), as at a hand-over (D23, O4). Clearing the
+acked writes is only faithful if none exist when the step runs. In Java
+nothing is acked before the first start, because primary permits need
+primary mode (`IndexShard.java:4345-4349`) and primary mode needs a started
+copy. The model's permits do not check primary mode yet (A10), so a
+store-recovered copy can ack before it is started, and a second empty-store
+allocation then drops those acks (A4, Not met (a); O14). M98 adds the
+check. `sys_crash` does not reset the listeners; A6 should revisit that
+together with the rest of crash recovery.
+
+## D41 — The master starts a primary after the node's post-recovery
+
+(Agent, M97, unattended.) In Java the node sends shard-started after
+`postRecovery` (`StoreRecovery.java:468-473`, `IndexShard.postRecovery`),
+and the master then starts the copy (`RoutingNodes.startShard:552-559`) and
+adds it to the in-sync set (`IndexMetadataUpdater.java:71`).
+`sys_master_start_primary` needs the copy to be the initializing routing
+primary, the node's acting primary and the listeners enabled. Store recovery
+disables the listeners and only `sys_primary_post_recovery` enables them, so
+this stands in for the shard-started message. The message itself is not
+modelled.
+
+## D42 — Activation needs the started routing primary at the routing term
+
+(Agent, M97, unattended.) Java activates primary mode when the master starts
+a recovering primary at the shard's pending term
+(`IndexShard.updateShardState:682-688`: new routing primary and active,
+current routing initializing and not a relocation target, same term).
+`sys_tracker_activate_primary` needs the acting primary to be the routing
+primary, serving, with its pending term equal to the routing term and no
+promotion, and activates with the engine's processed checkpoint. It no
+longer sets `sys_primary_aid`: the node takes over from the copy at its
+store recovery.
+
+## D43 — Only a started copy is promoted
+
+(Agent, M97, unattended.) `sys_start_promotion` needs the promoted copy to be
+serving. Java asserts that a primary whose term rises is not initializing
+(`IndexShard.java:704`). Without the guard a freshly allocated primary,
+whose term the allocation just raised above the node's pending term, could
+be taken over by the promotion path instead of a store recovery.
+
+## D44 — The master keeps the last in-sync id
+
+(Agent, M97, unattended.) `in_sync_after_removal` keeps the master's in-sync
+set when removing the copy would empty it, or when the copy is the active
+primary and no other copy is active. Otherwise it removes the copy, as
+before. This is Java's standard path (`IndexMetadataUpdater.java:262-276`):
+the failed active primary's id comes back when no active copy remains, and
+an empty set is never written. The model removes a failed copy's id at
+every failure, which matches Java's failures marked stale
+(`AllocationService.java:318-320`). Java does not remove the ids of copies
+on a departed node (`:778-814`); the model's `fail_node_copies` does, unless
+the rule above keeps them (O15).
+
+## D45 — The shard's terms never exceed the routing term
+
+(Agent, M97, unattended.) A store recovery sets the shard's terms to the
+routing term, so the operation term would fall if the routing term could be
+below it. `system_terms_ok` (reachable) says the shard's pending term, and a
+running promotion's term, are at most the routing term. With it the
+operation term never decreases on reachable states
+(`system_reachable_operation_term_monotone`), and the M92 step lemma takes it
+as a premise.
+
+## D46 — Prefer Java where the model diverges
+
+(David, 2026-12-10, after reviewing the open decisions.) Where the model
+diverges from Java, it follows Java. This covers divergences chosen to keep a
+step or a proof simple, interleavings Java does not have, and Java behaviour
+left out. Each open decision is resolved toward Java when the gap it belongs
+to is worked, in document order. A divergence that needs a part the model
+does not have yet, such as durable per-copy stores (A6) or the master's own
+copy of the in-sync set (A9), stays open until the gap that adds that part.
+New decisions follow Java; when that is not yet possible they record the
+divergence as an open decision, naming the gap that removes it.
+
+Applied to the open decisions during M97 ([open-decisions.md](open-decisions.md)
+names the gap for each):
+
+- O13 is resolved: the model already does what Java does (the source keeps
+  recovering until it applies the routing change), so the dropped criterion
+  stays dropped.
+- O5 (D25, D38) and O14 (D40) belong to A4, the current gap, and are
+  resolved before A4 closes: primary permits are refused outside primary
+  mode (M98), and the master fails an active primary and promotes an active
+  replica in one routing change, with the term rising at the failure (M99).
+- O15 belongs to B13; O3, O4 and O12 to A9 (O4 also to A6); O6 to B11; O7
+  to A10; O8 and O11 to B16; O9 and O10 to B17; O16 to A6.
+- O1 (formatting) and O2 (strength of A3's theorem) are not Java divergences
+  and stay as they are.
