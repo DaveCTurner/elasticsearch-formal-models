@@ -169,17 +169,26 @@ definition primary_auto_id_step ::
       else (None, st))"
 
 text \<open>
-  Java advances MSU on primary when the op is not a pure append
-  (\<^verbatim>\<open>InternalEngine\<close> ~1388–1391): deletes and Lucene updates, not
-  \<^verbatim>\<open>addDocument\<close> append-only creates (FIDELITY_GAPS B3).
+  Java advances MSU on primary when the op is not appended to Lucene
+  (\<^verbatim>\<open>toAppend\<close>, \<^verbatim>\<open>InternalEngine.java:1388-1391\<close>, \<^verbatim>\<open>:2482\<close>): every delete,
+  and an index that updates a live document. An append-only create
+  (\<^verbatim>\<open>optimizedAppendOnly\<close>, \<^verbatim>\<open>:2363-2365\<close>) is appended, and so is an index
+  whose document is not found or deleted: \<^verbatim>\<open>processNormally\<close> uses
+  \<^verbatim>\<open>updateDocument\<close> only for a live document (\<^verbatim>\<open>:2377-2393\<close>,
+  \<^verbatim>\<open>:2122-2123\<close>) (FIDELITY_GAPS B3).
 \<close>
 
+definition version_is_live :: "live_version_value option \<Rightarrow> bool" where
+  "version_is_live vo \<longleftrightarrow>
+     (case vo of None \<Rightarrow> False | Some v \<Rightarrow> \<not> is_delete_version v)"
+
 definition primary_advances_msu ::
-  "primary_write_request \<Rightarrow> lucene_index_mode option \<Rightarrow> bool"
+  "primary_write_request \<Rightarrow> lucene_index_mode option \<Rightarrow> primary_engine_state \<Rightarrow> bool"
   where
-  "primary_advances_msu req mode \<longleftrightarrow>
+  "primary_advances_msu req mode pes \<longleftrightarrow>
      pwr_kind req = Primary_delete
-     \<or> mode \<noteq> Some Lucene_add_document"
+     \<or> (mode \<noteq> Some Lucene_add_document
+        \<and> version_is_live (primary_current_version pes (pwr_id req)))"
 
 definition apply_primary_accept ::
   "primary_write_request \<Rightarrow> primary_term \<Rightarrow> primary_engine_state \<Rightarrow>
@@ -217,7 +226,7 @@ definition apply_primary_accept ::
                      else lvm_put_index (pwr_id req) version (pes_version_map st))
                 | Primary_delete \<Rightarrow> lvm_put_delete (pwr_id req) version (pes_version_map st));
           lcp'' = lcp_mark_processed seq_no lcp';
-          msu' = (if primary_advances_msu req mode
+          msu' = (if primary_advances_msu req mode st
                   then advance_msu_on_update_or_delete seq_no (pes_msu st)
                   else pes_msu st)
       in (seq_no, \<lparr>
@@ -517,6 +526,18 @@ proof -
     using primary_accept_step[OF assms(1)]
     by (simp add: apply_primary_accept_def primary_advances_msu_def Let_def
              split: prod.splits)
+qed
+
+lemma apply_primary_accept_msu:
+  "pes_msu (snd (apply_primary_accept req pt st)) =
+     (if primary_advances_msu req (fst (primary_auto_id_step req (pes_auto_id st))) st
+      then advance_msu_on_update_or_delete (lcp_max_seq_no (pes_lcp st) + 1) (pes_msu st)
+      else pes_msu st)"
+proof -
+  obtain mode aid' where m: "primary_auto_id_step req (pes_auto_id st) = (mode, aid')"
+    by (cases "primary_auto_id_step req (pes_auto_id st)") auto
+  then show ?thesis
+    by (simp add: apply_primary_accept_def lcp_generate_seq_no_def Let_def split: prod.splits)
 qed
 
 end
