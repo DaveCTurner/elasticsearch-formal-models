@@ -1001,7 +1001,7 @@ text \<open>
 \<close>
 
 lemma a3_replication_witnesses:
-  fixes required :: nat and gcp :: seq_no and t :: primary_term
+  fixes required :: nat and t :: primary_term
     and cs :: cluster_state and d :: document_id and c :: document_content
     and orig :: operation_origin and p r :: allocation_id
   assumes pr: "p \<noteq> r"
@@ -1027,7 +1027,7 @@ proof -
      pwr_content = c\<rparr>"
   define w where
     "w = write_receipt_of req t 0 (primary_assigned_version req primary_engine_initial)"
-  define s0 where "s0 = system_initial required gcp t cs"
+  define s0 where "s0 = system_initial required no_ops_performed t cs"
   define s1 where "s1 =
     s0\<lparr>sys_routing :=
           (let rv = sys_routing s0
@@ -1069,18 +1069,20 @@ proof -
     "srv_primary (sys_routing s2) = Some p"
     by (simp_all add: s2_def s1_def s0_def system_initial_def shard_routing_initial_def
                       Let_def insert_commute)
-  have s2_simps: "sys_tracker s2 = replication_tracker_initial gcp"
+  have s2_simps: "sys_tracker s2 = replication_tracker_initial no_ops_performed"
     "sys_retired_allocations s2 = {}"
+    "sys_primary s2 = primary_engine_initial" "sys_primary_aid s2 = None"
+    "sys_promotion s2 = None"
     by (simp_all add: s2_def s1_def s0_def system_initial_def)
   have "\<exists>T. update_from_master 1 {p, r} {} (sys_tracker s2) = Some T
             \<and> rt_in_sync T = {p, r} \<and> \<not> rt_primary_mode T
-            \<and> rt_global_checkpoint T = gcp"
+            \<and> rt_global_checkpoint T = no_ops_performed"
     by (simp add: s2_simps update_from_master_def remove_unknown_allocations_def
                   known_allocation_ids_def replication_tracker_initial_def Let_def)
   then obtain T3 where T3: "update_from_master 1 {p, r} {} (sys_tracker s2) = Some T3"
     and T3_in_sync: "rt_in_sync T3 = {p, r}"
     and T3_mode: "\<not> rt_primary_mode T3"
-    and T3_gcp: "rt_global_checkpoint T3 = gcp"
+    and T3_gcp: "rt_global_checkpoint T3 = no_ops_performed"
     by blast
   define s3 where "s3 = s2\<lparr>sys_tracker := T3\<rparr>"
   have "system_step s2 s3"
@@ -1088,18 +1090,19 @@ proof -
     by (rule sys_tracker_update_from_master[OF T3]) (simp add: s2_simps)
   with r2 have r3: "system_reachable s3"
     by (rule document_write_system.reachable_step)
-  have "\<exists>T. activate_primary_mode p (max gcp 0) T3 = Some T"
-    by (simp add: activate_primary_mode_def T3_mode T3_gcp no_ops_performed_def)
-  then obtain T4 where T4: "activate_primary_mode p (max gcp 0) T3 = Some T4"
+  have "\<exists>T. activate_primary_mode p no_ops_performed T3 = Some T"
+    by (simp add: activate_primary_mode_def T3_mode T3_gcp)
+  then obtain T4 where T4: "activate_primary_mode p no_ops_performed T3 = Some T4"
     by blast
   have T4_in_sync: "rt_in_sync T4 = {p, r}"
     using activate_primary_in_sync[OF T4] T3_in_sync by auto
-  define s4 where "s4 = s3\<lparr>sys_tracker := T4\<rparr>"
-  have T4': "activate_primary_mode p (max gcp 0) (sys_tracker s3) = Some T4"
+  define s4 where "s4 = s3\<lparr>sys_tracker := T4, sys_primary_aid := Some p\<rparr>"
+  have T4': "activate_primary_mode p no_ops_performed (sys_tracker s3) = Some T4"
     using T4 by (simp add: s3_def)
   have "system_step s3 s4"
     unfolding s4_def
-    by (rule sys_tracker_activate_primary[OF T4']) (simp add: s3_def s2_simps)
+    by (rule sys_tracker_activate_primary[OF T4'])
+       (simp_all add: s3_def s2_simps routing2 primary_engine_initial_def lcp_initial_def)
   with r3 have r4: "system_reachable s4"
     by (rule document_write_system.reachable_step)
   define s5 where "s5 = s4\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s4)\<rparr>"
@@ -1127,7 +1130,7 @@ proof -
     "sys_routing s6 = sys_routing s2"
     "sys_after_write s6 = None" "sys_durability s6 = Durability_async"
     "sys_accepted_writes s6 = {}" "sys_acked_writes s6 = {}"
-    "sys_retired_allocations s6 = {}"
+    "sys_retired_allocations s6 = {}" "sys_primary_aid s6 = Some p"
     by (simp_all add: s6_def s5_def s4_def s3_def s2_def s1_def s0_def system_initial_def
                       operation_permits_initial_def)
   define s7 where "s7 = system_apply_primary_write req t s6"
@@ -1162,6 +1165,7 @@ proof -
     "op_active (sys_permits s7) = 1"
     "sys_after_write s7 = None" "sys_durability s7 = Durability_async"
     "sys_acked_writes s7 = {}" "sys_retired_allocations s7 = {}"
+    "sys_primary_aid s7 = Some p"
     by (simp_all add: s7_def s6_simps system_apply_primary_write_def Let_def
                split: prod.splits)
   have targets7: "system_replication_targets s7 = {r}"
@@ -1318,6 +1322,571 @@ proof -
       by (simp add: s11'_def s10'_def s9'_def s8_simps)
     show "r \<in> sys_retired_allocations s11'"
       by (simp add: s11'_def s10'_def)
+  qed
+qed
+
+text \<open>
+  Non-vacuity of the M94 failover (FIDELITY_GAPS A4, promotion half). For two
+  distinct copies \<open>p\<close> and \<open>r\<close>, \<open>p\<close> is activated as primary and indexes
+  document \<open>d\<close>; \<open>r\<close> applies the write and the write is acked. The master
+  then fails \<open>p\<close> and promotes \<open>r\<close>, which bumps the routing term to
+  \<open>t + 1\<close>. \<open>r\<close> applies that routing: its replica engine becomes the primary
+  engine, and the blocked section bumps the operation term to \<open>t + 1\<close> and
+  activates primary mode for \<open>r\<close>. The promoted engine serves the acked write
+  by realtime get, and accepts a write conditional on that write's seqno and
+  term, at term \<open>t + 1\<close> and the next seqno.
+\<close>
+
+lemma a4_failover_witness:
+  fixes required :: nat and t :: primary_term
+    and cs :: cluster_state and d :: document_id and c c2 :: document_content
+    and orig :: operation_origin and p r :: allocation_id
+  assumes pr: "p \<noteq> r"
+  shows "\<exists>s_ack w st. system_reachable s_ack \<and> w \<in> sys_acked_writes s_ack
+           \<and> wr_id w = d \<and> wr_content w = c \<and> wr_seq_no w = 0 \<and> wr_term w = t
+           \<and> system_step\<^sup>*\<^sup>* s_ack st
+           \<and> srv_primary (sys_routing st) = Some r \<and> sys_primary_aid st = Some r
+           \<and> p \<in> srv_failed (sys_routing st)
+           \<and> srv_primary_term (sys_routing st) = Suc t
+           \<and> pts_operation (sys_terms st) = Suc t
+           \<and> rt_primary_mode (sys_tracker st) \<and> r \<in> rt_in_sync (sys_tracker st)
+           \<and> system_realtime_get st d = Realtime_from_internal c"
+    and "\<exists>st req w2. system_reachable st
+           \<and> srv_primary (sys_routing st) = Some r \<and> sys_primary_aid st = Some r
+           \<and> pts_operation (sys_terms st) = Suc t
+           \<and> pwr_id req = d \<and> pwr_content req = c2
+           \<and> pwr_if_seq_no req = Some 0 \<and> pwr_if_primary_term req = Some t
+           \<and> w2 \<in> sys_accepted_writes st
+           \<and> w2 = write_receipt_of req (Suc t) 1 (wr_version w2)
+           \<and> system_realtime_get st d = Realtime_from_internal c2"
+proof -
+  define req where "req =
+    \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
+     pwr_if_primary_term = None,
+     pwr_auto_id_timestamp = unset_auto_generated_timestamp,
+     pwr_is_retry = False, pwr_origin = orig,
+     pwr_version_type = Version_internal, pwr_version = versions_match_any,
+     pwr_content = c\<rparr>"
+  define w where
+    "w = write_receipt_of req t 0 (primary_assigned_version req primary_engine_initial)"
+  define s0 where "s0 = system_initial required no_ops_performed t cs"
+  define s1 where "s1 =
+    s0\<lparr>sys_routing :=
+          (let rv = sys_routing s0
+           in rv\<lparr>
+             srv_assigned := insert p (srv_assigned rv),
+             srv_serving  := insert p (srv_serving rv),
+             srv_tracker  := add_in_sync p (update_local_checkpoint p 0 (srv_tracker rv)),
+             srv_primary  := (case srv_primary rv of
+                                None \<Rightarrow> Some p
+                              | Some _ \<Rightarrow> srv_primary rv)
+           \<rparr>)\<rparr>"
+  define s2 where "s2 =
+    s1\<lparr>sys_routing :=
+          (let rv = sys_routing s1
+           in rv\<lparr>
+             srv_assigned := insert r (srv_assigned rv),
+             srv_serving  := insert r (srv_serving rv),
+             srv_tracker  := add_in_sync r (update_local_checkpoint r 0 (srv_tracker rv)),
+             srv_primary  := (case srv_primary rv of
+                                None \<Rightarrow> Some r
+                              | Some _ \<Rightarrow> srv_primary rv)
+           \<rparr>)\<rparr>"
+  have r0: "system_reachable s0"
+    unfolding s0_def
+    by (rule document_write_system.reachable_initial) (auto simp: system_is_initial_def)
+  have "system_step s0 s1"
+    unfolding s1_def
+    by (rule sys_assign_shard_copy)
+       (simp add: s0_def system_initial_def shard_routing_initial_def)
+  with r0 have r1: "system_reachable s1"
+    by (rule document_write_system.reachable_step)
+  have "system_step s1 s2"
+    unfolding s2_def
+    by (rule sys_assign_shard_copy)
+       (simp add: s1_def s0_def system_initial_def shard_routing_initial_def Let_def)
+  with r1 have r2: "system_reachable s2"
+    by (rule document_write_system.reachable_step)
+  have routing2: "srv_assigned (sys_routing s2) = {p, r}"
+    "srv_primary (sys_routing s2) = Some p"
+    "srv_serving (sys_routing s2) = {p, r}" "srv_failed (sys_routing s2) = {}"
+    "rt_in_sync (srv_tracker (sys_routing s2)) = {p, r}"
+    "srv_primary_term (sys_routing s2) = t"
+    by (simp_all add: s2_def s1_def s0_def system_initial_def shard_routing_initial_def
+                      Let_def insert_commute add_in_sync_def clear_pending_in_sync_def
+                      update_local_checkpoint_def replication_tracker_initial_def)
+  have s2_simps: "sys_tracker s2 = replication_tracker_initial no_ops_performed"
+    "sys_retired_allocations s2 = {}"
+    "sys_primary s2 = primary_engine_initial" "sys_primary_aid s2 = None"
+    "sys_promotion s2 = None"
+    by (simp_all add: s2_def s1_def s0_def system_initial_def)
+  have "\<exists>T. update_from_master 1 {p, r} {} (sys_tracker s2) = Some T
+            \<and> rt_in_sync T = {p, r} \<and> \<not> rt_primary_mode T
+            \<and> rt_global_checkpoint T = no_ops_performed"
+    by (simp add: s2_simps update_from_master_def remove_unknown_allocations_def
+                  known_allocation_ids_def replication_tracker_initial_def Let_def)
+  then obtain T3 where T3: "update_from_master 1 {p, r} {} (sys_tracker s2) = Some T3"
+    and T3_in_sync: "rt_in_sync T3 = {p, r}"
+    and T3_mode: "\<not> rt_primary_mode T3"
+    and T3_gcp: "rt_global_checkpoint T3 = no_ops_performed"
+    by blast
+  define s3 where "s3 = s2\<lparr>sys_tracker := T3\<rparr>"
+  have "system_step s2 s3"
+    unfolding s3_def
+    by (rule sys_tracker_update_from_master[OF T3]) (simp add: s2_simps)
+  with r2 have r3: "system_reachable s3"
+    by (rule document_write_system.reachable_step)
+  have "\<exists>T. activate_primary_mode p no_ops_performed T3 = Some T"
+    by (simp add: activate_primary_mode_def T3_mode T3_gcp)
+  then obtain T4 where T4: "activate_primary_mode p no_ops_performed T3 = Some T4"
+    by blast
+  have T4_in_sync: "rt_in_sync T4 = {p, r}"
+    using activate_primary_in_sync[OF T4] T3_in_sync by auto
+  define s4 where "s4 = s3\<lparr>sys_tracker := T4, sys_primary_aid := Some p\<rparr>"
+  have T4': "activate_primary_mode p no_ops_performed (sys_tracker s3) = Some T4"
+    using T4 by (simp add: s3_def)
+  have "system_step s3 s4"
+    unfolding s4_def
+    by (rule sys_tracker_activate_primary[OF T4'])
+       (simp_all add: s3_def s2_simps routing2 primary_engine_initial_def lcp_initial_def)
+  with r3 have r4: "system_reachable s4"
+    by (rule document_write_system.reachable_step)
+  define s5 where "s5 = s4\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s4)\<rparr>"
+  have "system_step s4 s5"
+    unfolding s5_def
+    by (rule sys_acquire_doc_lock)
+       (simp add: s4_def s3_def s2_def s1_def s0_def system_initial_def
+                  holds_doc_id_lock_def)
+  with r4 have r5: "system_reachable s5"
+    by (rule document_write_system.reachable_step)
+  define s6 where "s6 =
+    s5\<lparr>sys_permits := (sys_permits s5)\<lparr>op_active := op_active (sys_permits s5) + 1\<rparr>\<rparr>"
+  have "system_step s5 s6"
+    unfolding s6_def
+    by (rule sys_permits_try_acquire[where acquired = True])
+       (simp add: s5_def s4_def s3_def s2_def s1_def s0_def system_initial_def
+                  operation_permits_initial_def try_acquire_permit_def)
+  with r5 have r6: "system_reachable s6"
+    by (rule document_write_system.reachable_step)
+  have s6_simps:
+    "sys_held_doc_ids s6 = {d}" "op_active (sys_permits s6) = 1"
+    "sys_terms s6 = primary_terms_initial t" "sys_primary s6 = primary_engine_initial"
+    "sys_replications s6 = Map.empty" "sys_tracker s6 = T4"
+    "sys_replicas s6 = (\<lambda>aid. replica_engine_initial)"
+    "sys_routing s6 = sys_routing s2"
+    "sys_after_write s6 = None" "sys_durability s6 = Durability_async"
+    "sys_accepted_writes s6 = {}" "sys_acked_writes s6 = {}"
+    "sys_retired_allocations s6 = {}" "sys_primary_aid s6 = Some p"
+    "sys_promotion s6 = None"
+    by (simp_all add: s6_def s5_def s4_def s3_def s2_def s1_def s0_def system_initial_def
+                      operation_permits_initial_def)
+  define s7 where "s7 = system_apply_primary_write req t s6"
+  have "system_step s6 s7"
+    unfolding s7_def
+  proof (rule sys_primary_write_locked)
+    show "holds_doc_id_lock (sys_held_doc_ids s6) (pwr_id req)"
+      by (simp add: s6_simps req_def holds_doc_id_lock_def)
+    show "op_active (sys_permits s6) > 0"
+      by (simp add: s6_simps)
+    show "t = pts_operation (sys_terms s6)"
+      by (simp add: s6_simps primary_terms_initial_def)
+    show "primary_append_only_fresh req (sys_primary s6)"
+      by (simp add: s6_simps primary_append_only_fresh_def req_def primary_auto_id_step_def
+                    plan_auto_id_index_mode_def can_optimize_add_document_def
+                    has_auto_generated_id_def)
+  qed
+  with r6 have r7: "system_reachable s7"
+    by (rule document_write_system.reachable_step)
+  have occ: "primary_write_ok (sys_primary s6) req"
+    by (simp add: s6_simps req_def primary_write_ok_def primary_occ_ok_def
+                  primary_if_seq_ok_def primary_version_ok_def
+                  is_version_conflict_for_writes_def)
+  have acc7: "sys_accepted_writes s7 = {w}"
+    using system_apply_primary_write_accept(2)[OF occ, of t]
+    by (simp add: s7_def w_def s6_simps primary_engine_initial_def lcp_initial_def
+                  no_ops_performed_def)
+  have s7_simps:
+    "sys_replications s7 = Map.empty" "sys_tracker s7 = T4"
+    "sys_replicas s7 = (\<lambda>aid. replica_engine_initial)"
+    "sys_routing s7 = sys_routing s2"
+    "op_active (sys_permits s7) = 1"
+    "sys_after_write s7 = None" "sys_durability s7 = Durability_async"
+    "sys_acked_writes s7 = {}" "sys_retired_allocations s7 = {}"
+    "sys_primary_aid s7 = Some p" "sys_terms s7 = primary_terms_initial t"
+    "sys_promotion s7 = None"
+    by (simp_all add: s7_def s6_simps system_apply_primary_write_def Let_def
+               split: prod.splits)
+  have targets7: "system_replication_targets s7 = {r}"
+    using pr by (auto simp: system_replication_targets_def s7_simps T4_in_sync routing2)
+  have unavailable7: "system_unavailable_in_sync s7 = {}"
+    by (auto simp: system_unavailable_in_sync_def s7_simps T4_in_sync routing2)
+  define op8 where "op8 = mark_primary_applied {r} {} replication_operation_initial"
+  define s8 where "s8 =
+    s7\<lparr>sys_replications :=
+          (sys_replications s7)(w \<mapsto>
+            mark_primary_applied (system_replication_targets s7)
+              (system_unavailable_in_sync s7) replication_operation_initial)\<rparr>"
+  have "system_step s7 s8"
+    unfolding s8_def
+    by (rule sys_mark_primary_applied) (simp_all add: acc7 s7_simps)
+  with r7 have r8: "system_reachable s8"
+    by (rule document_write_system.reachable_step)
+  have op8_s8: "sys_replications s8 w = Some op8"
+    by (simp add: s8_def op8_def targets7 unavailable7)
+  have op8_fields: "rop_targets op8 = {r}" "rop_unavailable op8 = {}"
+    "rop_copies op8 r = Some Copy_replica_pending"
+    "\<And>a. a \<noteq> r \<Longrightarrow> rop_copies op8 a = None"
+    "rop_primary_applied op8" "\<not> rop_failed op8"
+    by (simp_all add: op8_def mark_primary_applied_fields replication_operation_initial_def)
+  have s8_simps:
+    "sys_tracker s8 = T4" "sys_replicas s8 = (\<lambda>aid. replica_engine_initial)"
+    "op_active (sys_permits s8) = 1"
+    "sys_after_write s8 = None" "sys_durability s8 = Durability_async"
+    "sys_acked_writes s8 = {}" "sys_retired_allocations s8 = {}"
+    "sys_routing s8 = sys_routing s2" "sys_primary_aid s8 = Some p"
+    "sys_terms s8 = primary_terms_initial t" "sys_promotion s8 = None"
+    by (simp_all add: s8_def s7_simps)
+  define op9 where "op9 = op8\<lparr>rop_copies := (rop_copies op8)(r \<mapsto> Copy_replicated)\<rparr>"
+  have rec9: "record_replica_response r Replica_success op8 = Some op9"
+    by (simp add: record_replica_response_Some op9_def op8_fields)
+  define s9 where "s9 =
+    s8\<lparr>
+      sys_replicas :=
+        (sys_replicas s8)(r :=
+           snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas s8 r))),
+      sys_replications := (sys_replications s8)(w \<mapsto> op9)
+    \<rparr>"
+  have "system_step s8 s9"
+    unfolding s9_def
+    by (rule sys_replica_apply_success[where rop = op8])
+       (simp_all add: s8_simps op8_s8 rec9)
+  with r8 have r9: "system_reachable s9"
+    by (rule document_write_system.reachable_step)
+  have op9_copies: "rop_copies op9 a = (if a = r then Some Copy_replicated else None)" for a
+    using op8_fields(4)[of a] by (simp add: op9_def)
+  have ack9: "system_ack_ok s9 w"
+    using op8_fields(5,6) op9_copies
+    by (simp add: system_ack_ok_def s9_def s8_simps replication_may_ack_iff op9_def
+                  copy_action_pending_def)
+  define s10 where "s10 = s9\<lparr>sys_acked_writes := insert w (sys_acked_writes s9)\<rparr>"
+  have "system_step s9 s10"
+    unfolding s10_def by (rule sys_ack_write[OF ack9])
+  with r9 have r10: "system_reachable s10"
+    by (rule document_write_system.reachable_step)
+  text \<open>The engine of \<open>r\<close> after it applied \<open>w\<close>.\<close>
+  define rw_op where "rw_op = replica_op_of_receipt w"
+  define eng where "eng = snd (replica_apply_step rw_op replica_engine_initial)"
+  have rw_op_fields: "ro_id rw_op = d" "ro_kind rw_op = Replica_index" "ro_seq_no rw_op = 0"
+    "ro_primary_term rw_op = t" "ro_content rw_op = c" "ro_doc_version rw_op = wr_version w"
+    by (simp_all add: rw_op_def replica_op_of_receipt_def w_def write_receipt_of_def req_def)
+  have plan: "plan_as_non_primary msu_initial lcp_initial lvm_initial rw_op = Replica_apply"
+    by (simp add: plan_as_non_primary_def plan_indexing_as_non_primary_def rw_op_fields
+                  has_been_processed_before_def lcp_has_processed_def lcp_initial_def
+                  msu_allows_append_only_def msu_initial_def no_ops_performed_def)
+  have eng_eq: "eng = apply_replica_op rw_op replica_engine_initial"
+    using plan by (simp add: eng_def replica_apply_step_def replica_engine_initial_def)
+  have eng_vm: "lvm_get (res_version_map eng) d = Some (Index_version 0 t (wr_version w))"
+    by (simp add: eng_eq apply_replica_op_def rw_op_fields mark_replica_seq_processed_def
+                  Let_def replica_engine_initial_def lvm_get_def lvm_get_for_write_def
+                  lvm_put_index_def)
+  have eng_lucene: "lucene_docs (res_lucene eng) d = Some c"
+    by (simp add: eng_eq apply_replica_op_def rw_op_fields mark_replica_seq_processed_def
+                  Let_def replica_engine_initial_def lucene_index_doc_def lucene_index_def)
+  have eng_gcp: "res_global_checkpoint eng = -1"
+    by (simp add: eng_eq apply_replica_op_def mark_replica_seq_processed_def Let_def
+                  replica_engine_initial_def)
+  have eng_lcp_eq: "res_lcp eng = lcp_mark_processed 0 (lcp_initial\<lparr>lcp_max_seq_no := 0\<rparr>)"
+    by (simp add: eng_eq apply_replica_op_def rw_op_fields mark_replica_seq_processed_def
+                  Let_def replica_engine_initial_def lcp_initial_def no_ops_performed_def)
+  have eng_lcp: "lcp_processed_checkpoint (res_lcp eng) = 0" "lcp_max_seq_no (res_lcp eng) = 0"
+    using lcp_mark_next_empty_pending[of "lcp_initial\<lparr>lcp_max_seq_no := 0\<rparr>" 0]
+    by (simp_all add: eng_lcp_eq lcp_initial_def no_ops_performed_def)
+  have fill_cp: "lcp_processed_checkpoint (fill_seq_no_gaps_lcp (res_lcp eng)) = 0"
+    using eng_lcp
+    by (simp add: fill_seq_no_gaps_lcp_def lcp_apply_gap_noops_def lcp_mark_persisted_def
+                  Let_def)
+  have s10_simps:
+    "sys_routing s10 = sys_routing s2" "sys_primary_aid s10 = Some p"
+    "sys_terms s10 = primary_terms_initial t" "sys_retired_allocations s10 = {}"
+    "sys_promotion s10 = None" "sys_replicas s10 r = eng"
+    by (simp_all add: s10_def s9_def s8_simps eng_def rw_op_def)
+  text \<open>The master fails \<open>p\<close> and promotes \<open>r\<close>, bumping the routing term.\<close>
+  define cv where "cv = cluster_state_value (srv_cluster (sys_routing s10))"
+  define s11 where "s11 =
+    s10\<lparr>sys_routing :=
+          fail_shard_copy p (\<lambda>x. Some x) (Cluster_state_success cv) (sys_routing s10)\<rparr>"
+  have st11: "system_step s10 s11"
+    unfolding s11_def by (rule sys_fail_shard_copy)
+  from r10 st11 have r11: "system_reachable s11"
+    by (rule document_write_system.reachable_step)
+  have routing11: "srv_primary (sys_routing s11) = None"
+    "p \<in> srv_failed (sys_routing s11)" "r \<in> srv_serving (sys_routing s11)"
+    "r \<notin> srv_failed (sys_routing s11)"
+    "r \<in> rt_in_sync (srv_tracker (sys_routing s11))"
+    "srv_primary_term (sys_routing s11) = t"
+    using pr
+    by (simp_all add: s11_def cv_def fail_shard_copy_def s10_simps routing2
+                      cluster_state_rmw_allowed_def remove_from_in_sync_def)
+  have s11_simps: "sys_primary_aid s11 = Some p" "sys_terms s11 = primary_terms_initial t"
+    "sys_retired_allocations s11 = {}" "sys_promotion s11 = None"
+    "sys_replicas s11 r = eng"
+    by (simp_all add: s11_def s10_simps)
+  define s12 where "s12 = s11\<lparr>sys_routing := promote_replica_to_primary r (sys_routing s11)\<rparr>"
+  have st12: "system_step s11 s12"
+    unfolding s12_def
+    by (rule sys_master_promote_replica) (simp_all add: routing11 s11_simps)
+  from r11 st12 have r12: "system_reachable s12"
+    by (rule document_write_system.reachable_step)
+  have routing12: "srv_primary (sys_routing s12) = Some r"
+    "srv_primary_term (sys_routing s12) = Suc t" "p \<in> srv_failed (sys_routing s12)"
+    using routing11 by (simp_all add: s12_def promote_replica_to_primary_def)
+  have s12_simps: "sys_primary_aid s12 = Some p" "sys_terms s12 = primary_terms_initial t"
+    "sys_retired_allocations s12 = {}" "sys_replicas s12 r = eng"
+    by (simp_all add: s12_def s11_simps)
+  text \<open>\<open>r\<close> applies the routing and takes over as primary.\<close>
+  define s13 where "s13 = system_hand_over_primary r s12"
+  have st13: "system_step s12 s13"
+    unfolding s13_def
+    by (rule sys_start_promotion) (simp_all add: routing12 s12_simps primary_terms_initial_def pr)
+  from r12 st13 have r13: "system_reachable s13"
+    by (rule document_write_system.reachable_step)
+  have s13_simps:
+    "sys_primary s13 = engine_of_replica eng" "sys_primary_aid s13 = Some r"
+    "sys_tracker s13 = tracker_as_replica (res_global_checkpoint eng) (sys_tracker s12)"
+    "sys_permits s13 = operation_permits_initial"
+    "sys_promotion s13 = Some (primary_promotion_initial (Suc t))"
+    "sys_terms s13 = primary_terms_initial t" "sys_retired_allocations s13 = {}"
+    "sys_routing s13 = sys_routing s12" "sys_held_doc_ids s13 = {}"
+    using routing12 by (simp_all add: s13_def system_hand_over_primary_def s12_simps)
+  have "\<exists>T. activate_primary_mode r 0 (sys_tracker s13) = Some T"
+    by (simp add: activate_primary_mode_def s13_simps eng_gcp no_ops_performed_def)
+  then obtain tracker1 where act: "activate_primary_mode r 0 (sys_tracker s13) = Some tracker1"
+    by blast
+  have mode1: "rt_primary_mode tracker1"
+    using act by (rule activate_primary_sets_mode)
+  have in_sync1: "r \<in> rt_in_sync tracker1"
+    using activate_primary_in_sync[OF act] by simp
+  have mut1: "may_mutate_primary_checkpoints tracker1"
+    using act
+    by (auto simp: may_mutate_primary_checkpoints_def activate_primary_mode_def
+                   add_in_sync_def clear_pending_in_sync_def update_local_checkpoint_def
+                   advance_global_checkpoint_def s13_simps
+             split: if_splits)
+  have lc1: "rt_local_checkpoints tracker1 r = Some 0"
+    using act
+    by (auto simp: activate_primary_mode_def add_in_sync_def clear_pending_in_sync_def
+                   update_local_checkpoint_def advance_global_checkpoint_def
+             split: if_splits)
+  have "tracker_gcp_ok (sys_tracker s13)"
+    using system_reachable_guarantee[OF r13]
+    by (simp add: system_guarantee_holds_def system_gcp_ok_def)
+  then have ok1: "tracker_gcp_ok tracker1"
+    using act by (rule activate_primary_preserves_tracker_gcp_ok)
+  have "0 \<in> assigned_in_sync_checkpoints tracker1"
+    using in_sync1 lc1 by (auto simp: assigned_in_sync_checkpoints_def unassigned_seq_no_def)
+  with ok1 have gcp1: "\<not> 0 < rt_global_checkpoint tracker1"
+    by (auto simp: tracker_gcp_ok_def)
+  have "update_local_checkpoint_may_notify r 0 tracker1 \<noteq> None"
+    using mut1 gcp1
+    by (simp add: update_local_checkpoint_may_notify_def Let_def no_ops_performed_def)
+  then obtain tracker' where
+    nt: "update_local_checkpoint_may_notify r 0 tracker1 = Some tracker'"
+    by blast
+  have mode': "rt_primary_mode tracker'" and in_sync': "r \<in> rt_in_sync tracker'"
+    using nt mode1 in_sync1
+    by (auto simp: update_local_checkpoint_may_notify_def update_local_checkpoint_def
+                   advance_global_checkpoint_def add_in_sync_def clear_pending_in_sync_def
+                   Let_def
+             split: if_splits)
+  have bump: "bump_terms_under_block (Suc t) (primary_terms_initial t) operation_permits_initial =
+                Some (primary_terms_initial (Suc t), operation_permits_initial)"
+    by (simp add: bump_terms_under_block_def begin_primary_term_bump_def
+                  primary_terms_initial_def begin_block_operations_def
+                  acquire_block_when_drained_def apply_operation_primary_term_def
+                  release_block_operations_def operation_permits_initial_def Let_def)
+  have lcp13: "pes_lcp (sys_primary s13) = res_lcp eng"
+    by (simp add: s13_simps engine_of_replica_def)
+  define pps0 where "pps0 = primary_promotion_initial (Suc t)"
+  define s14 where "s14 =
+    s13\<lparr>
+      sys_terms := primary_terms_initial (Suc t),
+      sys_permits := operation_permits_initial,
+      sys_tracker := tracker',
+      sys_primary := (sys_primary s13)\<lparr>
+        pes_lcp := fill_seq_no_gaps_lcp (pes_lcp (sys_primary s13))\<rparr>,
+      sys_promotion :=
+        Some (start_primary_replica_sync (rt_global_checkpoint tracker' + 1)
+                (lcp_max_seq_no (pes_lcp (sys_primary s13))) pps0)
+    \<rparr>"
+  have st14: "system_step s13 s14"
+    unfolding s14_def
+  proof (rule sys_promotion_activate[of s13 pps0 r "primary_terms_initial (Suc t)"
+                                        operation_permits_initial tracker1 tracker'])
+    show "sys_promotion s13 = Some pps0"
+      by (simp add: s13_simps pps0_def)
+    show "pps_phase pps0 = Promotion_idle"
+      by (simp add: pps0_def primary_promotion_initial_def)
+    show "sys_primary_aid s13 = Some r"
+      by (simp add: s13_simps)
+    show "r \<notin> sys_retired_allocations s13"
+      by (simp add: s13_simps)
+    show "bump_terms_under_block (pps_primary_term pps0) (sys_terms s13) (sys_permits s13) =
+            Some (primary_terms_initial (Suc t), operation_permits_initial)"
+      using bump by (simp add: s13_simps pps0_def primary_promotion_initial_def)
+    show "activate_primary_mode r (lcp_processed_checkpoint (pes_lcp (sys_primary s13)))
+            (sys_tracker s13) = Some tracker1"
+      using act by (simp add: lcp13 eng_lcp)
+    show "update_local_checkpoint_may_notify r
+            (lcp_processed_checkpoint (fill_seq_no_gaps_lcp (pes_lcp (sys_primary s13))))
+            tracker1 = Some tracker'"
+      using nt by (simp add: lcp13 fill_cp)
+  qed
+  from r13 st14 have r14: "system_reachable s14"
+    by (rule document_write_system.reachable_step)
+  from st11 have "system_step\<^sup>*\<^sup>* s10 s11" by (rule r_into_rtranclp)
+  then have "system_step\<^sup>*\<^sup>* s10 s12" using st12 by (rule rtranclp.rtrancl_into_rtrancl)
+  then have "system_step\<^sup>*\<^sup>* s10 s13" using st13 by (rule rtranclp.rtrancl_into_rtrancl)
+  then have steps: "system_step\<^sup>*\<^sup>* s10 s14" using st14 by (rule rtranclp.rtrancl_into_rtrancl)
+  show "\<exists>s_ack w st. system_reachable s_ack \<and> w \<in> sys_acked_writes s_ack
+          \<and> wr_id w = d \<and> wr_content w = c \<and> wr_seq_no w = 0 \<and> wr_term w = t
+          \<and> system_step\<^sup>*\<^sup>* s_ack st
+          \<and> srv_primary (sys_routing st) = Some r \<and> sys_primary_aid st = Some r
+          \<and> p \<in> srv_failed (sys_routing st)
+          \<and> srv_primary_term (sys_routing st) = Suc t
+          \<and> pts_operation (sys_terms st) = Suc t
+          \<and> rt_primary_mode (sys_tracker st) \<and> r \<in> rt_in_sync (sys_tracker st)
+          \<and> system_realtime_get st d = Realtime_from_internal c"
+  proof (intro exI conjI)
+    show "system_reachable s10" by (rule r10)
+    show "w \<in> sys_acked_writes s10" by (simp add: s10_def)
+    show "wr_id w = d" by (simp add: w_def write_receipt_of_def req_def)
+    show "wr_content w = c" by (simp add: w_def write_receipt_of_def req_def)
+    show "wr_seq_no w = 0" by (simp add: w_def write_receipt_of_def)
+    show "wr_term w = t" by (simp add: w_def write_receipt_of_def)
+    show "system_step\<^sup>*\<^sup>* s10 s14" by (rule steps)
+    show "srv_primary (sys_routing s14) = Some r"
+      by (simp add: s14_def s13_simps routing12)
+    show "sys_primary_aid s14 = Some r"
+      by (simp add: s14_def s13_simps)
+    show "p \<in> srv_failed (sys_routing s14)"
+      by (simp add: s14_def s13_simps routing12)
+    show "srv_primary_term (sys_routing s14) = Suc t"
+      by (simp add: s14_def s13_simps routing12)
+    show "pts_operation (sys_terms s14) = Suc t"
+      by (simp add: s14_def primary_terms_initial_def)
+    show "rt_primary_mode (sys_tracker s14)"
+      by (simp add: s14_def mode')
+    show "r \<in> rt_in_sync (sys_tracker s14)"
+      by (simp add: s14_def in_sync')
+    show "system_realtime_get s14 d = Realtime_from_internal c"
+      by (simp add: system_realtime_get_def s14_def s13_simps engine_of_replica_def
+                    primary_realtime_get_def eng_vm eng_lucene internal_searcher_get_def
+                    is_delete_version_def)
+  qed
+  text \<open>The promoted primary accepts a write conditional on \<open>w\<close>'s seqno and term.\<close>
+  define s15 where "s15 = s14\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s14)\<rparr>"
+  have "system_step s14 s15"
+    unfolding s15_def
+    by (rule sys_acquire_doc_lock) (simp add: s14_def s13_simps holds_doc_id_lock_def)
+  with r14 have r15: "system_reachable s15"
+    by (rule document_write_system.reachable_step)
+  define s16 where "s16 =
+    s15\<lparr>sys_permits := (sys_permits s15)\<lparr>op_active := op_active (sys_permits s15) + 1\<rparr>\<rparr>"
+  have "system_step s15 s16"
+    unfolding s16_def
+    by (rule sys_permits_try_acquire[where acquired = True])
+       (simp add: s15_def s14_def operation_permits_initial_def try_acquire_permit_def)
+  with r15 have r16: "system_reachable s16"
+    by (rule document_write_system.reachable_step)
+  have s16_simps:
+    "sys_primary s16 = (engine_of_replica eng)\<lparr>pes_lcp := fill_seq_no_gaps_lcp (res_lcp eng)\<rparr>"
+    "sys_terms s16 = primary_terms_initial (Suc t)" "sys_held_doc_ids s16 = {d}"
+    "op_active (sys_permits s16) = 1" "sys_primary_aid s16 = Some r"
+    "sys_routing s16 = sys_routing s12"
+    by (simp_all add: s16_def s15_def s14_def s13_simps engine_of_replica_def
+                      operation_permits_initial_def)
+  define req2 where "req2 =
+    \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = Some 0,
+     pwr_if_primary_term = Some t,
+     pwr_auto_id_timestamp = unset_auto_generated_timestamp,
+     pwr_is_retry = False, pwr_origin = orig,
+     pwr_version_type = Version_internal, pwr_version = versions_match_any,
+     pwr_content = c2\<rparr>"
+  have fresh2: "primary_append_only_fresh req2 (sys_primary s16)"
+    by (simp add: primary_append_only_fresh_def req2_def primary_auto_id_step_def
+                  plan_auto_id_index_mode_def can_optimize_add_document_def
+                  has_auto_generated_id_def)
+  define s17 where "s17 = system_apply_primary_write req2 (Suc t) s16"
+  have "system_step s16 s17"
+    unfolding s17_def
+  proof (rule sys_primary_write_locked)
+    show "holds_doc_id_lock (sys_held_doc_ids s16) (pwr_id req2)"
+      by (simp add: s16_simps req2_def holds_doc_id_lock_def)
+    show "op_active (sys_permits s16) > 0"
+      by (simp add: s16_simps)
+    show "Suc t = pts_operation (sys_terms s16)"
+      by (simp add: s16_simps primary_terms_initial_def)
+    show "primary_append_only_fresh req2 (sys_primary s16)"
+      by (rule fresh2)
+  qed
+  with r16 have r17: "system_reachable s17"
+    by (rule document_write_system.reachable_step)
+  have cur2: "primary_current_version (sys_primary s16) d =
+                Some (Index_version 0 t (wr_version w))"
+    by (simp add: s16_simps primary_current_version_def resolve_doc_version_def
+                  engine_of_replica_def eng_vm)
+  have ok2: "primary_write_ok (sys_primary s16) req2"
+    using cur2
+    by (simp add: primary_write_ok_def req2_def primary_occ_ok_def primary_if_seq_ok_def
+                  primary_version_ok_def is_version_conflict_for_writes_def
+                  current_not_found_or_deleted_def current_seq_no_def
+                  current_primary_term_def is_delete_version_def)
+  have max16: "lcp_max_seq_no (pes_lcp (sys_primary s16)) = 0"
+    by (simp add: s16_simps engine_of_replica_def eng_lcp)
+  define w2 where
+    "w2 = write_receipt_of req2 (Suc t) 1 (primary_assigned_version req2 (sys_primary s16))"
+  have acc17: "w2 \<in> sys_accepted_writes s17"
+    using system_apply_primary_write_accept(2)[OF ok2, of "Suc t"] max16
+    by (simp add: s17_def w2_def)
+  have s17_simps: "sys_primary_aid s17 = Some r"
+    "sys_terms s17 = primary_terms_initial (Suc t)" "sys_routing s17 = sys_routing s12"
+    by (simp_all add: s17_def s16_simps system_apply_primary_write_def Let_def
+               split: prod.splits)
+  have get17: "system_realtime_get s17 d = Realtime_from_internal c2"
+  proof -
+    have "sys_primary s17 = snd (apply_primary_accept req2 (Suc t) (sys_primary s16))"
+      unfolding s17_def by (rule system_apply_primary_write_accept(1)[OF ok2])
+    then have "system_realtime_get s17 d =
+                 primary_realtime_get (snd (apply_primary_accept req2 (Suc t) (sys_primary s16)))
+                   (pwr_id req2)"
+      by (simp add: system_realtime_get_def req2_def)
+    also have "\<dots> = Realtime_from_internal c2"
+      using apply_primary_accept_realtime_get_self[OF fresh2, of "Suc t"]
+      by (simp add: req2_def)
+    finally show ?thesis .
+  qed
+  show "\<exists>st req w2. system_reachable st
+          \<and> srv_primary (sys_routing st) = Some r \<and> sys_primary_aid st = Some r
+          \<and> pts_operation (sys_terms st) = Suc t
+          \<and> pwr_id req = d \<and> pwr_content req = c2
+          \<and> pwr_if_seq_no req = Some 0 \<and> pwr_if_primary_term req = Some t
+          \<and> w2 \<in> sys_accepted_writes st
+          \<and> w2 = write_receipt_of req (Suc t) 1 (wr_version w2)
+          \<and> system_realtime_get st d = Realtime_from_internal c2"
+  proof (intro exI conjI)
+    show "system_reachable s17" by (rule r17)
+    show "srv_primary (sys_routing s17) = Some r" by (simp add: s17_simps routing12)
+    show "sys_primary_aid s17 = Some r" by (simp add: s17_simps)
+    show "pts_operation (sys_terms s17) = Suc t"
+      by (simp add: s17_simps primary_terms_initial_def)
+    show "pwr_id req2 = d" by (simp add: req2_def)
+    show "pwr_content req2 = c2" by (simp add: req2_def)
+    show "pwr_if_seq_no req2 = Some 0" by (simp add: req2_def)
+    show "pwr_if_primary_term req2 = Some t" by (simp add: req2_def)
+    show "w2 \<in> sys_accepted_writes s17" by (rule acc17)
+    show "w2 = write_receipt_of req2 (Suc t) 1 (wr_version w2)"
+      by (simp add: w2_def write_receipt_of_def)
+    show "system_realtime_get s17 d = Realtime_from_internal c2" by (rule get17)
   qed
 qed
 

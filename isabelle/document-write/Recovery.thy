@@ -167,13 +167,15 @@ definition recovery_index_translog_op :: "recovery_state \<Rightarrow> recovery_
                  res_version_map       = rec_version_map st,
                  res_lcp               = rec_lcp st,
                  res_msu               = msu_initial,
-                 res_global_checkpoint = -1
+                 res_global_checkpoint = -1,
+                 res_lucene            = rec_target_lucene st
                \<rparr>;
                     eng1 = snd (replica_apply_step op eng0)
                 in st\<lparr>
                   rec_ops_remaining := rest,
                   rec_version_map   := res_version_map eng1,
-                  rec_lcp           := res_lcp eng1
+                  rec_lcp           := res_lcp eng1,
+                  rec_target_lucene := res_lucene eng1
                 \<rparr>))"
 
 definition recovery_finalize :: "recovery_state \<Rightarrow> recovery_state" where
@@ -264,7 +266,8 @@ lemma recovery_index_applies_replica_step:
                        res_version_map       = rec_version_map st,
                        res_lcp               = rec_lcp st,
                        res_msu               = msu_initial,
-                       res_global_checkpoint = -1
+                       res_global_checkpoint = -1,
+                       res_lucene            = rec_target_lucene st
                      \<rparr>))"
   using assms by (simp_all add: recovery_index_translog_op_def Let_def)
 

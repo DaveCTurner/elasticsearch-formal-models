@@ -143,7 +143,8 @@ Not a substitute for theory text.
 | Guarantee | Stale vs newer live ⇒ keep newer live entry. |
 | Guarantee | Apply updates live version; no ifSeqNo on replica ops. |
 | Guarantee | A replica apply step marks the op's seqno processed and keeps every seqno processed before (M93). |
-| Rely | LCP processed prefix; Live_Version_Map. |
+| Guarantee | An applied op writes the replica's Lucene store with the op's content and doc values (index) or removes the doc (delete); skipped and stale ops leave the store (M94). |
+| Rely | LCP processed prefix; Live_Version_Map; Lucene. |
 
 ## Replication_Tracker (M10 / M63)
 
@@ -157,6 +158,7 @@ Not a substitute for theory text.
 | Guarantee | Wait/notify (M64): behind GCP ⇒ pending wait; LCP catch-up promotes + clears pending; interrupt clears pending and recomputes GCP. |
 | Guarantee | CS update (M65): allowed during handoff; primary refuses fabricated in-sync IDs; removes unknown aids from pending/checkpoints. |
 | Guarantee | In-sync growth (M93): only activate-primary (its id), begin-mark and notify (the id named) and CS update (ids it lists) add in-sync ids; handoff steps and interrupt keep the set. |
+| Guarantee | Replica-mode tracker (M94): `tracker_as_replica gcp` keeps the in-sync set, sets tracked local checkpoints to `UNASSIGNED`, takes the given GCP and clears primary mode, handoff, relocated and pending in-sync; it keeps `tracker_gcp_ok`. |
 | Rely | Callers maintain in-sync checkpoint map completeness. |
 
 ## Replication_Operation (M11 / M68)
@@ -198,16 +200,14 @@ Not a substitute for theory text.
 | Guarantee | Force refresh (M57): no-op under listener cap; at/above cap forces EXTERNAL (`too_many_listeners`). |
 | Rely | Same listener/searcher state as M13; System step `sys_public_shard_refresh`. |
 
-## Primary_Promotion (M14 / M21 / M28 / M29)
+## Primary_Promotion (M14 / M28 / M29 / M94)
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | Happy path: idle → term bump → fill gaps → resync stream → resync done. |
-| Guarantee | Successful term bump increments primary term and sets resync pending. |
-| Guarantee | Failed/thrown cluster-state RMW leaves promotion state unchanged. |
-| Guarantee | Gap fill (M28): NoOps advance processed to existing max; sync sets persisted to max; max unchanged. |
+| Guarantee | Phases (M94): idle (target term recorded) → resyncing (resync started from a start and a max seqno) → resync done. |
+| Guarantee | Gap fill (M28, M94): on a well-formed checkpoint tracker `fill_seq_no_gaps_lcp` sets processed and persisted to the existing max; max unchanged. |
 | Guarantee | Resync (M29): send moves remaining→in-flight; ack requires in-flight; complete only when drained. |
-| Rely | Cluster_State RMW alphabet; LCP for gap fill. |
+| Rely | System runs the term bump, activation and gap fill on the shard's terms, tracker and primary engine in one blocked step (M94, D22). |
 
 ## Recovery (M15 / M22 / M30 / M31 / M55)
 
@@ -243,6 +243,7 @@ Not a substitute for theory text.
 | Guarantee | Node failure (M34): fold shard-fail over the node's allocation list. |
 | Guarantee | Unassign (M35): leaves assigned/serving/in-sync; does not mark failed. |
 | Guarantee | Reassign (M36): adds assigned/serving/in-sync on success. |
+| Guarantee | Promotion (M94): `promote_replica_to_primary` makes the copy the routing primary and increments `srv_primary_term`. |
 | Rely | Cluster_State RMW; Replication_Tracker in-sync sets. |
 
 ## System (M17 / M24)
@@ -250,15 +251,14 @@ Not a substitute for theory text.
 | Role | Claim |
 | --- | --- |
 | Guarantee | `system_guarantee_holds` — listeners after recovery post (ack facts are in `system_replication_ok` since M93). |
-| Guarantee | Replication (M93): one operation per accepted write, created at primary completion with the group in-sync − routing primary (assigned copies are targets, the rest are marked stale); a success applies the write on that copy's engine; fail-shard / mark-stale completion removes the copy from in-sync and retires its id; tracker steps never re-add a retired id; reachable invariant `system_replication_ok`. |
+| Guarantee | Replication (M93, M94): one operation per accepted write, created at primary completion with the group in-sync − acting primary `sys_primary_aid` (assigned copies are targets, the rest are marked stale); a success applies the write on that copy's engine; fail-shard / mark-stale completion removes the copy from in-sync and retires its id; tracker steps never re-add a retired id; reachable invariant `system_replication_ok`. |
 | Guarantee | Initial system satisfies the composition guarantee. |
 | Guarantee | Recovery fail preserves tracker/replication and listeners-allowed predicate. |
-| Guarantee | Failed/thrown promotion bump is a no-op on `sys_promotion`. |
+| Guarantee | Failover (M94): the master promotes a serving, non-failed, non-retired, in-sync copy when the routing has no primary and bumps the routing term; a copy takes over when it is the routing primary with a term above the pending term: its engine becomes `sys_primary`, the tracker its replica-mode tracker, and the write history restarts; one blocked step bumps the operation term to the routing term, activates primary mode with the engine's processed checkpoint, fills gaps on the engine and starts the resync from GCP + 1. The operation term rises only there. |
 | Guarantee | Relocation fail before handoff keeps primary mode. |
 | Guarantee | `system_reachable` ⇒ `system_guarantee_holds` (M26 LTS skeleton). |
 | Guarantee | Acquire only when `¬ holds_doc_id_lock`; locked primary write requires hold (M27 / A5). |
-| Guarantee | Promotion gap NoOp / finish / composite fillSeqNoGaps steps (M28). |
-| Guarantee | PrimaryReplicaSyncer start / send / ack / complete steps (M29). |
+| Guarantee | PrimaryReplicaSyncer send / ack / complete steps (M29); the resync starts in the promotion's blocked step (M94). |
 | Guarantee | Peer-recovery prepare / send / ack / complete file-phase steps (M30). |
 | Guarantee | Peer-recovery prepare-translog / index / finalize / post steps (M31). |
 | Guarantee | Relocation block / drain / refresh / handoff steps (M32). |
@@ -342,7 +342,7 @@ Not a substitute for theory text.
 | Role | Claim |
 | --- | --- |
 | Guarantee | `seqno_occ_correct` — one step: accept iff OCC on the resolved current version; reject unchanged; accept assigns seqno. |
-| Guarantee | `seqno_occ_correct_on_reachable` (M92) — on reachable states, a CAS write (internal, MATCH_ANY) is accepted iff the last accepted write to its id since the last crash is an index with that seqno and term; with none, iff the version restored by the crash matches (`seqno_occ_unwritten_on_reachable`). |
+| Guarantee | `seqno_occ_correct_on_reachable` (M92) — on reachable states, a CAS write (internal, MATCH_ANY) is accepted iff the last accepted write to its id since the last crash or primary change (M94, D23) is an index with that seqno and term; with none, iff the version restored by the crash or held by the promoted engine matches (`seqno_occ_unwritten_on_reachable`). |
 | Guarantee | Accepted writes (M92): seqnos unique, terms monotone in seqno and at most the operation term; a newly accepted write carries the operation term (`accepted_write_uses_operation_term_on_reachable`); the operation term never decreases. |
 | Guarantee | CAS with another primary term rejects. |
 
@@ -350,13 +350,13 @@ Not a substitute for theory text.
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | `acked_realtime_get_visible_on_reachable` (M90) — on reachable states, every write acked since the last crash: realtime get returns its result or that of a later accepted write to the same id. |
+| Guarantee | `acked_realtime_get_visible_on_reachable` (M90) — on reachable states, every write acked since the last crash or primary change (M94): realtime get returns its result or that of a later accepted write to the same id. |
 
 ## Safety / T1 (M20)
 
 | Role | Claim |
 | --- | --- |
-| Guarantee | `acked_refreshed_search_visible_on_reachable` (M91) — on reachable states, every write acked and covered by a later EXTERNAL refresh since the last crash: EXTERNAL search returns its result unless a later write to the same id was accepted. |
+| Guarantee | `acked_refreshed_search_visible_on_reachable` (M91) — on reachable states, every write acked and covered by a later EXTERNAL refresh since the last crash or primary change (M94): EXTERNAL search returns its result unless a later write to the same id was accepted. |
 | Guarantee | IMMEDIATE refresh after index exposes doc on EXTERNAL. |
 
 ## Safety / ack and replication group (M93, FIDELITY_GAPS A3)
@@ -366,7 +366,15 @@ Not a substitute for theory text.
 | Guarantee | `acked_write_replicated_or_removed` — on reachable states, an acked write's operation may ack, and every copy in its sampled group has processed the write's seqno on its own engine or was removed from in-sync by the master and retired. |
 | Guarantee | `acked_write_on_in_sync_copies` — every sampled copy still in-sync has processed an acked write. |
 | Guarantee | `system_step_ack_event` — a write is acked only by a step where `system_ack_ok st w` holds; `no_ack_right_after_mark_primary` — not right after the primary op while any other in-sync copy exists. |
-| Rely | Copies that become in-sync after the group was sampled are not covered (B11, B12); acks since the last crash (A6). |
+| Rely | Copies that become in-sync after the group was sampled are not covered (B11, B12); acks since the last crash (A6) or primary change (A9, D23). |
+
+## Safety / failover witness (M94, FIDELITY_GAPS A4)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | `a4_failover_witness` (1) — for copies p ≠ r there is a reachable state with an acked write of d (content c, seqno 0, term t) and a state reachable from it where r is the routing and acting primary, p is failed, the routing and operation terms are t + 1, the tracker is in primary mode with r in-sync, and realtime get of d returns c. The run: p writes, r applies, the write is acked, the master fails p and promotes r, r takes over and runs its blocked section. |
+| Guarantee | `a4_failover_witness` (2) — there is a reachable state where r is the routing and acting primary at operation term t + 1 and has accepted a write of d conditional on (seqno 0, term t), at term t + 1 with seqno 1, and realtime get of d returns its content. The CAS passes only because r's engine holds p's write at (0, t). |
+| Rely | Non-vacuity only: survival of acked writes across failover as an invariant is A9 (D23). |
 
 ## Safety / Phase-F independence (M24)
 

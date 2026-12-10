@@ -584,6 +584,43 @@ lemma remove_in_sync_preserves_tracker_gcp_ok:
   using assms
   by (auto simp: remove_in_sync_def tracker_gcp_ok_def assigned_in_sync_checkpoints_def)
 
+text \<open>
+  M94: the tracker of a replica that is about to be promoted. A replica's
+  tracker is in replica mode, knows the in-sync and tracked ids from the
+  cluster state it applied, holds \<^verbatim>\<open>UNASSIGNED\<close> for their local
+  checkpoints (\<^verbatim>\<open>updateFromMaster\<close> in replica mode) and the global checkpoint
+  the primary last sent it.
+\<close>
+
+definition tracker_as_replica ::
+  "seq_no \<Rightarrow> replication_tracker \<Rightarrow> replication_tracker"
+  where
+  "tracker_as_replica gcp tracker =
+     tracker\<lparr>
+       rt_local_checkpoints :=
+         (\<lambda>aid. map_option (\<lambda>_. unassigned_seq_no) (rt_local_checkpoints tracker aid)),
+       rt_global_checkpoint   := gcp,
+       rt_pending_in_sync     := {},
+       rt_primary_mode        := False,
+       rt_handoff_in_progress := False,
+       rt_relocated           := False
+     \<rparr>"
+
+lemma tracker_as_replica_fields [simp]:
+  "rt_in_sync (tracker_as_replica gcp tracker) = rt_in_sync tracker"
+  "rt_global_checkpoint (tracker_as_replica gcp tracker) = gcp"
+  "\<not> rt_primary_mode (tracker_as_replica gcp tracker)"
+  "\<not> rt_handoff_in_progress (tracker_as_replica gcp tracker)"
+  "\<not> rt_relocated (tracker_as_replica gcp tracker)"
+  "rt_pending_in_sync (tracker_as_replica gcp tracker) = {}"
+  by (simp_all add: tracker_as_replica_def)
+
+lemma tracker_as_replica_gcp_ok:
+  assumes "tracker_gcp_ok tracker"
+  shows "tracker_gcp_ok (tracker_as_replica gcp tracker)"
+  using assms
+  by (auto simp: tracker_gcp_ok_def tracker_as_replica_def assigned_in_sync_checkpoints_def)
+
 lemma assigned_in_sync_checkpoints_finite:
   assumes "finite (rt_in_sync tracker)"
   shows "finite (assigned_in_sync_checkpoints tracker)"

@@ -198,3 +198,80 @@ after finalize); the model has none of that (B11, B12), so the stronger
 invariant for every copy in-sync at a later state moves there, as crash
 survival moved to A6 (D14, D17). Listed in
 [open-decisions.md](open-decisions.md) for a second look.
+
+## D22 — A promoted copy's blocked section is one step
+
+(Agent, M94, unattended.) Java's `bumpPrimaryTerm` (`IndexShard.java:4425-4483`)
+takes the operation block, and under it sets the operation term, activates
+primary mode with the local checkpoint, restores local history from the
+translog, rolls the translog generation, fills seqno gaps (NoOps, then a
+translog sync), updates its own local checkpoint and starts the resync. No
+operation runs while the block is held, so `sys_promotion_activate` applies
+the section as one step: `bump_terms_under_block` to the routing term,
+`activate_primary_mode` with the engine's processed checkpoint,
+`fill_seq_no_gaps_lcp` on the engine, `update_local_checkpoint_may_notify`
+with the filled checkpoint, and the resync from tracker GCP + 1 to the
+engine's max seqno. What this collapses is the wait before the block is
+granted (pending term raised, new operations delayed, in-flight permits
+drained), which B15 tracks. The free `sys_bump_terms_under_block` step is
+removed: Java raises a copy's term only as part of its promotion
+(`IndexShard.java:690` asserts it), so the operation term now rises only
+here.
+
+## D23 — A primary change restarts the per-write history
+
+(Agent, M94, unattended.) `sys_accepted_writes`, `sys_acked_writes`,
+`sys_refreshed_writes` and `sys_replications` record what the acting
+primary's engine accepted, acked, made visible and replicated; T1–T3 and the
+A3 invariants are proved over them against `sys_primary`. When a promoted copy
+takes over (`sys_start_promotion`), `sys_primary` becomes that copy's replica
+engine, so the history restarts, with `sys_restored_versions` set to the new
+engine's current versions, as at a crash. T1–T3 and A3 therefore hold for
+writes since the last crash or primary change. The promoted engine keeps every
+op the copy applied, and `a4_failover_witness` shows an acked write served and
+CAS-updated on the new primary, but a theorem that acked writes survive
+failover needs a history that spans engines; that is A9's remaining claim
+(and B11/B12 for copies that joined in-sync after a write's group was
+sampled). Clients do not forget acks (D15), so the restart is a modelling
+limit, listed in [open-decisions.md](open-decisions.md) as O4.
+
+## D24 — The acting primary is a copy; the group skips it
+
+(Agent, M94, unattended; refines D18.) `sys_primary_aid` names the copy whose
+engine is `sys_primary`. The first `sys_tracker_activate_primary` sets it,
+only for the routing primary, only before any promotion and with the
+engine's processed checkpoint as local checkpoint; `sys_start_promotion`
+moves it. `ReplicationOperation.performOnReplicas` skips the replication
+target that is the same allocation as the primary running the operation
+(`ReplicationOperation.java:264-276`), so the group is the tracker's in-sync
+set ∩ the routing's assigned copies − `sys_primary_aid`, not − the routing
+primary: between the master promoting r and r taking over, writes on the old
+primary p still replicate to r, as in Java while r has not applied the new
+routing. At takeover: the tracker becomes r's replica-mode tracker
+(`tracker_as_replica`: same in-sync set, every tracked local checkpoint
+`UNASSIGNED`, r's GCP, no primary mode, handoff or pending in-sync); permits, held uid locks, the
+after-write action, the relocation and the realtime-get state go with the old
+primary; `sys_terms` stays (one term pair per shard; the bump to the routing
+term is in D22); `sys_listeners` stays (one searcher per shard, A9/B18); the
+new engine has no translog or auto-id clock (A5, B2). r's entry in
+`sys_replicas` stays but is not read while r is the acting primary. The old
+primary stops at takeover; Java's deposed primary can run on at the old term
+until it learns the new routing, and its replication to a copy with the
+newer term fails the term check (B9, B13).
+
+## D25 — The master fails and promotes in two steps
+
+(Agent, M94, unattended.) Java promotes in the same routing change that fails
+the primary: `RoutingNodes.failShard` → `unassignPrimaryAndPromoteActiveReplicaIfExists`
+(`RoutingNodes.java:721-756`) picks the active promotable replica with the
+highest node version, and `IndexMetadataUpdater.shardFailed` (`:89-99`) bumps
+the term in the same update. The model keeps `sys_fail_shard_copy` and adds
+`sys_master_promote_replica`, which needs a routing without a primary and
+promotes a serving, non-failed, non-retired copy that is in-sync in the
+master's view, bumping `srv_primary_term`. Failing then promoting at once is
+one Java behaviour; the window in between, and the free choice among in-sync
+copies, only add interleavings. The term rises at promotion rather than at
+failure, so every promoted primary gets the term Java gives it; a primary
+failed with no promotable copy is a routing without a primary until a copy is
+assigned, and assigning one does not bump the term (Java bumps it at primary
+initialization, `IndexMetadataUpdater.shardInitialized:53-56`; A4, M96).

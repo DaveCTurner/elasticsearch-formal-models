@@ -281,10 +281,44 @@ actually mutates) unblocks most of the rest.
   create the component state from `None` (only guard: currently `None`);
   `sys_promotion_bump_term_step` performs a successful CS term bump from
   `Promotion_idle`.
-- Not met: creation is not driven by routing/CS term bump or by
-  `sys_primary`/`sys_tracker` (Fill); recovery is still created once via
-  reassign; promotion/relocation outcomes are not coupled to routing or primary
-  handoff.
+- Attempted (M94, promotion half): the routing view carries the primary term
+  (`srv_primary_term`). `sys_master_promote_replica` promotes a serving,
+  non-failed, non-retired copy that is in-sync in the master's view when the
+  routing has no primary, and bumps the routing term (Java
+  `RoutingNodes.failShard` → `unassignPrimaryAndPromoteActiveReplicaIfExists`
+  `:721-756`; `IndexMetadataUpdater.shardFailed` `:89-99`; D25).
+  `sys_start_promotion` (`IndexShard.updateShardState:682-795`) fires only
+  when the routing primary is another copy with a term above the shard's
+  pending term: that copy's replica engine becomes `sys_primary`,
+  `sys_primary_aid` names it, and the tracker becomes its replica-mode
+  tracker; the per-write history resets (D23). `sys_promotion_activate` is
+  `bumpPrimaryTerm`'s blocked section as one step (`:4425-4483`, D22):
+  `bump_terms_under_block` to the routing term, `activate_primary_mode` with
+  the engine's processed checkpoint, gap fill on the engine's checkpoint
+  tracker, `update_local_checkpoint_may_notify`, resync from tracker GCP + 1 to
+  the engine's max seqno. The private cluster-state term-bump steps, the
+  private gap-fill steps, the free-start resync step and the free
+  `sys_bump_terms_under_block` step are gone, so the operation term rises
+  only at promotion (Java asserts this, `IndexShard.java:690`); free
+  `sys_tracker_activate_primary` is limited to the routing primary before any
+  promotion. Witness `a4_failover_witness`: from a state with p's acked
+  write of d (seqno 0, term t) the system reaches a state where r is routing
+  and acting primary, p is failed, routing and operation terms are t + 1, the
+  tracker is in primary mode with r in-sync, and realtime get returns p's
+  content (run: p writes, r applies, ack, master fails p and promotes r, r
+  takes over and activates); and a reachable state exists where r, at term
+  t + 1, has accepted a write conditional on (seqno 0, term t) with seqno 1.
+- Not met: relocation is still created from nothing (`sys_start_relocation`
+  only checks `sys_relocation = None`), and its handoff does not move the
+  acting primary, the tracker or the routing; recovery is still created once
+  via reassign (`sys_recovery` never returns to `None`) on private copies.
+  When the routing has no primary, `sys_assign_shard_copy` makes the assigned
+  copy routing primary at the same term, serving and in-sync at once; Java
+  bumps the term when a primary initializes
+  (`IndexMetadataUpdater.shardInitialized:53-56`) and the copy recovers from
+  its store (B12). The node never takes over from such a copy (no term rise,
+  no store recovery). Planned as M95 (relocation) and M96 (recovery and
+  primary allocation).
 
 ### A5. No translog, Lucene write or replica apply in the System write path — **OPEN**
 - Model: `apply_primary_accept` (`Primary_Write.thy:111-135`) = LCP generate+mark,
@@ -323,8 +357,14 @@ actually mutates) unblocks most of the rest.
   version the primary assigned) on `aid`'s engine. The free
   `sys_replica_apply aid op` step remains, so a copy can still apply an op no
   primary accepted.
-- Not met: no replica translog/Lucene or replica after-write; `Replica_success`
-  not gated on replica after-write; after-write `loc` still free (A7); free
+- Attempted (M94, for A4): replica ops carry the document content
+  (`ro_content`) and each replica engine has a Lucene store (`res_lucene`).
+  Applying an op writes Lucene as `InternalEngine` does for non-primary
+  origins (index adds or updates the doc, delete removes it; stale and skipped
+  ops leave Lucene alone), so a promoted copy's engine holds the documents.
+  Recovery replay writes the target's Lucene copy.
+- Not met: no replica translog or replica after-write; `Replica_success` not
+  gated on replica after-write; after-write `loc` still free (A7); free
   replica ops (above).
 
 ### A6. Crash model is detached; durability claims untested
@@ -405,6 +445,23 @@ actually mutates) unblocks most of the rest.
   reads the routing view (`srv_assigned`, `srv_primary`), not the routing
   table `sys_tracker` last applied, and the replica permit is still the
   shared `sys_permits`.
+- Since M94 (A4) promotion uses them: the promoted copy's replica engine
+  becomes `sys_primary` (`pps_lcp` is gone), gap fill and the resync start
+  read that engine, and the group skips the acting primary `sys_primary_aid`
+  rather than the routing primary (D24). Still open here:
+  (a) at a primary change the per-write history (accepted, acked and
+  refreshed writes and their replication operations) resets (D23, O4), so
+  T1–T3 and A3 hold for writes since the last primary change; "acked writes
+  survive failover" needs that history to span engines, and for copies that
+  joined in-sync after a write's group was sampled it also needs B11/B12;
+  (b) `sys_listeners` (searcher, `rls_allowed`) stays at handover, so the new
+  primary inherits the old primary's searcher (B18);
+  (c) the replica engine keeps no translog or auto-id clock, so the new
+  primary starts with an empty translog and initial auto-id state (A5, B2);
+  (d) the old primary is gone at handover: Java's deposed primary can keep
+  running at the old term until it learns the new routing, and its
+  replication to a copy with the newer term fails the term check (B9, B13).
+  Recovery and resync still act on private copies.
 
 ### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **OPEN**
 - `sys_primary_write_locked` takes a free `pt`; no `pts_operation`, permit,
@@ -433,6 +490,14 @@ actually mutates) unblocks most of the rest.
   permit, so its steps can interleave with a term bump. Java holds the permit
   until the whole `ReplicationOperation` completes, so `blockOperations` waits
   for it.
+- Also (M94, A4): the group skips the acting primary `sys_primary_aid`,
+  which the first activation sets. A write before any activation samples a
+  group that can contain the routing primary itself. After a promoted copy
+  takes over and before its blocked section runs, a write can still be
+  accepted on its engine at the old operation term (permits restart empty but
+  can be acquired). Java refuses both (`ShardNotInPrimaryModeException`,
+  `IndexShard.java:4345-4349`, and a request at the new term waits for the
+  bump); the primary-mode refusal this gap asks for removes both.
 
 ### A11. Message_Bag / A3 is inert
 - `Message_Bag.thy:11` opaque payloads; `drop_message = deliver_message`; no step
@@ -479,6 +544,12 @@ actually mutates) unblocks most of the rest.
 - Not met: append-only still runs full OCC (Java skips resolve/OCC on the
   optimized path); `lvm_enforce_safe_access` not called from the primary plan;
   System LVM refresh (B4) still needed to exercise the unsafe get.
+- Since M94 (A4): a promoted engine starts with `auto_id_initial`. Java's
+  replica engine tracks the auto-id timestamps of the ops it applies "in case
+  this replica becomes primary" (`planIndexingAsNonPrimary` →
+  `mayHaveBeenIndexedBefore`, `IE:2172-2177, 2290-2302`), so after promotion
+  a retried auto-id request is not taken as a safe append. The replica engine
+  record has no auto-id state.
 
 ### B3. Primary MSU not coupled to writes (High) — **OPEN**
 - `sys_advance_msu` is a free step; `primary_engine_state` has no MSU. Java
@@ -538,6 +609,15 @@ actually mutates) unblocks most of the rest.
   `activatePrimaryMode`, `restoreLocalHistoryFromTranslog`,
   `ensurePeerRecoveryRetentionLeasesExist` (`IndexShard.java:741-770`); the
   "promoted replica's prior promotion died mid-resync" scenario is not modelled.
+- Since M94 (A4): the promotion's gap fill is `fill_seq_no_gaps_lcp` on the
+  promoted engine's checkpoint tracker, inside the blocked step (D22):
+  processed jumps to max, then persisted is marked at max (Java syncs the
+  translog after the NoOps and asserts persisted = max). Still a jump: no
+  NoOps reach Lucene or the translog. `activatePrimaryMode` now runs, with
+  the engine's processed checkpoint. Still absent: `rollTranslogGeneration`,
+  `restoreLocalHistoryFromTranslog`, `ensurePeerRecoveryRetentionLeasesExist`.
+  A second failover during a resync is reachable (the new handover replaces
+  `sys_promotion`).
 
 ### B9. Replica term fencing and engine rollback missing (High)
 - `acquire_replica_permit_with_effects` leaves `pts_operation` unchanged for a
@@ -554,6 +634,11 @@ actually mutates) unblocks most of the rest.
   request carries `trimmedAboveSeqNo = maxSeqNo` (`:345`) plus
   `maxSeenAutoIdTimestamp`. Model: seqno sets only, no op content, no replica
   engine effect, so resync completion proves nothing about convergence.
+- Since M94 (A4): the resync starts in the promoted copy's blocked step, from
+  the tracker's GCP + 1 to the engine's max seqno (for a primary Java's
+  `getLastKnownGlobalCheckpoint` is the tracker's GCP); the start is no
+  longer free. Still seqno sets only, no trim, no replica side, and
+  `primaryReplicaResyncInProgress` does not hold back relocation (B16).
 
 ### B11. Peer recovery divergences (High)
 - Always does phase 1 `lucene_disk_copy` (copies *all* docs incl. unflushed);
@@ -567,7 +652,8 @@ actually mutates) unblocks most of the rest.
   `msu_initial` per op and discards MSU, so the stale-op branch is dead in
   recovery (Java passes primary's MSU and auto-id timestamp,
   `RecoveryTarget.java:386`; cf. `testRecoveryWithOutOfOrderDelete`). Replayed ops
-  never reach target Lucene/translog. `finalizeRecovery`'s GCP sync, translog
+  never reach target Lucene/translog (since M94 they reach the target's Lucene
+  copy `rec_target_lucene`, not its translog). `finalizeRecovery`'s GCP sync, translog
   roll/trim (`trimOperationOfPreviousPrimaryTerms`), flush absent. No
   `initiateTracking` before `endingSeqNo` sampling (`:313`), so "writes during
   recovery reach the target" is untestable. No retention-lease create/clone.
@@ -627,6 +713,12 @@ actually mutates) unblocks most of the rest.
 - Not met: the bump is still one System step (collapses the
   pending > operation window); no timeout/`failShard` on term transition; no
   out-of-order bump re-check.
+- Since M94 (A4): the free bump step is gone; the bump runs only in
+  `sys_promotion_activate`, together with activation, gap fill and the resync
+  start (D22). Java runs all of these under the operation block, so no
+  operation interleaves with them; what is still collapsed is the wait before
+  the block is acquired (pending term raised, operations delayed, in-flight
+  permits drained).
 
 ### B16. Relocation handoff (Medium)
 - `relocation_abort_handoff` stays blocked and `relocation_fail` is terminal, so

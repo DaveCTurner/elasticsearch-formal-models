@@ -1,6 +1,6 @@
 theory Replica_Apply
   imports Live_Version_Map Local_Checkpoint_Tracker Max_Seq_No_Of_Updates
-    Operation_Origin
+    Operation_Origin Lucene
 begin
 
 section \<open>Replica / non-primary apply\<close>
@@ -14,7 +14,9 @@ text \<open>
   via the live version map (same compare as \<^verbatim>\<open>compareOpToVersionMapOnSeqNo\<close>).
   M53: ops carry \<^verbatim>\<open>Operation.Origin\<close> (REPLICA / PEER_RECOVERY /
   LOCAL_TRANSLOG_RECOVERY / LOCAL_RESET); strategy ignores origin, tragic
-  failure and throttle do not.
+  failure and throttle do not. M94: an op carries the document source and an
+  applied op writes the replica's Lucene store (index or delete); stale ops
+  are soft-deleted in Java, so they are not visible and leave the store alone.
 \<close>
 
 datatype replica_op_kind = Replica_index | Replica_delete
@@ -26,6 +28,7 @@ record replica_operation =
   ro_primary_term :: primary_term
   ro_origin :: operation_origin
   ro_doc_version :: doc_version
+  ro_content :: document_content
 
 datatype op_vs_lucene_doc_status =
     Op_newer
@@ -119,6 +122,7 @@ record replica_engine_state =
   res_lcp :: local_checkpoint_tracker
   res_msu :: max_seq_no_of_updates
   res_global_checkpoint :: seq_no
+  res_lucene :: lucene_store
 
 definition replica_engine_initial :: replica_engine_state where
   "replica_engine_initial =
@@ -126,7 +130,8 @@ definition replica_engine_initial :: replica_engine_state where
        res_version_map       = lvm_initial,
        res_lcp               = lcp_initial,
        res_msu               = msu_initial,
-       res_global_checkpoint = -1
+       res_global_checkpoint = -1,
+       res_lucene            = lucene_initial
      \<rparr>"
 
 definition mark_replica_seq_processed ::
@@ -151,9 +156,17 @@ definition apply_replica_op ::
                            (ro_doc_version op));
           m' = (case ro_kind op of
                   Replica_index \<Rightarrow> lvm_put_index (ro_id op) version (res_version_map st)
-                | Replica_delete \<Rightarrow> lvm_put_delete (ro_id op) version (res_version_map st))
+                | Replica_delete \<Rightarrow> lvm_put_delete (ro_id op) version (res_version_map st));
+          lucene' = (case ro_kind op of
+                       Replica_index \<Rightarrow>
+                         lucene_index_doc (ro_id op) (ro_content op)
+                           \<lparr>ldm_seq_no = ro_seq_no op,
+                            ldm_primary_term = ro_primary_term op,
+                            ldm_version = ro_doc_version op\<rparr>
+                           (res_lucene st)
+                     | Replica_delete \<Rightarrow> lucene_delete (ro_id op) (res_lucene st))
       in mark_replica_seq_processed (ro_seq_no op)
-           (st\<lparr>res_version_map := m'\<rparr>))"
+           (st\<lparr>res_version_map := m', res_lucene := lucene'\<rparr>))"
 
 definition replica_apply_step ::
   "replica_operation \<Rightarrow> replica_engine_state \<Rightarrow>

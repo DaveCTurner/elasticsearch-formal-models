@@ -10,23 +10,31 @@ text \<open>
   silently serving.
 \<close>
 
+text \<open>
+  M94: the routing view carries the shard's primary term
+  (\<^verbatim>\<open>IndexMetadata.primaryTerm\<close>), which the master bumps when it promotes a
+  replica.
+\<close>
+
 record shard_routing_view =
   srv_assigned :: "allocation_id set"
   srv_serving :: "allocation_id set"
   srv_failed :: "allocation_id set"
   srv_primary :: "allocation_id option"
+  srv_primary_term :: primary_term
   srv_tracker :: replication_tracker
   srv_cluster :: cluster_state_register
 
 definition shard_routing_initial ::
-  "seq_no \<Rightarrow> cluster_state \<Rightarrow> shard_routing_view"
+  "seq_no \<Rightarrow> cluster_state \<Rightarrow> primary_term \<Rightarrow> shard_routing_view"
   where
-  "shard_routing_initial initial_gcp initial_cs =
+  "shard_routing_initial initial_gcp initial_cs term =
      \<lparr>
        srv_assigned = {},
        srv_serving = {},
        srv_failed  = {},
        srv_primary = None,
+       srv_primary_term = term,
        srv_tracker = replication_tracker_initial initial_gcp,
        srv_cluster = \<lparr>cluster_state_value = initial_cs\<rparr>
      \<rparr>"
@@ -289,5 +297,25 @@ lemma reassign_failed_or_thrown_noop:
   assumes "outcome = Cluster_state_failed \<or> outcome = Cluster_state_thrown"
   shows "reassign_shard_copy aid cp modify_step outcome st = st"
   using assms by (auto simp: reassign_shard_copy_def)
+
+subsection \<open>Promote a replica (M94)\<close>
+
+text \<open>
+  Java \<^verbatim>\<open>RoutingNodes.failShard\<close> promotes an active replica when the
+  primary fails (\<^verbatim>\<open>promoteActiveReplicaShardToPrimary\<close>), and
+  \<^verbatim>\<open>IndexMetadataUpdater\<close> bumps the primary term in the same cluster-state
+  update. Which copy may be promoted is the caller's guard.
+\<close>
+
+definition promote_replica_to_primary ::
+  "allocation_id \<Rightarrow> shard_routing_view \<Rightarrow> shard_routing_view"
+  where
+  "promote_replica_to_primary aid st =
+     st\<lparr>srv_primary := Some aid, srv_primary_term := Suc (srv_primary_term st)\<rparr>"
+
+lemma promote_replica_sets_primary:
+  "srv_primary (promote_replica_to_primary aid st) = Some aid"
+  "srv_primary_term (promote_replica_to_primary aid st) = Suc (srv_primary_term st)"
+  by (simp_all add: promote_replica_to_primary_def)
 
 end
