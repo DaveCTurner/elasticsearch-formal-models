@@ -1,6 +1,6 @@
 theory Replica_Apply
   imports Live_Version_Map Local_Checkpoint_Tracker Max_Seq_No_Of_Updates
-    Operation_Origin Lucene
+    Operation_Origin Lucene Translog
 begin
 
 section \<open>Replica / non-primary apply\<close>
@@ -17,6 +17,11 @@ text \<open>
   failure and throttle do not. M94: an op carries the document source and an
   applied op writes the replica's Lucene store (index or delete); stale ops
   are soft-deleted in Java, so they are not visible and leave the store alone.
+  M100: the engine has its own translog. Every op whose origin is not from
+  the translog is appended to it, whether applied, stale or already processed
+  (\<^verbatim>\<open>InternalEngine.java:1410-1413\<close>, \<^verbatim>\<open>:2513-2514\<close>). An op from the translog is
+  not appended and is marked persisted after processed (\<^verbatim>\<open>:1448-1451\<close>,
+  \<^verbatim>\<open>:2518-2521\<close>).
 \<close>
 
 datatype replica_op_kind = Replica_index | Replica_delete
@@ -123,6 +128,7 @@ record replica_engine_state =
   res_msu :: max_seq_no_of_updates
   res_global_checkpoint :: seq_no
   res_lucene :: lucene_store
+  res_translog :: translog
 
 definition replica_engine_initial :: replica_engine_state where
   "replica_engine_initial =
@@ -131,7 +137,8 @@ definition replica_engine_initial :: replica_engine_state where
        res_lcp               = lcp_initial,
        res_msu               = msu_initial,
        res_global_checkpoint = -1,
-       res_lucene            = lucene_initial
+       res_lucene            = lucene_initial,
+       res_translog          = translog_initial
      \<rparr>"
 
 definition mark_replica_seq_processed ::
@@ -142,6 +149,52 @@ definition mark_replica_seq_processed ::
           (let advanced = res_lcp st\<lparr>lcp_max_seq_no :=
                              max (lcp_max_seq_no (res_lcp st)) seq_no\<rparr>
            in lcp_mark_processed seq_no advanced)\<rparr>"
+
+text \<open>
+  The translog entry of a replica op, as \<^verbatim>\<open>new Translog.Index(index, result)\<close> and
+  \<^verbatim>\<open>new Translog.Delete(delete, result)\<close> build it: the op's id, seqno, term and
+  version, and for an index its source.
+\<close>
+
+definition translog_op_of_replica_op :: "replica_operation \<Rightarrow> translog_operation" where
+  "translog_op_of_replica_op op =
+     (case ro_kind op of
+        Replica_index \<Rightarrow>
+          Translog_index (ro_id op) (ro_seq_no op) (ro_primary_term op) (ro_doc_version op)
+            (ro_content op)
+      | Replica_delete \<Rightarrow>
+          Translog_delete (ro_id op) (ro_seq_no op) (ro_primary_term op) (ro_doc_version op))"
+
+definition replica_translog_location ::
+  "replica_operation \<Rightarrow> replica_engine_state \<Rightarrow> translog_location option"
+  where
+  "replica_translog_location op st =
+     (if origin_is_from_translog (ro_origin op) then None
+      else Some (fst (translog_append (translog_op_of_replica_op op) 1 (res_translog st))))"
+
+definition replica_add_to_translog ::
+  "replica_operation \<Rightarrow> replica_engine_state \<Rightarrow> replica_engine_state"
+  where
+  "replica_add_to_translog op st =
+     (if origin_is_from_translog (ro_origin op) then st
+      else st\<lparr>res_translog :=
+                snd (translog_append (translog_op_of_replica_op op) 1 (res_translog st))\<rparr>)"
+
+definition replica_mark_persisted_from_translog ::
+  "replica_operation \<Rightarrow> replica_engine_state \<Rightarrow> replica_engine_state"
+  where
+  "replica_mark_persisted_from_translog op st =
+     (if origin_is_from_translog (ro_origin op)
+      then st\<lparr>res_lcp := lcp_mark_persisted (ro_seq_no op) (res_lcp st)\<rparr>
+      else st)"
+
+text \<open>
+  An applied op in \<^verbatim>\<open>InternalEngine.index\<close>'s order: Lucene, translog, version
+  map, processed, then persisted for an op from the translog
+  (\<^verbatim>\<open>InternalEngine.java:1398-1452\<close>). \<^verbatim>\<open>InternalEngine.delete\<close> puts the version
+  map before the translog (\<^verbatim>\<open>:2500-2514\<close>); the two touch different parts of
+  the engine, so within this one step the order makes no difference.
+\<close>
 
 definition apply_replica_op ::
   "replica_operation \<Rightarrow> replica_engine_state \<Rightarrow> replica_engine_state"
@@ -154,9 +207,6 @@ definition apply_replica_op ::
                      | Replica_delete \<Rightarrow>
                          Delete_version (ro_seq_no op) (ro_primary_term op)
                            (ro_doc_version op));
-          m' = (case ro_kind op of
-                  Replica_index \<Rightarrow> lvm_put_index (ro_id op) version (res_version_map st)
-                | Replica_delete \<Rightarrow> lvm_put_delete (ro_id op) version (res_version_map st));
           lucene' = (case ro_kind op of
                        Replica_index \<Rightarrow>
                          lucene_index_doc (ro_id op) (ro_content op)
@@ -164,9 +214,13 @@ definition apply_replica_op ::
                             ldm_primary_term = ro_primary_term op,
                             ldm_version = ro_doc_version op\<rparr>
                            (res_lucene st)
-                     | Replica_delete \<Rightarrow> lucene_delete (ro_id op) (res_lucene st))
-      in mark_replica_seq_processed (ro_seq_no op)
-           (st\<lparr>res_version_map := m', res_lucene := lucene'\<rparr>))"
+                     | Replica_delete \<Rightarrow> lucene_delete (ro_id op) (res_lucene st));
+          st1 = replica_add_to_translog op (st\<lparr>res_lucene := lucene'\<rparr>);
+          m' = (case ro_kind op of
+                  Replica_index \<Rightarrow> lvm_put_index (ro_id op) version (res_version_map st)
+                | Replica_delete \<Rightarrow> lvm_put_delete (ro_id op) version (res_version_map st))
+      in replica_mark_persisted_from_translog op
+           (mark_replica_seq_processed (ro_seq_no op) (st1\<lparr>res_version_map := m'\<rparr>)))"
 
 definition replica_apply_step ::
   "replica_operation \<Rightarrow> replica_engine_state \<Rightarrow>
@@ -174,10 +228,28 @@ definition replica_apply_step ::
   where
   "replica_apply_step op st =
      (case plan_as_non_primary (res_msu st) (res_lcp st) (res_version_map st) op of
-        Replica_skip_processed \<Rightarrow> (Replica_skip_processed, st)
+        Replica_skip_processed \<Rightarrow>
+          (Replica_skip_processed,
+           replica_mark_persisted_from_translog op (replica_add_to_translog op st))
       | Replica_stale \<Rightarrow>
-          (Replica_stale, mark_replica_seq_processed (ro_seq_no op) st)
+          (Replica_stale,
+           replica_mark_persisted_from_translog op
+             (mark_replica_seq_processed (ro_seq_no op) (replica_add_to_translog op st)))
       | Replica_apply \<Rightarrow> (Replica_apply, apply_replica_op op st))"
+
+text \<open>
+  A replica's after-write sync (\<^verbatim>\<open>IndexShard.syncAfterWrite\<close>) syncs the copy's
+  translog up to the op's location. The sync marks the synced seqnos persisted
+  (\<^verbatim>\<open>InternalEngine.translogPersistedSeqNosConsumer:395-403\<close>); as for the
+  primary, the model marks persisted at the processed checkpoint (B19).
+\<close>
+
+definition replica_sync_translog ::
+  "translog_location \<Rightarrow> replica_engine_state \<Rightarrow> replica_engine_state"
+  where
+  "replica_sync_translog loc st =
+     st\<lparr>res_translog := translog_sync_up_to loc (res_translog st),
+        res_lcp := lcp_mark_persisted (lcp_processed_checkpoint (res_lcp st)) (res_lcp st)\<rparr>"
 
 text \<open>
   Replica operations carry an assigned \<open>ro_seq_no\<close> / \<open>ro_primary_term\<close> /
@@ -195,10 +267,57 @@ lemma replica_tragic_follows_origin:
      treat_document_failure_as_tragic (ro_origin op)"
   by (simp add: replica_document_failure_is_tragic_def)
 
+lemma lcp_mark_persisted_processed_fields [simp]:
+  "lcp_processed_checkpoint (lcp_mark_persisted n tracker) = lcp_processed_checkpoint tracker"
+  "lcp_processed_pending (lcp_mark_persisted n tracker) = lcp_processed_pending tracker"
+  by (simp_all add: lcp_mark_persisted_def)
+
+lemma lcp_mark_persisted_has_processed [simp]:
+  "lcp_has_processed (lcp_mark_persisted n tracker) s = lcp_has_processed tracker s"
+  by (simp add: lcp_has_processed_def)
+
+lemma replica_add_to_translog_fields [simp]:
+  "res_version_map (replica_add_to_translog op st) = res_version_map st"
+  "res_lcp (replica_add_to_translog op st) = res_lcp st"
+  "res_msu (replica_add_to_translog op st) = res_msu st"
+  "res_global_checkpoint (replica_add_to_translog op st) = res_global_checkpoint st"
+  "res_lucene (replica_add_to_translog op st) = res_lucene st"
+  by (simp_all add: replica_add_to_translog_def)
+
+lemma replica_mark_persisted_from_translog_fields [simp]:
+  "res_version_map (replica_mark_persisted_from_translog op st) = res_version_map st"
+  "res_msu (replica_mark_persisted_from_translog op st) = res_msu st"
+  "res_global_checkpoint (replica_mark_persisted_from_translog op st) =
+     res_global_checkpoint st"
+  "res_lucene (replica_mark_persisted_from_translog op st) = res_lucene st"
+  "res_translog (replica_mark_persisted_from_translog op st) = res_translog st"
+  "lcp_has_processed (res_lcp (replica_mark_persisted_from_translog op st)) s =
+     lcp_has_processed (res_lcp st) s"
+  by (simp_all add: replica_mark_persisted_from_translog_def)
+
+lemma mark_replica_seq_processed_fields [simp]:
+  "res_version_map (mark_replica_seq_processed n st) = res_version_map st"
+  "res_msu (mark_replica_seq_processed n st) = res_msu st"
+  "res_global_checkpoint (mark_replica_seq_processed n st) = res_global_checkpoint st"
+  "res_lucene (mark_replica_seq_processed n st) = res_lucene st"
+  "res_translog (mark_replica_seq_processed n st) = res_translog st"
+  by (simp_all add: mark_replica_seq_processed_def)
+
+lemma replica_sync_translog_fields [simp]:
+  "res_version_map (replica_sync_translog loc st) = res_version_map st"
+  "res_msu (replica_sync_translog loc st) = res_msu st"
+  "res_global_checkpoint (replica_sync_translog loc st) = res_global_checkpoint st"
+  "res_lucene (replica_sync_translog loc st) = res_lucene st"
+  "res_translog (replica_sync_translog loc st) = translog_sync_up_to loc (res_translog st)"
+  "lcp_has_processed (res_lcp (replica_sync_translog loc st)) s =
+     lcp_has_processed (res_lcp st) s"
+  by (simp_all add: replica_sync_translog_def)
+
 lemma replica_skip_if_processed:
   assumes "has_been_processed_before (res_lcp st) (ro_seq_no op)"
   shows "fst (replica_apply_step op st) = Replica_skip_processed"
-    and "snd (replica_apply_step op st) = st"
+    and "snd (replica_apply_step op st) =
+           replica_mark_persisted_from_translog op (replica_add_to_translog op st)"
   using assms
   by (simp_all add: replica_apply_step_def plan_as_non_primary_def
                     plan_indexing_as_non_primary_def
@@ -283,8 +402,10 @@ lemma compare_stale_when_seq_le:
 
 lemma apply_replica_op_lcp:
   "res_lcp (apply_replica_op op st) =
-     res_lcp (mark_replica_seq_processed (ro_seq_no op) st)"
-  by (simp add: apply_replica_op_def mark_replica_seq_processed_def Let_def)
+     res_lcp (replica_mark_persisted_from_translog op
+                (mark_replica_seq_processed (ro_seq_no op) st))"
+  by (simp add: apply_replica_op_def mark_replica_seq_processed_def
+                replica_mark_persisted_from_translog_def Let_def)
 
 lemma mark_replica_seq_processed_keeps_processed:
   assumes "lcp_has_processed (res_lcp st) s"
@@ -314,15 +435,62 @@ text \<open>
 lemma replica_apply_step_keeps_processed:
   assumes "lcp_has_processed (res_lcp st) s"
   shows "lcp_has_processed (res_lcp (snd (replica_apply_step op st))) s"
-  using assms mark_replica_seq_processed_keeps_processed[OF assms]
-  by (simp add: replica_apply_step_def apply_replica_op_lcp
-           split: replica_apply_outcome.splits)
+proof -
+  have "lcp_has_processed (res_lcp (mark_replica_seq_processed n st')) s"
+    if "res_lcp st' = res_lcp st" for n st'
+    using mark_replica_seq_processed_keeps_processed[of st' s n] assms that by simp
+  then show ?thesis
+    using assms
+    by (simp add: replica_apply_step_def apply_replica_op_lcp
+             split: replica_apply_outcome.splits)
+qed
 
 lemma replica_apply_step_processes_op:
   "lcp_has_processed (res_lcp (snd (replica_apply_step op st))) (ro_seq_no op)"
-  using plan_skip_implies_processed[of "res_msu st" "res_lcp st" "res_version_map st" op]
-    mark_replica_seq_processed_records[of "ro_seq_no op" st]
-  by (auto simp: replica_apply_step_def apply_replica_op_lcp
+proof -
+  have "lcp_has_processed (res_lcp (mark_replica_seq_processed (ro_seq_no op) st'))
+          (ro_seq_no op)" for st'
+    by (rule mark_replica_seq_processed_records)
+  then show ?thesis
+    using plan_skip_implies_processed[of "res_msu st" "res_lcp st" "res_version_map st" op]
+    by (auto simp: replica_apply_step_def apply_replica_op_lcp
+             split: replica_apply_outcome.splits)
+qed
+
+subsection \<open>The replica's translog (M100)\<close>
+
+text \<open>
+  Every outcome appends the op, so the step changes the translog exactly as
+  appending the op's entry does, and the op sits at the location
+  \<open>replica_translog_location\<close> names.
+\<close>
+
+lemma replica_apply_step_translog:
+  "res_translog (snd (replica_apply_step op st)) = res_translog (replica_add_to_translog op st)"
+  by (simp add: replica_apply_step_def apply_replica_op_def replica_add_to_translog_def Let_def
            split: replica_apply_outcome.splits)
+
+lemma replica_translog_location_Some:
+  assumes "\<not> origin_is_from_translog (ro_origin op)"
+  shows "replica_translog_location op st =
+           Some (Translog_location (tl_generation (res_translog st))
+                   (tl_next_offset (res_translog st)) 1)"
+  using assms by (simp add: replica_translog_location_def translog_append_def Let_def)
+
+lemma replica_apply_step_translog_fields:
+  assumes "\<not> origin_is_from_translog (ro_origin op)"
+  shows "tl_ops (res_translog (snd (replica_apply_step op st))) =
+           (tl_ops (res_translog st))(Translog_location (tl_generation (res_translog st))
+                                         (tl_next_offset (res_translog st)) 1
+                                       \<mapsto> translog_op_of_replica_op op)"
+    and "tl_next_offset (res_translog (snd (replica_apply_step op st))) =
+           tl_next_offset (res_translog st) + 1"
+    and "tl_generation (res_translog (snd (replica_apply_step op st))) =
+           tl_generation (res_translog st)"
+    and "tl_synced (res_translog (snd (replica_apply_step op st))) =
+           tl_synced (res_translog st)"
+  using assms
+  by (simp_all add: replica_apply_step_translog replica_add_to_translog_def
+                    translog_append_fields)
 
 end

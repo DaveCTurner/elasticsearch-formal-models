@@ -1,5 +1,5 @@
 theory Translog
-  imports Identifiers
+  imports Predicates Version_Type
 begin
 
 section \<open>Translog\<close>
@@ -9,9 +9,17 @@ text \<open>
   location; read by location returns the appended operation when still present;
   sync advances the durable frontier; locations are ordered by generation then
   offset (see \<open>Identifiers.translog_location_le\<close>).
+
+  M100: an operation carries what \<^verbatim>\<open>Translog.Index\<close>, \<^verbatim>\<open>Translog.Delete\<close> and
+  \<^verbatim>\<open>Translog.NoOp\<close> carry in this model: id, seqno, primary term, version and
+  source for an index, the same without the source for a delete, and seqno
+  and term for a no-op (its reason is not modelled).
 \<close>
 
-typedecl translog_operation
+datatype translog_operation =
+    Translog_index document_id seq_no primary_term doc_version document_content
+  | Translog_delete document_id seq_no primary_term doc_version
+  | Translog_no_op seq_no primary_term
 
 record translog =
   tl_generation :: nat
@@ -113,5 +121,37 @@ lemma translog_sync_monotone:
   by (cases "tl_synced tr")
      (auto simp: translog_sync_up_to_def translog_synced_covers_def
                  translog_read_def intro: translog_location_le_trans)
+
+lemma translog_append_fields:
+  "tl_ops (snd (translog_append operation payload_size tr)) =
+     (tl_ops tr)(Translog_location (tl_generation tr) (tl_next_offset tr) payload_size
+                   \<mapsto> operation)"
+  "tl_next_offset (snd (translog_append operation payload_size tr)) =
+     tl_next_offset tr + payload_size"
+  "tl_generation (snd (translog_append operation payload_size tr)) = tl_generation tr"
+  "tl_synced (snd (translog_append operation payload_size tr)) = tl_synced tr"
+  by (simp_all add: translog_append_def Let_def)
+
+lemma translog_sync_up_to_fields [simp]:
+  "tl_ops (translog_sync_up_to loc tr) = tl_ops tr"
+  "tl_next_offset (translog_sync_up_to loc tr) = tl_next_offset tr"
+  "tl_generation (translog_sync_up_to loc tr) = tl_generation tr"
+  by (simp_all add: translog_sync_up_to_def)
+
+text \<open>A sync never moves the synced frontier back.\<close>
+
+lemma translog_sync_keeps_covers:
+  assumes "translog_synced_covers tr loc"
+  shows "translog_synced_covers (translog_sync_up_to loc' tr) loc"
+  using assms
+  by (cases "tl_synced tr")
+     (auto simp: translog_sync_up_to_def translog_synced_covers_def
+           intro: translog_location_le_trans)
+
+lemma translog_sync_up_to_covers:
+  assumes "tl_ops tr loc = Some operation"
+  shows "translog_synced_covers (translog_sync_up_to loc tr) loc"
+  using assms translog_sync_covers_synced_location[of tr loc operation]
+  by (simp add: translog_read_def)
 
 end

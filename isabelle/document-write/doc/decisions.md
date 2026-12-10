@@ -776,3 +776,88 @@ target's own engine at the handoff and the reinitialization of replicas
 are recovery (B11, B17; O6, O9, O10); and acks surviving a failover need a
 write history that spans engines (A9, A6; D23, O4). This is the same
 pattern as D14, D17 and D21.
+
+## D50 — Each copy has its own translog and an after-write action per write
+
+(Agent, M100, unattended.) Java's engine appends every operation whose
+origin is not the translog to its own translog: an index for every SUCCESS
+result, including stale and already-processed ones
+(`InternalEngine.java:1410-1428`), before the version map (`:1429-1446`)
+and `markSeqNoAsProcessed` (`:1447`); a delete after the version map
+(`:2513-2516`). An operation from the translog is marked persisted at once
+(`:1448-1452`, `:2518-2522`). A replica answers a write only after its own
+`AsyncAfterWriteAction` (`TransportWriteAction.runPostReplicaActions:349-365`),
+which fixes at construction whether it must refresh (the request's policy
+is not NONE) and whether it must sync (REQUEST durability and a location,
+`:416-439`), and answers success only when neither failed (`maybeFinish:442-457`).
+The sync needs a held permit (`IndexShard.syncAfterWrite:4656-4660`), and
+the permit is released just before the response is sent
+(`TransportReplicationAction.java:794-799`).
+
+The model now has the same parts:
+- Each replica engine has its own translog (`res_translog`), and
+  `replica_apply_step` appends the operation in Java's order on every path,
+  unless its origin is the translog. The translog holds concrete operations
+  (`translog_op_of_replica_op`, matching `Translog.Index`, `Delete`, `NoOp`);
+  the primary and no-op appends no longer write `undefined`.
+- Where a copy's engine gets the primary engine's state, at recovery's
+  tracking start and at the relocation handoff, the copy keeps the translog
+  of its `sys_replicas` entry (`replica_engine_of_primary` takes it as an
+  argument), and a promoted copy's translog becomes the primary engine's
+  (`engine_of_replica`). At recovery start that is a fresh copy's empty
+  translog, as in Java's file-based recovery, which then replays operations
+  into it; the model's copy does not replay (B11). At the handoff Java's
+  source keeps the translog its engine had as primary. The model's target
+  takes over that engine with its translog (D26), so the source's entry
+  keeps the translog of its time as a replica, and its after-write actions
+  from then stay valid. Installing the target's own engine at the handoff
+  (O6) would give both copies their Java translogs.
+- `sys_replica_after_writes aid w` is copy `aid`'s after-write action for
+  write `w`. `sys_replica_write` is the only step that applies a write on a
+  copy: it runs `w`'s own operation on a target of `w`'s live replication
+  operation, under a permit, once per copy and write, and records an action
+  whose location is the one the append used. Separate steps sync (under a
+  permit; syncs the copy's translog up to the location and marks persisted),
+  fail the sync, refresh and fail the refresh. `sys_replica_respond_success`
+  needs a finished action without failures (`after_write_may_respond`) and a
+  permit. Failure responses stay free (`sys_replication_record_failure`),
+  since a transport failure can end any request.
+- The free `sys_replica_apply aid op` is removed (D46): no copy applies an
+  operation that no primary sent.
+- The actions are cleared exactly where the replication operations are
+  (crash, takeover by a new primary, store recovery), since each belongs to
+  its write's live operation.
+
+The plan's event lemma (`system_step_replica_success_event`) became the
+second half of the invariant `system_replica_after_writes_ok`: a copy is
+replicated for a live write only with a finished action. With the first
+half (an action exists only for a live write, its copy has processed the
+write, and the operation is in the copy's translog, synced once a REQUEST
+action has synced) this gives the event form on reachable states, and the
+state form is what `acked_write_durable_on_replicas` needs. Limits that
+belong to other gaps: the replica's `needs_refresh` is free and its refresh
+only clears the flag, since the model has no replica searcher (A8, B18);
+the sync marks persisted at the processed checkpoint (B19); and the
+tracker takes processed checkpoints, where a Java replica reports its
+persisted one (`IndexShard.getLocalCheckpoint:3452-3453`, B14).
+
+## D51 — A5 closed after M100; the primary's location moves to A7, crash restore to A6
+
+(Agent, M100, unattended, D16.) A5's fill is in place: every engine has a
+translog in its record, written in Java's order (primary since M75,
+replicas since M100); replica apply and after-write are System steps on
+the write's own operation; and a replica's success is gated on that copy's
+after-write. On reachable states alone, every copy an acked write's
+operation targeted finished its own after-write for the write, and under
+REQUEST holds the write's operation at a synced location of its translog,
+or it was removed from the in-sync set and stays out of it
+(`acked_write_durable_on_replicas`). The witness
+`a5_replica_durability_witness` shows that under REQUEST a copy cannot
+answer before its sync, so the write cannot be acked, and that after the
+sync, the answer and the ack the copy holds the write durably. What is left
+needs parts of other gaps: the primary's after-write location is still a
+free step argument (A7); restoring a crashed copy from its synced
+translog is crash recovery (A6); refresh on replicas is A8 and B18; the
+recovery target's own translog is B11, and the relocation source's follows
+D26 (O6); and persisted checkpoints are B14 and B19. This is the same
+pattern as D49.

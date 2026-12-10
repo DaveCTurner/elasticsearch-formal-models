@@ -91,6 +91,7 @@ record system_state =
   sys_msu :: max_seq_no_of_updates
   sys_durability :: translog_durability
   sys_after_write :: "after_write_action option"
+  sys_replica_after_writes :: "allocation_id \<Rightarrow> write_receipt \<rightharpoonup> after_write_action"
   sys_accepted_writes :: "write_receipt set"
   sys_acked_writes :: "write_receipt set"
   sys_refreshed_writes :: "write_receipt set"
@@ -129,6 +130,7 @@ definition system_initial ::
        sys_msu          = msu_initial,
        sys_durability   = Durability_async,
        sys_after_write  = None,
+       sys_replica_after_writes = (\<lambda>_. Map.empty),
        sys_accepted_writes = {},
        sys_acked_writes = {},
        sys_refreshed_writes = {},
@@ -956,6 +958,11 @@ lemma system_apply_primary_write_preserves_durability:
   "sys_durability (system_apply_primary_write req pt st) = sys_durability st"
   by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
 
+lemma system_apply_primary_write_preserves_replica_after_writes:
+  "sys_replica_after_writes (system_apply_primary_write req pt st) =
+     sys_replica_after_writes st"
+  by (simp add: system_apply_primary_write_def Let_def split: prod.splits)
+
 text \<open>
   M88 (FIDELITY_GAPS A5): replica permit acquire runs term check then GCP/MSU
   side effects before engine apply (\<^verbatim>\<open>innerAcquireReplicaOperationPermit\<close>).
@@ -1037,6 +1044,17 @@ lemma system_apply_replica_permit_keeps_replica_lcp:
      res_lcp (sys_replicas st aid')"
   by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
 
+lemma system_apply_replica_permit_keeps_replica_translog:
+  "res_translog (sys_replicas (snd (system_apply_replica_permit aid op_term gcp msu_marker st))
+                   aid') =
+     res_translog (sys_replicas st aid')"
+  by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
+
+lemma system_apply_replica_permit_preserves_replica_after_writes:
+  "sys_replica_after_writes (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_replica_after_writes st"
+  by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
+
 text \<open>
   The replication group sampled after a primary op
   (\<^verbatim>\<open>ReplicationGroup\<close>, \<^verbatim>\<open>ReplicationOperation.handlePrimaryResult\<close>):
@@ -1090,8 +1108,9 @@ definition replica_op_of_receipt :: "write_receipt \<Rightarrow> replica_operati
 text \<open>
   M94: the engine a promoted copy brings to the primary role. In Java it is
   the same \<^verbatim>\<open>InternalEngine\<close>: its live version map, checkpoint tracker,
-  Lucene store and max-seqno-of-updates carry over. Replica engines have no
-  translog, auto-id clock or translog location yet (FIDELITY_GAPS A5, B2).
+  Lucene store, translog (M100) and max-seqno-of-updates carry over. Replica
+  engines have no auto-id clock or last translog location yet (FIDELITY_GAPS
+  B2).
 \<close>
 
 definition engine_of_replica :: "replica_engine_state \<Rightarrow> primary_engine_state" where
@@ -1101,7 +1120,7 @@ definition engine_of_replica :: "replica_engine_state \<Rightarrow> primary_engi
        pes_lcp               = res_lcp res,
        pes_auto_id           = auto_id_initial,
        pes_lucene            = res_lucene res,
-       pes_translog          = translog_initial,
+       pes_translog          = res_translog res,
        pes_msu               = res_msu res,
        pes_last_translog_loc = None
      \<rparr>"
@@ -1137,6 +1156,7 @@ definition system_hand_over_primary ::
        sys_held_doc_ids := {},
        sys_realtime := realtime_get_initial,
        sys_after_write := None,
+       sys_replica_after_writes := (\<lambda>_. Map.empty),
        sys_replications := Map.empty,
        sys_accepted_writes := {},
        sys_acked_writes := {},
@@ -1182,6 +1202,7 @@ definition system_recover_from_store :: "allocation_id \<Rightarrow> system_stat
        sys_msu := msu_initial,
        sys_baseline := empty_store_baseline,
        sys_after_write := None,
+       sys_replica_after_writes := (\<lambda>_. Map.empty),
        sys_replications := Map.empty,
        sys_accepted_writes := {},
        sys_acked_writes := {},
@@ -1225,18 +1246,29 @@ text \<open>
   listeners, the write history and the operation term carry over. A relocation
   does not change the primary term.
   The target has its own operation permits, uid locks and no promotion state.
+
+  M100: a copy's translog belongs to the copy, and only its own writes append
+  to it. Where the model gives a copy the primary engine's state (here and at
+  recovery start), the copy keeps the translog of its entry in
+  \<open>sys_replicas\<close>. At recovery start that is a fresh copy's empty translog, as
+  in Java's file-based recovery (which then replays operations into it,
+  FIDELITY_GAPS B11). Java's relocation source keeps the translog its engine
+  had as primary; here that translog stays with the primary engine, which the
+  target takes over (D26), so the source's entry keeps the translog of its
+  time as a replica (O6).
 \<close>
 
 definition replica_engine_of_primary ::
-  "primary_engine_state \<Rightarrow> seq_no \<Rightarrow> replica_engine_state"
+  "primary_engine_state \<Rightarrow> seq_no \<Rightarrow> translog \<Rightarrow> replica_engine_state"
   where
-  "replica_engine_of_primary pes gcp =
+  "replica_engine_of_primary pes gcp tr =
      \<lparr>
        res_version_map       = pes_version_map pes,
        res_lcp               = pes_lcp pes,
        res_msu               = pes_msu pes,
        res_global_checkpoint = gcp,
-       res_lucene            = pes_lucene pes
+       res_lucene            = pes_lucene pes,
+       res_translog          = tr
      \<rparr>"
 
 definition system_complete_relocation_handoff ::
@@ -1247,12 +1279,35 @@ definition system_complete_relocation_handoff ::
        sys_primary_aid := Some target,
        sys_tracker := activate_with_primary_context (sys_tracker st),
        sys_replicas := (sys_replicas st)(source :=
-         replica_engine_of_primary (sys_primary st) (rt_global_checkpoint (sys_tracker st))),
+         replica_engine_of_primary (sys_primary st) (rt_global_checkpoint (sys_tracker st))
+           (res_translog (sys_replicas st source))),
        sys_permits := operation_permits_initial,
        sys_promotion := None,
        sys_relocation := None,
        sys_held_doc_ids := {}
      \<rparr>"
+
+text \<open>
+  M100: a copy's part of a write's replication. The copy applies the write's
+  own operation (\<^verbatim>\<open>InternalEngine.index\<close> or \<^verbatim>\<open>delete\<close> with origin REPLICA),
+  which appends it to the copy's translog, and starts its own after-write
+  action for the write (\<^verbatim>\<open>WriteReplicaResult.runPostReplicaActions\<close>,
+  \<^verbatim>\<open>TransportWriteAction.java:349-365\<close>). The action samples the durability,
+  takes the op's translog location (\<^verbatim>\<open>:416-439\<close>), and has run its core part
+  (\<^verbatim>\<open>run()\<close>, \<^verbatim>\<open>:459-467\<close>). Whether the request asks for a refresh is a free
+  argument, as on the primary (FIDELITY_GAPS A8). The copy answers only when
+  the action lets it (\<^verbatim>\<open>maybeFinish\<close>, \<^verbatim>\<open>:442-457\<close>).
+\<close>
+
+definition replica_write_after_write ::
+  "write_receipt \<Rightarrow> bool \<Rightarrow> translog_durability \<Rightarrow> replica_engine_state \<Rightarrow>
+     after_write_action"
+  where
+  "replica_write_after_write w needs_refresh durability e =
+     after_write_finish_core
+       (after_write_initial durability
+          (replica_translog_location (replica_op_of_receipt w) e) needs_refresh
+          (res_translog (snd (replica_apply_step (replica_op_of_receipt w) e))))"
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
   sys_mark_primary_applied:
@@ -1305,7 +1360,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      system_step st
        (st\<lparr>sys_tracker := tracker',
            sys_replicas := (sys_replicas st)(aid :=
-             replica_engine_of_primary (sys_primary st) (rt_global_checkpoint (sys_tracker st))),
+             replica_engine_of_primary (sys_primary st) (rt_global_checkpoint (sys_tracker st))
+               (res_translog (sys_replicas st aid))),
            sys_recoveries := (sys_recoveries st)(aid \<mapsto> rr\<lparr>prc_phase := Recovery_tracked\<rparr>)\<rparr>)"
 | sys_recovery_mark_in_sync:
     "sys_recoveries st aid = Some rr \<Longrightarrow>
@@ -1559,6 +1615,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
          sys_held_doc_ids := {},
          sys_realtime     := realtime_get_initial,
          sys_replications := Map.empty,
+         sys_replica_after_writes := (\<lambda>_. Map.empty),
          sys_accepted_writes := {},
          sys_acked_writes := {},
          sys_refreshed_writes := {},
@@ -1656,22 +1713,53 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_replica_permit_acquire:
     "system_apply_replica_permit aid op_term gcp msu_marker st = (outcome, st') \<Longrightarrow>
      system_step st st'"
-| sys_replica_apply:
-    "op_active (sys_permits st) > 0 \<Longrightarrow>
-     system_step st
-       (st\<lparr>sys_replicas :=
-             (sys_replicas st)(aid := snd (replica_apply_step op (sys_replicas st aid)))\<rparr>)"
-| sys_replica_apply_success:
+| sys_replica_write:
     "op_active (sys_permits st) > 0 \<Longrightarrow>
      sys_replications st w = Some rop \<Longrightarrow>
-     record_replica_response aid Replica_success rop = Some rop' \<Longrightarrow>
+     aid \<in> rop_targets rop \<Longrightarrow>
+     sys_replica_after_writes st aid w = None \<Longrightarrow>
      system_step st
-       (st\<lparr>
-          sys_replicas :=
-            (sys_replicas st)(aid :=
-               snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas st aid))),
-          sys_replications := (sys_replications st)(w \<mapsto> rop')
-        \<rparr>)"
+       (st\<lparr>sys_replicas := (sys_replicas st)(aid :=
+             snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas st aid))),
+           sys_replica_after_writes := (sys_replica_after_writes st)(aid :=
+             (sys_replica_after_writes st aid)(w \<mapsto>
+               replica_write_after_write w needs_refresh (sys_durability st)
+                 (sys_replicas st aid)))\<rparr>)"
+| sys_replica_after_write_sync:
+    "op_active (sys_permits st) > 0 \<Longrightarrow>
+     sys_replica_after_writes st aid w = Some awa \<Longrightarrow>
+     awa_sync_pending awa \<Longrightarrow>
+     awa_location awa = Some loc \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_replicas := (sys_replicas st)(aid :=
+             replica_sync_translog loc (sys_replicas st aid)),
+           sys_replica_after_writes := (sys_replica_after_writes st)(aid :=
+             (sys_replica_after_writes st aid)(w \<mapsto> sync_after_write awa))\<rparr>)"
+| sys_replica_after_write_sync_fail:
+    "sys_replica_after_writes st aid w = Some awa \<Longrightarrow>
+     awa_sync_pending awa \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_replica_after_writes := (sys_replica_after_writes st)(aid :=
+             (sys_replica_after_writes st aid)(w \<mapsto> sync_after_write_fail awa))\<rparr>)"
+| sys_replica_after_write_refresh:
+    "sys_replica_after_writes st aid w = Some awa \<Longrightarrow>
+     awa_refresh_pending awa \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_replica_after_writes := (sys_replica_after_writes st)(aid :=
+             (sys_replica_after_writes st aid)(w \<mapsto> after_write_finish_refresh awa))\<rparr>)"
+| sys_replica_after_write_refresh_fail:
+    "sys_replica_after_writes st aid w = Some awa \<Longrightarrow>
+     awa_refresh_pending awa \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_replica_after_writes := (sys_replica_after_writes st)(aid :=
+             (sys_replica_after_writes st aid)(w \<mapsto> after_write_fail_refresh awa))\<rparr>)"
+| sys_replica_respond_success:
+    "op_active (sys_permits st) > 0 \<Longrightarrow>
+     sys_replications st w = Some rop \<Longrightarrow>
+     sys_replica_after_writes st aid w = Some awa \<Longrightarrow>
+     after_write_may_respond awa \<Longrightarrow>
+     record_replica_response aid Replica_success rop = Some rop' \<Longrightarrow>
+     system_step st (st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> rop')\<rparr>)"
 | sys_replication_record_failure:
     "sys_replications st w = Some rop \<Longrightarrow>
      record_replica_response aid Replica_failure rop = Some rop' \<Longrightarrow>
@@ -2424,10 +2512,10 @@ next
     using sys_ack_write inv
     by (auto simp: system_write_receipts_ok_def system_realtime_get_def)
 next
-  case (sys_replica_apply_success w rop aid rop')
+  case (sys_replica_respond_success w rop aid awa rop')
   then have "w \<in> dom (sys_replications st)" by auto
   then show ?thesis
-    using sys_replica_apply_success inv
+    using sys_replica_respond_success inv
     by (auto simp: system_write_receipts_ok_def system_realtime_get_def)
 next
   case (sys_replication_record_failure w rop aid rop')
@@ -3766,10 +3854,671 @@ proof -
                   copy_has_processed_def)
 qed
 
+lemma system_replication_ok_processed_mono:
+  assumes inv: "system_replication_ok st"
+    and ops': "sys_replications st' = sys_replications st"
+    and acked': "sys_acked_writes st' = sys_acked_writes st"
+    and retired': "sys_retired_allocations st' = sys_retired_allocations st"
+    and in_sync': "rt_in_sync (sys_tracker st') = rt_in_sync (sys_tracker st)"
+    and mono: "\<And>a w. copy_has_processed st a w \<Longrightarrow> copy_has_processed st' a w"
+  shows "system_replication_ok st'"
+proof -
+  have ok': "replication_copies_ok st' w r" if "sys_replications st' w = Some r" for w r
+  proof -
+    from that ops' inv have ok: "replication_copies_ok st w r"
+      by (simp add: system_replication_ok_def)
+    have ret: "sys_retired_allocations st \<subseteq> sys_retired_allocations st'"
+      using retired' by simp
+    from ok mono ret show ?thesis by (rule replication_copies_ok_mono)
+  qed
+  with inv ops' acked' retired' in_sync' show ?thesis
+    by (auto simp: system_replication_ok_def)
+qed
+
+subsection \<open>Replica translogs and after-write actions (M100, FIDELITY_GAPS A5)\<close>
+
+text \<open>
+  A copy's after-write record for a write belongs to the write's live
+  operation, and the copy has processed the write's seqno. The write's op is
+  in the copy's translog at the record's location, below the translog's next
+  offset, and once a REQUEST record's sync has finished without failure that
+  location is synced. A copy is recorded as replicated for a write only with a
+  finished record (\<open>after_write_may_respond\<close>).
+\<close>
+
+definition replica_write_logged ::
+  "replica_engine_state \<Rightarrow> write_receipt \<Rightarrow> after_write_action \<Rightarrow> bool"
+  where
+  "replica_write_logged e w awa \<longleftrightarrow>
+     (\<exists>loc. awa_location awa = Some loc
+        \<and> tl_ops (res_translog e) loc = Some (translog_op_of_replica_op (replica_op_of_receipt w))
+        \<and> tl_offset loc < tl_next_offset (res_translog e)
+        \<and> (awa_durability awa = Durability_request \<and> \<not> awa_sync_pending awa
+             \<and> \<not> awa_sync_failed awa
+           \<longrightarrow> translog_synced_covers (res_translog e) loc))"
+
+definition system_replica_after_writes_ok :: "system_state \<Rightarrow> bool" where
+  "system_replica_after_writes_ok st \<longleftrightarrow>
+     (\<forall>aid w awa. sys_replica_after_writes st aid w = Some awa \<longrightarrow>
+        w \<in> dom (sys_replications st)
+        \<and> copy_has_processed st aid w
+        \<and> replica_write_logged (sys_replicas st aid) w awa)
+     \<and> (\<forall>w rop aid. sys_replications st w = Some rop \<longrightarrow>
+          rop_copies rop aid = Some Copy_replicated \<longrightarrow>
+          (\<exists>awa. sys_replica_after_writes st aid w = Some awa \<and> after_write_may_respond awa))"
+
+lemma system_replica_after_writes_okD:
+  assumes "system_replica_after_writes_ok st"
+  shows "sys_replica_after_writes st aid w = Some awa \<Longrightarrow> w \<in> dom (sys_replications st)"
+    and "sys_replica_after_writes st aid w = Some awa \<Longrightarrow> copy_has_processed st aid w"
+    and "sys_replica_after_writes st aid w = Some awa \<Longrightarrow>
+           replica_write_logged (sys_replicas st aid) w awa"
+    and "sys_replications st w = Some rop \<Longrightarrow> rop_copies rop aid = Some Copy_replicated \<Longrightarrow>
+           \<exists>awa. sys_replica_after_writes st aid w = Some awa \<and> after_write_may_respond awa"
+  using assms unfolding system_replica_after_writes_ok_def by blast+
+
+lemma system_replica_after_writes_okI:
+  assumes "\<And>aid w awa. sys_replica_after_writes st aid w = Some awa \<Longrightarrow>
+             w \<in> dom (sys_replications st) \<and> copy_has_processed st aid w
+             \<and> replica_write_logged (sys_replicas st aid) w awa"
+    and "\<And>w rop aid. sys_replications st w = Some rop \<Longrightarrow>
+           rop_copies rop aid = Some Copy_replicated \<Longrightarrow>
+           \<exists>awa. sys_replica_after_writes st aid w = Some awa \<and> after_write_may_respond awa"
+  shows "system_replica_after_writes_ok st"
+  using assms unfolding system_replica_after_writes_ok_def by blast
+
+lemma system_replica_after_writes_initial:
+  "system_replica_after_writes_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_replica_after_writes_ok_def system_initial_def)
+
+text \<open>
+  The record a copy's write step creates: the op sits at the record's location
+  in the copy's new translog, below its next offset.
+\<close>
+
+lemma replica_write_after_write_logged:
+  "replica_write_logged (snd (replica_apply_step (replica_op_of_receipt w) e)) w
+     (replica_write_after_write w needs_refresh durability e)"
+proof -
+  let ?op = "replica_op_of_receipt w"
+  let ?loc = "Translog_location (tl_generation (res_translog e)) (tl_next_offset (res_translog e)) 1"
+  have origin: "\<not> origin_is_from_translog (ro_origin ?op)"
+    by (simp add: replica_op_of_receipt_def origin_is_from_translog_def)
+  have loc: "replica_translog_location ?op e = Some ?loc"
+    using origin by (rule replica_translog_location_Some)
+  show ?thesis
+    using loc replica_apply_step_translog_fields[OF origin, of e]
+    by (simp add: replica_write_logged_def replica_write_after_write_def after_write_initial_def
+                  after_write_finish_core_def needs_request_sync_def)
+qed
+
+text \<open>
+  Appending at the next offset leaves every entry below it in place, and keeps
+  the synced frontier.
+\<close>
+
+lemma replica_write_keeps_logged:
+  assumes "replica_write_logged e w0 awa"
+  shows "replica_write_logged (snd (replica_apply_step (replica_op_of_receipt w) e)) w0 awa"
+proof -
+  let ?op = "replica_op_of_receipt w"
+  have origin: "\<not> origin_is_from_translog (ro_origin ?op)"
+    by (simp add: replica_op_of_receipt_def origin_is_from_translog_def)
+  from assms obtain loc where loc: "awa_location awa = Some loc"
+    and op: "tl_ops (res_translog e) loc =
+               Some (translog_op_of_replica_op (replica_op_of_receipt w0))"
+    and below: "tl_offset loc < tl_next_offset (res_translog e)"
+    and synced: "awa_durability awa = Durability_request \<and> \<not> awa_sync_pending awa
+                   \<and> \<not> awa_sync_failed awa
+                 \<longrightarrow> translog_synced_covers (res_translog e) loc"
+    by (auto simp: replica_write_logged_def)
+  have ne: "loc \<noteq> Translog_location (tl_generation (res_translog e))
+                     (tl_next_offset (res_translog e)) 1"
+    using below by auto
+  note fields = replica_apply_step_translog_fields[OF origin, of e]
+  show ?thesis
+    unfolding replica_write_logged_def
+  proof (intro exI conjI impI)
+    show "awa_location awa = Some loc" by (rule loc)
+    show "tl_ops (res_translog (snd (replica_apply_step ?op e))) loc =
+            Some (translog_op_of_replica_op (replica_op_of_receipt w0))"
+      using fields(1) ne op by simp
+    show "tl_offset loc < tl_next_offset (res_translog (snd (replica_apply_step ?op e)))"
+      using fields(2) below by simp
+    show "translog_synced_covers (res_translog (snd (replica_apply_step ?op e))) loc"
+      if "awa_durability awa = Durability_request \<and> \<not> awa_sync_pending awa
+            \<and> \<not> awa_sync_failed awa"
+      using that synced fields(4) by (simp add: translog_synced_covers_def)
+  qed
+qed
+
+lemma replica_sync_keeps_logged:
+  assumes "replica_write_logged e w0 awa"
+  shows "replica_write_logged (replica_sync_translog loc' e) w0 awa"
+  using assms
+  by (auto simp: replica_write_logged_def intro: translog_sync_keeps_covers)
+
+lemma replica_sync_logs_synced:
+  assumes "replica_write_logged e w awa"
+    and "awa_location awa = Some loc"
+  shows "replica_write_logged (replica_sync_translog loc e) w (sync_after_write awa)"
+proof -
+  from assms obtain op where op: "tl_ops (res_translog e) loc = Some op"
+    and logged: "replica_write_logged e w awa"
+    by (auto simp: replica_write_logged_def)
+  have covers: "translog_synced_covers (translog_sync_up_to loc (res_translog e)) loc"
+    using op by (rule translog_sync_up_to_covers)
+  show ?thesis
+    using assms covers
+    by (auto simp: replica_write_logged_def sync_after_write_def)
+qed
+
+lemma replica_write_logged_flags:
+  assumes "replica_write_logged e w awa"
+    and "awa_location awa' = awa_location awa"
+    and "awa_durability awa' = awa_durability awa"
+    and "awa_durability awa' = Durability_request \<and> \<not> awa_sync_pending awa'
+           \<and> \<not> awa_sync_failed awa'
+         \<longrightarrow> \<not> awa_sync_pending awa \<and> \<not> awa_sync_failed awa"
+  shows "replica_write_logged e w awa'"
+  using assms by (auto simp: replica_write_logged_def)
+
+lemma system_replica_after_writes_update_record:
+  assumes inv: "system_replica_after_writes_ok st"
+    and awa: "sys_replica_after_writes st aid w = Some awa"
+    and unfinished: "\<not> after_write_may_respond awa"
+    and records': "sys_replica_after_writes st' =
+                     (sys_replica_after_writes st)(aid :=
+                       (sys_replica_after_writes st aid)(w \<mapsto> awa'))"
+    and ops': "sys_replications st' = sys_replications st"
+    and replicas': "sys_replicas st' = sys_replicas st"
+    and logged: "replica_write_logged (sys_replicas st aid) w awa \<Longrightarrow>
+                   replica_write_logged (sys_replicas st aid) w awa'"
+  shows "system_replica_after_writes_ok st'"
+proof (rule system_replica_after_writes_okI)
+  fix a w0 awa0
+  assume r: "sys_replica_after_writes st' a w0 = Some awa0"
+  show "w0 \<in> dom (sys_replications st') \<and> copy_has_processed st' a w0
+          \<and> replica_write_logged (sys_replicas st' a) w0 awa0"
+  proof (cases "a = aid \<and> w0 = w")
+    case True
+    with r records' have awa0: "awa0 = awa'" by simp
+    note old = system_replica_after_writes_okD(1-3)[OF inv awa]
+    with True awa0 ops' replicas' logged[OF old(3)] show ?thesis
+      by (simp add: copy_has_processed_def)
+  next
+    case False
+    with r records' have old: "sys_replica_after_writes st a w0 = Some awa0"
+      by (auto split: if_splits)
+    with system_replica_after_writes_okD(1-3)[OF inv old] ops' replicas' show ?thesis
+      by (simp add: copy_has_processed_def)
+  qed
+next
+  fix w0 r a
+  assume r: "sys_replications st' w0 = Some r" and c: "rop_copies r a = Some Copy_replicated"
+  from r ops' have "sys_replications st w0 = Some r" by simp
+  from system_replica_after_writes_okD(4)[OF inv this c] obtain awa0
+    where awa0: "sys_replica_after_writes st a w0 = Some awa0" "after_write_may_respond awa0"
+    by blast
+  with awa unfinished have "a \<noteq> aid \<or> w0 \<noteq> w" by auto
+  with awa0 records'
+  show "\<exists>awa. sys_replica_after_writes st' a w0 = Some awa \<and> after_write_may_respond awa"
+    by auto
+qed
+
+lemma system_replica_after_writes_engine_reset:
+  assumes inv: "system_replica_after_writes_ok st"
+    and wr: "system_write_receipts_ok st"
+    and pp: "system_primary_processed_ok st"
+    and records': "sys_replica_after_writes st' = sys_replica_after_writes st"
+    and ops': "sys_replications st' = sys_replications st"
+    and replicas': "sys_replicas st' = (sys_replicas st)(aid :=
+                      replica_engine_of_primary (sys_primary st) gcp
+                        (res_translog (sys_replicas st aid)))"
+  shows "system_replica_after_writes_ok st'"
+proof -
+  note D = system_replica_after_writes_okD[OF inv]
+  have processed: "copy_has_processed st' a w"
+    if r: "sys_replica_after_writes st a w = Some awa" for a w awa
+  proof (cases "a = aid")
+    case True
+    have "w \<in> sys_accepted_writes st"
+      using D(1)[OF r] wr by (auto simp: system_write_receipts_ok_def)
+    with pp have "lcp_has_processed (pes_lcp (sys_primary st)) (wr_seq_no w)"
+      by (simp add: system_primary_processed_ok_def)
+    with True replicas' show ?thesis
+      by (simp add: copy_has_processed_def replica_engine_of_primary_def)
+  next
+    case False
+    with D(2)[OF r] replicas' show ?thesis
+      by (simp add: copy_has_processed_def)
+  qed
+  have translog: "res_translog (sys_replicas st' a) = res_translog (sys_replicas st a)" for a
+    using replicas' by (simp add: replica_engine_of_primary_def)
+  have logged: "replica_write_logged (sys_replicas st' a) w awa"
+    if r: "sys_replica_after_writes st a w = Some awa" for a w awa
+    using D(3)[OF r] translog by (simp add: replica_write_logged_def)
+  show ?thesis
+  proof (rule system_replica_after_writes_okI)
+    fix a w awa
+    assume "sys_replica_after_writes st' a w = Some awa"
+    with records' have r: "sys_replica_after_writes st a w = Some awa" by simp
+    with D(1)[OF r] ops' processed[OF r] logged[OF r]
+    show "w \<in> dom (sys_replications st') \<and> copy_has_processed st' a w
+            \<and> replica_write_logged (sys_replicas st' a) w awa"
+      by simp
+  next
+    fix w rop a
+    assume r: "sys_replications st' w = Some rop" and c: "rop_copies rop a = Some Copy_replicated"
+    from r ops' have "sys_replications st w = Some rop" by simp
+    from D(4)[OF this c] records'
+    show "\<exists>awa. sys_replica_after_writes st' a w = Some awa \<and> after_write_may_respond awa"
+      by simp
+  qed
+qed
+
+lemma system_replica_after_writes_cong:
+  assumes inv: "system_replica_after_writes_ok st"
+    and "sys_replica_after_writes st' = sys_replica_after_writes st"
+    and "sys_replications st' = sys_replications st"
+    and "\<And>a. res_lcp (sys_replicas st' a) = res_lcp (sys_replicas st a)"
+    and "\<And>a. res_translog (sys_replicas st' a) = res_translog (sys_replicas st a)"
+  shows "system_replica_after_writes_ok st'"
+  using assms
+  by (simp add: system_replica_after_writes_ok_def copy_has_processed_def
+                replica_write_logged_def)
+
+lemma system_replica_after_writes_update_op:
+  assumes inv: "system_replica_after_writes_ok st"
+    and rop: "sys_replications st w = Some rop"
+    and ops': "sys_replications st' = (sys_replications st)(w \<mapsto> rop')"
+    and records': "sys_replica_after_writes st' = sys_replica_after_writes st"
+    and replicas': "sys_replicas st' = sys_replicas st"
+    and replicated: "\<And>a. rop_copies rop' a = Some Copy_replicated \<Longrightarrow>
+                       rop_copies rop a = Some Copy_replicated
+                       \<or> (\<exists>awa. sys_replica_after_writes st a w = Some awa
+                              \<and> after_write_may_respond awa)"
+  shows "system_replica_after_writes_ok st'"
+proof (rule system_replica_after_writes_okI)
+  fix a w0 awa
+  assume "sys_replica_after_writes st' a w0 = Some awa"
+  with records' have r: "sys_replica_after_writes st a w0 = Some awa" by simp
+  note old = system_replica_after_writes_okD(1-3)[OF inv r]
+  with rop ops' replicas'
+  show "w0 \<in> dom (sys_replications st') \<and> copy_has_processed st' a w0
+          \<and> replica_write_logged (sys_replicas st' a) w0 awa"
+    by (auto simp: copy_has_processed_def)
+next
+  fix w0 r a
+  assume r: "sys_replications st' w0 = Some r" and c: "rop_copies r a = Some Copy_replicated"
+  show "\<exists>awa. sys_replica_after_writes st' a w0 = Some awa \<and> after_write_may_respond awa"
+  proof (cases "w0 = w")
+    case True
+    with r ops' have "r = rop'" by simp
+    with c replicated
+    have "rop_copies rop a = Some Copy_replicated
+          \<or> (\<exists>awa. sys_replica_after_writes st a w = Some awa \<and> after_write_may_respond awa)"
+      by simp
+    then show ?thesis
+    proof
+      assume "rop_copies rop a = Some Copy_replicated"
+      from system_replica_after_writes_okD(4)[OF inv rop this] True records' show ?thesis
+        by simp
+    next
+      assume "\<exists>awa. sys_replica_after_writes st a w = Some awa \<and> after_write_may_respond awa"
+      with True records' show ?thesis by simp
+    qed
+  next
+    case False
+    with r ops' have "sys_replications st w0 = Some r" by simp
+    from system_replica_after_writes_okD(4)[OF inv this c] records' show ?thesis by simp
+  qed
+qed
+
+lemma system_step_preserves_replica_after_writes:
+  assumes inv: "system_replica_after_writes_ok st"
+    and wr: "system_write_receipts_ok st"
+    and pp: "system_primary_processed_ok st"
+    and step: "system_step st st'"
+  shows "system_replica_after_writes_ok st'"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_mark_primary_applied w)
+  let ?rop = "mark_primary_applied (system_replication_targets st)
+                (system_unavailable_in_sync st) replication_operation_initial"
+  have st': "st' = st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> ?rop)\<rparr>"
+    using sys_mark_primary_applied by simp
+  have fresh: "rop_copies ?rop a \<noteq> Some Copy_replicated" for a
+    by (simp add: mark_primary_applied_fields)
+  note D = system_replica_after_writes_okD[OF inv]
+  show ?thesis
+  proof (rule system_replica_after_writes_okI)
+    fix a w0 awa
+    assume "sys_replica_after_writes st' a w0 = Some awa"
+    with st' have r0: "sys_replica_after_writes st a w0 = Some awa" by simp
+    with D(1-3)[OF r0] st'
+    show "w0 \<in> dom (sys_replications st') \<and> copy_has_processed st' a w0
+            \<and> replica_write_logged (sys_replicas st' a) w0 awa"
+      by (auto simp: copy_has_processed_def)
+  next
+    fix w0 r a
+    assume r: "sys_replications st' w0 = Some r" and c: "rop_copies r a = Some Copy_replicated"
+    have "w0 \<noteq> w"
+    proof
+      assume "w0 = w"
+      with r st' have "r = ?rop" by simp
+      with c fresh show False by simp
+    qed
+    with r st' have "sys_replications st w0 = Some r" by simp
+    from D(4)[OF this c] st'
+    show "\<exists>awa. sys_replica_after_writes st' a w0 = Some awa \<and> after_write_may_respond awa"
+      by simp
+  qed
+next
+  case (sys_replica_write w rop aid needs_refresh)
+  let ?e = "sys_replicas st aid"
+  let ?e' = "snd (replica_apply_step (replica_op_of_receipt w) ?e)"
+  let ?awa = "replica_write_after_write w needs_refresh (sys_durability st) ?e"
+  have st': "st' = st\<lparr>sys_replicas := (sys_replicas st)(aid := ?e'),
+                      sys_replica_after_writes := (sys_replica_after_writes st)(aid :=
+                        (sys_replica_after_writes st aid)(w \<mapsto> ?awa))\<rparr>"
+    and rop: "sys_replications st w = Some rop"
+    and none: "sys_replica_after_writes st aid w = None"
+    using sys_replica_write by simp_all
+  have records: "sys_replica_after_writes st' a w0 = Some awa \<Longrightarrow>
+                   (a = aid \<and> w0 = w \<and> awa = ?awa) \<or>
+                   ((a \<noteq> aid \<or> w0 \<noteq> w) \<and> sys_replica_after_writes st a w0 = Some awa)"
+    for a w0 awa
+    using st' by (auto split: if_splits)
+  have processed_new: "copy_has_processed st' aid w"
+    using st' replica_apply_step_processes_op[of "replica_op_of_receipt w" ?e]
+    by (simp add: copy_has_processed_def replica_op_of_receipt_def)
+  have mono: "copy_has_processed st a w0 \<Longrightarrow> copy_has_processed st' a w0" for a w0
+    using st' by (auto simp: copy_has_processed_def replica_apply_step_keeps_processed)
+  note D = system_replica_after_writes_okD[OF inv]
+  show ?thesis
+  proof (rule system_replica_after_writes_okI)
+    fix a w0 awa
+    assume r: "sys_replica_after_writes st' a w0 = Some awa"
+    show "w0 \<in> dom (sys_replications st') \<and> copy_has_processed st' a w0
+            \<and> replica_write_logged (sys_replicas st' a) w0 awa"
+    proof (cases "a = aid \<and> w0 = w")
+      case True
+      with r st' have "awa = ?awa" by simp
+      with True rop st' processed_new show ?thesis
+        using replica_write_after_write_logged[of w ?e needs_refresh "sys_durability st"]
+        by auto
+    next
+      case False
+      with records[OF r] have old: "sys_replica_after_writes st a w0 = Some awa" by auto
+      show ?thesis
+        using D(1-3)[OF old] st' mono[OF D(2)[OF old]]
+              replica_write_keeps_logged[OF D(3)[OF old], of w]
+        by auto
+    qed
+  next
+    fix w0 r a
+    assume r: "sys_replications st' w0 = Some r" and c: "rop_copies r a = Some Copy_replicated"
+    from r st' have "sys_replications st w0 = Some r" by simp
+    from D(4)[OF this c] obtain awa where awa: "sys_replica_after_writes st a w0 = Some awa"
+      "after_write_may_respond awa"
+      by blast
+    with none have "a \<noteq> aid \<or> w0 \<noteq> w" by auto
+    with awa st'
+    show "\<exists>awa. sys_replica_after_writes st' a w0 = Some awa \<and> after_write_may_respond awa"
+      by auto
+  qed
+next
+  case (sys_replica_after_write_sync aid w awa loc)
+  let ?e = "sys_replicas st aid"
+  have st': "st' = st\<lparr>sys_replicas := (sys_replicas st)(aid := replica_sync_translog loc ?e),
+                      sys_replica_after_writes := (sys_replica_after_writes st)(aid :=
+                        (sys_replica_after_writes st aid)(w \<mapsto> sync_after_write awa))\<rparr>"
+    and awa: "sys_replica_after_writes st aid w = Some awa"
+    and pending: "awa_sync_pending awa"
+    and loc: "awa_location awa = Some loc"
+    using sys_replica_after_write_sync by simp_all
+  have processed: "copy_has_processed st' a w0 \<longleftrightarrow> copy_has_processed st a w0" for a w0
+    using st' by (simp add: copy_has_processed_def)
+  note D = system_replica_after_writes_okD[OF inv]
+  show ?thesis
+  proof (rule system_replica_after_writes_okI)
+    fix a w0 awa0
+    assume r: "sys_replica_after_writes st' a w0 = Some awa0"
+    show "w0 \<in> dom (sys_replications st') \<and> copy_has_processed st' a w0
+            \<and> replica_write_logged (sys_replicas st' a) w0 awa0"
+    proof (cases "a = aid \<and> w0 = w")
+      case True
+      with r st' have awa0: "awa0 = sync_after_write awa" by simp
+      show ?thesis
+        using True awa0 st' processed D(1-2)[OF awa]
+              replica_sync_logs_synced[OF D(3)[OF awa] loc]
+        by auto
+    next
+      case False
+      with r st' have old: "sys_replica_after_writes st a w0 = Some awa0"
+        by (auto split: if_splits)
+      show ?thesis
+        using st' processed D(1-3)[OF old] replica_sync_keeps_logged[OF D(3)[OF old], of loc]
+        by auto
+    qed
+  next
+    fix w0 r a
+    assume r: "sys_replications st' w0 = Some r" and c: "rop_copies r a = Some Copy_replicated"
+    from r st' have "sys_replications st w0 = Some r" by simp
+    from D(4)[OF this c] obtain awa0 where awa0: "sys_replica_after_writes st a w0 = Some awa0"
+      "after_write_may_respond awa0"
+      by blast
+    have "a \<noteq> aid \<or> w0 \<noteq> w"
+    proof (rule ccontr)
+      assume "\<not> (a \<noteq> aid \<or> w0 \<noteq> w)"
+      with awa awa0 have "after_write_may_respond awa" by auto
+      with pending show False
+        by (simp add: after_write_may_respond_def after_write_pending_count_def)
+    qed
+    with awa0 st'
+    show "\<exists>awa. sys_replica_after_writes st' a w0 = Some awa \<and> after_write_may_respond awa"
+      by auto
+  qed
+next
+  case (sys_replica_after_write_sync_fail aid w awa)
+  have awa: "sys_replica_after_writes st aid w = Some awa"
+    and pending: "awa_sync_pending awa"
+    using sys_replica_after_write_sync_fail by simp_all
+  have unfinished: "\<not> after_write_may_respond awa"
+    using pending by (simp add: after_write_may_respond_def after_write_pending_count_def)
+  show ?thesis
+    using inv awa unfinished
+  proof (rule system_replica_after_writes_update_record)
+    show "replica_write_logged (sys_replicas st aid) w (sync_after_write_fail awa)"
+      if "replica_write_logged (sys_replicas st aid) w awa"
+      using that
+      by (rule replica_write_logged_flags) (simp_all add: sync_after_write_fail_def)
+  qed (use sys_replica_after_write_sync_fail in simp_all)
+next
+  case (sys_replica_after_write_refresh aid w awa)
+  have awa: "sys_replica_after_writes st aid w = Some awa"
+    and pending: "awa_refresh_pending awa"
+    using sys_replica_after_write_refresh by simp_all
+  have unfinished: "\<not> after_write_may_respond awa"
+    using pending by (simp add: after_write_may_respond_def after_write_pending_count_def)
+  show ?thesis
+    using inv awa unfinished
+  proof (rule system_replica_after_writes_update_record)
+    show "replica_write_logged (sys_replicas st aid) w (after_write_finish_refresh awa)"
+      if "replica_write_logged (sys_replicas st aid) w awa"
+      using that
+      by (rule replica_write_logged_flags) (simp_all add: after_write_finish_refresh_def)
+  qed (use sys_replica_after_write_refresh in simp_all)
+next
+  case (sys_replica_after_write_refresh_fail aid w awa)
+  have awa: "sys_replica_after_writes st aid w = Some awa"
+    and pending: "awa_refresh_pending awa"
+    using sys_replica_after_write_refresh_fail by simp_all
+  have unfinished: "\<not> after_write_may_respond awa"
+    using pending by (simp add: after_write_may_respond_def after_write_pending_count_def)
+  show ?thesis
+    using inv awa unfinished
+  proof (rule system_replica_after_writes_update_record)
+    show "replica_write_logged (sys_replicas st aid) w (after_write_fail_refresh awa)"
+      if "replica_write_logged (sys_replicas st aid) w awa"
+      using that
+      by (rule replica_write_logged_flags) (simp_all add: after_write_fail_refresh_def)
+  qed (use sys_replica_after_write_refresh_fail in simp_all)
+next
+  case (sys_replica_respond_success w rop aid awa rop')
+  have rop: "sys_replications st w = Some rop"
+    and awa: "sys_replica_after_writes st aid w = Some awa"
+    and finished: "after_write_may_respond awa"
+    and rec: "record_replica_response aid Replica_success rop = Some rop'"
+    using sys_replica_respond_success by simp_all
+  have others: "rop_copies rop' a = rop_copies rop a" if "a \<noteq> aid" for a
+    using rec that by (auto simp: record_replica_response_Some)
+  show ?thesis
+    using inv rop
+  proof (rule system_replica_after_writes_update_op)
+    show "rop_copies rop a = Some Copy_replicated
+          \<or> (\<exists>awa. sys_replica_after_writes st a w = Some awa \<and> after_write_may_respond awa)"
+      if "rop_copies rop' a = Some Copy_replicated" for a
+    proof (cases "a = aid")
+      case True
+      with awa finished show ?thesis by auto
+    next
+      case False
+      with that others show ?thesis by simp
+    qed
+  qed (use sys_replica_respond_success in simp_all)
+next
+  case (sys_replication_record_failure w rop aid rop')
+  then have rop: "sys_replications st w = Some rop"
+    and rec: "record_replica_response aid Replica_failure rop = Some rop'"
+    by simp_all
+  have new: "rop_copies rop' aid = Some Copy_fail_shard_pending"
+    using rec by (rule replica_failure_keeps_operation_alive(2))
+  have others: "rop_copies rop' a = rop_copies rop a" if "a \<noteq> aid" for a
+    using rec that by (auto simp: record_replica_response_Some)
+  have repl: "rop_copies rop' a = Some Copy_replicated \<Longrightarrow>
+                rop_copies rop a = Some Copy_replicated" for a
+    using new others by (cases "a = aid") auto
+  show ?thesis
+    using inv rop
+  proof (rule system_replica_after_writes_update_op)
+    show "rop_copies rop a = Some Copy_replicated
+          \<or> (\<exists>awa. sys_replica_after_writes st a w = Some awa \<and> after_write_may_respond awa)"
+      if "rop_copies rop' a = Some Copy_replicated" for a
+      using repl[OF that] by simp
+  qed (use sys_replication_record_failure in simp_all)
+next
+  case (sys_replication_no_longer_primary w rop aid rop')
+  then have rop: "sys_replications st w = Some rop"
+    and nlp: "fail_no_longer_primary aid rop = Some rop'"
+    by simp_all
+  have new: "rop_copies rop' aid = Some Copy_no_longer_primary"
+    using copy_steps_new_states(5)[OF nlp] by simp
+  have others: "rop_copies rop' a = rop_copies rop a" if "a \<noteq> aid" for a
+    using nlp that by (auto simp: fail_no_longer_primary_Some)
+  have repl: "rop_copies rop' a = Some Copy_replicated \<Longrightarrow>
+                rop_copies rop a = Some Copy_replicated" for a
+    using new others by (cases "a = aid") auto
+  show ?thesis
+    using inv rop
+  proof (rule system_replica_after_writes_update_op)
+    show "rop_copies rop a = Some Copy_replicated
+          \<or> (\<exists>awa. sys_replica_after_writes st a w = Some awa \<and> after_write_may_respond awa)"
+      if "rop_copies rop' a = Some Copy_replicated" for a
+      using repl[OF that] by simp
+  qed (use sys_replication_no_longer_primary in simp_all)
+next
+  case (sys_replication_complete_mark_stale w rop aid rop')
+  then have rop: "sys_replications st w = Some rop"
+    and completed: "complete_mark_stale aid rop = Some rop'"
+    by simp_all
+  have new: "rop_copies rop' aid = Some Copy_removed"
+    using completed by (rule copy_steps_new_states(4))
+  have others: "rop_copies rop' a = rop_copies rop a" if "a \<noteq> aid" for a
+    using completed that by (auto simp: complete_mark_stale_Some)
+  have repl: "rop_copies rop' a = Some Copy_replicated \<Longrightarrow>
+                rop_copies rop a = Some Copy_replicated" for a
+    using new others by (cases "a = aid") auto
+  show ?thesis
+    using inv rop
+  proof (rule system_replica_after_writes_update_op)
+    show "rop_copies rop a = Some Copy_replicated
+          \<or> (\<exists>awa. sys_replica_after_writes st a w = Some awa \<and> after_write_may_respond awa)"
+      if "rop_copies rop' a = Some Copy_replicated" for a
+      using repl[OF that] by simp
+  qed (use sys_replication_complete_mark_stale in simp_all)
+next
+  case (sys_replication_complete_fail_shard w rop aid rop')
+  then have rop: "sys_replications st w = Some rop"
+    and completed: "complete_fail_shard aid rop = Some rop'"
+    by simp_all
+  have new: "rop_copies rop' aid = Some Copy_removed"
+    using completed by (rule copy_steps_new_states(3))
+  have others: "rop_copies rop' a = rop_copies rop a" if "a \<noteq> aid" for a
+    using completed that by (auto simp: complete_fail_shard_Some)
+  have repl: "rop_copies rop' a = Some Copy_replicated \<Longrightarrow>
+                rop_copies rop a = Some Copy_replicated" for a
+    using new others by (cases "a = aid") auto
+  show ?thesis
+    using inv rop
+  proof (rule system_replica_after_writes_update_op)
+    show "rop_copies rop a = Some Copy_replicated
+          \<or> (\<exists>awa. sys_replica_after_writes st a w = Some awa \<and> after_write_may_respond awa)"
+      if "rop_copies rop' a = Some Copy_replicated" for a
+      using repl[OF that] by simp
+  qed (use sys_replication_complete_fail_shard in simp_all)
+next
+  case (sys_recovery_initiate_tracking aid rr tracker')
+  show ?thesis
+    using inv wr pp
+  proof (rule system_replica_after_writes_engine_reset)
+    show "sys_replicas st' = (sys_replicas st)(aid :=
+            replica_engine_of_primary (sys_primary st) (rt_global_checkpoint (sys_tracker st))
+              (res_translog (sys_replicas st aid)))"
+      using sys_recovery_initiate_tracking by simp
+  qed (use sys_recovery_initiate_tracking in simp_all)
+next
+  case (sys_relocation_complete_handoff rel source)
+  show ?thesis
+    using inv wr pp
+  proof (rule system_replica_after_writes_engine_reset)
+    show "sys_replicas st' = (sys_replicas st)(source :=
+            replica_engine_of_primary (sys_primary st) (rt_global_checkpoint (sys_tracker st))
+              (res_translog (sys_replicas st source)))"
+      using sys_relocation_complete_handoff by (simp add: system_complete_relocation_handoff_def)
+  qed (use sys_relocation_complete_handoff in
+        \<open>simp_all add: system_complete_relocation_handoff_def\<close>)
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have st': "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  show ?thesis
+    using inv
+    by (rule system_replica_after_writes_cong)
+       (simp_all add: st' system_apply_replica_permit_preserves_replication
+                      system_apply_replica_permit_preserves_replica_after_writes
+                      system_apply_replica_permit_keeps_replica_lcp
+                      system_apply_replica_permit_keeps_replica_translog)
+next
+  case (sys_primary_write_locked req pt)
+  then have st': "st' = system_apply_primary_write req pt st" by simp
+  show ?thesis
+    using inv
+    by (rule system_replica_after_writes_cong)
+       (simp_all add: st' system_apply_primary_write_preserves_replication
+                      system_apply_primary_write_preserves_replica_after_writes
+                      system_apply_primary_write_preserves_receipt_fields)
+qed (use inv in \<open>simp_all add: system_replica_after_writes_ok_def copy_has_processed_def
+                               replica_write_logged_def
+                               system_set_cs_observer_def system_hand_over_primary_def
+                               system_recover_from_store_def\<close>)
+
 lemma system_step_preserves_replication_ok:
   assumes inv: "system_replication_ok st"
     and wr: "system_write_receipts_ok st"
     and pp: "system_primary_processed_ok st"
+    and raw: "system_replica_after_writes_ok st"
     and step: "system_step st st'"
   shows "system_replication_ok st'"
   using step
@@ -3821,37 +4570,34 @@ next
     by (auto simp: system_replication_ok_def replication_copies_ok_def
                    copy_has_processed_def)
 next
-  case (sys_replica_apply aid op)
-  then have st': "st' = st\<lparr>sys_replicas := (sys_replicas st)(aid :=
-                          snd (replica_apply_step op (sys_replicas st aid)))\<rparr>"
-    by simp
-  have mono: "copy_has_processed st a w \<Longrightarrow> copy_has_processed st' a w" for a w
-    using st' by (auto simp: copy_has_processed_def replica_apply_step_keeps_processed)
-  from inv have ops: "\<And>w0 r. sys_replications st w0 = Some r \<Longrightarrow>
-                              replication_copies_ok st w0 r"
-    by (auto simp: system_replication_ok_def)
-  have ok': "replication_copies_ok st' w0 r" if "sys_replications st' w0 = Some r" for w0 r
-  proof -
-    from that st' have "sys_replications st w0 = Some r" by simp
-    then have ok: "replication_copies_ok st w0 r" by (rule ops)
-    have ret: "sys_retired_allocations st \<subseteq> sys_retired_allocations st'"
-      using st' by simp
-    from ok mono ret show ?thesis by (rule replication_copies_ok_mono)
-  qed
-  from inv ok' st' show ?thesis by (auto simp: system_replication_ok_def)
+  case (sys_replica_write w rop aid needs_refresh)
+  show ?thesis
+    using inv
+  proof (rule system_replication_ok_processed_mono)
+    show "copy_has_processed st' a w0" if "copy_has_processed st a w0" for a w0
+      using that sys_replica_write
+      by (auto simp: copy_has_processed_def replica_apply_step_keeps_processed)
+  qed (use sys_replica_write in simp_all)
 next
-  case (sys_replica_apply_success w rop aid rop')
-  let ?e = "snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas st aid))"
-  have st': "st' = st\<lparr>sys_replicas := (sys_replicas st)(aid := ?e),
-                      sys_replications := (sys_replications st)(w \<mapsto> rop')\<rparr>"
+  case (sys_replica_after_write_sync aid w awa loc)
+  show ?thesis
+    using inv
+  proof (rule system_replication_ok_processed_mono)
+    show "copy_has_processed st' a w0" if "copy_has_processed st a w0" for a w0
+      using that sys_replica_after_write_sync by (auto simp: copy_has_processed_def)
+  qed (use sys_replica_after_write_sync in simp_all)
+next
+  case (sys_replica_respond_success w rop aid awa rop')
+  have st': "st' = st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> rop')\<rparr>"
     and rop: "sys_replications st w = Some rop"
+    and awa: "sys_replica_after_writes st aid w = Some awa"
     and rec: "record_replica_response aid Replica_success rop = Some rop'"
-    using sys_replica_apply_success by simp_all
+    using sys_replica_respond_success by simp_all
   have mono: "copy_has_processed st a w0 \<Longrightarrow> copy_has_processed st' a w0" for a w0
-    using st' by (auto simp: copy_has_processed_def replica_apply_step_keeps_processed)
+    using st' by (simp add: copy_has_processed_def)
   have processed: "copy_has_processed st' aid w"
-    using st' replica_apply_step_processes_op[of "replica_op_of_receipt w" "sys_replicas st aid"]
-    by (simp add: copy_has_processed_def replica_op_of_receipt_def)
+    using system_replica_after_writes_okD(2)[OF raw awa] st'
+    by (simp add: copy_has_processed_def)
   have not_removed: "rop_copies rop' aid \<noteq> Some Copy_removed"
     using rec by (rule copy_steps_new_states(1))
   from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
@@ -4058,7 +4804,8 @@ next
   then have st': "st' = st\<lparr>sys_tracker := tracker',
                      sys_replicas := (sys_replicas st)(aid :=
                        replica_engine_of_primary (sys_primary st)
-                         (rt_global_checkpoint (sys_tracker st))),
+                         (rt_global_checkpoint (sys_tracker st))
+                         (res_translog (sys_replicas st aid))),
                      sys_recoveries := (sys_recoveries st)(aid \<mapsto>
                        rr\<lparr>prc_phase := Recovery_tracked\<rparr>)\<rparr>"
     and it: "initiate_tracking aid (sys_tracker st) = Some tracker'"
@@ -4175,6 +4922,27 @@ next
 qed (use inv in \<open>simp_all add: system_replication_ok_def replication_copies_ok_def
                                copy_has_processed_def system_set_cs_observer_def\<close>)
 
+lemma system_reachable_replica_after_writes_ok:
+  "system_reachable st \<Longrightarrow> system_replica_after_writes_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def by (auto simp: system_replica_after_writes_initial)
+next
+  case (reachable_step state state')
+  then show ?case
+    using system_step_preserves_replica_after_writes system_reachable_write_receipts_ok
+          system_reachable_primary_processed_ok
+    by blast
+qed
+
+lemma system_reachable_replica_after_write_live:
+  assumes "system_reachable st"
+    and "sys_replica_after_writes st aid w = Some awa"
+  shows "w \<in> dom (sys_replications st)"
+  using system_replica_after_writes_okD(1)[OF system_reachable_replica_after_writes_ok[OF assms(1)]
+          assms(2)] .
+
 lemma system_reachable_replication_ok:
   "system_reachable st \<Longrightarrow> system_replication_ok st"
 proof (induction rule: document_write_system.reachable.induct)
@@ -4185,7 +4953,7 @@ next
   case (reachable_step state state')
   then show ?case
     using system_step_preserves_replication_ok system_reachable_write_receipts_ok
-          system_reachable_primary_processed_ok
+          system_reachable_primary_processed_ok system_reachable_replica_after_writes_ok
     by blast
 qed
 
@@ -4231,6 +4999,87 @@ proof -
                        aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st)"
     using replication_may_ack_resolved(2)[OF ack wf] removed by blast
   from rop ack targets unavailable show ?thesis by blast
+qed
+
+text \<open>
+  M100 (FIDELITY_GAPS A5): a copy's write is durable on that copy when its
+  operation is in the copy's translog at a location the translog has synced.
+\<close>
+
+definition replica_holds_durably :: "replica_engine_state \<Rightarrow> replica_operation \<Rightarrow> bool" where
+  "replica_holds_durably e op \<longleftrightarrow>
+     (\<exists>loc. tl_ops (res_translog e) loc = Some (translog_op_of_replica_op op)
+        \<and> translog_synced_covers (res_translog e) loc)"
+
+text \<open>
+  The A5 invariant, under reachability alone: every copy the acked write's
+  operation targeted either finished its own after-write action for the
+  write, or was removed from the in-sync set and stays out of it. Under
+  REQUEST durability a finished action means the copy's translog holds the
+  write's operation at a synced location. Under ASYNC the copy may answer
+  before its translog syncs, as in Java.
+\<close>
+
+theorem acked_write_durable_on_replicas:
+  assumes "system_reachable st"
+    and "w \<in> sys_acked_writes st"
+  shows "\<exists>rop. sys_replications st w = Some rop \<and> replication_may_ack rop
+           \<and> (\<forall>aid \<in> rop_targets rop.
+                (\<exists>awa. sys_replica_after_writes st aid w = Some awa
+                   \<and> after_write_may_respond awa
+                   \<and> (awa_durability awa = Durability_request \<longrightarrow>
+                        replica_holds_durably (sys_replicas st aid) (replica_op_of_receipt w)))
+                \<or> (aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st)))"
+proof -
+  have inv: "system_replication_ok st"
+    using assms(1) by (rule system_reachable_replication_ok)
+  have raw: "system_replica_after_writes_ok st"
+    using assms(1) by (rule system_reachable_replica_after_writes_ok)
+  from inv obtain rop where rop: "sys_replications st w = Some rop"
+    and ack: "replication_may_ack rop"
+    using assms(2) by (auto simp: system_replication_ok_def)
+  from inv rop have ok: "replication_copies_ok st w rop"
+    by (simp add: system_replication_ok_def)
+  from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
+    by (simp add: system_replication_ok_def)
+  from ok have wf: "replication_operation_well_formed rop"
+    by (simp add: replication_copies_ok_def)
+  have removed: "aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st)"
+    if "rop_copies rop aid = Some Copy_removed" for aid
+    using that ok retired by (auto simp: replication_copies_ok_def)
+  have replicated:
+    "\<exists>awa. sys_replica_after_writes st aid w = Some awa
+       \<and> after_write_may_respond awa
+       \<and> (awa_durability awa = Durability_request \<longrightarrow>
+            replica_holds_durably (sys_replicas st aid) (replica_op_of_receipt w))"
+    if "rop_copies rop aid = Some Copy_replicated" for aid
+  proof -
+    from system_replica_after_writes_okD(4)[OF raw rop that] obtain awa
+      where awa: "sys_replica_after_writes st aid w = Some awa"
+        and finished: "after_write_may_respond awa"
+      by blast
+    from system_replica_after_writes_okD(3)[OF raw awa]
+    obtain loc where
+      op: "tl_ops (res_translog (sys_replicas st aid)) loc =
+             Some (translog_op_of_replica_op (replica_op_of_receipt w))"
+      and synced: "awa_durability awa = Durability_request \<and> \<not> awa_sync_pending awa
+                     \<and> \<not> awa_sync_failed awa
+                   \<longrightarrow> translog_synced_covers (res_translog (sys_replicas st aid)) loc"
+      by (auto simp: replica_write_logged_def)
+    have "\<not> awa_sync_pending awa" "\<not> awa_sync_failed awa"
+      using finished by (simp_all add: after_write_may_respond_def after_write_pending_count_def
+                              split: if_splits)
+    with awa finished op synced show ?thesis
+      by (auto simp: replica_holds_durably_def)
+  qed
+  have targets: "\<forall>aid \<in> rop_targets rop.
+                   (\<exists>awa. sys_replica_after_writes st aid w = Some awa
+                      \<and> after_write_may_respond awa
+                      \<and> (awa_durability awa = Durability_request \<longrightarrow>
+                           replica_holds_durably (sys_replicas st aid) (replica_op_of_receipt w)))
+                   \<or> (aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st))"
+    using replication_may_ack_resolved(1)[OF ack wf] removed replicated by blast
+  from rop ack targets show ?thesis by blast
 qed
 
 text \<open>
@@ -4347,7 +5196,7 @@ lemma system_step_keeps_replication_group:
   shows "rop_targets rop' = rop_targets rop \<and> rop_unavailable rop' = rop_unavailable rop"
   using step
 proof (cases rule: system_step.cases)
-  case (sys_replica_apply_success w0 rop0 aid rop0')
+  case (sys_replica_respond_success w0 rop0 aid awa rop0')
   then show ?thesis
     using old new copy_steps_keep_group(2,3)[of aid Replica_success rop0 rop0']
     by (auto split: if_splits)

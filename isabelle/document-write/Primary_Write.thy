@@ -196,7 +196,12 @@ definition apply_primary_accept ::
              | Primary_delete \<Rightarrow>
                  lucene_delete (pwr_id req) (pes_lucene st));
           (loc, tr') =
-             translog_append (undefined :: translog_operation) 1 (pes_translog st);
+             translog_append
+               (case pwr_kind req of
+                  Primary_index \<Rightarrow>
+                    Translog_index (pwr_id req) seq_no primary_term doc_ver (pwr_content req)
+                | Primary_delete \<Rightarrow> Translog_delete (pwr_id req) seq_no primary_term doc_ver)
+               1 (pes_translog st);
           version = (case pwr_kind req of
                        Primary_index \<Rightarrow>
                          Index_version seq_no primary_term doc_ver

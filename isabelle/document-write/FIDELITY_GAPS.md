@@ -9,7 +9,8 @@ below) were re-checked by grep. Items marked *(single reviewer)* were not
 independently re-verified. Nothing was run in Isabelle.
 
 **Status: every gap below is OPEN except A1 (closed after M91), A2 (closed
-after M92), A3 (closed after M93) and A4 (closed after M99).** *Attempted*
+after M92), A3 (closed after M93), A4 (closed after M99) and A5 (closed
+after M100).** *Attempted*
 notes record model changes made after the review (M74 onward); an attempt does
 not close a gap. A gap may be marked closed only after its key theorem
 statements are quoted and checked: no premise assumes the conclusion,
@@ -258,7 +259,11 @@ actually mutates) unblocks most of the rest.
   copies and copies enter in-sync freely (B11, B12). (b) "Applied" means the
   copy's checkpoint tracker has processed the write's seqno; the free
   `sys_replica_apply` step can still apply some other op with that seqno (A5,
-  B9). (c) The after-write part of `system_ack_ok` is the single global
+  B9). Since M100 that step is gone: a copy applies only the operation of a
+  write whose replication operation targets it (`sys_replica_write`), and
+  `acked_write_durable_on_replicas` names the write's own operation in the
+  copy's translog. A seqno issued again after a crash (A2, A6) can still
+  count as processed. (c) The after-write part of `system_ack_ok` is the single global
   `sys_after_write` (A7). (d) The model drops the copy from the primary's
   tracker when the master acknowledges fail-shard or mark-stale; Java's tracker
   drops it when it applies the next cluster state (D19). (e) The group reads
@@ -540,7 +545,7 @@ actually mutates) unblocks most of the rest.
   survival did for A1 and A2 (D14, D17) and later in-sync copies did for A3
   (D21).
 
-### A5. No translog, Lucene write or replica apply in the System write path — **OPEN**
+### A5. No translog, Lucene write or replica apply in the System write path — **CLOSED** (M100; the primary's after-write location is A7; crash restore from the translog is A6)
 - Model: `apply_primary_accept` (`Primary_Write.thy:111-135`) = LCP generate+mark,
   version-map put, auto-id clocks. No translog append; `sys_capture_baseline`
   copies the *old baseline's* translog; `sys_after_write_start` takes a free `loc`.
@@ -586,6 +591,85 @@ actually mutates) unblocks most of the rest.
 - Not met: no replica translog or replica after-write; `Replica_success` not
   gated on replica after-write; after-write `loc` still free (A7); free
   replica ops (above).
+- Attempted (M100): each replica engine has its own translog
+  (`res_translog`), and the translog holds concrete operations
+  (`translog_op_of_replica_op`, as `Translog.Index` / `Delete` / `NoOp`; the
+  primary and no-op appends no longer write `undefined`).
+  `replica_apply_step` appends the operation on every path Java does
+  (applied, stale, already processed) unless its origin is the translog:
+  Lucene, then the translog, then the version map and processed
+  (`InternalEngine.java:1398-1447`), and persisted at once for an operation
+  from the translog (`:1448-1452`). Java's delete puts the version map before
+  the translog (`:2500-2514`); within the model's single step the two touch
+  different parts of the engine, so the order makes no difference. The free
+  `sys_replica_apply` is gone (D46, D50):
+  `sys_replica_write` applies a write's own operation
+  (`replica_op_of_receipt w`) on a target of the write's live replication
+  operation, under a permit, once per copy, and records the copy's
+  after-write action in `sys_replica_after_writes aid w`. The action's
+  location is the copy's own append; sync is REQUEST with a location and
+  refresh is the free `needs_refresh` (A8), both fixed at the write
+  (`TransportWriteAction.java:416-439`). Steps sync it (under a permit:
+  `replica_sync_translog` syncs up to the location and marks persisted,
+  `IndexShard.syncAfterWrite:4656-4660`), fail the sync, refresh, and fail
+  the refresh. `sys_replica_respond_success` is the only step that records
+  `Replica_success`, and it needs a finished action with no failure
+  (`maybeFinish:442-457`) and a permit (`TransportReplicationAction.java:794-799`).
+  Where a copy's engine gets the primary engine's state (recovery's tracking
+  start, the relocation handoff) the copy keeps the translog of its
+  `sys_replicas` entry; a promoted copy's translog becomes the primary
+  engine's. At the handoff Java's source keeps the translog its engine had
+  as primary, which here stays with the engine the target takes over (D26,
+  O6). The actions are cleared where the replication operations are (crash,
+  takeover, store recovery).
+- Theorems (M100): `system_replica_after_writes_ok` (reachable,
+  `system_reachable_replica_after_writes_ok`): an action belongs to a live
+  replication operation, its copy has processed the write, the write's own
+  operation is in the copy's translog at the action's location, and synced
+  there once a REQUEST action's sync finished without failure; and a copy is
+  replicated for a write only with a finished action. The A3 invariant
+  `system_replication_ok` is now proved with it. Statement of the key theorem:
+  ```
+  theorem acked_write_durable_on_replicas:
+    assumes "system_reachable st" and "w ∈ sys_acked_writes st"
+    shows "∃rop. sys_replications st w = Some rop ∧ replication_may_ack rop
+             ∧ (∀aid ∈ rop_targets rop.
+                  (∃awa. sys_replica_after_writes st aid w = Some awa
+                     ∧ after_write_may_respond awa
+                     ∧ (awa_durability awa = Durability_request ⟶
+                          replica_holds_durably (sys_replicas st aid) (replica_op_of_receipt w)))
+                  ∨ (aid ∈ sys_retired_allocations st ∧ aid ∉ rt_in_sync (sys_tracker st)))"
+  ```
+  where `replica_holds_durably e op` says `op` is in `e`'s translog at a
+  location the translog has synced. Non-vacuity: `a5_replica_durability_witness`
+  (`Safety.thy`): under REQUEST, after the copy applies the write its action
+  waits for the sync, so the copy cannot answer and the write cannot be
+  acked; after the sync, the answer, the primary's after-write and the ack,
+  the copy holds the write durably.
+- Bar check after M100: (1) the premises are reachability and the ack; none
+  is a replication, after-write or translog fact. (2) Both invariants used
+  (`system_replica_after_writes_ok`, `system_replication_ok`) are proved by
+  induction over every system step; the witness reaches the REQUEST case
+  from index creation. (3) "acked ⇒ durable on replicas under REQUEST":
+  every copy the acked write's operation targeted either was removed from
+  in-sync and stays out of it, or finished its own after-write for the
+  write, and when that action was REQUEST the write's own operation is at a
+  synced location of the copy's translog. The durability is the one the
+  copy fixed at its write, as Java's action reads it at construction. The
+  translog → map → processed order is in both engines' apply functions.
+- Limits: (a) the primary's after-write location is still free and its
+  action global (A7). (b) Durable means synced in the copy's translog; no
+  step restores a crashed copy from it (A6). (c) A replica's refresh only
+  clears its flag; the model has no replica searcher (A8, B18). (d) The
+  recovery target keeps its own translog, which lacks the operations copied
+  from the primary (B11). (e) The sync marks persisted at the processed
+  checkpoint (B19), and the tracker takes processed checkpoints where a Java
+  replica reports its persisted one (B14). (f) At a relocation handoff the
+  source's replica entry keeps the translog of its time as a replica, not
+  the one its engine had as primary (D26, O6).
+- Closed after M100 (agent decision D51, unattended mode): the fill is in
+  place and the durability criterion holds on reachable states; the limits
+  above belong to the gaps named, as for A4 (D49).
 
 ### A6. Crash model is detached; durability claims untested
 - Model: `System.thy:831-841`, `Crash_Durability.thy:28-66`. `sys_crash` resets
@@ -634,6 +718,13 @@ actually mutates) unblocks most of the rest.
   engine result; failures fail the response.
 - Fill: tie to the accepted write's seqno/location; reset per request; require
   `synced_covers loc` for ack under REQUEST.
+- Since M100 (A5) each copy has a per-write action
+  (`sys_replica_after_writes aid w`) whose location is the copy's own
+  append and whose sync is fixed when the copy writes, with sync and
+  refresh failure steps that block the copy's success; under REQUEST a
+  finished action means the location is synced (`system_replica_after_writes_ok`).
+  The primary's `sys_after_write` is unchanged: one global action with a free
+  location, `needs_refresh` and translog snapshot.
 
 ### A8. Ack not coupled to refresh policy (T1's central obligation absent)
 - Model: WAIT_UNTIL/IMMEDIATE can be acked with `needs_refresh=False`, or after
@@ -677,7 +768,9 @@ actually mutates) unblocks most of the rest.
   (b) `sys_listeners` (searcher, `rls_allowed`) stays at handover, so the new
   primary inherits the old primary's searcher (B18);
   (c) the replica engine keeps no translog or auto-id clock, so the new
-  primary starts with an empty translog and initial auto-id state (A5, B2);
+  primary starts with an empty translog and initial auto-id state (A5, B2).
+  Since M100 the replica engine has its own translog, which becomes the
+  new primary's; the auto-id clock is still initial (B2);
   (d) the old primary is gone at handover: Java's deposed primary can keep
   running at the old term until it learns the new routing, and its
   replication to a copy with the newer term fails the term check (B9, B13).
@@ -973,6 +1066,14 @@ actually mutates) unblocks most of the rest.
   (b) The A4 point above: the handoff still installs the source's engine
   (D26, O6), though the target now has its own engine in `sys_replicas`.
   (c) A failed recovery is not retried for the same id (D33, O10).
+- Since M100 (A5): each copy has its own translog. At tracking start the
+  target keeps the translog of its `sys_replicas` entry, which is empty for
+  a fresh id, as Java's file-based recovery starts from an empty translog.
+  Java then replays the operations above the starting seqno into it
+  (origin PEER_RECOVERY is not from the translog, so `InternalEngine` adds
+  them); the model's one-step copy adds nothing, so the target's translog
+  holds only the writes replicated to it after tracking. That matters once
+  a copy restarts from its own translog (A6).
 
 ### B12. Copies enter in-sync/serving at allocation time with arbitrary LCP (High)
 - `sys_assign_shard_copy`, `reassign_shard_copy` (`Shard_Failure.thy:228-250`)
@@ -1078,6 +1179,12 @@ actually mutates) unblocks most of the rest.
   pending outside primary mode or during a handoff) is a reachable invariant
   of the acting primary's tracker (`ReplicationTracker.invariant`,
   `ReplicationTracker.java:822-827, 867-879`).
+- Since M100 (A5): a copy marks persisted when its after-write sync runs.
+  Java's replica answers with its persisted checkpoint
+  (`IndexShard.getLocalCheckpoint:3452-3453`, built after the post-replica
+  actions, `TransportReplicationAction.java:794-797`), and the primary feeds
+  that to the tracker. The model's notify step still takes a free
+  checkpoint, and the recovery's mark takes the target's processed one.
 
 ### B15. Permits: `bump_terms_under_block` atomic and zeroes `op_active` (Medium) — **OPEN**
 - Hides the `pending > operation` window with in-flight ops; discards held
@@ -1195,7 +1302,11 @@ actually mutates) unblocks most of the rest.
   writes never mark persisted.
 - Replica skip/stale/normal paths: no translog append (Java appends even for
   skipped/stale ops, `IE:1425-1450`), no replica auto-id clock update (matters
-  after promotion), no stale soft-deleted doc in Lucene.
+  after promotion), no stale soft-deleted doc in Lucene. Since M100 (A5) the
+  replica appends on every path Java does (`IE:1410-1428`, `:2513-2516`) and
+  marks an operation from the translog persisted at once (`:1448-1452`);
+  its sync marks persisted at the processed checkpoint, like the primary's
+  (above). The auto-id clock and the stale soft-deleted doc are still absent.
 - Replica delete can take the append-only branch (`Replica_Apply.thy:75-86`);
   Java `planDeletionAsNonPrimary` (`IE:2587-2605`) has none (unreachable there
   only because deletes raise MSU — assumption not stated). Attempted since

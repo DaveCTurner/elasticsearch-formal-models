@@ -50,6 +50,7 @@ Not a substitute for theory text.
 | Guarantee | Append returns a location that reads back the operation. |
 | Guarantee | Sync up to a present location covers that location (and prior synced ≤ it). |
 | Guarantee | Successive appends produce ordered locations (generation, then offset). |
+| Guarantee | Operations are concrete: index (id, seqno, term, version, source), delete (id, seqno, term, version) and no-op (seqno, term), as `Translog.Index` / `Delete` / `NoOp` (M100). A sync keeps earlier coverage, and a sync up to a present location covers it (`translog_sync_keeps_covers`, `translog_sync_up_to_covers`). |
 | Rely | Callers use `translog_location_le` for WAIT_UNTIL / durability frontiers. |
 
 ## Write_Durability (M60)
@@ -146,7 +147,8 @@ Not a substitute for theory text.
 | Guarantee | Apply updates live version; no ifSeqNo on replica ops. |
 | Guarantee | A replica apply step marks the op's seqno processed and keeps every seqno processed before (M93). |
 | Guarantee | An applied op writes the replica's Lucene store with the op's content and doc values (index) or removes the doc (delete); skipped and stale ops leave the store (M94). |
-| Rely | LCP processed prefix; Live_Version_Map; Lucene. |
+| Guarantee | Every outcome (applied, stale, already processed) appends the op to the copy's own translog (`res_translog`) unless its origin is the translog, at `replica_translog_location`; an applied op goes Lucene → translog → version map → processed; an op from the translog is marked persisted at once (`replica_apply_step_translog_fields`, M100). `replica_sync_translog loc` syncs up to `loc` and marks persisted at the processed checkpoint (B19). |
+| Rely | LCP processed prefix; Live_Version_Map; Lucene; Translog. |
 
 ## Replication_Tracker (M10 / M63)
 
@@ -253,7 +255,8 @@ Not a substitute for theory text.
 | Role | Claim |
 | --- | --- |
 | Guarantee | `system_guarantee_holds` — the tracker's GCP is well-formed and the primary terms are well-formed (ack facts are in `system_replication_ok` since M93; the listener conjunct went in M96, D37). |
-| Guarantee | Replication (M93, M94, M96): one operation per accepted write, created at primary completion; its targets are the tracked copies with a routing entry other than the acting primary `sys_primary_aid`, and the in-sync copies without a routing entry are marked stale (`system_step_new_replication_group`; in a reachable state every in-sync copy other than the acting primary is one or the other); a success applies the write on that copy's engine; fail-shard / mark-stale completion removes the copy from in-sync and retires its id; tracker steps never re-add a retired id; reachable invariant `system_replication_ok`. |
+| Guarantee | Replication (M93, M94, M96): one operation per accepted write, created at primary completion; its targets are the tracked copies with a routing entry other than the acting primary `sys_primary_aid`, and the in-sync copies without a routing entry are marked stale (`system_step_new_replication_group`; in a reachable state every in-sync copy other than the acting primary is one or the other); the copy's write applies the write on that copy's engine, and its success follows its after-write (M100, below); fail-shard / mark-stale completion removes the copy from in-sync and retires its id; tracker steps never re-add a retired id; reachable invariant `system_replication_ok`. |
+| Guarantee | Replica write and after-write (M100, D50): `sys_replica_write` is the only step that applies an op on a copy: the write's own op, on a target of its live operation, under a permit, once per copy; it records the copy's after-write action (`sys_replica_after_writes`) at the append's location, with sync fixed by the durability then. Steps sync (under a permit), fail the sync, refresh and fail the refresh; `sys_replica_respond_success`, the only success step, needs a finished action without failure and a permit. The free replica apply is gone. Actions are cleared with the replication operations. Reachable invariant `system_replica_after_writes_ok`: an action belongs to a live operation, its copy has processed the write, the write's op is in the copy's translog at the action's location and synced there once a REQUEST action has synced; a copy is replicated only with a finished action. |
 | Guarantee | Initial system satisfies the composition guarantee. |
 | Guarantee | Peer recovery (M96): the master initializes a replica with a fresh, unretired id while its routing primary is serving and not failed; the acting primary applies the master's in-sync set and initializing copies; a recovery starts once per target id, from the acting and routing primary, when its tracker knows the target and a permit is available; tracking copies the primary engine into the target's engine (D31); the mark runs `begin_mark_allocation_in_sync` with the target engine's processed checkpoint; finalize needs the target in-sync; a primary relocation's recovery is done only once the target is the acting primary; the master starts an initializing copy whose recovery is done; a running recovery can fail at any time, which interrupts its pending mark. Start, tracking, mark and finalize need the source to be the acting primary. |
 | Guarantee | `system_used_ok` and `system_peer_recovery_ok` (M96, reachable, `system_reachable_peer_recovery`): every id the tracker, routing, recoveries, relocation or acting primary mention was assigned by the master; a replica or relocation target that is in-sync or pending in the tracker, in-sync or primary in the routing, the acting primary or a relocation's target has a recovery that reached the mark (`peer_copy_in_sync_only_after_recovery`). |
@@ -379,6 +382,14 @@ Not a substitute for theory text.
 | Guarantee | `acked_write_on_in_sync_copies` — every sampled copy still in-sync has processed an acked write. |
 | Guarantee | `system_step_ack_event` — a write is acked only by a step where `system_ack_ok st w` holds; `no_ack_right_after_mark_primary` — not right after the primary op while any other in-sync copy exists. |
 | Rely | Copies that become in-sync after the group was sampled are not covered (B11, B12). Since M96 such a copy got there through its recovery, and once tracked and in the routing it is a target of every later write. Acks since the last crash (A6) or failover takeover (A9, D23); a relocation keeps them (D26). |
+
+## Safety / replica durability (M100, FIDELITY_GAPS A5)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | `acked_write_durable_on_replicas` — on reachable states, an acked write's operation may ack, and every copy it targeted finished its own after-write action for the write, and when that action was REQUEST the copy's translog holds the write's own op at a synced location (`replica_holds_durably`), or the copy was removed from in-sync and stays out of it. |
+| Guarantee | `a5_replica_durability_witness` — for copies p ≠ r under REQUEST: (1) a reachable state where r has applied the write and its action waits for the sync, so r cannot answer and the write cannot be acked; (2) a reachable state where the write is acked, r is replicated, and r holds the write durably. The run starts from `a4_recovery_witness` (3). |
+| Rely | Durable means synced in the copy's translog; no step restarts a copy from it yet (A6). The primary's after-write is the global `sys_after_write` with a free location (A7). |
 
 ## Safety / index creation witnesses (M97, FIDELITY_GAPS A4)
 

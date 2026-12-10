@@ -52,7 +52,9 @@ definition translog_append_noop ::
   "translog_append_noop op st =
      (if origin_is_from_translog (noop_origin op) then (None, st)
       else
-        (let (loc, tr') = translog_append (undefined :: translog_operation) 1 (nes_translog st)
+        (let (loc, tr') = translog_append
+                            (Translog_no_op (noop_seq_no op) (noop_primary_term op)) 1
+                            (nes_translog st)
          in (Some loc,
              st\<lparr>
                nes_translog       := tr',
