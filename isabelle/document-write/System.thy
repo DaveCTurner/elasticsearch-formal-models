@@ -84,7 +84,7 @@ record system_state =
   sys_held_doc_ids :: "document_id set"
   sys_routing :: shard_routing_view
   sys_messages :: message_bag
-  sys_baseline :: durable_baseline
+  sys_stores :: "allocation_id \<Rightarrow> durable_baseline"
   sys_cs_view :: cluster_state
   sys_terms :: primary_terms_state
   sys_permits :: operation_permits
@@ -99,6 +99,7 @@ record system_state =
   sys_retired_allocations :: "allocation_id set"
   sys_used_allocations :: "allocation_id set"
   sys_peer_allocations :: "allocation_id set"
+  sys_crashed_copies :: "allocation_id set"
 
 definition system_initial ::
   "nat \<Rightarrow> seq_no \<Rightarrow> primary_term \<Rightarrow> cluster_state \<Rightarrow> system_state"
@@ -118,12 +119,7 @@ definition system_initial ::
        sys_held_doc_ids = {},
        sys_routing      = shard_routing_initial initial_gcp initial_cs term,
        sys_messages     = message_bag_empty,
-       sys_baseline     = \<lparr>
-         db_lucene             = lucene_initial,
-         db_translog           = translog_initial,
-         db_lcp_persisted      = no_ops_performed,
-         db_max_unsafe_auto_id = unset_auto_generated_timestamp
-       \<rparr>,
+       sys_stores       = (\<lambda>_. empty_store),
        sys_cs_view      = initial_cs,
        sys_terms        = primary_terms_initial term,
        sys_permits      = operation_permits_initial,
@@ -137,7 +133,8 @@ definition system_initial ::
        sys_restored_versions = Map.empty,
        sys_retired_allocations = {},
        sys_used_allocations = {},
-       sys_peer_allocations = {}
+       sys_peer_allocations = {},
+       sys_crashed_copies = {}
      \<rparr>"
 
 definition system_cs_observer :: "system_state \<Rightarrow> cluster_state_observer" where
@@ -395,12 +392,12 @@ lemma sys_after_write_of_routing_update [simp]:
   "sys_after_write (st\<lparr>sys_routing := r\<rparr>) = sys_after_write st"
   by simp
 
-lemma sys_durability_of_baseline_update [simp]:
-  "sys_durability (st\<lparr>sys_baseline := b\<rparr>) = sys_durability st"
+lemma sys_durability_of_stores_update [simp]:
+  "sys_durability (st\<lparr>sys_stores := b\<rparr>) = sys_durability st"
   by simp
 
-lemma sys_after_write_of_baseline_update [simp]:
-  "sys_after_write (st\<lparr>sys_baseline := b\<rparr>) = sys_after_write st"
+lemma sys_after_write_of_stores_update [simp]:
+  "sys_after_write (st\<lparr>sys_stores := b\<rparr>) = sys_after_write st"
   by simp
 
 lemma sys_durability_of_realtime_update [simp]:
@@ -451,20 +448,20 @@ lemma sys_after_write_of_cs_observer_set [simp]:
   "sys_after_write (system_set_cs_observer st v) = sys_after_write st"
   by (simp add: system_set_cs_observer_def)
 
-lemma sys_tracker_of_baseline_update [simp]:
-  "sys_tracker (st\<lparr>sys_baseline := b\<rparr>) = sys_tracker st"
+lemma sys_tracker_of_stores_update [simp]:
+  "sys_tracker (st\<lparr>sys_stores := b\<rparr>) = sys_tracker st"
   by simp
 
-lemma sys_recoveries_of_baseline_update [simp]:
-  "sys_recoveries (st\<lparr>sys_baseline := b\<rparr>) = sys_recoveries st"
+lemma sys_recoveries_of_stores_update [simp]:
+  "sys_recoveries (st\<lparr>sys_stores := b\<rparr>) = sys_recoveries st"
   by simp
 
-lemma sys_listeners_of_baseline_update [simp]:
-  "sys_listeners (st\<lparr>sys_baseline := b\<rparr>) = sys_listeners st"
+lemma sys_listeners_of_stores_update [simp]:
+  "sys_listeners (st\<lparr>sys_stores := b\<rparr>) = sys_listeners st"
   by simp
 
-lemma sys_replication_of_baseline_update [simp]:
-  "sys_replications (st\<lparr>sys_baseline := b\<rparr>) = sys_replications st"
+lemma sys_replication_of_stores_update [simp]:
+  "sys_replications (st\<lparr>sys_stores := b\<rparr>) = sys_replications st"
   by simp
 
 lemma sys_tracker_of_crash_update [simp]:
@@ -773,6 +770,15 @@ lemma primary_realtime_get_lcp_update [simp]:
   "primary_realtime_get (pes\<lparr>pes_lcp := lcp\<rparr>) document_id =
      primary_realtime_get pes document_id"
   by (simp add: primary_realtime_get_def split: option.splits)
+
+lemma primary_realtime_get_translog_update [simp]:
+  "primary_realtime_get (pes\<lparr>pes_translog := tr\<rparr>) document_id =
+     primary_realtime_get pes document_id"
+  by (simp add: primary_realtime_get_def split: option.splits)
+
+lemma primary_current_version_translog_update [simp]:
+  "primary_current_version (pes\<lparr>pes_translog := tr\<rparr>) = primary_current_version pes"
+  by (simp add: primary_current_version_def)
 
 lemma lcp_mark_processed_max_seq_no:
   "lcp_max_seq_no (lcp_mark_processed seq_no tracker) =
@@ -1177,15 +1183,6 @@ text \<open>
   as at any primary change.
 \<close>
 
-definition empty_store_baseline :: durable_baseline where
-  "empty_store_baseline =
-     \<lparr>
-       db_lucene             = lucene_initial,
-       db_translog           = translog_initial,
-       db_lcp_persisted      = no_ops_performed,
-       db_max_unsafe_auto_id = unset_auto_generated_timestamp
-     \<rparr>"
-
 definition system_recover_from_store :: "allocation_id \<Rightarrow> system_state \<Rightarrow> system_state" where
   "system_recover_from_store aid st =
      st\<lparr>
@@ -1200,7 +1197,7 @@ definition system_recover_from_store :: "allocation_id \<Rightarrow> system_stat
        sys_realtime := realtime_get_initial,
        sys_listeners := refresh_listeners_initial,
        sys_msu := msu_initial,
-       sys_baseline := empty_store_baseline,
+       sys_stores := (sys_stores st)(aid := empty_store),
        sys_after_write := None,
        sys_replica_after_writes := (\<lambda>_. Map.empty),
        sys_replications := Map.empty,
@@ -1309,6 +1306,52 @@ definition replica_write_after_write ::
           (replica_translog_location (replica_op_of_receipt w) e) needs_refresh
           (res_translog (snd (replica_apply_step (replica_op_of_receipt w) e))))"
 
+text \<open>
+  M101: the commit of a primary engine's state (\<open>capture_baseline\<close>). The
+  flush syncs the translog first (\<^verbatim>\<open>InternalEngine.java:3158\<close>, which syncs in
+  \<^verbatim>\<open>Translog.rollGeneration\<close>) and then commits (\<^verbatim>\<open>:3167\<close>). At recovery
+  tracking the target's store gets the commit of the engine it copies: phase 1
+  copies a commit and phase 2 replays and syncs the later operations before
+  the target answers (\<^verbatim>\<open>RecoveryTarget.java:422-438\<close>).
+\<close>
+
+definition primary_commit :: "primary_engine_state \<Rightarrow> durable_baseline" where
+  "primary_commit pes =
+     capture_baseline
+       \<lparr>
+         ve_lucene      = pes_lucene pes,
+         ve_translog    = pes_translog pes,
+         ve_version_map = pes_version_map pes,
+         ve_lcp         = pes_lcp pes,
+         ve_auto_id     = pes_auto_id pes
+       \<rparr>"
+
+text \<open>
+  M101: crashes, syncs and flushes.
+  \<^item> A crash ends one copy's process at any time
+    (\<open>sys_crash_primary\<close>, \<open>sys_crash_replica\<close>). Its store keeps the last
+    commit and the synced part of the translog the copy was writing; unsynced
+    operations are lost. The copy takes no further step: Java's restarted
+    node rejoins under a new id and the master fails the old copies
+    (\<^verbatim>\<open>AllocationService.disassociateDeadNodes\<close>, \<^verbatim>\<open>AllocationService.java:354\<close>,
+    NODE_LEFT at \<^verbatim>\<open>:787\<close>).
+  \<^item> A crashed primary stops acting. Its node's in-memory shard state goes:
+    engine, tracker, operation permits, promotion, relocation, uid locks,
+    realtime map, refresh listeners, max-seqno-of-updates and after-write
+    actions. The write history and replication operations are still cleared
+    with it, as before M101 (FIDELITY_GAPS A6).
+  \<^item> A crashed replica's engine entry and after-write records stay as a
+    record of what it did. No step reads or changes them.
+  \<^item> \<^verbatim>\<open>IndexShard.sync()\<close> (\<^verbatim>\<open>IndexShard.java:4673-4676\<close>) syncs everything the
+    copy's translog holds (\<^verbatim>\<open>TranslogWriter.sync()\<close>,
+    \<^verbatim>\<open>TranslogWriter.java:397-398\<close>), periodically under ASYNC
+    (\<^verbatim>\<open>IndexService.maybeFSyncTranslogs\<close>, \<^verbatim>\<open>IndexService.java:1154-1168\<close>).
+    It needs no operation permit. The sync marks persisted at the processed
+    checkpoint, as the after-write syncs do (B19).
+  \<^item> The primary's after-write sync syncs its translog up to the action's
+    location; that location is still free (FIDELITY_GAPS A7).
+\<close>
+
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
   sys_mark_primary_applied:
     "w \<in> sys_accepted_writes st \<Longrightarrow>
@@ -1339,6 +1382,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_recovery_start:
     "sys_recoveries st aid = None \<Longrightarrow>
      aid \<notin> sys_retired_allocations st \<Longrightarrow>
+     aid \<notin> sys_crashed_copies st \<Longrightarrow>
      srv_primary (sys_routing st) = Some source \<Longrightarrow>
      source \<in> srv_serving (sys_routing st) \<Longrightarrow>
      sys_primary_aid st = Some source \<Longrightarrow>
@@ -1355,6 +1399,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      \<not> prc_failed rr \<Longrightarrow>
      sys_primary_aid st = Some (prc_source rr) \<Longrightarrow>
      aid \<notin> sys_retired_allocations st \<Longrightarrow>
+     aid \<notin> sys_crashed_copies st \<Longrightarrow>
      permit_available (sys_permits st) \<Longrightarrow>
      initiate_tracking aid (sys_tracker st) = Some tracker' \<Longrightarrow>
      system_step st
@@ -1362,6 +1407,9 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
            sys_replicas := (sys_replicas st)(aid :=
              replica_engine_of_primary (sys_primary st) (rt_global_checkpoint (sys_tracker st))
                (res_translog (sys_replicas st aid))),
+           sys_stores := (sys_stores st)(aid :=
+             (primary_commit (sys_primary st))\<lparr>
+               db_translog := translog_durable (res_translog (sys_replicas st aid))\<rparr>),
            sys_recoveries := (sys_recoveries st)(aid \<mapsto> rr\<lparr>prc_phase := Recovery_tracked\<rparr>)\<rparr>)"
 | sys_recovery_mark_in_sync:
     "sys_recoveries st aid = Some rr \<Longrightarrow>
@@ -1369,6 +1417,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      \<not> prc_failed rr \<Longrightarrow>
      sys_primary_aid st = Some (prc_source rr) \<Longrightarrow>
      aid \<notin> sys_retired_allocations st \<Longrightarrow>
+     aid \<notin> sys_crashed_copies st \<Longrightarrow>
      permit_available (sys_permits st) \<Longrightarrow>
      begin_mark_allocation_in_sync aid
        (lcp_processed_checkpoint (res_lcp (sys_replicas st aid))) (sys_tracker st) =
@@ -1382,6 +1431,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      \<not> prc_failed rr \<Longrightarrow>
      sys_primary_aid st = Some (prc_source rr) \<Longrightarrow>
      aid \<in> rt_in_sync (sys_tracker st) \<Longrightarrow>
+     aid \<notin> sys_crashed_copies st \<Longrightarrow>
      system_step st
        (st\<lparr>sys_recoveries := (sys_recoveries st)(aid \<mapsto> rr\<lparr>prc_phase := Recovery_finalized\<rparr>)\<rparr>)"
 | sys_recovery_done:
@@ -1389,6 +1439,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      prc_phase rr = Recovery_finalized \<Longrightarrow>
      \<not> prc_failed rr \<Longrightarrow>
      (prc_primary_relocation rr \<longrightarrow> sys_primary_aid st = Some aid) \<Longrightarrow>
+     aid \<notin> sys_crashed_copies st \<Longrightarrow>
      system_step st
        (st\<lparr>sys_recoveries := (sys_recoveries st)(aid \<mapsto> rr\<lparr>prc_phase := Recovery_done\<rparr>)\<rparr>)"
 | sys_recovery_fail:
@@ -1416,6 +1467,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      aid \<in> srv_serving (sys_routing st) \<Longrightarrow>
      pts_pending (sys_terms st) < srv_primary_term (sys_routing st) \<Longrightarrow>
      sys_primary_aid st \<noteq> Some aid \<Longrightarrow>
+     aid \<notin> sys_crashed_copies st \<Longrightarrow>
      system_step st (system_hand_over_primary aid st)"
 | sys_promotion_activate:
     "sys_promotion st = Some pps \<Longrightarrow>
@@ -1493,6 +1545,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "sys_relocation st = Some rel \<Longrightarrow>
      rel_phase rel = Relocation_handoff_started \<Longrightarrow>
      sys_primary_aid st = Some source \<Longrightarrow>
+     rel_target rel \<notin> sys_crashed_copies st \<Longrightarrow>
      system_step st (system_complete_relocation_handoff source (rel_target rel) st)"
 | sys_relocation_abort_handoff:
     "sys_relocation st = Some rel \<Longrightarrow>
@@ -1554,6 +1607,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      aid \<in> system_initializing_copies st \<Longrightarrow>
      rt_in_sync (srv_tracker (sys_routing st)) = {} \<Longrightarrow>
      sys_primary_aid st \<noteq> Some aid \<Longrightarrow>
+     aid \<notin> sys_crashed_copies st \<Longrightarrow>
      system_step st (system_recover_from_store aid st)"
 | sys_master_start_primary:
     "srv_primary (sys_routing st) = Some aid \<Longrightarrow>
@@ -1589,40 +1643,73 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "bag_has (sys_messages st) m \<Longrightarrow>
      system_step st
        (st\<lparr>sys_messages := duplicate_message m (sys_messages st)\<rparr>)"
-| sys_capture_baseline:
-    "system_step st
-       (st\<lparr>sys_baseline :=
-             capture_baseline
-               \<lparr>
-                 ve_lucene      = pes_lucene (sys_primary st),
-                 ve_translog    = pes_translog (sys_primary st),
-                 ve_version_map = pes_version_map (sys_primary st),
-                 ve_lcp         = pes_lcp (sys_primary st),
-                 ve_auto_id     = pes_auto_id (sys_primary st)
-               \<rparr>\<rparr>)"
-| sys_crash:
-    "system_step st
+| sys_primary_flush:
+    "sys_primary_aid st = Some p \<Longrightarrow>
+     translog_last_location (pes_translog (sys_primary st)) loc \<Longrightarrow>
+     system_step st
        (st\<lparr>
-         sys_primary      := \<lparr>
-           pes_version_map       = ve_version_map (restore_after_crash (sys_baseline st)),
-           pes_lcp               = ve_lcp (restore_after_crash (sys_baseline st)),
-           pes_auto_id           = ve_auto_id (restore_after_crash (sys_baseline st)),
-           pes_lucene            = ve_lucene (restore_after_crash (sys_baseline st)),
-           pes_translog          = ve_translog (restore_after_crash (sys_baseline st)),
-           pes_msu               = msu_initial,
-           pes_last_translog_loc = None
-         \<rparr>,
-         sys_held_doc_ids := {},
-         sys_realtime     := realtime_get_initial,
-         sys_replications := Map.empty,
-         sys_replica_after_writes := (\<lambda>_. Map.empty),
-         sys_accepted_writes := {},
-         sys_acked_writes := {},
-         sys_refreshed_writes := {},
-         sys_restored_versions :=
-           resolve_doc_version (ve_version_map (restore_after_crash (sys_baseline st)))
-             (ve_lucene (restore_after_crash (sys_baseline st)))
-       \<rparr>)"
+          sys_primary := (sys_primary st)\<lparr>
+            pes_translog := translog_sync_up_to loc (pes_translog (sys_primary st)),
+            pes_lcp :=
+              lcp_mark_persisted (lcp_processed_checkpoint (pes_lcp (sys_primary st)))
+                (pes_lcp (sys_primary st))\<rparr>,
+          sys_stores := (sys_stores st)(p :=
+            primary_commit ((sys_primary st)\<lparr>
+              pes_translog := translog_sync_up_to loc (pes_translog (sys_primary st))\<rparr>))
+        \<rparr>)"
+| sys_primary_translog_sync:
+    "sys_primary_aid st \<noteq> None \<Longrightarrow>
+     translog_last_location (pes_translog (sys_primary st)) loc \<Longrightarrow>
+     system_step st
+       (st\<lparr>
+          sys_primary := (sys_primary st)\<lparr>
+            pes_translog := translog_sync_up_to loc (pes_translog (sys_primary st)),
+            pes_lcp :=
+              lcp_mark_persisted (lcp_processed_checkpoint (pes_lcp (sys_primary st)))
+                (pes_lcp (sys_primary st))\<rparr>
+        \<rparr>)"
+| sys_replica_translog_sync:
+    "aid \<notin> sys_crashed_copies st \<Longrightarrow>
+     sys_primary_aid st \<noteq> Some aid \<Longrightarrow>
+     translog_last_location (res_translog (sys_replicas st aid)) loc \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_replicas := (sys_replicas st)(aid :=
+             replica_sync_translog loc (sys_replicas st aid))\<rparr>)"
+| sys_crash_primary:
+    "sys_primary_aid st = Some p \<Longrightarrow>
+     system_step st
+       (st\<lparr>
+          sys_stores := (sys_stores st)(p :=
+            store_after_crash (sys_stores st p) (pes_translog (sys_primary st))),
+          sys_crashed_copies := insert p (sys_crashed_copies st),
+          sys_primary := primary_engine_initial,
+          sys_primary_aid := None,
+          sys_tracker := replication_tracker_initial no_ops_performed,
+          sys_permits := operation_permits_initial,
+          sys_promotion := None,
+          sys_relocation := None,
+          sys_held_doc_ids := {},
+          sys_realtime := realtime_get_initial,
+          sys_listeners := refresh_listeners_initial,
+          sys_msu := msu_initial,
+          sys_after_write := None,
+          sys_replica_after_writes := (\<lambda>_. Map.empty),
+          sys_replications := Map.empty,
+          sys_accepted_writes := {},
+          sys_acked_writes := {},
+          sys_refreshed_writes := {},
+          sys_restored_versions := Map.empty
+        \<rparr>)"
+| sys_crash_replica:
+    "r \<in> sys_used_allocations st \<Longrightarrow>
+     r \<notin> sys_crashed_copies st \<Longrightarrow>
+     sys_primary_aid st \<noteq> Some r \<Longrightarrow>
+     system_step st
+       (st\<lparr>
+          sys_stores := (sys_stores st)(r :=
+            store_after_crash (sys_stores st r) (res_translog (sys_replicas st r))),
+          sys_crashed_copies := insert r (sys_crashed_copies st)
+        \<rparr>)"
 | sys_refresh_cs_view:
     "system_step st
        (system_set_cs_observer st
@@ -1678,6 +1765,10 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
        (st\<lparr>
           sys_after_write := Some (sync_after_write awa),
           sys_primary := (sys_primary st)\<lparr>
+            pes_translog :=
+              (case awa_location awa of
+                 None \<Rightarrow> pes_translog (sys_primary st)
+               | Some loc \<Rightarrow> translog_sync_up_to loc (pes_translog (sys_primary st))),
             pes_lcp :=
               lcp_mark_persisted
                 (lcp_processed_checkpoint (pes_lcp (sys_primary st)))
@@ -1711,13 +1802,15 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "release_permit (sys_permits st) = Some permits' \<Longrightarrow>
      system_step st (st\<lparr>sys_permits := permits'\<rparr>)"
 | sys_replica_permit_acquire:
-    "system_apply_replica_permit aid op_term gcp msu_marker st = (outcome, st') \<Longrightarrow>
+    "aid \<notin> sys_crashed_copies st \<Longrightarrow>
+     system_apply_replica_permit aid op_term gcp msu_marker st = (outcome, st') \<Longrightarrow>
      system_step st st'"
 | sys_replica_write:
     "op_active (sys_permits st) > 0 \<Longrightarrow>
      sys_replications st w = Some rop \<Longrightarrow>
      aid \<in> rop_targets rop \<Longrightarrow>
      sys_replica_after_writes st aid w = None \<Longrightarrow>
+     aid \<notin> sys_crashed_copies st \<Longrightarrow>
      system_step st
        (st\<lparr>sys_replicas := (sys_replicas st)(aid :=
              snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas st aid))),
@@ -1730,6 +1823,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      sys_replica_after_writes st aid w = Some awa \<Longrightarrow>
      awa_sync_pending awa \<Longrightarrow>
      awa_location awa = Some loc \<Longrightarrow>
+     aid \<notin> sys_crashed_copies st \<Longrightarrow>
      system_step st
        (st\<lparr>sys_replicas := (sys_replicas st)(aid :=
              replica_sync_translog loc (sys_replicas st aid)),
@@ -1744,6 +1838,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_replica_after_write_refresh:
     "sys_replica_after_writes st aid w = Some awa \<Longrightarrow>
      awa_refresh_pending awa \<Longrightarrow>
+     aid \<notin> sys_crashed_copies st \<Longrightarrow>
      system_step st
        (st\<lparr>sys_replica_after_writes := (sys_replica_after_writes st)(aid :=
              (sys_replica_after_writes st aid)(w \<mapsto> after_write_finish_refresh awa))\<rparr>)"
@@ -1758,6 +1853,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      sys_replications st w = Some rop \<Longrightarrow>
      sys_replica_after_writes st aid w = Some awa \<Longrightarrow>
      after_write_may_respond awa \<Longrightarrow>
+     aid \<notin> sys_crashed_copies st \<Longrightarrow>
      record_replica_response aid Replica_success rop = Some rop' \<Longrightarrow>
      system_step st (st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> rop')\<rparr>)"
 | sys_replication_record_failure:
@@ -1877,6 +1973,11 @@ next
   case (sys_recover_from_store aid)
   then have "sys_tracker st' = replication_tracker_initial no_ops_performed"
     by (simp add: system_recover_from_store_def)
+  then show ?thesis by (rule fresh)
+next
+  case (sys_crash_primary p)
+  then have "sys_tracker st' = replication_tracker_initial no_ops_performed"
+    by simp
   then show ?thesis by (rule fresh)
 next
   case (sys_start_promotion aid)
@@ -2081,42 +2182,6 @@ next
   then show ?case using system_step_preserves_tracking_ok by blast
 qed
 
-lemma crash_clears_primary_version_map:
-  "pes_version_map
-     (sys_primary
-        (st\<lparr>
-          sys_primary      := \<lparr>pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
-                   pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-                   pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st)),
-                   pes_lucene = ve_lucene (restore_after_crash (sys_baseline st)),
-                   pes_translog = ve_translog (restore_after_crash (sys_baseline st)),
-                   pes_msu = msu_initial,
-                   pes_last_translog_loc = None\<rparr>,
-          sys_held_doc_ids := {},
-          sys_realtime     := realtime_get_initial
-        \<rparr>)) =
-   lvm_initial"
-  by (simp add: restore_after_crash_def)
-
-lemma crash_lcp_at_baseline_persisted:
-  "lcp_persisted_checkpoint
-     (pes_lcp
-        (sys_primary
-           (st\<lparr>
-             sys_primary      := \<lparr>pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
-                   pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-                   pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st)),
-                   pes_lucene = ve_lucene (restore_after_crash (sys_baseline st)),
-                   pes_translog = ve_translog (restore_after_crash (sys_baseline st)),
-                   pes_msu = msu_initial,
-                   pes_last_translog_loc = None\<rparr>,
-             sys_held_doc_ids := {},
-             sys_realtime     := realtime_get_initial
-           \<rparr>))) =
-   db_lcp_persisted (sys_baseline st)"
-  by (simp add: restore_after_crash_def)
-
-
 lemma system_ack_ok_ignores_relocation [simp]:
   "system_ack_ok (st\<lparr>sys_relocation := r\<rparr>) w \<longleftrightarrow> system_ack_ok st w"
 proof -
@@ -2169,14 +2234,14 @@ proof -
     unfolding system_ack_ok_def d a rep by simp
 qed
 
-lemma system_ack_ok_ignores_baseline [simp]:
-  "system_ack_ok (st\<lparr>sys_baseline := b\<rparr>) w \<longleftrightarrow> system_ack_ok st w"
+lemma system_ack_ok_ignores_stores [simp]:
+  "system_ack_ok (st\<lparr>sys_stores := b\<rparr>) w \<longleftrightarrow> system_ack_ok st w"
 proof -
-  have d: "sys_durability (st\<lparr>sys_baseline := b\<rparr>) = sys_durability st"
-    by (rule sys_durability_of_baseline_update)
-  have a: "sys_after_write (st\<lparr>sys_baseline := b\<rparr>) = sys_after_write st"
-    by (rule sys_after_write_of_baseline_update)
-  have rep: "sys_replications (st\<lparr>sys_baseline := b\<rparr>) = sys_replications st"
+  have d: "sys_durability (st\<lparr>sys_stores := b\<rparr>) = sys_durability st"
+    by (rule sys_durability_of_stores_update)
+  have a: "sys_after_write (st\<lparr>sys_stores := b\<rparr>) = sys_after_write st"
+    by (rule sys_after_write_of_stores_update)
+  have rep: "sys_replications (st\<lparr>sys_stores := b\<rparr>) = sys_replications st"
     by simp
   show ?thesis
     unfolding system_ack_ok_def d a rep by simp
@@ -2973,9 +3038,10 @@ next
                   system_apply_replica_permit_preserves_receipts
                   system_apply_replica_permit_preserves_listeners)
 next
-  case sys_crash
+  case (sys_crash_primary p)
   then show ?thesis
-    using inv by (simp add: system_search_receipts_ok_def search_receipts_ok_def)
+    using search_receipts_initial
+    by (simp add: system_search_receipts_ok_def refresh_listeners_initial_def)
 next
   case (sys_start_promotion aid)
   then show ?thesis
@@ -3169,6 +3235,10 @@ proof -
     case (sys_recover_from_store aid)
     then show ?thesis
       by (simp add: system_terms_ok_def system_recover_from_store_def primary_terms_initial_def)
+  next
+    case (sys_crash_primary p)
+    then show ?thesis
+      using inv by (simp add: system_terms_ok_def)
   next
     case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
     then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
@@ -3477,10 +3547,14 @@ proof (cases rule: system_step.cases)
   show ?thesis
     unfolding st' by (rule system_apply_primary_write_preserves_occ_history[OF inv wr pt fresh])
 next
-  case sys_crash
+  case (sys_crash_primary p)
   then show ?thesis
     by (simp add: system_occ_history_ok_def system_current_version_def
-                  primary_current_version_def last_accepted_write_def)
+                  last_accepted_write_def
+                  primary_current_version_def primary_engine_initial_def
+                  resolve_doc_version_def lucene_version_of_def lvm_get_def
+                  lvm_get_for_write_def lvm_initial_def version_lookup_empty_def
+                  lucene_initial_def)
 next
   case (sys_start_promotion aid)
   then show ?thesis
@@ -4321,6 +4395,31 @@ next
       by auto
   qed
 next
+  case (sys_replica_translog_sync aid loc)
+  have st': "st' = st\<lparr>sys_replicas := (sys_replicas st)(aid :=
+                      replica_sync_translog loc (sys_replicas st aid))\<rparr>"
+    using sys_replica_translog_sync by simp
+  have processed: "copy_has_processed st' a w0 \<longleftrightarrow> copy_has_processed st a w0" for a w0
+    using st' by (simp add: copy_has_processed_def)
+  note D = system_replica_after_writes_okD[OF inv]
+  show ?thesis
+  proof (rule system_replica_after_writes_okI)
+    fix a w0 awa0
+    assume r: "sys_replica_after_writes st' a w0 = Some awa0"
+    with st' have old: "sys_replica_after_writes st a w0 = Some awa0" by simp
+    show "w0 \<in> dom (sys_replications st') \<and> copy_has_processed st' a w0
+            \<and> replica_write_logged (sys_replicas st' a) w0 awa0"
+      using st' processed D(1-3)[OF old] replica_sync_keeps_logged[OF D(3)[OF old], of loc]
+      by auto
+  next
+    fix w0 r a
+    assume r: "sys_replications st' w0 = Some r" and c: "rop_copies r a = Some Copy_replicated"
+    from r st' have "sys_replications st w0 = Some r" by simp
+    from D(4)[OF this c] st'
+    show "\<exists>awa. sys_replica_after_writes st' a w0 = Some awa \<and> after_write_may_respond awa"
+      by simp
+  qed
+next
   case (sys_replica_after_write_sync_fail aid w awa)
   have awa: "sys_replica_after_writes st aid w = Some awa"
     and pending: "awa_sync_pending awa"
@@ -4806,6 +4905,9 @@ next
                        replica_engine_of_primary (sys_primary st)
                          (rt_global_checkpoint (sys_tracker st))
                          (res_translog (sys_replicas st aid))),
+                     sys_stores := (sys_stores st)(aid :=
+                       (primary_commit (sys_primary st))\<lparr>
+                         db_translog := translog_durable (res_translog (sys_replicas st aid))\<rparr>),
                      sys_recoveries := (sys_recoveries st)(aid \<mapsto>
                        rr\<lparr>prc_phase := Recovery_tracked\<rparr>)\<rparr>"
     and it: "initiate_tracking aid (sys_tracker st) = Some tracker'"
@@ -4919,6 +5021,10 @@ next
                       system_apply_primary_write_preserves_receipt_fields
                       system_apply_primary_write_preserves_tracker)
   with inv show ?thesis by simp
+next
+  case (sys_crash_primary p)
+  then show ?thesis
+    by (simp add: system_replication_ok_def replication_tracker_initial_def)
 qed (use inv in \<open>simp_all add: system_replication_ok_def replication_copies_ok_def
                                copy_has_processed_def system_set_cs_observer_def\<close>)
 
@@ -5794,6 +5900,15 @@ next
        (use sys_recover_from_store in
           \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def routing_ids_def
                       routing_in_sync_ids_def system_recover_from_store_def
+                      known_allocation_ids_def replication_tracker_initial_def\<close>)
+next
+  case (sys_crash_primary p)
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_crash_primary in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def routing_ids_def
+                      routing_in_sync_ids_def
                       known_allocation_ids_def replication_tracker_initial_def\<close>)
 next
   case (sys_master_start_primary aid)
@@ -6692,6 +6807,157 @@ proof -
   with system_step_new_acting_primary[OF step new old] show ?thesis
     by (auto simp: system_complete_relocation_handoff_def)
 qed
+
+subsection \<open>Crashes and durable stores (M101, FIDELITY_GAPS A6)\<close>
+
+text \<open>
+  The translog a copy writes: the acting primary's engine translog, else the
+  copy's own entry in \<open>sys_replicas\<close>.
+\<close>
+
+definition copy_translog :: "system_state \<Rightarrow> allocation_id \<Rightarrow> translog" where
+  "copy_translog st aid =
+     (if sys_primary_aid st = Some aid then pes_translog (sys_primary st)
+      else res_translog (sys_replicas st aid))"
+
+text \<open>
+  What a copy has on disk. A crashed copy's store was written when it
+  crashed. A live copy has its last commit and the synced part of the
+  translog it writes.
+\<close>
+
+definition system_durable_store :: "system_state \<Rightarrow> allocation_id \<Rightarrow> durable_baseline" where
+  "system_durable_store st aid =
+     (if aid \<in> sys_crashed_copies st then sys_stores st aid
+      else store_after_crash (sys_stores st aid) (copy_translog st aid))"
+
+definition store_has_op :: "durable_baseline \<Rightarrow> translog_operation \<Rightarrow> bool" where
+  "store_has_op db op \<longleftrightarrow> (\<exists>loc. tl_ops (db_translog db) loc = Some op)"
+
+text \<open>
+  The acting primary is live, and only copies the master assigned can have
+  crashed, so a copy the master allocates afresh is live.
+\<close>
+
+definition system_crashed_ok :: "system_state \<Rightarrow> bool" where
+  "system_crashed_ok st \<longleftrightarrow>
+     (\<forall>p. sys_primary_aid st = Some p \<longrightarrow> p \<notin> sys_crashed_copies st)
+     \<and> sys_crashed_copies st \<subseteq> sys_used_allocations st"
+
+lemma system_crashed_ok_initial:
+  "system_crashed_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_crashed_ok_def system_initial_def)
+
+lemma system_apply_primary_write_preserves_crash_fields:
+  "sys_crashed_copies (system_apply_primary_write req pt st) = sys_crashed_copies st"
+  "sys_stores (system_apply_primary_write req pt st) = sys_stores st"
+  "sys_replicas (system_apply_primary_write req pt st) = sys_replicas st"
+  by (simp_all add: system_apply_primary_write_def Let_def split: prod.splits)
+
+lemma system_apply_replica_permit_preserves_crash_fields:
+  "sys_crashed_copies (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_crashed_copies st"
+  "sys_stores (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_stores st"
+  "sys_primary (snd (system_apply_replica_permit aid op_term gcp msu_marker st)) =
+     sys_primary st"
+  by (simp_all add: system_apply_replica_permit_def Let_def split: prod.splits)
+
+lemma system_step_preserves_crashed_ok:
+  assumes inv: "system_crashed_ok st" and used: "system_used_ok st"
+    and step: "system_step st st'"
+  shows "system_crashed_ok st'"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_crash_primary p)
+  then have "p \<in> sys_used_allocations st"
+    using used by (auto simp: system_used_ok_def system_allocation_ids_def)
+  with sys_crash_primary inv show ?thesis
+    by (auto simp: system_crashed_ok_def)
+next
+  case (sys_crash_replica r)
+  with inv show ?thesis by (auto simp: system_crashed_ok_def)
+next
+  case (sys_start_promotion aid)
+  with inv show ?thesis
+    by (auto simp: system_crashed_ok_def system_hand_over_primary_def)
+next
+  case (sys_recover_from_store aid)
+  with inv show ?thesis
+    by (auto simp: system_crashed_ok_def system_recover_from_store_def)
+next
+  case (sys_relocation_complete_handoff rel source)
+  with inv show ?thesis
+    by (auto simp: system_crashed_ok_def system_complete_relocation_handoff_def)
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  with inv show ?thesis
+    by (simp add: system_crashed_ok_def system_apply_replica_permit_preserves_crash_fields
+                  system_apply_replica_permit_preserves_allocation_fields)
+next
+  case (sys_primary_write_locked req pt)
+  with inv show ?thesis
+    by (simp add: system_crashed_ok_def system_apply_primary_write_preserves_crash_fields
+                  system_apply_primary_write_preserves_allocation_fields)
+qed (use inv in \<open>auto simp: system_crashed_ok_def system_set_cs_observer_def\<close>)
+
+lemma system_reachable_crashed_ok:
+  "system_reachable st \<Longrightarrow> system_crashed_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def by (auto simp: system_crashed_ok_initial)
+next
+  case (reachable_step state state')
+  then show ?case
+    using system_step_preserves_crashed_ok system_reachable_peer_recovery by blast
+qed
+
+text \<open>
+  A crashed copy stays crashed, and no step changes its engine entry or its
+  store (until M102 restores it).
+\<close>
+
+lemma system_step_crashed_inert:
+  assumes ok: "system_crashed_ok st" and step: "system_step st st'"
+    and dead: "aid \<in> sys_crashed_copies st"
+  shows "aid \<in> sys_crashed_copies st' \<and> sys_replicas st' aid = sys_replicas st aid
+         \<and> sys_stores st' aid = sys_stores st aid"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_replica_permit_acquire aid' op_term gcp msu_marker outcome)
+  then have st': "st' = snd (system_apply_replica_permit aid' op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  from sys_replica_permit_acquire dead have "aid' \<noteq> aid" by auto
+  with st' dead show ?thesis
+    by (simp add: system_apply_replica_permit_def Let_def split: prod.splits)
+next
+  case (sys_primary_write_locked req pt)
+  with dead show ?thesis
+    by (simp add: system_apply_primary_write_preserves_crash_fields)
+next
+  case (sys_relocation_complete_handoff rel source)
+  with ok dead have "source \<noteq> aid" by (auto simp: system_crashed_ok_def)
+  with sys_relocation_complete_handoff dead show ?thesis
+    by (simp add: system_complete_relocation_handoff_def)
+next
+  case (sys_primary_flush p loc)
+  with ok dead have "p \<noteq> aid" by (auto simp: system_crashed_ok_def)
+  with sys_primary_flush dead show ?thesis by simp
+next
+  case (sys_crash_primary p)
+  with ok dead have "p \<noteq> aid" by (auto simp: system_crashed_ok_def)
+  with sys_crash_primary dead show ?thesis by simp
+next
+  case (sys_start_promotion aid')
+  with dead show ?thesis by (simp add: system_hand_over_primary_def)
+next
+  case (sys_recover_from_store aid')
+  with dead have "aid' \<noteq> aid" by auto
+  with sys_recover_from_store dead show ?thesis by (simp add: system_recover_from_store_def)
+qed (use dead in \<open>auto simp: system_set_cs_observer_def\<close>)
 
 end
 

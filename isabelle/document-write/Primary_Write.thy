@@ -478,6 +478,19 @@ lemma primary_accept_records_translog_location:
   using primary_accept_step[OF assms]
   by (simp add: apply_primary_accept_def translog_append_def Let_def split: prod.splits)
 
+lemma apply_primary_accept_translog:
+  "pes_translog (snd (apply_primary_accept req primary_term st)) =
+     snd (translog_append
+            (case pwr_kind req of
+               Primary_index \<Rightarrow>
+                 Translog_index (pwr_id req) (lcp_max_seq_no (pes_lcp st) + 1) primary_term
+                   (primary_assigned_version req st) (pwr_content req)
+             | Primary_delete \<Rightarrow>
+                 Translog_delete (pwr_id req) (lcp_max_seq_no (pes_lcp st) + 1) primary_term
+                   (primary_assigned_version req st))
+            1 (pes_translog st))"
+  by (simp add: apply_primary_accept_def lcp_generate_seq_no_def Let_def split: prod.splits)
+
 lemma primary_delete_advances_msu:
   assumes "primary_write_ok st req"
     and "pwr_kind req = Primary_delete"

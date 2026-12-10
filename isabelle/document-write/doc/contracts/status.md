@@ -51,6 +51,7 @@ Not a substitute for theory text.
 | Guarantee | Sync up to a present location covers that location (and prior synced ≤ it). |
 | Guarantee | Successive appends produce ordered locations (generation, then offset). |
 | Guarantee | Operations are concrete: index (id, seqno, term, version, source), delete (id, seqno, term, version) and no-op (seqno, term), as `Translog.Index` / `Delete` / `NoOp` (M100). A sync keeps earlier coverage, and a sync up to a present location covers it (`translog_sync_keeps_covers`, `translog_sync_up_to_covers`). |
+| Guarantee | `translog_durable` keeps exactly the operations at synced locations, what recovery reads up to the checkpoint (`translog_durable_ops`; none before a sync, `translog_durable_unsynced`). A sync up to the last location (`translog_last_location`) keeps every operation durable, as `sync()` does (`translog_sync_last_covers`, `translog_durable_sync_last`) (M101). |
 | Rely | Callers use `translog_location_le` for WAIT_UNTIL / durability frontiers. |
 
 ## Write_Durability (M60)
@@ -282,10 +283,10 @@ Not a substitute for theory text.
 | Guarantee | Unassign shard-copy step (M35). |
 | Guarantee | Reassign + start peer-recovery step (M36; replaced in M96 by replica allocation and per-target recovery). |
 | Guarantee | Message bag send/deliver/drop/duplicate (M37 / A3); bag steps do not grant ack. |
-| Guarantee | Capture baseline / crash restore (M38 / A4); crash clears version map; LCP at persisted; no silent ack. |
+| Guarantee | Stores and crashes (M101, D52; replaces M38's in-place restore): each copy has a store (`sys_stores`) with its last commit (`capture_baseline`: flushed Lucene, processed checkpoint, max seqno, max unsafe auto-id timestamp), and `system_durable_store` adds the synced part of the copy's own translog. The flush syncs the whole translog and commits; periodic syncs sync a live copy's whole translog; the after-write sync syncs the primary's translog up to its location. `sys_crash_primary` and `sys_crash_replica` fire in any state for a live assigned copy, write its durable translog into its store and mark it crashed; the primary's crash also ends the acting primary and resets the node's memory, and still clears the write history (O19). A crashed copy takes no step. Reachable invariant `system_crashed_ok`: the acting primary is live and only assigned ids crash. |
 | Guarantee | Stale CS view / adversary RMW / rmw-from-view (M39 / A13); stale success refused; no silent ack. |
 | Guarantee | Refined Predicates over System (M40): acked / refreshed_for / serving_* / visibility / OCC. |
-| Guarantee | T3 on reachable (restated M92, see Safety / T3) + crash clears held locks (M41); after a crash OCC reads the restored Lucene doc values. |
+| Guarantee | T3 on reachable (restated M92, see Safety / T3). Since M101 a crash ends the primary and clears its uid locks (`crash_resets_primary_node`); OCC after a store restart is M102 (A6). |
 | Guarantee | T2 on reachable + serving-realtime / crash breaks acked-live (M42). |
 | Guarantee | T1 on reachable + serving-search / refreshed_for bridge (M43). |
 | Out of scope | Lucene segment/merge fidelity (Phase G non-goal). |
@@ -333,7 +334,7 @@ Not a substitute for theory text.
 | Role | Claim |
 | --- | --- |
 | Guarantee | Commit userdata = maxUnsafe; restore sets seen=unsafe=ts. |
-| Guarantee | Capture then crash restores maxUnsafe when well-formed. |
+| Guarantee | The commit records maxUnsafe (`capture_baseline_fields`, M101); loading it at a store restart is M102 (A6). |
 | Guarantee | Propagate-from-primary raises maxUnsafe/maxSeen via max. |
 
 ## Safe_Commit (M48)
@@ -390,6 +391,16 @@ Not a substitute for theory text.
 | Guarantee | `acked_write_durable_on_replicas` — on reachable states, an acked write's operation may ack, and every copy it targeted finished its own after-write action for the write, and when that action was REQUEST the copy's translog holds the write's own op at a synced location (`replica_holds_durably`), or the copy was removed from in-sync and stays out of it. |
 | Guarantee | `a5_replica_durability_witness` — for copies p ≠ r under REQUEST: (1) a reachable state where r has applied the write and its action waits for the sync, so r cannot answer and the write cannot be acked; (2) a reachable state where the write is acked, r is replicated, and r holds the write durably. The run starts from `a4_recovery_witness` (3). |
 | Rely | Durable means synced in the copy's translog; no step restarts a copy from it yet (A6). The primary's after-write is the global `sys_after_write` with a free location (A7). |
+
+## Safety / crashes (M101, FIDELITY_GAPS A6)
+
+| Role | Claim |
+| --- | --- |
+| Guarantee | `crash_enabled` — the acting primary, and every other live copy the master assigned, can crash in any state. |
+| Guarantee | `crash_keeps_durable_stores` — the step that crashes a copy adds exactly that copy to `sys_crashed_copies` and leaves `system_durable_store` unchanged for every copy. `crash_resets_primary_node` — when that copy is the acting primary, the step leaves no acting primary and resets the engine, tracker, permits, uid locks, promotion, relocation, realtime map, listeners, max-seqno-of-updates, after-write actions and replication operations. |
+| Guarantee | `crashed_copy_inert` — on reachable states, a step keeps a crashed copy crashed and not the acting primary, and leaves its engine entry and durable store unchanged. |
+| Guarantee | `a6_crash_durability_witness` — with one copy p under ASYNC: (1) a reachable state where a write is acked with no sync, and a crash after which p's store holds neither the write's operation nor its document; (2) the same with a periodic sync before the crash, after which p's store holds the operation. |
+| Rely | The primary's crash clears the write history (O19); no crashed copy restarts before M102; acks across crashes are M103. |
 
 ## Safety / index creation witnesses (M97, FIDELITY_GAPS A4)
 

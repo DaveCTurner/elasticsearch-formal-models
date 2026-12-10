@@ -154,4 +154,72 @@ lemma translog_sync_up_to_covers:
   using assms translog_sync_covers_synced_location[of tr loc operation]
   by (simp add: translog_read_def)
 
+text \<open>
+  M101: what a crash keeps of a translog: the operations at synced locations
+  (the translog checkpoint, \<^verbatim>\<open>TranslogWriter.lastSyncedCheckpoint\<close>).
+\<close>
+
+definition translog_durable :: "translog \<Rightarrow> translog" where
+  "translog_durable tr =
+     tr\<lparr>tl_ops := (\<lambda>loc. if translog_synced_covers tr loc then tl_ops tr loc else None)\<rparr>"
+
+lemma translog_durable_fields [simp]:
+  "tl_synced (translog_durable tr) = tl_synced tr"
+  "tl_next_offset (translog_durable tr) = tl_next_offset tr"
+  "tl_generation (translog_durable tr) = tl_generation tr"
+  by (simp_all add: translog_durable_def)
+
+lemma translog_durable_ops:
+  "tl_ops (translog_durable tr) loc = Some operation \<longleftrightarrow>
+     tl_ops tr loc = Some operation \<and> translog_synced_covers tr loc"
+  by (simp add: translog_durable_def)
+
+lemma translog_durable_unsynced:
+  "tl_synced tr = None \<Longrightarrow> tl_ops (translog_durable tr) = Map.empty"
+  by (simp add: translog_durable_def translog_synced_covers_def)
+
+text \<open>
+  M101: \<open>loc\<close> is the last operation appended, or the translog is empty. A
+  sync up to it covers every operation, as \<^verbatim>\<open>TranslogWriter.sync()\<close>
+  (\<^verbatim>\<open>syncUpTo(Long.MAX_VALUE)\<close>) does.
+\<close>
+
+definition translog_last_location :: "translog \<Rightarrow> translog_location \<Rightarrow> bool" where
+  "translog_last_location tr loc \<longleftrightarrow>
+     (tl_ops tr = Map.empty \<or> tl_ops tr loc \<noteq> None)
+     \<and> (\<forall>l \<in> dom (tl_ops tr). l \<le>\<^sub>t\<^sub>l loc)"
+
+lemma translog_sync_last_covers:
+  assumes last: "translog_last_location tr loc"
+    and op: "tl_ops tr l = Some operation"
+  shows "translog_synced_covers (translog_sync_up_to loc tr) l"
+proof -
+  from op have dom: "l \<in> dom (tl_ops tr)" by blast
+  with last have le: "l \<le>\<^sub>t\<^sub>l loc" and ne: "tl_ops tr loc \<noteq> None"
+    by (auto simp: translog_last_location_def)
+  then obtain op' where op': "tl_ops tr loc = Some op'" by blast
+  show ?thesis
+  proof (cases "tl_synced tr")
+    case None
+    then show ?thesis
+      using op' le by (simp add: translog_sync_up_to_def translog_synced_covers_def)
+  next
+    case (Some prev)
+    then show ?thesis
+      using op' le translog_location_le_total[of prev loc]
+      by (auto simp: translog_sync_up_to_def translog_synced_covers_def
+               intro: translog_location_le_trans)
+  qed
+qed
+
+lemma translog_durable_sync_last:
+  assumes "translog_last_location tr loc"
+  shows "tl_ops (translog_durable (translog_sync_up_to loc tr)) = tl_ops tr"
+proof
+  fix l
+  show "tl_ops (translog_durable (translog_sync_up_to loc tr)) l = tl_ops tr l"
+    using translog_sync_last_covers[OF assms, of l]
+    by (cases "tl_ops tr l") (simp_all add: translog_durable_def)
+qed
+
 end

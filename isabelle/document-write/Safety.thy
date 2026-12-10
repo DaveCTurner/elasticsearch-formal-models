@@ -352,6 +352,7 @@ definition one_copy_state :: "allocation_id \<Rightarrow> primary_term \<Rightar
      \<and> sys_replicas st = (\<lambda>aid. replica_engine_initial)
      \<and> sys_after_write st = None \<and> sys_durability st = Durability_async
      \<and> sys_accepted_writes st = {} \<and> sys_acked_writes st = {}
+     \<and> sys_crashed_copies st = {} \<and> sys_stores st p = empty_store
      \<and> rls_allowed (sys_listeners st)"
 
 lemma index_created_witness:
@@ -385,7 +386,7 @@ proof -
   have s1_simps: "sys_primary_aid s1 = None" "sys_used_allocations s1 = {p}"
     "sys_peer_allocations s1 = {}" "sys_recoveries s1 = Map.empty"
     "sys_retired_allocations s1 = {}" "sys_replicas s1 = (\<lambda>aid. replica_engine_initial)"
-    "sys_durability s1 = Durability_async"
+    "sys_durability s1 = Durability_async" "sys_crashed_copies s1 = {}"
     by (simp_all add: s1_def s0_def system_initial_def)
   text \<open>The node recovers \<open>p\<close> from its empty store and runs the post-recovery.\<close>
   define s2 where "s2 = system_recover_from_store p s1"
@@ -412,7 +413,8 @@ proof -
     "sys_permits s3 = operation_permits_initial" "sys_held_doc_ids s3 = {}"
     "sys_replications s3 = Map.empty" "sys_replicas s3 = (\<lambda>aid. replica_engine_initial)"
     "sys_after_write s3 = None" "sys_durability s3 = Durability_async"
-    "sys_accepted_writes s3 = {}" "sys_acked_writes s3 = {}"
+    "sys_accepted_writes s3 = {}" "sys_acked_writes s3 = {}" "sys_crashed_copies s3 = {}"
+    "sys_stores s3 p = empty_store"
     by (simp_all add: s3_def s2_def system_recover_from_store_def routing1 s1_simps
                       public_shard_refresh_preserves_allowed enable_refresh_listeners_def)
   text \<open>The master starts \<open>p\<close>.\<close>
@@ -479,6 +481,7 @@ proof -
     "sys_replicas s5 = (\<lambda>aid. replica_engine_initial)"
     "sys_after_write s5 = None" "sys_durability s5 = Durability_async"
     "sys_accepted_writes s5 = {}" "sys_acked_writes s5 = {}"
+    "sys_crashed_copies s5 = {}" "sys_stores s5 p = empty_store"
     "rls_allowed (sys_listeners s5)"
     by (simp_all add: s5_def s4_def s3_simps)
   have "one_copy_state p (Suc t) s5"
@@ -818,10 +821,9 @@ subsection \<open>T3 across disruption (M41)\<close>
 text \<open>
   Seqno OCC on reachable states is \<open>seqno_occ_correct_on_reachable\<close> and
   \<open>seqno_occ_unwritten_on_reachable\<close> above; Phase G steps other than primary
-  writes and crash leave the resolved current version alone. A crash empties
-  the version map (\<open>restore_after_crash\<close>), so the primary then resolves
-  versions from the doc values of the durable Lucene commit, as Java does
-  after restart through \<^verbatim>\<open>loadDocIdAndVersion\<close>.
+  writes and crash leave the resolved current version alone. Since M101 a
+  crash ends the primary (\<open>sys_crash_primary\<close>) and leaves only its store,
+  so a crashed copy serves no OCC check until a store restart brings it back.
 \<close>
 
 lemma system_primary_occ_ok_iff_occ_match:
@@ -839,8 +841,8 @@ lemma system_primary_occ_ok_stable_under_messages:
   "system_primary_occ_ok (st\<lparr>sys_messages := b\<rparr>) req = system_primary_occ_ok st req"
   by (simp add: system_primary_occ_ok_def)
 
-lemma system_primary_occ_ok_stable_under_baseline:
-  "system_primary_occ_ok (st\<lparr>sys_baseline := b\<rparr>) req = system_primary_occ_ok st req"
+lemma system_primary_occ_ok_stable_under_stores:
+  "system_primary_occ_ok (st\<lparr>sys_stores := b\<rparr>) req = system_primary_occ_ok st req"
   by (simp add: system_primary_occ_ok_def)
 
 lemma system_primary_occ_ok_stable_under_cs_view:
@@ -855,13 +857,6 @@ lemma system_primary_occ_ok_stable_under_cs_observer_set:
   "system_primary_occ_ok (system_set_cs_observer st obs) req =
      system_primary_occ_ok st req"
   by (simp add: system_primary_occ_ok_def system_set_cs_observer_def)
-
-lemma crash_restored_version_from_durable_lucene:
-  "resolve_doc_version (ve_version_map (restore_after_crash b))
-     (ve_lucene (restore_after_crash b)) d
-   = lucene_version_of (db_lucene b) d"
-  by (simp add: resolve_doc_version_def restore_after_crash_def lvm_get_def
-                lvm_get_for_write_def lvm_initial_def version_lookup_empty_def)
 
 lemma seqno_occ_correct_on_reachable_witness:
   fixes t t' :: primary_term and d :: document_id
@@ -1011,19 +1006,302 @@ proof -
     using r3 acc3 unmapped w_simps by blast
 qed
 
-lemma crash_clears_held_doc_locks:
-  "sys_held_doc_ids
-     (st\<lparr>sys_primary :=
-           \<lparr>pes_version_map = ve_version_map (restore_after_crash (sys_baseline st)),
-                   pes_lcp = ve_lcp (restore_after_crash (sys_baseline st)),
-                   pes_auto_id = ve_auto_id (restore_after_crash (sys_baseline st)),
-                   pes_lucene = ve_lucene (restore_after_crash (sys_baseline st)),
-                   pes_translog = ve_translog (restore_after_crash (sys_baseline st)),
-                   pes_msu = msu_initial,
-                   pes_last_translog_loc = None\<rparr>,
-         sys_held_doc_ids := {},
-         sys_realtime := realtime_get_initial\<rparr>) = {}"
-  by simp
+subsection \<open>Crashes keep durable state (M101, FIDELITY_GAPS A6)\<close>
+
+text \<open>
+  A crash may happen in any state. The acting primary's node and the node of
+  any other live copy the master assigned can crash. A crash leaves what every
+  copy has on disk in place: the crashed copy keeps its last commit and the
+  synced part of its translog. It resets the crashed primary's in-memory
+  state, and the crashed copy takes no step afterwards.
+\<close>
+
+lemma crash_enabled:
+  "sys_primary_aid st = Some p \<Longrightarrow>
+     \<exists>st'. system_step st st' \<and> p \<in> sys_crashed_copies st'"
+  "r \<in> sys_used_allocations st \<Longrightarrow> r \<notin> sys_crashed_copies st \<Longrightarrow>
+     sys_primary_aid st \<noteq> Some r \<Longrightarrow>
+     \<exists>st'. system_step st st' \<and> r \<in> sys_crashed_copies st'"
+  by (fastforce intro: sys_crash_primary sys_crash_replica)+
+
+theorem crash_keeps_durable_stores:
+  assumes step: "system_step st st'"
+    and old: "aid \<notin> sys_crashed_copies st" and new: "aid \<in> sys_crashed_copies st'"
+  shows "sys_crashed_copies st' = insert aid (sys_crashed_copies st)
+         \<and> system_durable_store st' = system_durable_store st"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_crash_primary p)
+  with old new have "p = aid" by auto
+  with sys_crash_primary old show ?thesis
+    by (auto simp: system_durable_store_def copy_translog_def fun_eq_iff)
+next
+  case (sys_crash_replica r)
+  with old new have "r = aid" by auto
+  with sys_crash_replica old show ?thesis
+    by (auto simp: system_durable_store_def copy_translog_def fun_eq_iff)
+next
+  case (sys_replica_permit_acquire aid' op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid' op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  with old new show ?thesis
+    by (simp add: system_apply_replica_permit_preserves_crash_fields)
+next
+  case (sys_primary_write_locked req pt)
+  with old new show ?thesis
+    by (simp add: system_apply_primary_write_preserves_crash_fields)
+qed (use old new in \<open>auto simp: system_set_cs_observer_def system_hand_over_primary_def
+                                 system_recover_from_store_def
+                                 system_complete_relocation_handoff_def\<close>)
+
+theorem crash_resets_primary_node:
+  assumes step: "system_step st st'" and p: "sys_primary_aid st = Some aid"
+    and old: "aid \<notin> sys_crashed_copies st" and new: "aid \<in> sys_crashed_copies st'"
+  shows "sys_primary_aid st' = None \<and> sys_primary st' = primary_engine_initial
+         \<and> sys_tracker st' = replication_tracker_initial no_ops_performed
+         \<and> sys_permits st' = operation_permits_initial \<and> sys_held_doc_ids st' = {}
+         \<and> sys_promotion st' = None \<and> sys_relocation st' = None
+         \<and> sys_realtime st' = realtime_get_initial
+         \<and> sys_listeners st' = refresh_listeners_initial \<and> sys_msu st' = msu_initial
+         \<and> sys_after_write st' = None \<and> sys_replications st' = Map.empty
+         \<and> sys_replica_after_writes st' = (\<lambda>_. Map.empty)"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_crash_primary p')
+  then show ?thesis by simp
+next
+  case (sys_crash_replica r)
+  with old new p show ?thesis by auto
+next
+  case (sys_replica_permit_acquire aid' op_term gcp msu_marker outcome)
+  then have "st' = snd (system_apply_replica_permit aid' op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  with old new show ?thesis
+    by (simp add: system_apply_replica_permit_preserves_crash_fields)
+next
+  case (sys_primary_write_locked req pt)
+  with old new show ?thesis
+    by (simp add: system_apply_primary_write_preserves_crash_fields)
+qed (use old new in \<open>auto simp: system_set_cs_observer_def system_hand_over_primary_def
+                                 system_recover_from_store_def
+                                 system_complete_relocation_handoff_def\<close>)
+
+theorem crashed_copy_inert:
+  assumes r: "system_reachable st" and step: "system_step st st'"
+    and dead: "aid \<in> sys_crashed_copies st"
+  shows "aid \<in> sys_crashed_copies st' \<and> sys_primary_aid st' \<noteq> Some aid
+         \<and> sys_replicas st' aid = sys_replicas st aid
+         \<and> system_durable_store st' aid = system_durable_store st aid"
+proof -
+  have ok: "system_crashed_ok st" by (rule system_reachable_crashed_ok[OF r])
+  have r': "system_reachable st'"
+    using r step by (rule document_write_system.reachable_step)
+  from system_step_crashed_inert[OF ok step dead]
+  have inert: "aid \<in> sys_crashed_copies st'" "sys_replicas st' aid = sys_replicas st aid"
+    "sys_stores st' aid = sys_stores st aid"
+    by auto
+  have "sys_primary_aid st' \<noteq> Some aid"
+    using system_reachable_crashed_ok[OF r'] inert(1) by (auto simp: system_crashed_ok_def)
+  with inert dead show ?thesis
+    by (simp add: system_durable_store_def)
+qed
+
+text \<open>
+  Non-vacuity (FIDELITY_GAPS A6). With one copy \<open>p\<close> and translog durability
+  ASYNC, \<open>p\<close> indexes \<open>d\<close> and the write is acked before any translog sync. If
+  \<open>p\<close>'s node then crashes, \<open>p\<close>'s store has neither the operation nor the
+  document, so the acked write is gone from disk, as Java allows under
+  \<^verbatim>\<open>index.translog.durability: async\<close>. If \<open>p\<close> first syncs its translog (the
+  scheduled sync of \<^verbatim>\<open>IndexShard.maybeSyncTranslog\<close>), the crash keeps the
+  operation in \<open>p\<close>'s store.
+\<close>
+
+lemma a6_crash_durability_witness:
+  fixes p :: allocation_id and t :: primary_term and d :: document_id
+    and c :: document_content and orig :: operation_origin
+  shows "\<exists>st st' w. system_reachable st \<and> system_step st st'
+           \<and> sys_durability st = Durability_async \<and> w \<in> sys_acked_writes st
+           \<and> sys_primary_aid st = Some p \<and> p \<in> sys_crashed_copies st'
+           \<and> \<not> store_has_op (system_durable_store st' p)
+                 (translog_op_of_replica_op (replica_op_of_receipt w))
+           \<and> lucene_docs (db_lucene (system_durable_store st' p)) (wr_id w) = None"
+    and "\<exists>st st' w. system_reachable st \<and> system_step st st'
+           \<and> sys_durability st = Durability_async \<and> w \<in> sys_acked_writes st
+           \<and> sys_primary_aid st = Some p \<and> p \<in> sys_crashed_copies st'
+           \<and> store_has_op (system_durable_store st' p)
+               (translog_op_of_replica_op (replica_op_of_receipt w))"
+proof -
+  define req where "req =
+    \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
+     pwr_if_primary_term = None,
+     pwr_auto_id_timestamp = unset_auto_generated_timestamp,
+     pwr_is_retry = False, pwr_origin = orig,
+     pwr_version_type = Version_internal, pwr_version = versions_match_any,
+     pwr_content = c\<rparr>"
+  define v where "v = primary_assigned_version req primary_engine_initial"
+  define w where "w = write_receipt_of req (Suc t) 0 v"
+  obtain s0 where r0: "system_reachable s0" and oc: "one_copy_state p (Suc t) s0"
+    using index_created_witness by blast
+  note facts = oc[unfolded one_copy_state_def]
+  define s1 where "s1 = s0\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s0)\<rparr>"
+  define s2 where "s2 =
+    s1\<lparr>sys_permits := (sys_permits s1)\<lparr>op_active := op_active (sys_permits s1) + 1\<rparr>\<rparr>"
+  define s3 where "s3 = system_apply_primary_write req (Suc t) s2"
+  define s4 where "s4 =
+    s3\<lparr>sys_replications :=
+          (sys_replications s3)(w \<mapsto>
+            mark_primary_applied (system_replication_targets s3)
+              (system_unavailable_in_sync s3) replication_operation_initial)\<rparr>"
+  define s5 where "s5 = s4\<lparr>sys_acked_writes := insert w (sys_acked_writes s4)\<rparr>"
+  have "system_step s0 s1"
+    unfolding s1_def
+    by (rule sys_acquire_doc_lock) (simp add: facts holds_doc_id_lock_def)
+  with r0 have r1: "system_reachable s1"
+    by (rule document_write_system.reachable_step)
+  have "system_step s1 s2"
+    unfolding s2_def
+    by (rule sys_permits_try_acquire[where acquired = True])
+       (simp_all add: s1_def facts operation_permits_initial_def try_acquire_permit_def)
+  with r1 have r2: "system_reachable s2"
+    by (rule document_write_system.reachable_step)
+  have s2_simps:
+    "sys_held_doc_ids s2 = {d}" "op_active (sys_permits s2) = 1"
+    "rt_primary_mode (sys_tracker s2)"
+    "sys_terms s2 = primary_terms_initial (Suc t)" "sys_primary s2 = primary_engine_initial"
+    "sys_replications s2 = Map.empty" "rt_in_sync (sys_tracker s2) = {p}"
+    "rt_tracked (sys_tracker s2) = {p}" "srv_assigned (sys_routing s2) = {p}"
+    "sys_primary_aid s2 = Some p"
+    "sys_after_write s2 = None" "sys_durability s2 = Durability_async"
+    "sys_accepted_writes s2 = {}" "sys_acked_writes s2 = {}"
+    "sys_crashed_copies s2 = {}" "sys_stores s2 p = empty_store"
+    by (simp_all add: s2_def s1_def facts operation_permits_initial_def)
+  have "system_step s2 s3"
+    unfolding s3_def
+  proof (rule sys_primary_write_locked)
+    show "holds_doc_id_lock (sys_held_doc_ids s2) (pwr_id req)"
+      by (simp add: s2_simps req_def holds_doc_id_lock_def)
+    show "op_active (sys_permits s2) > 0"
+      by (simp add: s2_simps)
+    show "rt_primary_mode (sys_tracker s2)"
+      by (simp add: s2_simps)
+    show "Suc t = pts_operation (sys_terms s2)"
+      by (simp add: s2_simps primary_terms_initial_def)
+    show "primary_append_only_fresh req (sys_primary s2)"
+      by (simp add: s2_simps primary_append_only_fresh_def req_def primary_auto_id_step_def
+                    plan_auto_id_index_mode_def can_optimize_add_document_def
+                    has_auto_generated_id_def)
+  qed
+  with r2 have r3: "system_reachable s3"
+    by (rule document_write_system.reachable_step)
+  have occ: "primary_write_ok (sys_primary s2) req"
+    by (simp add: s2_simps req_def primary_write_ok_def primary_occ_ok_def
+                  primary_if_seq_ok_def primary_version_ok_def
+                  is_version_conflict_for_writes_def)
+  have acc3: "sys_accepted_writes s3 = {w}"
+    using system_apply_primary_write_accept(2)[OF occ, of "Suc t"]
+    by (simp add: s3_def w_def v_def s2_simps primary_engine_initial_def lcp_initial_def
+                  no_ops_performed_def)
+  define op where "op = Translog_index d 0 (Suc t) v c"
+  define loc1 where "loc1 = Translog_location 1 0 1"
+  define tr3 where "tr3 = pes_translog (sys_primary s3)"
+  have tr3: "tr3 = snd (translog_append op 1 translog_initial)"
+    using system_apply_primary_write_accept(1)[OF occ, of "Suc t"]
+    by (simp add: tr3_def s3_def s2_simps apply_primary_accept_translog op_def v_def req_def
+                  primary_engine_initial_def lcp_initial_def no_ops_performed_def)
+  have tr3_fields: "tl_ops tr3 = [loc1 \<mapsto> op]" "tl_synced tr3 = None"
+    by (simp_all add: tr3 translog_append_fields loc1_def translog_initial_def)
+  have op_w: "translog_op_of_replica_op (replica_op_of_receipt w) = op"
+    by (simp add: translog_op_of_replica_op_def replica_op_of_receipt_def w_def
+                  write_receipt_of_def req_def op_def)
+  have s3_simps:
+    "sys_replications s3 = Map.empty" "rt_in_sync (sys_tracker s3) = {p}"
+    "rt_tracked (sys_tracker s3) = {p}" "srv_assigned (sys_routing s3) = {p}"
+    "sys_primary_aid s3 = Some p"
+    "sys_after_write s3 = None" "sys_durability s3 = Durability_async"
+    "sys_acked_writes s3 = {}"
+    "sys_crashed_copies s3 = {}" "sys_stores s3 p = empty_store"
+    by (simp_all add: s3_def s2_simps system_apply_primary_write_preserves_replication
+                      system_apply_primary_write_preserves_receipt_fields
+                      system_apply_primary_write_preserves_after_write
+                      system_apply_primary_write_preserves_durability
+                      system_apply_primary_write_preserves_tracker
+                      system_apply_primary_write_preserves_allocation_fields
+                      system_apply_primary_write_preserves_crash_fields)
+  have "system_step s3 s4"
+    unfolding s4_def
+    by (rule sys_mark_primary_applied) (simp_all add: acc3 s3_simps)
+  with r3 have r4: "system_reachable s4"
+    by (rule document_write_system.reachable_step)
+  have ack4: "system_ack_ok s4 w"
+    by (simp add: s4_def s3_simps system_ack_ok_def mark_primary_applied_may_ack_iff
+                  system_replication_targets_def system_unavailable_in_sync_def
+                  replication_operation_initial_def)
+  have "system_step s4 s5"
+    unfolding s5_def
+    by (rule sys_ack_write[OF ack4])
+  with r4 have r5: "system_reachable s5"
+    by (rule document_write_system.reachable_step)
+  have s5_simps: "w \<in> sys_acked_writes s5" "sys_durability s5 = Durability_async"
+    "sys_primary_aid s5 = Some p" "sys_crashed_copies s5 = {}"
+    "sys_stores s5 p = empty_store" "pes_translog (sys_primary s5) = tr3"
+    by (simp_all add: s5_def s4_def s3_simps tr3_def)
+  have last: "translog_last_location tr3 loc1"
+    by (simp add: translog_last_location_def tr3_fields translog_location_le_refl)
+  text \<open>Unsynced: the crash loses \<open>w\<close> from \<open>p\<close>'s store.\<close>
+  obtain s6 where st6: "system_step s5 s6" and dead6: "p \<in> sys_crashed_copies s6"
+    using crash_enabled(1)[OF s5_simps(3)] by blast
+  have store6: "system_durable_store s6 p = store_after_crash empty_store tr3"
+    using crash_keeps_durable_stores[OF st6 _ dead6] s5_simps
+    by (simp add: system_durable_store_def copy_translog_def)
+  have "\<not> store_has_op (system_durable_store s6 p)
+           (translog_op_of_replica_op (replica_op_of_receipt w))"
+    using translog_durable_unsynced[OF tr3_fields(2)]
+    by (simp add: store6 store_has_op_def)
+  moreover have "lucene_docs (db_lucene (system_durable_store s6 p)) (wr_id w) = None"
+    by (simp add: store6 empty_store_def lucene_initial_def)
+  ultimately show "\<exists>st st' w. system_reachable st \<and> system_step st st'
+           \<and> sys_durability st = Durability_async \<and> w \<in> sys_acked_writes st
+           \<and> sys_primary_aid st = Some p \<and> p \<in> sys_crashed_copies st'
+           \<and> \<not> store_has_op (system_durable_store st' p)
+                 (translog_op_of_replica_op (replica_op_of_receipt w))
+           \<and> lucene_docs (db_lucene (system_durable_store st' p)) (wr_id w) = None"
+    using r5 st6 s5_simps dead6 by blast
+  text \<open>Synced first: the crash keeps \<open>w\<close>'s operation in \<open>p\<close>'s store.\<close>
+  define s5y where "s5y =
+    s5\<lparr>
+      sys_primary := (sys_primary s5)\<lparr>
+        pes_translog := translog_sync_up_to loc1 (pes_translog (sys_primary s5)),
+        pes_lcp :=
+          lcp_mark_persisted (lcp_processed_checkpoint (pes_lcp (sys_primary s5)))
+            (pes_lcp (sys_primary s5))\<rparr>
+    \<rparr>"
+  have "system_step s5 s5y"
+    unfolding s5y_def
+    by (rule sys_primary_translog_sync) (simp_all add: s5_simps last)
+  with r5 have r5y: "system_reachable s5y"
+    by (rule document_write_system.reachable_step)
+  have s5y_simps: "w \<in> sys_acked_writes s5y" "sys_durability s5y = Durability_async"
+    "sys_primary_aid s5y = Some p" "sys_crashed_copies s5y = {}"
+    "sys_stores s5y p = empty_store"
+    "pes_translog (sys_primary s5y) = translog_sync_up_to loc1 tr3"
+    by (simp_all add: s5y_def s5_simps)
+  obtain s6y where st6y: "system_step s5y s6y" and dead6y: "p \<in> sys_crashed_copies s6y"
+    using crash_enabled(1)[OF s5y_simps(3)] by blast
+  have store6y: "system_durable_store s6y p =
+                   store_after_crash empty_store (translog_sync_up_to loc1 tr3)"
+    using crash_keeps_durable_stores[OF st6y _ dead6y] s5y_simps
+    by (simp add: system_durable_store_def copy_translog_def)
+  have "store_has_op (system_durable_store s6y p)
+          (translog_op_of_replica_op (replica_op_of_receipt w))"
+    using translog_durable_sync_last[OF last] tr3_fields(1)
+    by (auto simp: store6y store_has_op_def op_w)
+  then show "\<exists>st st' w. system_reachable st \<and> system_step st st'
+           \<and> sys_durability st = Durability_async \<and> w \<in> sys_acked_writes st
+           \<and> sys_primary_aid st = Some p \<and> p \<in> sys_crashed_copies st'
+           \<and> store_has_op (system_durable_store st' p)
+               (translog_op_of_replica_op (replica_op_of_receipt w))"
+    using r5y st6y s5y_simps dead6y by blast
+qed
 
 subsection \<open>T2 across disruption (M42)\<close>
 
@@ -1221,7 +1499,7 @@ proof -
     by (simp_all add: s1_def s0_def system_initial_def shard_routing_initial_def
                       replication_tracker_initial_def)
   have s1_simps: "sys_primary_aid s1 = None" "sys_used_allocations s1 = {p}"
-    "sys_retired_allocations s1 = {}"
+    "sys_retired_allocations s1 = {}" "sys_crashed_copies s1 = {}"
     by (simp_all add: s1_def s0_def system_initial_def)
   define s2 where "s2 = system_recover_from_store p s1"
   have "system_step s1 s2"
@@ -1232,6 +1510,7 @@ proof -
     by (rule document_write_system.reachable_step)
   have s2_simps: "sys_routing s2 = sys_routing s1" "sys_primary_aid s2 = Some p"
     "sys_used_allocations s2 = {p}" "sys_retired_allocations s2 = {}"
+    "sys_crashed_copies s2 = {}"
     by (simp_all add: s2_def system_recover_from_store_def s1_simps)
   text \<open>
     The master fails \<open>p\<close> before it is started: the in-sync set stays empty, and
@@ -1271,8 +1550,8 @@ proof -
     "srv_primary_term (sys_routing s4) = Suc (Suc t)"
     "p2 \<in> system_initializing_copies s4"
     using pp by (auto simp: s4_def routing3 system_initializing_copies_def)
-  have s4_simps: "sys_primary_aid s4 = Some p"
-    by (simp add: s4_def s3_simps)
+  have s4_simps: "sys_primary_aid s4 = Some p" "sys_crashed_copies s4 = {}"
+    by (simp_all add: s4_def s3_def s2_simps)
   text \<open>The node recovers \<open>p2\<close> from its empty store, at the new term.\<close>
   define s5 where "s5 = system_recover_from_store p2 s4"
   have "system_step s4 s5"
@@ -1359,6 +1638,7 @@ definition two_copy_state ::
      \<and> sys_replications st = Map.empty \<and> sys_replicas st = (\<lambda>aid. replica_engine_initial)
      \<and> sys_after_write st = None \<and> sys_durability st = Durability_async
      \<and> sys_accepted_writes st = {} \<and> sys_acked_writes st = {}
+     \<and> sys_crashed_copies st = {}
      \<and> sys_retired_allocations st = {} \<and> sys_primary_aid st = Some p
      \<and> sys_promotion st = None \<and> sys_relocation st = None
      \<and> (\<exists>rr. sys_recoveries st r = Some rr \<and> prc_phase rr = Recovery_done
@@ -1405,6 +1685,7 @@ proof -
     "sys_replications s2 = Map.empty" "sys_after_write s2 = None"
     "sys_durability s2 = Durability_async" "sys_accepted_writes s2 = {}"
     "sys_acked_writes s2 = {}" "sys_promotion s2 = None" "sys_relocation s2 = None"
+    "sys_crashed_copies s2 = {}"
     by (simp_all add: T1_def s2_facts)
   text \<open>The master initializes the replica \<open>r\<close>.\<close>
   define s3 where "s3 =
@@ -1431,6 +1712,7 @@ proof -
     "sys_replications s3 = Map.empty" "sys_after_write s3 = None"
     "sys_durability s3 = Durability_async" "sys_accepted_writes s3 = {}"
     "sys_acked_writes s3 = {}" "sys_promotion s3 = None" "sys_relocation s3 = None"
+    "sys_crashed_copies s3 = {}"
     by (simp_all add: s3_def s2_simps)
   have init3: "system_initializing_copies s3 = {r}"
     using pr by (auto simp: system_initializing_copies_def routing3)
@@ -1470,6 +1752,7 @@ proof -
     "sys_replications s4 = Map.empty" "sys_after_write s4 = None"
     "sys_durability s4 = Durability_async" "sys_accepted_writes s4 = {}"
     "sys_acked_writes s4 = {}" "sys_promotion s4 = None" "sys_relocation s4 = None"
+    "sys_crashed_copies s4 = {}"
     by (simp_all add: s4_def s3_simps)
   text \<open>\<open>r\<close> starts recovering from \<open>p\<close>.\<close>
   define rr0 where
@@ -1495,6 +1778,7 @@ proof -
     "sys_replications s5 = Map.empty" "sys_after_write s5 = None"
     "sys_durability s5 = Durability_async" "sys_accepted_writes s5 = {}"
     "sys_acked_writes s5 = {}" "sys_promotion s5 = None" "sys_relocation s5 = None"
+    "sys_crashed_copies s5 = {}"
     by (simp_all add: s5_def s4_simps)
   text \<open>\<open>p\<close> starts tracking \<open>r\<close>, whose engine starts from \<open>p\<close>'s.\<close>
   define T3 where "T3 = T2\<lparr>rt_tracked := insert r (rt_tracked T2)\<rparr>"
@@ -1511,10 +1795,13 @@ proof -
         sys_replicas := (sys_replicas s5)(r :=
           replica_engine_of_primary (sys_primary s5) (rt_global_checkpoint (sys_tracker s5))
             (res_translog (sys_replicas s5 r))),
+        sys_stores := (sys_stores s5)(r :=
+          (primary_commit (sys_primary s5))\<lparr>
+            db_translog := translog_durable (res_translog (sys_replicas s5 r))\<rparr>),
         sys_recoveries := (sys_recoveries s5)(r \<mapsto> rr0\<lparr>prc_phase := Recovery_tracked\<rparr>)\<rparr>"
   have "system_step s5 s6"
     unfolding s6_def
-    by (rule sys_recovery_initiate_tracking[OF _ _ _ _ _ _ it])
+    by (rule sys_recovery_initiate_tracking[OF _ _ _ _ _ _ _ it])
        (simp_all add: s5_simps rr0_fields permit_available_def operation_permits_initial_def)
   with r5 have r6: "system_reachable s6"
     by (rule document_write_system.reachable_step)
@@ -1528,6 +1815,7 @@ proof -
     "sys_replications s6 = Map.empty" "sys_after_write s6 = None"
     "sys_durability s6 = Durability_async" "sys_accepted_writes s6 = {}"
     "sys_acked_writes s6 = {}" "sys_promotion s6 = None" "sys_relocation s6 = None"
+    "sys_crashed_copies s6 = {}"
     by (simp_all add: s6_def s5_simps T2_fields seed rr1_def fun_upd_idem)
   have T3_fields: "rt_in_sync T3 = {p}" "rt_tracked T3 = {p, r}"
     "rt_local_checkpoints T3 p = Some no_ops_performed"
@@ -1599,6 +1887,7 @@ proof -
     "sys_replications s7 = Map.empty" "sys_after_write s7 = None"
     "sys_durability s7 = Durability_async" "sys_accepted_writes s7 = {}"
     "sys_acked_writes s7 = {}" "sys_promotion s7 = None" "sys_relocation s7 = None"
+    "sys_crashed_copies s7 = {}"
     by (simp_all add: s7_def s6_simps rr2_def)
   show "\<exists>st rr. system_reachable st \<and> r \<in> sys_peer_allocations st
           \<and> sys_recoveries st r = Some rr \<and> prc_phase rr = Recovery_marking
@@ -1635,6 +1924,7 @@ proof -
     "sys_replications s8 = Map.empty" "sys_after_write s8 = None"
     "sys_durability s8 = Durability_async" "sys_accepted_writes s8 = {}"
     "sys_acked_writes s8 = {}" "sys_promotion s8 = None" "sys_relocation s8 = None"
+    "sys_crashed_copies s8 = {}"
     by (simp_all add: s8_def s7_simps rr3_def)
   define rr4 where "rr4 = rr3\<lparr>prc_phase := Recovery_done\<rparr>"
   define s9 where "s9 =
@@ -1655,6 +1945,7 @@ proof -
     "sys_replications s9 = Map.empty" "sys_after_write s9 = None"
     "sys_durability s9 = Durability_async" "sys_accepted_writes s9 = {}"
     "sys_acked_writes s9 = {}" "sys_promotion s9 = None" "sys_relocation s9 = None"
+    "sys_crashed_copies s9 = {}"
     by (simp_all add: s9_def s8_simps rr4_def)
   have rr4_fields: "prc_phase rr4 = Recovery_done" "prc_source rr4 = p"
     by (simp_all add: rr4_def rr3_def rr2_def rr1_def rr0_fields)
@@ -1738,6 +2029,7 @@ proof -
     "sys_after_write s6 = None" "sys_durability s6 = Durability_async"
     "sys_accepted_writes s6 = {}" "sys_acked_writes s6 = {}"
     "sys_retired_allocations s6 = {}" "sys_primary_aid s6 = Some p"
+    "sys_crashed_copies s6 = {}"
     by (simp_all add: s6_def s5_def s4_facts operation_permits_initial_def)
   define s7 where "s7 = system_apply_primary_write req t s6"
   have "system_step s6 s7"
@@ -1773,7 +2065,7 @@ proof -
     "op_active (sys_permits s7) = 1"
     "sys_after_write s7 = None" "sys_durability s7 = Durability_async"
     "sys_acked_writes s7 = {}" "sys_retired_allocations s7 = {}"
-    "sys_primary_aid s7 = Some p"
+    "sys_primary_aid s7 = Some p" "sys_crashed_copies s7 = {}"
     by (simp_all add: s7_def s6_simps system_apply_primary_write_def Let_def
                split: prod.splits)
   have targets7: "system_replication_targets s7 = {r}"
@@ -1803,6 +2095,7 @@ proof -
     "op_active (sys_permits s8) = 1"
     "sys_after_write s8 = None" "sys_durability s8 = Durability_async"
     "sys_acked_writes s8 = {}" "sys_retired_allocations s8 = {}"
+    "sys_crashed_copies s8 = {}"
     by (simp_all add: s8_def s7_simps)
   have seq_w: "wr_seq_no w = 0"
     by (simp add: w_def write_receipt_of_def)
@@ -1864,6 +2157,7 @@ proof -
     "sys_tracker s8w = sys_tracker s4"
     "sys_after_write s8w = None" "sys_durability s8w = Durability_async"
     "sys_acked_writes s8w = {}" "sys_retired_allocations s8w = {}"
+    "sys_crashed_copies s8w = {}"
     by (simp_all add: s8w_def s8_simps awa9_def e9_def)
   have awa9_respond: "after_write_may_respond awa9"
     by (simp add: awa9_def replica_write_after_write_def after_write_initial_def
@@ -2037,7 +2331,7 @@ proof -
     "sys_after_write s6 = None" "sys_durability s6 = Durability_async"
     "sys_accepted_writes s6 = {}" "sys_acked_writes s6 = {}"
     "sys_retired_allocations s6 = {}" "sys_primary_aid s6 = Some p"
-    "sys_promotion s6 = None"
+    "sys_promotion s6 = None" "sys_crashed_copies s6 = {}"
     by (simp_all add: s6_def s5_def s4_facts operation_permits_initial_def)
   define s7 where "s7 = system_apply_primary_write req t s6"
   have "system_step s6 s7"
@@ -2074,7 +2368,7 @@ proof -
     "sys_after_write s7 = None" "sys_durability s7 = Durability_async"
     "sys_acked_writes s7 = {}" "sys_retired_allocations s7 = {}"
     "sys_primary_aid s7 = Some p" "sys_terms s7 = primary_terms_initial t"
-    "sys_promotion s7 = None"
+    "sys_promotion s7 = None" "sys_crashed_copies s7 = {}"
     by (simp_all add: s7_def s6_simps system_apply_primary_write_def Let_def
                split: prod.splits)
   have targets7: "system_replication_targets s7 = {r}"
@@ -2106,6 +2400,7 @@ proof -
     "sys_acked_writes s8 = {}" "sys_retired_allocations s8 = {}"
     "sys_routing s8 = sys_routing s4" "sys_primary_aid s8 = Some p"
     "sys_terms s8 = primary_terms_initial t" "sys_promotion s8 = None"
+    "sys_crashed_copies s8 = {}"
     by (simp_all add: s8_def s7_simps)
   have none8: "sys_replica_after_writes s8 r w = None"
   proof -
@@ -2139,6 +2434,7 @@ proof -
     "sys_acked_writes s8w = {}" "sys_retired_allocations s8w = {}"
     "sys_routing s8w = sys_routing s4" "sys_primary_aid s8w = Some p"
     "sys_terms s8w = primary_terms_initial t" "sys_promotion s8w = None"
+    "sys_crashed_copies s8w = {}"
     by (simp_all add: s8w_def s8_simps awa9_def e9_def)
   have awa9_respond: "after_write_may_respond awa9"
     by (simp add: awa9_def replica_write_after_write_def after_write_initial_def
@@ -2203,7 +2499,7 @@ proof -
   have s10_simps:
     "sys_routing s10 = sys_routing s4" "sys_primary_aid s10 = Some p"
     "sys_terms s10 = primary_terms_initial t" "sys_retired_allocations s10 = {}"
-    "sys_promotion s10 = None" "sys_replicas s10 r = eng"
+    "sys_promotion s10 = None" "sys_replicas s10 r = eng" "sys_crashed_copies s10 = {}"
     by (simp_all add: s10_def s9_def s8w_simps e9_def eng_def rw_op_def)
   text \<open>
     The master fails \<open>p\<close> and promotes \<open>r\<close> in one routing change, which raises
@@ -2233,6 +2529,7 @@ proof -
                       relocation_after_removal_def)
   have s12_simps: "sys_primary_aid s12 = Some p" "sys_terms s12 = primary_terms_initial t"
     "sys_retired_allocations s12 = {}" "sys_replicas s12 r = eng"
+    "sys_crashed_copies s12 = {}"
     by (simp_all add: s12_def s10_simps)
   text \<open>\<open>r\<close> applies the routing and takes over as primary.\<close>
   define s13 where "s13 = system_hand_over_primary r s12"
@@ -2594,7 +2891,7 @@ proof -
     "sys_retired_allocations s4 = {}" "sys_primary_aid s4 = Some p"
     "sys_promotion s4 = None" "sys_relocation s4 = None"
     "sys_used_allocations s4 = {p}" "sys_peer_allocations s4 = {}"
-    "sys_recoveries s4 = Map.empty"
+    "sys_recoveries s4 = Map.empty" "sys_crashed_copies s4 = {}"
     by (simp_all add: s4_def s3_def s2_facts T2_def operation_permits_initial_def)
   define s5 where "s5 = system_apply_primary_write req t s4"
   have "system_step s4 s5"
@@ -2632,7 +2929,7 @@ proof -
     "sys_primary_aid s5 = Some p" "sys_terms s5 = primary_terms_initial t"
     "sys_promotion s5 = None" "sys_relocation s5 = None"
     "sys_used_allocations s5 = {p}" "sys_peer_allocations s5 = {}"
-    "sys_recoveries s5 = Map.empty"
+    "sys_recoveries s5 = Map.empty" "sys_crashed_copies s5 = {}"
     by (simp_all add: s5_def s4_simps system_apply_primary_write_def Let_def
                split: prod.splits)
   have targets5: "system_replication_targets s5 = {}"
@@ -2663,7 +2960,7 @@ proof -
     "sys_terms s6 = primary_terms_initial t" "sys_promotion s6 = None"
     "sys_relocation s6 = None" "sys_primary s6 = eng"
     "sys_used_allocations s6 = {p}" "sys_peer_allocations s6 = {}"
-    "sys_recoveries s6 = Map.empty"
+    "sys_recoveries s6 = Map.empty" "sys_crashed_copies s6 = {}"
     by (simp_all add: s6_def s5_simps acc5 prim5)
   have ack6: "system_ack_ok s6 w"
     using ack_op6 by (simp add: system_ack_ok_def op6_s6 s6_simps)
@@ -2689,7 +2986,7 @@ proof -
     "sys_relocation s8 = None" "sys_primary s8 = eng"
     "sys_replications s8 w = Some op6"
     "sys_used_allocations s8 = {p}" "sys_peer_allocations s8 = {}"
-    "sys_recoveries s8 = Map.empty"
+    "sys_recoveries s8 = Map.empty" "sys_crashed_copies s8 = {}"
     by (simp_all add: s8_def s7_def s6_simps op6_s6)
   text \<open>The master starts relocating \<open>p\<close> to \<open>q\<close>, and \<open>q\<close> recovers from \<open>p\<close>.\<close>
   define s9 where "s9 =
@@ -2713,7 +3010,7 @@ proof -
     "sys_retired_allocations s9 = {}" "sys_primary_aid s9 = Some p"
     "sys_terms s9 = primary_terms_initial t" "sys_promotion s9 = None"
     "sys_relocation s9 = None" "sys_primary s9 = eng" "sys_replications s9 w = Some op6"
-    "sys_recoveries s9 = Map.empty"
+    "sys_recoveries s9 = Map.empty" "sys_crashed_copies s9 = {}"
     by (simp_all add: s9_def s8_simps)
   have init9: "system_initializing_copies s9 = {q}"
     using pq by (auto simp: system_initializing_copies_def routing9)
@@ -2769,7 +3066,7 @@ proof -
   have s9s_simps: "sys_tracker s9s = T9" "sys_routing s9s = sys_routing s9"
     "sys_recoveries s9s q = Some rq0" "sys_retired_allocations s9s = {}"
     "sys_primary_aid s9s = Some p" "sys_permits s9s = operation_permits_initial"
-    "sys_primary s9s = eng"
+    "sys_primary s9s = eng" "sys_crashed_copies s9s = {}"
     by (simp_all add: s9s_def s9u_def s9_simps)
   define T9c where "T9c = T9\<lparr>rt_tracked := insert q (rt_tracked T9)\<rparr>"
   have it9: "initiate_tracking q (sys_tracker s9s) = Some T9c"
@@ -2780,10 +3077,13 @@ proof -
          sys_replicas := (sys_replicas s9s)(q :=
            replica_engine_of_primary (sys_primary s9s) (rt_global_checkpoint (sys_tracker s9s))
              (res_translog (sys_replicas s9s q))),
+         sys_stores := (sys_stores s9s)(q :=
+           (primary_commit (sys_primary s9s))\<lparr>
+             db_translog := translog_durable (res_translog (sys_replicas s9s q))\<rparr>),
          sys_recoveries := (sys_recoveries s9s)(q \<mapsto> rq0\<lparr>prc_phase := Recovery_tracked\<rparr>)\<rparr>"
   have st9t: "system_step s9s s9t"
     unfolding s9t_def
-    by (rule sys_recovery_initiate_tracking[OF _ _ _ _ _ _ it9])
+    by (rule sys_recovery_initiate_tracking[OF _ _ _ _ _ _ _ it9])
        (simp_all add: s9s_simps rq0_fields permit_available_def operation_permits_initial_def)
   from r9s st9t have r9t: "system_reachable s9t"
     by (rule document_write_system.reachable_step)
@@ -2833,6 +3133,7 @@ proof -
     "sys_primary_aid s10 = Some p" "sys_terms s10 = primary_terms_initial t"
     "sys_promotion s10 = None" "sys_relocation s10 = None" "sys_primary s10 = eng"
     "sys_replications s10 w = Some op6" "sys_recoveries s10 q = Some rq3"
+    "sys_crashed_copies s10 = {}"
     by (simp_all add: s10_def s10m_def s9t_def s9s_def s9u_def s9_simps rq3_def)
   have rq3_fields: "prc_phase rq3 = Recovery_finalized" "\<not> prc_failed rq3"
     "prc_source rq3 = p" "prc_primary_relocation rq3"
@@ -3201,6 +3502,7 @@ proof -
     "sys_after_write s6 = None" "sys_durability s6 = Durability_request"
     "sys_accepted_writes s6 = {}" "sys_acked_writes s6 = {}"
     "sys_retired_allocations s6 = {}" "sys_primary_aid s6 = Some p"
+    "sys_crashed_copies s6 = {}"
     by (simp_all add: s6_def s5_def s4d_def s4_facts operation_permits_initial_def)
   define s7 where "s7 = system_apply_primary_write req t s6"
   have "system_step s6 s7"
@@ -3236,7 +3538,7 @@ proof -
     "op_active (sys_permits s7) = 1"
     "sys_after_write s7 = None" "sys_durability s7 = Durability_request"
     "sys_acked_writes s7 = {}" "sys_retired_allocations s7 = {}"
-    "sys_primary_aid s7 = Some p"
+    "sys_primary_aid s7 = Some p" "sys_crashed_copies s7 = {}"
     by (simp_all add: s7_def s6_simps system_apply_primary_write_def Let_def
                split: prod.splits)
   have targets7: "system_replication_targets s7 = {r}"
@@ -3266,6 +3568,7 @@ proof -
     "op_active (sys_permits s8) = 1"
     "sys_after_write s8 = None" "sys_durability s8 = Durability_request"
     "sys_acked_writes s8 = {}" "sys_retired_allocations s8 = {}"
+    "sys_crashed_copies s8 = {}"
     by (simp_all add: s8_def s7_simps)
   have none8: "sys_replica_after_writes s8 r w = None"
   proof -
@@ -3321,6 +3624,7 @@ proof -
     "sys_tracker s8w = sys_tracker s4"
     "sys_after_write s8w = None" "sys_durability s8w = Durability_request"
     "sys_acked_writes s8w = {}" "sys_retired_allocations s8w = {}"
+    "sys_crashed_copies s8w = {}"
     by (simp_all add: s8w_def s8_simps awa9_def e9_def)
   have no_ack8w: "\<not> system_ack_ok s8w w"
   proof
@@ -3365,6 +3669,7 @@ proof -
     "sys_tracker s8y = sys_tracker s4"
     "sys_after_write s8y = None" "sys_durability s8y = Durability_request"
     "sys_acked_writes s8y = {}" "sys_retired_allocations s8y = {}"
+    "sys_crashed_copies s8y = {}"
     by (simp_all add: s8y_def s8w_simps awa9s_def e9s_def)
   text \<open>\<open>r\<close> answers success.\<close>
   define op9 where "op9 = op8\<lparr>rop_copies := (rop_copies op8)(r \<mapsto> Copy_replicated)\<rparr>"
@@ -3407,6 +3712,10 @@ proof -
     s10b\<lparr>
       sys_after_write := Some (sync_after_write (after_write_finish_core awa_p)),
       sys_primary := (sys_primary s10b)\<lparr>
+        pes_translog :=
+          (case awa_location (after_write_finish_core awa_p) of
+             None \<Rightarrow> pes_translog (sys_primary s10b)
+           | Some loc \<Rightarrow> translog_sync_up_to loc (pes_translog (sys_primary s10b))),
         pes_lcp :=
           lcp_mark_persisted (lcp_processed_checkpoint (pes_lcp (sys_primary s10b)))
             (pes_lcp (sys_primary s10b))\<rparr>\<rparr>"

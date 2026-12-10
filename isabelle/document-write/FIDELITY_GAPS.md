@@ -705,6 +705,41 @@ actually mutates) unblocks most of the rest.
 - Required for A2's crash case (David, 2026-12-10): after a crash the copy takes
   writes again only at a higher primary term, so no (seqno, term) names two
   writes, and T3 is re-proved over a write history that a crash does not clear.
+- Since M101 (part 1 of 3, D52):
+  - Each copy has a durable store (`sys_stores`). It holds the last commit
+    (`capture_baseline`: flushed Lucene, the processed checkpoint, max seqno
+    and max unsafe auto-id timestamp, as `commitIndexWriter` writes them).
+    A live copy's store also has the synced part of its own translog
+    (`translog_durable`); `system_durable_store` is that view.
+  - The translog is synced by the primary's after-write sync (up to the
+    action's location, still free: A7), by a periodic sync of a live copy's
+    whole translog (`sys_primary_translog_sync`, `sys_replica_translog_sync`)
+    and by the flush (`sys_primary_flush`, which syncs everything, then
+    commits). The in-place `sys_crash` and `sys_capture_baseline` are gone.
+  - `sys_crash_primary` (the acting primary) and `sys_crash_replica` (any
+    other live copy the master assigned) can fire in any state
+    (`crash_enabled`). They write the copy's durable translog into its store
+    and add the copy to `sys_crashed_copies`. The primary crash also ends
+    the acting primary and resets that node's memory: engine, tracker,
+    permits, promotion, relocation, uid locks, realtime map, listeners,
+    max-seqno-of-updates, after-write actions and replication operations.
+  - A crashed copy takes no step. Each step a copy takes on its own behalf
+    requires the copy to be live; the replication failure path still lets
+    the primary drop a dead replica.
+  - Theorems: `crash_keeps_durable_stores` (the step that crashes a copy
+    leaves every copy's durable store unchanged), `crash_resets_primary_node`,
+    `crashed_copy_inert` (reachable: a crashed copy stays crashed, never
+    acts as primary again, and its engine entry and store do not change),
+    invariant `system_crashed_ok`. `a6_crash_durability_witness` is the
+    non-vacuity witness: a write acked under ASYNC with no sync is in
+    neither the translog nor the commit of the crashed primary's store,
+    and with a periodic sync before the crash its operation is in the store.
+  - Still open: the write history and acks are cleared at the primary's
+    crash (O19), and no crashed copy restarts. M102 adds the store restart
+    with local translog recovery and the term bump. M103 keeps acks and
+    history across crashes and re-proves T1–T3 there. The primary's own
+    REQUEST durability needs A7's location. Acks across failover need A9,
+    B9 and B13.
 
 ### A7. After-write action is free-floating
 - Model: `System.thy:872-893`, `Write_Durability.thy:36-90`. `loc`, `needs_refresh`,

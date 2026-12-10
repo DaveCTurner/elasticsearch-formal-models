@@ -861,3 +861,74 @@ translog is crash recovery (A6); refresh on replicas is A8 and B18; the
 recovery target's own translog is B11, and the relocation source's follows
 D26 (O6); and persisted checkpoints are B14 and B19. This is the same
 pattern as D49.
+
+## D52 — A6 in three parts; M101 gives each copy a durable store and lets any copy crash
+
+(Agent, M101, unattended, D16, D46.) A6 is worked in three parts:
+
+- M101: crashes and stores.
+- M102: restarting a crashed copy from its store. The master allocates
+  the in-sync copy as primary from its existing store, under the same
+  allocation id (O16). The node replays the synced translog
+  (`LOCAL_TRANSLOG_RECOVERY`) and takes writes at the new term.
+- M103: acks and write history across crashes and restarts, with T1–T3
+  proved there (David's requirements for A1, A2 and A6), and REQUEST
+  against ASYNC on replica stores.
+
+The primary's own REQUEST durability needs the after-write location
+(A7). Acks across a failover need A9, B9 and B13 (O4).
+
+Java at the pin:
+
+- A crash ends the process: engine, permits, tracker and pending actions
+  are gone.
+- On disk remain the Lucene commits and the translog. Recovery reads the
+  translog only up to its checkpoint (`Translog.recoverFromFiles`,
+  `Translog.java:250-270`), which `TranslogWriter.syncUpTo` writes after
+  the fsync (`TranslogWriter.java:556-559`), so an unsynced operation is
+  lost even when its bytes reached the file.
+- A restarted node rejoins under a new ephemeral id. The master removes
+  the old node and fails its copies (`AllocationService.disassociateDeadNodes`,
+  `AllocationService.java:354`, NODE_LEFT at `:787`), so the old routing
+  entries never run again.
+- `IndexShard.sync()` syncs everything written so far
+  (`IndexShard.java:4673-4676`, `TranslogWriter.java:397-398`). Under
+  ASYNC it runs periodically (`IndexService.java:1154-1168`, `:1269-1282`).
+- A flush rolls the translog generation, which syncs first
+  (`InternalEngine.java:3158`, `Translog.java:2066`). It then commits with
+  the processed checkpoint, the max seqno and the max unsafe auto-id
+  timestamp as user data (`InternalEngine.java:3167`, `:4003-4005`).
+
+What M101 builds:
+
+- `sys_stores aid` is copy `aid`'s store. It holds the last commit and,
+  once the copy has crashed, the durable part of its translog. A live
+  copy's translog is in its engine, so `system_durable_store` reads the
+  synced part from there. The crash writes that part into the store
+  (`store_after_crash`). Each step then changes one record, and at every
+  state the view equals what Java's disk holds.
+- `sys_crash_primary` and `sys_crash_replica` fire in any state for the
+  acting primary or any other live copy the master assigned. The primary's
+  crash ends the acting primary and resets the node's in-memory state; the
+  terms stay. The write history and replication operations are cleared
+  too, as before M101. That is an interim choice until M103 (O19).
+- A crashed replica's engine entry and after-write records stay as they
+  were. No step reads or changes them: every step a copy takes on its own
+  behalf (replica permit, write, after-write sync and refresh, success
+  response, recovery as target, promotion, store recovery, relocation
+  target) needs the copy live. The failure steps stay free, since Java's
+  primary sees a dead replica's requests fail. The master learns of the
+  crash only through its existing fail steps, as Java's master does
+  through NODE_LEFT.
+- `sys_primary_flush` replaces `sys_capture_baseline`. It syncs the whole
+  translog (`translog_last_location`), marks persisted and commits.
+  `sys_primary_translog_sync` and `sys_replica_translog_sync` are the
+  periodic sync. `sys_after_write_sync` syncs the primary's translog up to
+  the action's location, which is still free (A7).
+- Recovery's tracking start writes the target's store as the commit of
+  the primary engine it copies, with the target's own durable translog.
+  Java copies the safe commit and replays the later operations (B11).
+  Store recovery writes the empty store.
+- `sys_crashed_copies` holds the crashed ids. `system_crashed_ok` (the
+  acting primary is live, and only assigned ids crash) holds on every
+  reachable state. Before M102 no crashed copy comes back.
