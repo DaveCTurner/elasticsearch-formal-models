@@ -4154,6 +4154,325 @@ proof -
 qed
 
 text \<open>
+  Non-vacuity of the M109 MSU results (FIDELITY_GAPS A9, and the replica half
+  of B3). For two distinct copies \<open>p\<close> and \<open>r\<close>, \<open>p\<close> indexes document \<open>d\<close>
+  at seqno 0. The document was not live, so Java appends the write and the
+  primary's MSU stays unassigned (\<^verbatim>\<open>InternalEngine.java:1388-1391\<close>); the
+  request for the write carries that MSU, and \<open>r\<close> would append the write
+  without a version lookup. \<open>p\<close> then indexes \<open>d\<close> again at seqno 1, an update
+  of a live document, which advances the MSU to 1, and the request for the
+  second write carries 1. \<open>r\<close> applies the second write first.
+\<close>
+
+lemma a9_msu_witness:
+  fixes t :: primary_term and d :: document_id and c c2 :: document_content
+    and orig :: operation_origin and p r :: allocation_id
+  assumes pr: "p \<noteq> r" and t: "0 < t"
+  shows "\<exists>st w rop. system_reachable st \<and> sys_replications st w = Some rop
+           \<and> rop_msu rop < wr_seq_no w
+           \<and> replica_takes_append_only (replica_advance_msu (rop_msu rop) (sys_replicas st r))
+               (replica_op_of_receipt w)"
+    and "\<exists>st w rop w'. system_reachable st \<and> sys_replications st w = Some rop
+           \<and> w' \<in> sys_accepted_writes st \<and> wr_id w' = wr_id w
+           \<and> wr_seq_no w' < wr_seq_no w \<and> rop_msu rop = wr_seq_no w"
+    and "\<exists>st w rop w'. system_reachable st \<and> sys_replications st w = Some rop
+           \<and> w' \<in> sys_accepted_writes st \<and> wr_id w' = wr_id w
+           \<and> wr_seq_no w < wr_seq_no w' \<and> sys_replica_after_writes st r w' \<noteq> None"
+proof -
+  define req where "req =
+    \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
+     pwr_if_primary_term = None,
+     pwr_auto_id_timestamp = unset_auto_generated_timestamp,
+     pwr_is_retry = False, pwr_origin = orig,
+     pwr_version_type = Version_internal, pwr_version = versions_match_any,
+     pwr_content = c, pwr_refresh_policy = Refresh_none\<rparr>"
+  define req2 where "req2 =
+    \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
+     pwr_if_primary_term = None,
+     pwr_auto_id_timestamp = unset_auto_generated_timestamp,
+     pwr_is_retry = False, pwr_origin = orig,
+     pwr_version_type = Version_internal, pwr_version = versions_match_any,
+     pwr_content = c2, pwr_refresh_policy = Refresh_none\<rparr>"
+  have req_fields: "pwr_id req = d" "pwr_kind req = Primary_index"
+    "pwr_id req2 = d" "pwr_kind req2 = Primary_index"
+    by (simp_all add: req_def req2_def)
+  have mode: "fst (primary_auto_id_step req a) = None" "fst (primary_auto_id_step req2 a) = None"
+    for a
+    by (simp_all add: req_def req2_def primary_auto_id_step_def plan_auto_id_index_mode_def
+                      can_optimize_add_document_def has_auto_generated_id_def)
+  have fresh: "primary_append_only_fresh req pes" "primary_append_only_fresh req2 pes" for pes
+    by (simp_all add: primary_append_only_fresh_def mode)
+  define w where
+    "w = write_receipt_of req t 0 (primary_assigned_version req primary_engine_initial)"
+  have max0: "lcp_max_seq_no (pes_lcp primary_engine_initial) = -1"
+    by (simp add: primary_engine_initial_def lcp_initial_def no_ops_performed_def)
+  have msu0: "pes_msu primary_engine_initial = -1"
+    by (simp add: primary_engine_initial_def msu_initial_def no_ops_performed_def)
+  obtain s4 where r4: "system_reachable s4" and tc4: "two_copy_state p r t s4"
+    using a4_recovery_witness(3)[OF pr t] by blast
+  note s4_facts = tc4[unfolded two_copy_state_def]
+  define s5 where "s5 = s4\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s4)\<rparr>"
+  have "system_step s4 s5"
+    unfolding s5_def
+    by (rule sys_acquire_doc_lock) (simp add: s4_facts holds_doc_id_lock_def)
+  with r4 have r5: "system_reachable s5"
+    by (rule document_write_system.reachable_step)
+  define s6 where "s6 =
+    s5\<lparr>sys_permits := (sys_permits s5)\<lparr>op_active := op_active (sys_permits s5) + 1\<rparr>\<rparr>"
+  have "system_step s5 s6"
+    unfolding s6_def
+    by (rule sys_permits_try_acquire[where acquired = True])
+       (simp_all add: s5_def s4_facts operation_permits_initial_def try_acquire_permit_def)
+  with r5 have r6: "system_reachable s6"
+    by (rule document_write_system.reachable_step)
+  have s6_simps:
+    "sys_held_doc_ids s6 = {d}" "op_active (sys_permits s6) = 1"
+    "sys_terms s6 = primary_terms_initial t" "sys_primary s6 = primary_engine_initial"
+    "sys_replications s6 = Map.empty" "sys_tracker s6 = sys_tracker s4"
+    "sys_replicas s6 = (\<lambda>aid. replica_engine_initial)"
+    "sys_routing s6 = sys_routing s4"
+    "sys_primary_after_writes s6 = Map.empty" "sys_durability s6 = Durability_async"
+    "sys_accepted_writes s6 = {}" "sys_acked_writes s6 = {}"
+    "sys_retired_allocations s6 = {}" "sys_primary_aid s6 = Some p"
+    "sys_promotion s6 = None" "sys_crashed_copies s6 = {}"
+    by (simp_all add: s6_def s5_def s4_facts operation_permits_initial_def)
+  define s7 where "s7 = system_apply_primary_write req t s6"
+  have "system_step s6 s7"
+    unfolding s7_def
+  proof (rule sys_primary_write_locked)
+    show "holds_doc_id_lock (sys_held_doc_ids s6) (pwr_id req)"
+      by (simp add: s6_simps req_fields holds_doc_id_lock_def)
+    show "op_active (sys_permits s6) > 0"
+      by (simp add: s6_simps)
+    show "rt_primary_mode (sys_tracker s6)"
+      by (simp add: s6_simps s4_facts)
+    show "t = pts_operation (sys_terms s6)"
+      by (simp add: s6_simps primary_terms_initial_def)
+    show "primary_append_only_fresh req (sys_primary s6)"
+      by (rule fresh)
+  qed
+  with r6 have r7: "system_reachable s7"
+    by (rule document_write_system.reachable_step)
+  have occ: "primary_write_ok (sys_primary s6) req"
+    by (simp add: s6_simps req_def primary_write_ok_def primary_occ_ok_def
+                  primary_if_seq_ok_def primary_version_ok_def
+                  is_version_conflict_for_writes_def)
+  have acc7: "sys_accepted_writes s7 = {w}"
+    using system_apply_primary_write_accept(2)[OF occ, of t]
+    by (simp add: s7_def w_def s6_simps max0)
+  have prim7: "sys_primary s7 = snd (apply_primary_accept req t primary_engine_initial)"
+    using system_apply_primary_write_accept(1)[OF occ, of t] by (simp add: s7_def s6_simps)
+  have s7_simps:
+    "sys_replications s7 = Map.empty" "sys_tracker s7 = sys_tracker s4"
+    "sys_replicas s7 = (\<lambda>aid. replica_engine_initial)"
+    "sys_routing s7 = sys_routing s4" "sys_held_doc_ids s7 = {d}"
+    "op_active (sys_permits s7) = 1"
+    "sys_primary_after_writes s7 = Map.empty" "sys_durability s7 = Durability_async"
+    "sys_acked_writes s7 = {}" "sys_retired_allocations s7 = {}"
+    "sys_primary_aid s7 = Some p" "sys_terms s7 = primary_terms_initial t"
+    "sys_promotion s7 = None" "sys_crashed_copies s7 = {}"
+    by (simp_all add: s7_def s6_simps system_apply_primary_write_def Let_def
+               split: prod.splits)
+  have msu7: "pes_msu (sys_primary s7) = -1"
+  proof -
+    have "primary_current_version primary_engine_initial d = None"
+      by (simp add: primary_current_version_def resolve_doc_version_def primary_engine_initial_def
+                    lvm_initial_def lvm_get_def lvm_get_for_write_def version_lookup_empty_def
+                    lucene_version_of_def lucene_initial_def)
+    then have "\<not> primary_advances_msu req m primary_engine_initial" for m
+      by (simp add: primary_advances_msu_def req_fields version_is_live_def)
+    then show ?thesis by (simp add: prim7 apply_primary_accept_msu msu0)
+  qed
+  have targets7: "system_replication_targets s7 = {r}"
+    using pr by (auto simp: system_replication_targets_def s7_simps s4_facts)
+  have unavailable7: "system_unavailable_in_sync s7 = {}"
+    by (auto simp: system_unavailable_in_sync_def s7_simps s4_facts)
+  define op8 where
+    "op8 = mark_primary_applied {r} {} (sampled_replication_operation (pes_msu (sys_primary s7)))"
+  define s8 where "s8 =
+    s7\<lparr>sys_replications :=
+          (sys_replications s7)(w \<mapsto>
+            mark_primary_applied (system_replication_targets s7)
+              (system_unavailable_in_sync s7)
+              (sampled_replication_operation (pes_msu (sys_primary s7))))\<rparr>"
+  have "system_step s7 s8"
+    unfolding s8_def
+    by (rule sys_mark_primary_applied) (simp_all add: acc7 s7_simps)
+  with r7 have r8: "system_reachable s8"
+    by (rule document_write_system.reachable_step)
+  have repl8: "sys_replications s8 = [w \<mapsto> op8]"
+    by (simp add: s8_def op8_def targets7 unavailable7 s7_simps)
+  have op8_fields: "rop_targets op8 = {r}" "rop_msu op8 = -1"
+    by (simp_all add: op8_def mark_primary_applied_fields msu7)
+  have seq_w: "wr_seq_no w = 0" and id_w: "wr_id w = d"
+    by (simp_all add: w_def write_receipt_of_def req_fields)
+  have s8_simps:
+    "sys_held_doc_ids s8 = {d}" "op_active (sys_permits s8) = 1"
+    "sys_tracker s8 = sys_tracker s4" "sys_terms s8 = primary_terms_initial t"
+    "sys_accepted_writes s8 = {w}"
+    "sys_replicas s8 = (\<lambda>aid. replica_engine_initial)" "sys_routing s8 = sys_routing s4"
+    "sys_primary_after_writes s8 = Map.empty" "sys_durability s8 = Durability_async"
+    "sys_acked_writes s8 = {}" "sys_retired_allocations s8 = {}"
+    "sys_primary_aid s8 = Some p" "sys_promotion s8 = None" "sys_crashed_copies s8 = {}"
+    by (simp_all add: s8_def s7_simps acc7)
+  have prim8: "sys_primary s8 = sys_primary s7" by (simp add: s8_def)
+  have append8: "replica_takes_append_only
+                   (replica_advance_msu (rop_msu op8) (sys_replicas s8 r)) (replica_op_of_receipt w)"
+    by (simp add: replica_takes_append_only_iff op8_fields s8_simps replica_op_of_receipt_def
+                  w_def write_receipt_of_def req_fields replica_engine_initial_def lcp_initial_def
+                  lcp_has_processed_def advance_max_seq_no_of_updates_def is_assigned_seq_no_def
+                  msu_initial_def no_ops_performed_def)
+  text \<open>\<open>p\<close> indexes \<open>d\<close> again, an update of a live document.\<close>
+  define s9 where "s9 = system_apply_primary_write req2 t s8"
+  have "system_step s8 s9"
+    unfolding s9_def
+  proof (rule sys_primary_write_locked)
+    show "holds_doc_id_lock (sys_held_doc_ids s8) (pwr_id req2)"
+      by (simp add: s8_simps req_fields holds_doc_id_lock_def)
+    show "op_active (sys_permits s8) > 0"
+      by (simp add: s8_simps)
+    show "rt_primary_mode (sys_tracker s8)"
+      by (simp add: s8_simps s4_facts)
+    show "t = pts_operation (sys_terms s8)"
+      by (simp add: s8_simps primary_terms_initial_def)
+    show "primary_append_only_fresh req2 (sys_primary s8)"
+      by (rule fresh)
+  qed
+  with r8 have r9: "system_reachable s9"
+    by (rule document_write_system.reachable_step)
+  have cur8: "primary_current_version (sys_primary s8) d =
+                Some (Index_version 0 t (wr_version w))"
+  proof -
+    have "fst (primary_auto_id_step req (pes_auto_id primary_engine_initial)) =
+            Some Lucene_add_document
+          \<longrightarrow> lvm_get (pes_version_map primary_engine_initial) (pwr_id req) = None"
+      by (simp add: mode)
+    from primary_accept_current_version[OF this, of t]
+    show ?thesis
+      by (simp add: prim8 prim7 w_def write_receipt_of_def req_fields max0)
+  qed
+  have ok2: "primary_write_ok (sys_primary s8) req2"
+    using cur8
+    by (simp add: primary_write_ok_def req2_def primary_occ_ok_def primary_if_seq_ok_def
+                  primary_version_ok_def is_version_conflict_for_writes_def)
+  have max8: "lcp_max_seq_no (pes_lcp (sys_primary s8)) = 0"
+    using apply_primary_accept_max_seq_no[of req t primary_engine_initial]
+    by (simp add: prim8 prim7 max0)
+  have msu8: "pes_msu (sys_primary s8) = -1" by (simp add: prim8 msu7)
+  define w2 where
+    "w2 = write_receipt_of req2 t 1 (primary_assigned_version req2 (sys_primary s8))"
+  have seq_w2: "wr_seq_no w2 = 1" and id_w2: "wr_id w2 = d"
+    and pol2: "wr_refresh_policy w2 = Refresh_none"
+    by (simp_all add: w2_def write_receipt_of_def req_fields req2_def)
+  have w2_ne: "w2 \<noteq> w" "w \<noteq> w2" using seq_w seq_w2 by auto
+  have acc9: "sys_accepted_writes s9 = {w2, w}"
+    using system_apply_primary_write_accept(2)[OF ok2, of t] max8
+    by (simp add: s9_def w2_def s8_simps)
+  have prim9: "sys_primary s9 = snd (apply_primary_accept req2 t (sys_primary s8))"
+    unfolding s9_def by (rule system_apply_primary_write_accept(1)[OF ok2])
+  have adv9: "primary_advances_msu req2 None (sys_primary s8)"
+    using cur8
+    by (simp add: primary_advances_msu_def req_fields version_is_live_def is_delete_version_def)
+  have msu9: "pes_msu (sys_primary s9) = 1"
+    by (simp add: prim9 apply_primary_accept_msu mode adv9 max8 msu8
+                  advance_msu_on_update_or_delete_def advance_max_seq_no_of_updates_def
+                  is_assigned_seq_no_def)
+  have s9_simps:
+    "sys_replications s9 = [w \<mapsto> op8]" "sys_tracker s9 = sys_tracker s4"
+    "sys_replicas s9 = (\<lambda>aid. replica_engine_initial)"
+    "sys_routing s9 = sys_routing s4" "op_active (sys_permits s9) = 1"
+    "sys_primary_after_writes s9 = Map.empty" "sys_durability s9 = Durability_async"
+    "sys_acked_writes s9 = {}" "sys_retired_allocations s9 = {}"
+    "sys_primary_aid s9 = Some p" "sys_terms s9 = primary_terms_initial t"
+    "sys_promotion s9 = None" "sys_crashed_copies s9 = {}"
+    by (simp_all add: s9_def s8_simps repl8 system_apply_primary_write_def Let_def
+               split: prod.splits)
+  have targets9: "system_replication_targets s9 = {r}"
+    using pr by (auto simp: system_replication_targets_def s9_simps s4_facts)
+  have unavailable9: "system_unavailable_in_sync s9 = {}"
+    by (auto simp: system_unavailable_in_sync_def s9_simps s4_facts)
+  define op10 where
+    "op10 = mark_primary_applied {r} {} (sampled_replication_operation (pes_msu (sys_primary s9)))"
+  define s10 where "s10 =
+    s9\<lparr>sys_replications :=
+          (sys_replications s9)(w2 \<mapsto>
+            mark_primary_applied (system_replication_targets s9)
+              (system_unavailable_in_sync s9)
+              (sampled_replication_operation (pes_msu (sys_primary s9))))\<rparr>"
+  have "system_step s9 s10"
+    unfolding s10_def
+    by (rule sys_mark_primary_applied) (simp_all add: acc9 s9_simps w2_ne)
+  with r9 have r10: "system_reachable s10"
+    by (rule document_write_system.reachable_step)
+  have repl10: "sys_replications s10 = [w \<mapsto> op8, w2 \<mapsto> op10]"
+    by (simp add: s10_def op10_def targets9 unavailable9 s9_simps)
+  have op10_fields: "rop_targets op10 = {r}" "rop_msu op10 = 1"
+    by (simp_all add: op10_def mark_primary_applied_fields msu9)
+  have none10: "sys_replica_after_writes s10 r w2 = None"
+  proof (rule ccontr)
+    assume "sys_replica_after_writes s10 r w2 \<noteq> None"
+    then obtain awa where "sys_replica_after_writes s9 r w2 = Some awa"
+      by (auto simp: s10_def)
+    then have "w2 \<in> dom (sys_replications s9)"
+      by (rule system_reachable_replica_after_write_live[OF r9])
+    then show False using w2_ne by (simp add: s9_simps)
+  qed
+  have s10_simps: "op_active (sys_permits s10) = 1" "sys_crashed_copies s10 = {}"
+    "sys_accepted_writes s10 = {w2, w}"
+    by (simp_all add: s10_def s9_simps acc9)
+  text \<open>\<open>r\<close> applies the second write before the first.\<close>
+  define s11 where "s11 =
+    s10\<lparr>
+      sys_replicas := (sys_replicas s10)(r :=
+        snd (replica_apply_step (replica_op_of_receipt w2)
+               (replica_advance_msu (rop_msu op10) (sys_replicas s10 r)))),
+      sys_replica_after_writes := (sys_replica_after_writes s10)(r :=
+        (sys_replica_after_writes s10 r)(w2 \<mapsto>
+          replica_write_after_write w2 False (sys_durability s10) (sys_replicas s10 r)))
+    \<rparr>"
+  have "system_step s10 s11"
+    unfolding s11_def
+    by (rule sys_replica_write[where rop = op10])
+       (simp_all add: s10_simps repl10 op10_fields none10 pol2)
+  with r10 have r11: "system_reachable s11"
+    by (rule document_write_system.reachable_step)
+  show "\<exists>st w rop. system_reachable st \<and> sys_replications st w = Some rop
+          \<and> rop_msu rop < wr_seq_no w
+          \<and> replica_takes_append_only (replica_advance_msu (rop_msu rop) (sys_replicas st r))
+              (replica_op_of_receipt w)"
+  proof (intro exI conjI)
+    show "system_reachable s8" by (rule r8)
+    show "sys_replications s8 w = Some op8" by (simp add: repl8)
+    show "rop_msu op8 < wr_seq_no w" by (simp add: op8_fields seq_w)
+    show "replica_takes_append_only (replica_advance_msu (rop_msu op8) (sys_replicas s8 r))
+            (replica_op_of_receipt w)"
+      by (rule append8)
+  qed
+  show "\<exists>st w rop w'. system_reachable st \<and> sys_replications st w = Some rop
+          \<and> w' \<in> sys_accepted_writes st \<and> wr_id w' = wr_id w
+          \<and> wr_seq_no w' < wr_seq_no w \<and> rop_msu rop = wr_seq_no w"
+  proof (intro exI conjI)
+    show "system_reachable s11" by (rule r11)
+    show "sys_replications s11 w2 = Some op10" by (simp add: s11_def repl10)
+    show "w \<in> sys_accepted_writes s11" by (simp add: s11_def s10_simps)
+    show "wr_id w = wr_id w2" by (simp add: id_w id_w2)
+    show "wr_seq_no w < wr_seq_no w2" by (simp add: seq_w seq_w2)
+    show "rop_msu op10 = wr_seq_no w2" by (simp add: op10_fields seq_w2)
+  qed
+  show "\<exists>st w rop w'. system_reachable st \<and> sys_replications st w = Some rop
+          \<and> w' \<in> sys_accepted_writes st \<and> wr_id w' = wr_id w
+          \<and> wr_seq_no w < wr_seq_no w' \<and> sys_replica_after_writes st r w' \<noteq> None"
+  proof (intro exI conjI)
+    show "system_reachable s11" by (rule r11)
+    show "sys_replications s11 w = Some op8" using w2_ne by (simp add: s11_def repl10)
+    show "w2 \<in> sys_accepted_writes s11" by (simp add: s11_def s10_simps)
+    show "wr_id w2 = wr_id w" by (simp add: id_w id_w2)
+    show "wr_seq_no w < wr_seq_no w2" by (simp add: seq_w seq_w2)
+    show "sys_replica_after_writes s11 r w2 \<noteq> None" by (simp add: s11_def)
+  qed
+qed
+
+text \<open>
   Non-vacuity of the M95 relocation (FIDELITY_GAPS A4, relocation half). Copy
   \<open>p\<close> is activated as primary and indexes document \<open>d\<close> at seqno 0; with no
   other copy in sync the write is acked at once. The master then starts
