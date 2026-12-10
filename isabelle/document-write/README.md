@@ -210,7 +210,7 @@ theorem history_seqno_term_unique: (* no (seqno, term) names two writes of the w
 theorem writes_after_crash_use_higher_term: (* after a crash every new write has a higher term than every earlier one — M103 *)
 theorem seqno_occ_on_history: (* T3 over the whole run's history, across crashes and restarts — M103 *)
 theorem restart_keeps_durable_acks: (* a restart from the copy's own store keeps the acks it holds, realtime-visible — M104 *)
-theorem kept_write_search_visible: (* T1 for the writes a restart kept, once reads are allowed — M104 *)
+theorem kept_write_search_visible: (* T1 for the writes a restart or takeover kept, once the acting searcher has refreshed — M104, M108 *)
 theorem acked_request_write_durable_in_replica_stores: (* REQUEST: acked ⇒ on disk at every in-sync replica it targeted — M104 *)
 theorem crashed_copy_restart_keeps_acks: (* with no primary and no started copy, a crashed in-sync copy can restart and keep its durable acks — M105 *)
 theorem acked_request_write_durable_on_primary: (* primary action built under REQUEST: acked ⇒ the write's own location is synced, so it is on the acting primary's disk — M106 *)
@@ -219,6 +219,8 @@ theorem failed_primary_after_write_not_acked: (* a failed sync or refresh on the
 theorem acked_refresh_policy_refreshed_on_reachable: (* IMMEDIATE or WAIT_UNTIL: acked while reads are allowed ⇒ refreshed — M107 *)
 theorem acked_refresh_policy_search_visible_on_reachable: (* T1 for IMMEDIATE and WAIT_UNTIL writes with no refresh premise — M107 *)
 theorem finished_refresh_covers_write_on_reachable: (* the primary's refresh finishes only once a refresh covers the write — M107 *)
+theorem takeover_reads_promoted_engine: (* a takeover gives the new primary the promoted copy's own searcher; nothing visible until its next refresh — M108 *)
+theorem takeover_keeps_covered_writes: (* a takeover keeps every history write the promoted engine covers, realtime-visible — M108 *)
 ```
 
 ## 5. Assumptions (initial A\*)

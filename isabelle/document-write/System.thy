@@ -805,6 +805,12 @@ definition write_get_result :: "write_receipt \<Rightarrow> realtime_get_result"
         Primary_index \<Rightarrow> Realtime_from_internal (wr_content w)
       | Primary_delete \<Rightarrow> Realtime_not_found)"
 
+definition write_search_result :: "write_receipt \<Rightarrow> document_content option" where
+  "write_search_result w =
+     (case wr_kind w of
+        Primary_index \<Rightarrow> Some (wr_content w)
+      | Primary_delete \<Rightarrow> None)"
+
 lemma primary_realtime_get_lcp_update [simp]:
   "primary_realtime_get (pes\<lparr>pes_lcp := lcp\<rparr>) document_id =
      primary_realtime_get pes document_id"
@@ -1231,10 +1237,85 @@ text \<open>
   copy takes no further step until it restarts from that store. Java's close
   syncs the translog first (\<^verbatim>\<open>Translog.close\<close>, \<^verbatim>\<open>Translog.java:411-427\<close>); in
   the model that is a translog sync (\<open>sys_primary_translog_sync\<close>, enabled in
-  any state with an acting primary) just before the promotion. Without that
+  any state with an acting primary) just before the promotion.   Without that
   sync the close stands for the old node crashing before it applies the
   change.
+
+  M108: the promoted copy keeps its own engine (\<^verbatim>\<open>IndexShard.java:751\<close>),
+  and an engine's searchers are its own reader managers
+  (\<^verbatim>\<open>InternalEngine.java:329\<close>). So the listeners' searcher opens on the
+  promoted copy's Lucene store and, as after a restart, shows nothing until
+  the next external refresh: Java's shows the copy's last refresh as a
+  replica, and replica refreshes are not modelled (B18). The copy is
+  started, so reads are allowed and no listener waits. The history writes
+  that the promoted engine shows, or shows a later history write for, become
+  the engine's kept writes.
 \<close>
+
+definition restart_searcher :: "lucene_store \<Rightarrow> engine_searcher_with_history" where
+  "restart_searcher lu =
+     \<lparr>esh_searcher = \<lparr>es_store = lu, es_external_generation = 0, es_internal_generation = 0\<rparr>,
+      esh_last_change_gen = (\<lambda>_. Some 0)\<rparr>"
+
+definition searcher_refreshed :: "engine_searcher_with_history \<Rightarrow> bool" where
+  "searcher_refreshed esh \<longleftrightarrow> 0 < es_external_generation (esh_searcher esh)"
+
+definition takeover_listeners :: "lucene_store \<Rightarrow> refresh_listeners_state" where
+  "takeover_listeners lu =
+     refresh_listeners_initial\<lparr>rls_allowed := True, rls_searcher := restart_searcher lu\<rparr>"
+
+definition engine_covers_write ::
+  "write_receipt set \<Rightarrow> replica_engine_state \<Rightarrow> write_receipt \<Rightarrow> bool"
+  where
+  "engine_covers_write ws res w \<longleftrightarrow>
+     (\<exists>w' \<in> ws. wr_id w' = wr_id w \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+        \<and> wr_seq_no w' \<le> lcp_max_seq_no (res_lcp res)
+        \<and> primary_realtime_get (engine_of_replica res) (wr_id w) = write_get_result w'
+        \<and> lucene_docs (res_lucene res) (wr_id w) = write_search_result w')"
+
+definition takeover_kept_writes :: "allocation_id \<Rightarrow> system_state \<Rightarrow> write_receipt set" where
+  "takeover_kept_writes aid st =
+     {w \<in> sys_history st. engine_covers_write (sys_history st) (sys_replicas st aid) w}"
+
+lemma takeover_listeners_fields [simp]:
+  "rls_allowed (takeover_listeners lu)"
+  "rls_listeners (takeover_listeners lu) = []"
+  "rls_searcher (takeover_listeners lu) = restart_searcher lu"
+  "rls_synced_through (takeover_listeners lu) = None"
+  by (simp_all add: takeover_listeners_def refresh_listeners_initial_def)
+
+lemma restart_searcher_fields:
+  "es_store (esh_searcher (restart_searcher lu)) = lu"
+  "es_external_generation (esh_searcher (restart_searcher lu)) = 0"
+  "es_internal_generation (esh_searcher (restart_searcher lu)) = 0"
+  "esh_last_change_gen (restart_searcher lu) d = Some 0"
+  by (simp_all add: restart_searcher_def)
+
+lemma restart_searcher_not_refreshed [simp]:
+  "\<not> searcher_refreshed (restart_searcher lu)"
+  by (simp add: searcher_refreshed_def restart_searcher_def)
+
+lemma takeover_kept_writes_witness:
+  assumes "w \<in> takeover_kept_writes aid st"
+  obtains w' where "w' \<in> takeover_kept_writes aid st" "wr_id w' = wr_id w"
+    "w' = w \<or> wr_seq_no w < wr_seq_no w'"
+    "wr_seq_no w' \<le> lcp_max_seq_no (res_lcp (sys_replicas st aid))"
+    "primary_realtime_get (engine_of_replica (sys_replicas st aid)) (wr_id w) = write_get_result w'"
+    "lucene_docs (res_lucene (sys_replicas st aid)) (wr_id w) = write_search_result w'"
+proof -
+  let ?res = "sys_replicas st aid"
+  obtain w' where w': "w' \<in> sys_history st" "wr_id w' = wr_id w"
+    "w' = w \<or> wr_seq_no w < wr_seq_no w'"
+    "wr_seq_no w' \<le> lcp_max_seq_no (res_lcp ?res)"
+    "primary_realtime_get (engine_of_replica ?res) (wr_id w) = write_get_result w'"
+    "lucene_docs (res_lucene ?res) (wr_id w) = write_search_result w'"
+    using assms by (auto simp: takeover_kept_writes_def engine_covers_write_def)
+  have "engine_covers_write (sys_history st) ?res w'"
+    unfolding engine_covers_write_def using w' by (intro bexI[of _ w']) simp_all
+  then have "w' \<in> takeover_kept_writes aid st"
+    using w'(1) by (simp add: takeover_kept_writes_def)
+  then show ?thesis using w' that by blast
+qed
 
 definition closed_primary_stores :: "system_state \<Rightarrow> allocation_id \<Rightarrow> durable_baseline" where
   "closed_primary_stores st =
@@ -1260,6 +1341,7 @@ definition system_hand_over_primary ::
        sys_relocation := None,
        sys_held_doc_ids := {},
        sys_realtime := realtime_get_initial,
+       sys_listeners := takeover_listeners (res_lucene (sys_replicas st aid)),
        sys_primary_after_writes := Map.empty,
        sys_replica_after_writes := (\<lambda>_. Map.empty),
        sys_replications := Map.empty,
@@ -1270,7 +1352,7 @@ definition system_hand_over_primary ::
        sys_stores := closed_primary_stores st,
        sys_crashed_copies := closed_primary_copies st,
        sys_own_stores := sys_own_stores st - {aid},
-       sys_kept_writes := {}
+       sys_kept_writes := takeover_kept_writes aid st
      \<rparr>"
 
 text \<open>
@@ -1590,11 +1672,6 @@ definition receipt_translog_op :: "write_receipt \<Rightarrow> translog_operatio
 
 definition store_has_op :: "durable_baseline \<Rightarrow> translog_operation \<Rightarrow> bool" where
   "store_has_op db op \<longleftrightarrow> (\<exists>loc. tl_ops (db_translog db) loc = Some op)"
-
-definition restart_searcher :: "lucene_store \<Rightarrow> engine_searcher_with_history" where
-  "restart_searcher lu =
-     \<lparr>esh_searcher = \<lparr>es_store = lu, es_external_generation = 0, es_internal_generation = 0\<rparr>,
-      esh_last_change_gen = (\<lambda>_. Some 0)\<rparr>"
 
 definition restart_kept_writes ::
   "allocation_id \<Rightarrow> system_state \<Rightarrow> write_receipt set"
@@ -3024,12 +3101,6 @@ text \<open>
   represented; for a superseded write nothing is claimed.
 \<close>
 
-definition write_search_result :: "write_receipt \<Rightarrow> document_content option" where
-  "write_search_result w =
-     (case wr_kind w of
-        Primary_index \<Rightarrow> Some (wr_content w)
-      | Primary_delete \<Rightarrow> None)"
-
 definition receipt_superseded :: "write_receipt set \<Rightarrow> write_receipt \<Rightarrow> bool" where
   "receipt_superseded ws w \<longleftrightarrow>
      (\<exists>w' \<in> ws. wr_id w' = wr_id w \<and> wr_seq_no w < wr_seq_no w')"
@@ -3437,9 +3508,8 @@ next
 next
   case (sys_start_promotion aid)
   then show ?thesis
-    using inv
     by (simp add: system_search_receipts_ok_def search_receipts_ok_def
-                  system_hand_over_primary_def)
+                  system_hand_over_primary_def restart_searcher_fields)
 next
   case (sys_recover_from_store aid)
   then show ?thesis

@@ -2520,8 +2520,41 @@ next
                \<and> system_realtime_get st' (wr_id w) = write_get_result w')"
       using le w'(2,3) by blast
   qed
+next
+  case (sys_start_promotion aid)
+  let ?res = "sys_replicas st aid"
+  have K': "sys_kept_writes st' = takeover_kept_writes aid st"
+    and A': "sys_accepted_writes st' = {}"
+    and max': "lcp_max_seq_no (pes_lcp (sys_primary st')) = lcp_max_seq_no (res_lcp ?res)"
+    using sys_start_promotion
+    by (simp_all add: system_hand_over_primary_def engine_of_replica_def)
+  have get': "system_realtime_get st' d = primary_realtime_get (engine_of_replica ?res) d" for d
+    using sys_start_promotion
+    by (simp add: system_hand_over_primary_def system_realtime_get_def)
+  show ?thesis
+    unfolding system_kept_writes_ok_def
+  proof
+    fix w
+    assume "w \<in> sys_kept_writes st'"
+    then have w: "w \<in> takeover_kept_writes aid st" using K' by simp
+    obtain w' where w': "w' \<in> takeover_kept_writes aid st" "wr_id w' = wr_id w"
+      "w' = w \<or> wr_seq_no w < wr_seq_no w'"
+      "wr_seq_no w' \<le> lcp_max_seq_no (res_lcp ?res)"
+      "primary_realtime_get (engine_of_replica ?res) (wr_id w) = write_get_result w'"
+      using takeover_kept_writes_witness[OF w] by blast
+    have le: "wr_seq_no w \<le> lcp_max_seq_no (pes_lcp (sys_primary st'))"
+      using w'(3,4) max' by auto
+    have "w' \<in> sys_kept_writes st' \<union> sys_accepted_writes st'" using w'(1) K' by simp
+    moreover have "system_realtime_get st' (wr_id w) = write_get_result w'"
+      using get' w'(5) by simp
+    ultimately show "wr_seq_no w \<le> lcp_max_seq_no (pes_lcp (sys_primary st'))
+          \<and> (\<exists>w' \<in> sys_kept_writes st' \<union> sys_accepted_writes st'.
+               wr_id w' = wr_id w \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+               \<and> system_realtime_get st' (wr_id w) = write_get_result w')"
+      using le w'(2,3) by blast
+  qed
 qed (simp_all add: system_kept_writes_ok_def system_realtime_get_def
-                   system_set_cs_observer_def system_hand_over_primary_def
+                   system_set_cs_observer_def
                    system_complete_relocation_handoff_def system_recover_from_store_def)
 
 lemma system_reachable_kept_writes_ok:
@@ -2550,7 +2583,13 @@ definition system_kept_search_ok :: "system_state \<Rightarrow> bool" where
   "system_kept_search_ok st \<longleftrightarrow>
      search_receipts_ok (rls_searcher (sys_listeners st))
        (sys_kept_writes st \<union> sys_accepted_writes st)
-       ({w \<in> sys_kept_writes st. rls_allowed (sys_listeners st)} \<union> sys_refreshed_writes st)"
+       ({w \<in> sys_kept_writes st. searcher_refreshed (rls_searcher (sys_listeners st))}
+        \<union> sys_refreshed_writes st)"
+
+lemma searcher_refreshed_refresh [simp]:
+  "searcher_refreshed (engine_refresh_external_tracked esh)"
+  by (simp add: searcher_refreshed_def engine_refresh_external_tracked_def
+                engine_refresh_external_def lucene_refresh_def Let_def)
 
 lemma system_kept_search_ok_initial:
   "system_kept_search_ok (system_initial required initial_gcp term initial_cs)"
@@ -2560,18 +2599,16 @@ lemma system_kept_search_ok_initial:
 lemma system_kept_search_same:
   assumes "system_kept_search_ok st"
     and "rls_searcher (sys_listeners st') = rls_searcher (sys_listeners st)"
-    and "rls_allowed (sys_listeners st') = rls_allowed (sys_listeners st)"
     and "sys_kept_writes st' = sys_kept_writes st"
     and "sys_accepted_writes st' = sys_accepted_writes st"
     and "sys_refreshed_writes st' = sys_refreshed_writes st"
   shows "system_kept_search_ok st'"
-  using assms(1) unfolding system_kept_search_ok_def by (simp only: assms(2-6))
+  using assms(1) unfolding system_kept_search_ok_def by (simp only: assms(2-5))
 
 lemma system_kept_search_refreshed:
   assumes inv: "system_kept_search_ok st"
     and "rls_searcher (sys_listeners st') =
            engine_refresh_external_tracked (rls_searcher (sys_listeners st))"
-    and "rls_allowed (sys_listeners st')"
     and "sys_kept_writes st' = sys_kept_writes st"
     and "sys_accepted_writes st' = sys_accepted_writes st"
     and "sys_refreshed_writes st' = sys_accepted_writes st"
@@ -2579,13 +2616,14 @@ lemma system_kept_search_refreshed:
 proof -
   have "search_receipts_ok (rls_searcher (sys_listeners st))
           (sys_kept_writes st \<union> sys_accepted_writes st)
-          ({w \<in> sys_kept_writes st. rls_allowed (sys_listeners st)} \<union> sys_refreshed_writes st)"
+          ({w \<in> sys_kept_writes st. searcher_refreshed (rls_searcher (sys_listeners st))}
+           \<union> sys_refreshed_writes st)"
     using inv by (simp only: system_kept_search_ok_def)
   then have "search_receipts_ok (engine_refresh_external_tracked (rls_searcher (sys_listeners st)))
                (sys_kept_writes st \<union> sys_accepted_writes st)
                (sys_kept_writes st \<union> sys_accepted_writes st)"
     by (rule search_receipts_refresh)
-  then show ?thesis using assms(2-6) by (simp add: system_kept_search_ok_def)
+  then show ?thesis using assms(2-5) by (simp add: system_kept_search_ok_def)
 qed
 
 lemma system_apply_primary_write_preserves_kept_search:
@@ -2606,13 +2644,18 @@ next
   let ?wn = "write_receipt_of req pt ?n (primary_assigned_version req (sys_primary st))"
   let ?esh = "rls_searcher (sys_listeners st)"
   let ?KA = "sys_kept_writes st \<union> sys_accepted_writes st"
-  let ?R = "{w \<in> sys_kept_writes st. rls_allowed (sys_listeners st)} \<union> sys_refreshed_writes st"
+  let ?R = "{w \<in> sys_kept_writes st. searcher_refreshed ?esh} \<union> sys_refreshed_writes st"
   have acc: "sys_accepted_writes ?st' = insert ?wn (sys_accepted_writes st)"
     and srch: "rls_searcher (sys_listeners ?st') =
                  (case pwr_kind req of
                     Primary_index \<Rightarrow> engine_index_tracked (pwr_id req) (pwr_content req) ?esh
                   | Primary_delete \<Rightarrow> engine_delete_tracked (pwr_id req) ?esh)"
     using True by (rule system_apply_primary_write_accept)+
+  have ref: "searcher_refreshed (rls_searcher (sys_listeners ?st')) = searcher_refreshed ?esh"
+    unfolding srch
+    by (cases "pwr_kind req")
+       (simp_all add: searcher_refreshed_def engine_index_tracked_fields
+                      engine_delete_tracked_fields)
   have fresh: "\<forall>w \<in> ?KA. wr_seq_no w < wr_seq_no ?wn"
   proof
     fix w
@@ -2639,10 +2682,9 @@ next
                         write_receipt_of_def Primary_delete)
   qed
   then show ?thesis
-    using acc
+    using acc ref
     by (simp add: system_kept_search_ok_def system_apply_primary_write_preserves_receipt_fields
-                  system_apply_primary_write_preserves_crash_fields
-                  system_apply_primary_write_preserves_allowed)
+                  system_apply_primary_write_preserves_crash_fields)
 qed
 
 lemma system_step_preserves_kept_search:
@@ -2729,9 +2771,22 @@ next
     by (simp add: system_kept_search_ok_def refresh_listeners_initial_def)
 next
   case (sys_start_promotion aid)
-  then show ?thesis
-    using inv
-    by (simp add: system_kept_search_ok_def search_receipts_ok_def system_hand_over_primary_def)
+  let ?K = "takeover_kept_writes aid st"
+  let ?lu = "res_lucene (sys_replicas st aid)"
+  have K: "\<forall>w \<in> ?K. receipt_superseded ?K w \<or> lucene_docs ?lu (wr_id w) = write_search_result w"
+  proof
+    fix w
+    assume w: "w \<in> ?K"
+    obtain w' where "w' \<in> ?K" "wr_id w' = wr_id w" "w' = w \<or> wr_seq_no w < wr_seq_no w'"
+      "lucene_docs ?lu (wr_id w) = write_search_result w'"
+      using takeover_kept_writes_witness[OF w] by blast
+    then show "receipt_superseded ?K w \<or> lucene_docs ?lu (wr_id w) = write_search_result w"
+      by (auto simp: receipt_superseded_def)
+  qed
+  show ?thesis
+    using sys_start_promotion K
+    by (simp add: system_kept_search_ok_def search_receipts_ok_def system_hand_over_primary_def
+                  restart_searcher_fields)
 next
   case (sys_recover_from_store aid)
   then show ?thesis
@@ -2761,7 +2816,7 @@ next
   then show ?thesis
     using sys_restart_from_store
     by (simp add: system_kept_search_ok_def system_restart_from_store_def search_receipts_ok_def
-                  restart_searcher_def refresh_listeners_initial_def)
+                  restart_searcher_def refresh_listeners_initial_def searcher_refreshed_def)
 qed (simp_all add: system_kept_search_ok_def system_set_cs_observer_def
                    system_complete_relocation_handoff_def)
 

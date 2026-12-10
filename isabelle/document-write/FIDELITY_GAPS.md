@@ -884,7 +884,8 @@ actually mutates) unblocks most of the rest.
     write its translog lacks (no translog generation is trimmed, B10).
     `kept_write_realtime_visible` (invariant `system_kept_writes_ok`) and
     `kept_write_search_visible` (invariant `system_kept_search_ok`, once
-    reads are allowed again) give T2 and T1 for the kept writes on every
+    the acting searcher has refreshed: the post-recovery refresh, M108)
+    give T2 and T1 for the kept writes on every
     reachable state, through later writes, refreshes, syncs and flushes,
     until the engine ends.
   - REQUEST against ASYNC on replica stores.
@@ -1239,6 +1240,19 @@ actually mutates) unblocks most of the rest.
   `srv_tracker` stays the master's in-sync view; the acting
   primary applies it with `sys_tracker_update_from_master`. Items (a)–(d)
   above are unchanged; resync still sends seqno sets (B10).
+- Since M108 item (b) is fixed. A takeover gives the new primary the
+  promoted copy's own searcher, as Java keeps the copy's engine
+  (`IndexShard.java:751`, `InternalEngine.java:329`): the listeners hold a
+  searcher over the promoted copy's Lucene store, reads are allowed and no
+  listener waits (`takeover_reads_promoted_engine`). It shows nothing until
+  the next external refresh; Java's shows the copy's last refresh as a
+  replica (B18). The takeover keeps, as the new engine's kept writes, the
+  history writes the promoted engine covers: its realtime get and Lucene
+  show the write or a later history write of its id
+  (`takeover_keeps_covered_writes`; T1 after the next refresh,
+  `kept_write_search_visible`). Item (a) is still open: which acked writes
+  the promoted engine covers. D60 scopes it to takeovers by copies that need
+  no rollback (B9, B10) and pulls B3's replica half forward.
 
 ### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **OPEN**
 - `sys_primary_write_locked` takes a free `pt`; no `pts_operation`, permit,

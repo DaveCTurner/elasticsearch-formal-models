@@ -1258,3 +1258,47 @@ O22 records the closure for a second look.
   until its post-recovery) and B18's (replica searchers, the listener
   list, unpromotable shards). This is the pattern of D49, D51, D57 and
   D58; O25 records the closure for a second look.
+
+## D60 — A9 is proved for takeovers that need no rollback; a promoted copy reads its own engine
+
+(Agent, M108, unattended, D16, D46.)
+
+- Scope. A9's headline, that acked writes survive a failover, cannot hold
+  for every takeover in this model. When a copy learns a new primary term,
+  Java rolls it back to the global checkpoint if it has operations above
+  it, and the new primary resyncs its own history
+  (`IndexShard.java:4594-4612`, B9, B10). The model has neither: a copy
+  holding a deposed primary's unacked operation at sequence number s skips
+  the new primary's operation at s, and an acked write is lost if that copy
+  is promoted later. So A9 is proved for takeovers by a copy that needs no
+  rollback: a ghost set records the copies that hold a sequence number
+  above the promoted copy's maximum at a takeover, and the theorem covers
+  takeovers by copies outside it. Takeovers by such copies are B9's and
+  B10's.
+- B3's replica half moves forward. The replication request carries the
+  primary's max sequence number of updates and deletes, and the replica
+  advances its own before it applies the operation
+  (`IndexShard.java:4575-4576`). Without that, a replica that applies two
+  writes to one id out of order can take the append-only path and
+  overwrite the newer document, and no copy-coverage invariant holds. M109
+  carries it, as D47 pulled A10's primary mode into A4.
+- Searcher at a takeover (M108). Java promotes the copy's own engine
+  (`IndexShard.java:751`), whose searchers are its own reader managers
+  (`InternalEngine.java:329`). The model's takeover kept the old primary's
+  searcher and listeners, so a search after a takeover read the deposed
+  primary's Lucene. Now the searcher opens on the promoted copy's Lucene
+  and shows nothing until the next external refresh, as after a restart;
+  Java's shows the copy's last refresh as a replica, which is not modelled
+  (B18), so the model claims less visibility. The copy is started, so reads
+  are allowed and no listener waits.
+- Kept writes at a takeover (M108). They are the history writes that the
+  promoted engine's realtime get and Lucene store show, or show a later
+  history write for, at a sequence number at or below the engine's
+  maximum. Defining them by what the engine shows, rather than by its
+  translog as at a restart, makes them realtime- and search-consistent
+  without B11 (a recovered copy's translog lacks the copied operations).
+  Which acked writes the promoted engine shows is M109's and M110's.
+- Kept writes become search-visible once the acting searcher has run an
+  external refresh, not once reads are allowed: after a restart that is the
+  post-recovery refresh, as before; after a takeover, the new primary's next
+  refresh.

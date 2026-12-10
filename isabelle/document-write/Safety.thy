@@ -2032,12 +2032,15 @@ proof -
     "rls_allowed (sys_listeners s5)"
     by (simp_all add: s5_def s4_def system_restart_from_store_def
                       public_shard_refresh_preserves_allowed enable_refresh_listeners_def)
+  have ref5: "searcher_refreshed (rls_searcher (sys_listeners s5))"
+    by (simp add: s5_def rls_searcher_public_shard_refresh)
   have w5: "w \<in> sys_kept_writes s5"
     using w4 s5_fields(1) by simp
   have nsup: "\<not> receipt_superseded (sys_kept_writes s5 \<union> sys_accepted_writes s5) w"
     using seq4 w(3) s5_fields(1,2) by (auto simp: receipt_superseded_def)
-  have "w \<in> {w \<in> sys_kept_writes s5. rls_allowed (sys_listeners s5)} \<union> sys_refreshed_writes s5"
-    using w5 s5_fields(3) by simp
+  have "w \<in> {w \<in> sys_kept_writes s5. searcher_refreshed (rls_searcher (sys_listeners s5))}
+            \<union> sys_refreshed_writes s5"
+    using w5 ref5 by simp
   with system_reachable_kept_search_ok[OF r5]
   have "receipt_superseded (sys_kept_writes s5 \<union> sys_accepted_writes s5) w
         \<or> engine_visible_in_scope (rls_searcher (sys_listeners s5)) Searcher_external (wr_id w) =
@@ -3588,11 +3591,12 @@ text \<open>
   activated as primary and indexes document \<open>d\<close>; \<open>r\<close> applies the write and
   the write is acked. The master then fails \<open>p\<close> and promotes \<open>r\<close> in the same
   routing change, which raises the routing term to \<open>t + 1\<close>. \<open>r\<close> applies
-  that routing: its replica engine becomes the primary
+  that   routing: its replica engine becomes the primary
   engine, and the blocked section bumps the operation term to \<open>t + 1\<close> and
   activates primary mode for \<open>r\<close>. The promoted engine serves the acked write
-  by realtime get, and accepts a write conditional on that write's seqno and
-  term, at term \<open>t + 1\<close> and the next seqno.
+  by realtime get, keeps it as a kept write (M108), and accepts a write
+  conditional on that write's seqno and term, at term \<open>t + 1\<close> and the next
+  seqno.
 \<close>
 
 lemma a4_failover_witness:
@@ -3607,7 +3611,8 @@ lemma a4_failover_witness:
            \<and> srv_primary_term (sys_routing st) = Suc t
            \<and> pts_operation (sys_terms st) = Suc t
            \<and> rt_primary_mode (sys_tracker st) \<and> r \<in> rt_in_sync (sys_tracker st)
-           \<and> system_realtime_get st d = Realtime_from_internal c"
+           \<and> system_realtime_get st d = Realtime_from_internal c
+           \<and> w \<in> sys_kept_writes st"
     and "\<exists>st req w2. system_reachable st
            \<and> srv_primary (sys_routing st) = Some r \<and> sys_primary_aid st = Some r
            \<and> pts_operation (sys_terms st) = Suc t
@@ -3966,7 +3971,8 @@ proof -
           \<and> srv_primary_term (sys_routing st) = Suc t
           \<and> pts_operation (sys_terms st) = Suc t
           \<and> rt_primary_mode (sys_tracker st) \<and> r \<in> rt_in_sync (sys_tracker st)
-          \<and> system_realtime_get st d = Realtime_from_internal c"
+          \<and> system_realtime_get st d = Realtime_from_internal c
+          \<and> w \<in> sys_kept_writes st"
   proof (intro exI conjI)
     show "system_reachable s10" by (rule r10)
     show "w \<in> sys_acked_writes s10" by (simp add: s10_def)
@@ -3993,6 +3999,32 @@ proof -
       by (simp add: system_realtime_get_def s14_def s13_simps engine_of_replica_def
                     primary_realtime_get_def eng_vm eng_lucene internal_searcher_get_def
                     is_delete_version_def)
+    show "w \<in> sys_kept_writes s14"
+    proof -
+      have wf: "wr_id w = d" "wr_seq_no w = 0" "wr_content w = c" "wr_kind w = Primary_index"
+        by (simp_all add: w_def write_receipt_of_def req_def)
+      have "w \<in> sys_acked_writes s10" by (simp add: s10_def)
+      with system_reachable_history_sets_ok[OF r10] have "w \<in> sys_history s10"
+        by (auto simp: system_history_sets_ok_def)
+      then have h: "w \<in> sys_history s12" by (simp add: s12_def)
+      have "engine_covers_write (sys_history s12) eng w"
+        unfolding engine_covers_write_def
+      proof (rule bexI[of _ w])
+        show "w \<in> sys_history s12" by (rule h)
+        show "wr_id w = wr_id w \<and> (w = w \<or> wr_seq_no w < wr_seq_no w)
+              \<and> wr_seq_no w \<le> lcp_max_seq_no (res_lcp eng)
+              \<and> primary_realtime_get (engine_of_replica eng) (wr_id w) = write_get_result w
+              \<and> lucene_docs (res_lucene eng) (wr_id w) = write_search_result w"
+          using eng_lcp(2)
+          by (simp add: wf engine_of_replica_def primary_realtime_get_def eng_vm eng_lucene
+                        internal_searcher_get_def is_delete_version_def write_get_result_def
+                        write_search_result_def)
+      qed
+      then show ?thesis
+        using h
+        by (simp add: s14_def s13_def system_hand_over_primary_def takeover_kept_writes_def
+                      s12_simps)
+    qed
   qed
   text \<open>The promoted primary accepts a write conditional on \<open>w\<close>'s seqno and term.\<close>
   define s15 where "s15 = s14\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s14)\<rparr>"
@@ -5289,21 +5321,68 @@ theorem kept_write_realtime_visible:
   unfolding system_kept_writes_ok_def by blast
 
 text \<open>
-  T1 for the kept writes: once the post-recovery refresh has run
-  (\<^verbatim>\<open>StoreRecovery.java:472\<close>), a search shows the kept write unless a later
-  write of its id is kept or accepted.
+  T1 for the kept writes: once the acting searcher has run an external
+  refresh, a search shows the kept write unless a later write of its id is
+  kept or accepted. After a restart that refresh is the post-recovery one
+  (\<^verbatim>\<open>StoreRecovery.java:472\<close>); after a takeover it is the new primary's next
+  refresh (M108).
 \<close>
 
 theorem kept_write_search_visible:
   assumes "system_reachable st" and "w \<in> sys_kept_writes st"
-    and "rls_allowed (sys_listeners st)"
+    and "searcher_refreshed (rls_searcher (sys_listeners st))"
   shows "system_search_get st (wr_id w) = write_search_result w
          \<or> receipt_superseded (sys_kept_writes st \<union> sys_accepted_writes st) w"
 proof -
-  have "w \<in> {w \<in> sys_kept_writes st. rls_allowed (sys_listeners st)} \<union> sys_refreshed_writes st"
+  have "w \<in> {w \<in> sys_kept_writes st. searcher_refreshed (rls_searcher (sys_listeners st))}
+            \<union> sys_refreshed_writes st"
     using assms(2,3) by simp
   with system_reachable_kept_search_ok[OF assms(1)] show ?thesis
     unfolding system_kept_search_ok_def search_receipts_ok_def system_search_get_def by blast
+qed
+
+text \<open>
+  M108 (FIDELITY_GAPS A9): a takeover gives the new primary the promoted
+  copy's own searcher, over that copy's Lucene store, with reads allowed and
+  no listener waiting (\<^verbatim>\<open>IndexShard.java:751\<close>, \<^verbatim>\<open>InternalEngine.java:329\<close>).
+  Until its first external refresh a search shows nothing.
+\<close>
+
+theorem takeover_reads_promoted_engine:
+  assumes "st' = system_hand_over_primary aid st"
+  shows "rls_searcher (sys_listeners st') = restart_searcher (res_lucene (sys_replicas st aid))"
+    and "rls_allowed (sys_listeners st')" and "rls_listeners (sys_listeners st') = []"
+    and "system_search_get st' d = None"
+  using assms
+  by (simp_all add: system_hand_over_primary_def system_search_get_def
+                    engine_visible_in_scope_def scope_generation_def restart_searcher_fields)
+
+text \<open>
+  A takeover keeps every history write the promoted engine covers: a
+  realtime get on the new primary returns the write or a later write of its
+  id that the takeover also kept, and once the new primary has refreshed, a
+  search shows the write unless a later kept or accepted write supersedes it.
+  Which acked writes the promoted engine covers is M109's and M110's.
+\<close>
+
+theorem takeover_keeps_covered_writes:
+  assumes r: "system_reachable st" and step: "system_step st st'"
+    and st': "st' = system_hand_over_primary aid st"
+    and h: "w \<in> sys_history st"
+    and cov: "engine_covers_write (sys_history st) (sys_replicas st aid) w"
+  shows "w \<in> sys_kept_writes st'"
+    and "\<exists>w' \<in> sys_kept_writes st'. wr_id w' = wr_id w
+           \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+           \<and> system_realtime_get st' (wr_id w) = write_get_result w'"
+proof -
+  show kept: "w \<in> sys_kept_writes st'"
+    using st' h cov by (simp add: system_hand_over_primary_def takeover_kept_writes_def)
+  have r': "system_reachable st'" using r step by (rule document_write_system.reachable_step)
+  have "sys_accepted_writes st' = {}" using st' by (simp add: system_hand_over_primary_def)
+  then show "\<exists>w' \<in> sys_kept_writes st'. wr_id w' = wr_id w
+           \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+           \<and> system_realtime_get st' (wr_id w) = write_get_result w'"
+    using kept_write_realtime_visible[OF r' kept] by simp
 qed
 
 text \<open>
