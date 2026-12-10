@@ -1204,3 +1204,57 @@ O22 records the closure for a second look.
   (`needs_refresh`, the policy, O23), A10's (the write's permit, O7) and
   B19's (the translog's tragic close). This is the pattern of D49, D51 and
   D57; O24 records the closure for a second look.
+
+## D59 — M107 ties a write's after-write refresh to its refresh policy; A8 closed
+
+(Agent, M107, unattended, D16, D46.)
+
+- Where the policy lives. The request carries it (`pwr_refresh_policy`,
+  Java's `WriteRequest.getRefreshPolicy`) and so does the receipt
+  (`wr_refresh_policy`). The engine ignores it. The primary's and each
+  replica's action need a refresh exactly when it is not NONE
+  (`TransportWriteAction.java:426`): the start and the replica write take
+  `needs_refresh` from it, as Java's replica action reads the same
+  request's policy (`:488-498`).
+- No action. An ack with no primary action needs ASYNC and policy NONE.
+  Java's action with neither a sync nor a refresh finishes as soon as it
+  runs; with a refresh it waits for it (O23, resolved).
+- IMMEDIATE. The refresh step for an IMMEDIATE write is an external
+  refresh of the primary's reader (`PostWriteRefresh.immediate`,
+  `PostWriteRefresh.java:92-94`), which marks every accepted write
+  refreshed when reads are allowed. When reads are not allowed the
+  model's refresh changes no searcher; Java's would, but no search runs
+  until the post-recovery refresh, which covers every accepted write.
+- WAIT_UNTIL. Java registers a listener for the write's location; it
+  answers once an external refresh covers the location, or at once when
+  reads are not allowed (`IndexShard.java:4998-5020`,
+  `RefreshListeners.java:132-167`). The location is assigned when the
+  write is accepted and only external refreshes move the last refreshed
+  location (`IndexShard.java:4281`), so "covered" is "an external refresh
+  ran after the write was accepted", which is `w ∈ sys_refreshed_writes`.
+  The step needs that while reads are allowed, and nothing while they are
+  not. The listener list and `rls_synced_through` stay abstract: no step
+  reads them except the forced refresh, whose listener cap is free, so
+  registering the listener would add no behaviour. Reads never stop being
+  allowed while an action exists (every step that resets the listeners
+  drops the actions), so judging at the finish rather than at the
+  registration gives Java's runs. Java's post-recovery publishes
+  `postRecoveryComplete` at its start and completes it after its refresh,
+  and a listener added in between waits for it (`IndexShard.java:2182-2187`);
+  the model's post-recovery is one step, after which such a listener's
+  write is covered.
+- Two steps. `sys_after_write_finish_refresh` with its free policy becomes
+  `sys_after_write_refresh_immediate` and `sys_after_write_refresh_wait_until`,
+  one per Java code path. The refresh failure step stays as it was.
+- Replicas. A replica's refresh still only clears its flag: replicas have
+  no searcher (B18).
+- Closure. A8's fill holds on reachable states: while reads are allowed, an
+  action that finished its refresh without failing, and so an acked write
+  with policy IMMEDIATE or WAIT_UNTIL, is refreshed
+  (`system_refresh_policies_ok`), and T1 then needs no refreshed premise
+  (`acked_refresh_policy_search_visible_on_reachable`). What is left is
+  A9's (one listener set for the acting primary, so a promoted copy runs
+  with the old primary's listeners, or with reads disallowed after a crash
+  until its post-recovery) and B18's (replica searchers, the listener
+  list, unpromotable shards). This is the pattern of D49, D51, D57 and
+  D58; O25 records the closure for a second look.

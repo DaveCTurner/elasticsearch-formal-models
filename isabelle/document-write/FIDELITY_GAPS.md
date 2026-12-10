@@ -10,7 +10,8 @@ independently re-verified. Nothing was run in Isabelle.
 
 **Status: every gap below is OPEN except A1 (closed after M91), A2 (closed
 after M92), A3 (closed after M93), A4 (closed after M99), A5 (closed
-after M100), A6 (closed after M105) and A7 (closed after M106).** *Attempted*
+after M100), A6 (closed after M105), A7 (closed after M106) and A8 (closed
+after M107).** *Attempted*
 notes record model changes made after the review (M74 onward); an attempt does
 not close a gap. A gap may be marked closed only after its key theorem
 statements are quoted and checked: no premise assumes the conclusion,
@@ -96,7 +97,8 @@ actually mutates) unblocks most of the rest.
   premises are satisfiable. Limits: the primary's searcher only (B18); for a
   superseded write the search result is unconstrained (the searcher keeps only
   the latest doc, not Java's point-in-time reader); whether an IMMEDIATE or
-  WAIT_UNTIL ack implies the refresh is A8.
+  WAIT_UNTIL ack implies the refresh is A8 (since M107 it does while reads
+  are allowed: `acked_refresh_policy_refreshed_on_reachable`).
 - Bar check after M91: (1) the premises of T1/T2 are reachability, the ack
   event and (T1) the refresh event, with no visibility premise; (2) both follow
   from reachable invariants proved over every step; (3) the ack ⟹ visible
@@ -1083,13 +1085,91 @@ actually mutates) unblocks most of the rest.
   place and the criterion holds on reachable states; the limits belong to
   A8, A10 and B19.
 
-### A8. Ack not coupled to refresh policy (T1's central obligation absent)
+### A8. Ack not coupled to refresh policy (T1's central obligation absent) — **CLOSED** (M107; per-copy listeners and read-allowed flags are A9's; replica refresh and the listener list are B18's)
 - Model: WAIT_UNTIL/IMMEDIATE can be acked with `needs_refresh=False`, or after
   `finish_refresh` with no EXTERNAL refresh ever done. `post_write_refresh`,
   `add_refresh_listener`, `advance_synced_through` unused in System.
 - Java: `PostWriteRefresh.java:45-89`, `AsyncAfterWriteAction` — WAIT_UNTIL waits
   for the listener, IMMEDIATE for `externalRefresh`.
 - Fill: carry policy + location in the action; finish only when covered.
+- Since M107 (D59):
+  - A write carries its request's refresh policy (`pwr_refresh_policy`,
+    `wr_refresh_policy`). The primary's and each replica's after-write
+    action needs a refresh exactly when the policy is not NONE
+    (`TransportWriteAction.java:426`, `:488-498`): `sys_after_write_start`
+    and `sys_replica_write` take `needs_refresh` from it. With no primary
+    action an ack needs ASYNC and policy NONE (O23).
+  - The primary's refresh step follows the policy
+    (`PostWriteRefresh.refreshShard`, `PostWriteRefresh.java:43-76`).
+    `sys_after_write_refresh_immediate` refreshes the external reader
+    (`immediate`, `:92-94`). `sys_after_write_refresh_wait_until` finishes,
+    while reads are allowed, only once the write is refreshed, that is once
+    an external refresh ran after the write was accepted; while reads are
+    not allowed it finishes at once (`waitUntil`, `:96-102`;
+    `IndexShard.addRefreshListener`, `IndexShard.java:4998-5020`;
+    `RefreshListeners.addOrNotify`, `RefreshListeners.java:132-167`).
+    `RefreshListeners` is an external refresh listener
+    (`IndexShard.java:4281`), and the write's location is assigned when it
+    is accepted, so this is Java's "location at or before the last
+    refreshed location".
+  - Reachable invariant `system_refresh_policies_ok`: while reads are
+    allowed, a primary action whose write's policy is not NONE and whose
+    refresh finished without failing has its write refreshed, and so does
+    every acked write whose policy is not NONE.
+  - Safety: `finished_refresh_covers_write_on_reachable`,
+    `acked_refresh_policy_refreshed_on_reachable`,
+    `acked_refresh_policy_search_visible_on_reachable` (T1 with the policy
+    in place of the refreshed premise) and its index corollary;
+    `system_refresh_without_after_write_blocks_ack` and
+    `system_pending_refresh_blocks_ack`; `a8_refresh_policy_witness`.
+- Bar check after M107 (D13):
+  1. No premise assumes a conclusion. The theorems assume reachability, an
+     acked write (or a primary action that finished its refresh without
+     failing), a policy other than NONE, and reads allowed. None assumes
+     the write refreshed or visible.
+  2. Reachability does the work. `system_refresh_policies_ok` is proved by
+     induction over every step; it needs the start to take `needs_refresh`
+     from the policy, the WAIT_UNTIL guard, the IMMEDIATE refresh, the
+     no-action ack's NONE, and the post-recovery refresh of every accepted
+     write. `a8_refresh_policy_witness` holds for each policy other than
+     NONE: (1) a reachable state where the write's refresh is pending,
+     reads are allowed, the write is not refreshed and it cannot be acked;
+     (2) a later reachable state where it is acked with reads allowed and
+     search returns its content; (3) a reachable state with every premise
+     of `finished_refresh_covers_write_on_reachable`.
+  3. The criterion, item by item:
+     - "WAIT_UNTIL/IMMEDIATE can be acked with `needs_refresh=False`":
+       `needs_refresh` comes from the policy, and a write with no action
+       needs NONE to be acked.
+     - "or after `finish_refresh` with no EXTERNAL refresh ever done":
+       IMMEDIATE's finish is an external refresh, and WAIT_UNTIL's needs
+       one since the write while reads are allowed
+       (`acked_refresh_policy_refreshed_on_reachable`).
+     - "`post_write_refresh`, `add_refresh_listener`,
+       `advance_synced_through` unused in System": `post_write_refresh` has
+       been the refresh step's effect since M89 and is now IMMEDIATE's.
+       WAIT_UNTIL's listener is modelled by its firing condition, so the
+       listener list and `rls_synced_through` stay abstract (B18); they
+       only steer the forced refresh, whose listener cap is already free.
+     - Fill, "carry policy + location in the action; finish only when
+       covered": the policy is the write's, the location the action's
+       (M106), and `finished_refresh_covers_write_on_reachable`.
+- Limits: (a) While reads are not allowed an acked WAIT_UNTIL or IMMEDIATE
+  write need not be refreshed, as in Java; the post-recovery refresh that
+  allows reads refreshes it. The model's post-recovery is one step, so a
+  WAIT_UNTIL listener never waits for one in progress, as Java's may
+  (`IndexShard.java:2182-2187`, `:4998-5020`). The model has one listener set, the acting
+  primary's: after a failover the promoted copy keeps the old primary's
+  listeners, or after a crash has reads disallowed until
+  `sys_primary_post_recovery`, where Java's promoted shard has its own,
+  already allowed (A9). (b) A replica's refresh only clears its flag;
+  replicas have no searcher (B18). (c) Unpromotable shards
+  (`refreshUnpromotables`, `sendUnpromotableRequests`) are not modelled
+  (B18, `Rare_Paths`). (d) As for T1, the theorems cover the acting
+  engine's writes since its last change (A6, A9).
+- Closed after M107 (agent decision D59, unattended mode): the fill is in
+  place and the criterion holds on reachable states; the limits belong to
+  A9 and B18.
 
 ### A9. Components are private copies, not coupled to the engine Safety reads
 - Promotion (`pps_lcp`), Recovery (`rec_lcp`, `rec_version_map`, `rec_target_lucene`),
@@ -1656,6 +1736,11 @@ actually mutates) unblocks most of the rest.
   `close()`, `IndexShard.java:4999-5018`, `RefreshListeners.java:~270-283`) and the
   compensating `engine.refresh("post_recovery")` (`IndexShard.java:2192-2203`) are
   missing; `refresh_with_source` ignores `source`.
+- Since M107 (A8, D59): the primary's WAIT_UNTIL finishes at once while reads
+  are not allowed, and otherwise once an external refresh ran after the write
+  (`sys_refreshed_writes`); the post-recovery refresh is
+  `sys_primary_post_recovery` (M90). `rls_synced_through` and the listener
+  list still decide nothing.
 - Single searcher/listener set: no per-copy refresh (replica `refreshReplicaShard`,
   refresh API fan-out to replicas/unpromotables, replica realtime get).
 - Deletes invisible: `Lucene` has no delete; `realtime_get` returns "found" for a

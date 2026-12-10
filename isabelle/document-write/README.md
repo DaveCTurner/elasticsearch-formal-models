@@ -216,6 +216,9 @@ theorem crashed_copy_restart_keeps_acks: (* with no primary and no started copy,
 theorem acked_request_write_durable_on_primary: (* primary action built under REQUEST: acked ⇒ the write's own location is synced, so it is on the acting primary's disk — M106 *)
 theorem acked_request_write_kept_by_primary_restart: (* the primary's crash and a restart from its own store keep that write — M106 *)
 theorem failed_primary_after_write_not_acked: (* a failed sync or refresh on the primary fails the write's response — M106 *)
+theorem acked_refresh_policy_refreshed_on_reachable: (* IMMEDIATE or WAIT_UNTIL: acked while reads are allowed ⇒ refreshed — M107 *)
+theorem acked_refresh_policy_search_visible_on_reachable: (* T1 for IMMEDIATE and WAIT_UNTIL writes with no refresh premise — M107 *)
+theorem finished_refresh_covers_write_on_reachable: (* the primary's refresh finishes only once a refresh covers the write — M107 *)
 ```
 
 ## 5. Assumptions (initial A\*)
@@ -229,9 +232,9 @@ theorem failed_primary_after_write_not_acked: (* a failed sync or refresh on the
 | A5 | Same-id primary mutates serialize under uid lock. |
 | A6 | Replica/recovery ops never carry `ifSeqNo`/`ifPrimaryTerm`. |
 | A7 | Primary seqno assign only after successful OCC plan. |
-| A8 | `RefreshPolicy.NONE` does not claim EXTERNAL visibility. |
+| A8 | `RefreshPolicy.NONE` does not claim EXTERNAL visibility. IMMEDIATE and WAIT_UNTIL do once the write is acked and reads are allowed (M107). |
 | A9 | EXTERNAL vs INTERNAL scopes distinct. |
-| A10 | Refresh listeners inert until post-recovery / reads allowed. |
+| A10 | Refresh listeners inert until post-recovery / reads allowed; a WAIT_UNTIL write then answers at once, as Java's `addRefreshListener` does (M107). |
 | A11 | GCP over in-sync only; `pendingInSync` blocks GCP. |
 | A12 | Promotion gap-fill before contiguous LCP needed. |
 | A13 | Master failover = failed/late `Cluster_State` RMW / stale views. |
