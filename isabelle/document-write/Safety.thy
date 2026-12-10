@@ -5948,4 +5948,331 @@ qed (use aw failed in \<open>simp_all add: system_set_cs_observer_def system_han
                                     system_recover_from_store_def system_restart_from_store_def
                                     system_complete_relocation_handoff_def\<close>)
 
+subsection \<open>Refresh policies (M107, FIDELITY_GAPS A8)\<close>
+
+text \<open>
+  A write's refresh policy decides its after-write refresh
+  (\<^verbatim>\<open>TransportWriteAction.java:426\<close>, \<^verbatim>\<open>:459-507\<close>): IMMEDIATE refreshes the
+  external reader (\<^verbatim>\<open>PostWriteRefresh.java:92-94\<close>), WAIT_UNTIL waits until a
+  refresh covers the write (\<^verbatim>\<open>:96-102\<close>, \<^verbatim>\<open>RefreshListeners.java:132-167\<close>), or
+  answers at once while reads are not allowed (\<^verbatim>\<open>IndexShard.java:4998-5020\<close>).
+  On every reachable state, while reads are allowed, a primary action that
+  finished its refresh without failing has its write refreshed, and so has an
+  acked IMMEDIATE or WAIT_UNTIL write. The external searcher then returns the
+  write's result unless a later write to the same id was accepted. Scope as
+  for T1: the primary's searcher (B18) and the acting engine's writes (A6).
+\<close>
+
+theorem finished_refresh_covers_write_on_reachable:
+  assumes "system_reachable st"
+    and "sys_primary_after_writes st w = Some awa"
+    and "wr_refresh_policy w \<noteq> Refresh_none"
+    and "\<not> awa_refresh_pending awa" and "\<not> awa_refresh_failed awa"
+    and "rls_allowed (sys_listeners st)"
+  shows "w \<in> sys_refreshed_writes st"
+  using system_reachable_refresh_policies_ok[OF assms(1)] assms(2-6)
+  by (auto simp: system_refresh_policies_ok_def)
+
+theorem acked_refresh_policy_refreshed_on_reachable:
+  assumes "system_reachable st"
+    and "w \<in> sys_acked_writes st"
+    and "wr_refresh_policy w \<noteq> Refresh_none"
+    and "rls_allowed (sys_listeners st)"
+  shows "w \<in> sys_refreshed_writes st"
+  using assms by (rule reachable_acked_refresh_policy_refreshed)
+
+theorem acked_refresh_policy_search_visible_on_reachable:
+  assumes "system_reachable st"
+    and "w \<in> sys_acked_writes st"
+    and "wr_refresh_policy w \<noteq> Refresh_none"
+    and "rls_allowed (sys_listeners st)"
+  shows "system_search_get st (wr_id w) = write_search_result w
+         \<or> receipt_superseded (sys_accepted_writes st) w"
+  using assms(1) reachable_acked_refresh_policy_refreshed[OF assms]
+  by (rule refreshed_search_visible_on_reachable)
+
+corollary acked_refresh_policy_index_search_visible_on_reachable:
+  assumes "system_reachable st"
+    and "w \<in> sys_acked_writes st"
+    and "wr_refresh_policy w \<noteq> Refresh_none"
+    and "rls_allowed (sys_listeners st)"
+    and "wr_kind w = Primary_index"
+  shows "system_search_get st (wr_id w) = Some (wr_content w)
+         \<or> receipt_superseded (sys_accepted_writes st) w"
+  using acked_refresh_policy_search_visible_on_reachable[OF assms(1-4)] assms(5)
+  by (simp add: write_search_result_def)
+
+text \<open>
+  A write with policy IMMEDIATE or WAIT_UNTIL is not acked before the
+  primary's action for it exists and has finished its refresh.
+\<close>
+
+lemma system_refresh_without_after_write_blocks_ack:
+  assumes "sys_primary_after_writes st w = None"
+    and "wr_refresh_policy w \<noteq> Refresh_none"
+  shows "\<not> system_ack_ok st w"
+  using assms by (simp add: system_ack_ok_def)
+
+lemma system_pending_refresh_blocks_ack:
+  assumes "sys_primary_after_writes st w = Some awa"
+    and "awa_refresh_pending awa"
+  shows "\<not> system_ack_ok st w"
+  using assms
+  by (simp add: system_ack_ok_def after_write_may_respond_def after_write_pending_count_def)
+
+text \<open>
+  Non-vacuity. A write with policy IMMEDIATE or WAIT_UNTIL on a one-copy index
+  under ASYNC: once the primary has built its action and finished the core,
+  the write's refresh is pending, reads are allowed and no refresh has
+  covered the write, so it is not acked. Under WAIT_UNTIL a refresh of the
+  shard covers the write and the action finishes; under IMMEDIATE the
+  action's own refresh does. The write is then acked and search returns it.
+\<close>
+
+lemma a8_refresh_policy_witness:
+  fixes t :: primary_term and p :: allocation_id
+    and d :: document_id and c :: document_content and orig :: operation_origin
+  assumes pol: "pol \<noteq> Refresh_none"
+  shows "\<exists>st w awa. system_reachable st \<and> sys_primary_after_writes st w = Some awa
+           \<and> awa_refresh_pending awa \<and> wr_refresh_policy w = pol
+           \<and> rls_allowed (sys_listeners st) \<and> w \<notin> sys_refreshed_writes st
+           \<and> \<not> system_ack_ok st w"
+    and "\<exists>st w. system_reachable st \<and> w \<in> sys_acked_writes st
+           \<and> wr_refresh_policy w = pol \<and> rls_allowed (sys_listeners st)
+           \<and> wr_id w = d \<and> wr_kind w = Primary_index \<and> wr_content w = c
+           \<and> system_search_get st d = Some c"
+    and "\<exists>st w awa. system_reachable st \<and> sys_primary_after_writes st w = Some awa
+           \<and> wr_refresh_policy w = pol \<and> \<not> awa_refresh_pending awa
+           \<and> \<not> awa_refresh_failed awa \<and> rls_allowed (sys_listeners st)"
+proof -
+  define req where "req =
+    \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
+     pwr_if_primary_term = None,
+     pwr_auto_id_timestamp = unset_auto_generated_timestamp,
+     pwr_is_retry = False, pwr_origin = orig,
+     pwr_version_type = Version_internal, pwr_version = versions_match_any,
+     pwr_content = c, pwr_refresh_policy = pol\<rparr>"
+  define w where
+    "w = write_receipt_of req (Suc t) 0 (primary_assigned_version req primary_engine_initial)"
+  have wpol: "wr_refresh_policy w = pol"
+    by (simp add: w_def write_receipt_of_def req_def)
+  have w_fields: "wr_id w = d" "wr_kind w = Primary_index" "wr_content w = c"
+    by (simp_all add: w_def write_receipt_of_def req_def)
+  obtain s0 where r0: "system_reachable s0" and oc: "one_copy_state p (Suc t) s0"
+    using index_created_witness by blast
+  note facts = oc[unfolded one_copy_state_def]
+  have refr0: "sys_refreshed_writes s0 = {}"
+    using system_reachable_search_receipts_ok[OF r0] facts
+    by (auto simp: system_search_receipts_ok_def search_receipts_ok_def)
+  define s1 where "s1 = s0\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s0)\<rparr>"
+  define s2 where "s2 =
+    s1\<lparr>sys_permits := (sys_permits s1)\<lparr>op_active := op_active (sys_permits s1) + 1\<rparr>\<rparr>"
+  define s3 where "s3 = system_apply_primary_write req (Suc t) s2"
+  define rop where "rop =
+    mark_primary_applied (system_replication_targets s3)
+      (system_unavailable_in_sync s3) replication_operation_initial"
+  define s4 where "s4 = s3\<lparr>sys_replications := (sys_replications s3)(w \<mapsto> rop)\<rparr>"
+  have "system_step s0 s1"
+    unfolding s1_def
+    by (rule sys_acquire_doc_lock) (simp add: facts holds_doc_id_lock_def)
+  with r0 have r1: "system_reachable s1"
+    by (rule document_write_system.reachable_step)
+  have "system_step s1 s2"
+    unfolding s2_def
+    by (rule sys_permits_try_acquire[where acquired = True])
+       (simp_all add: s1_def facts operation_permits_initial_def try_acquire_permit_def)
+  with r1 have r2: "system_reachable s2"
+    by (rule document_write_system.reachable_step)
+  have s2_simps:
+    "sys_held_doc_ids s2 = {d}" "op_active (sys_permits s2) = 1"
+    "rt_primary_mode (sys_tracker s2)"
+    "sys_terms s2 = primary_terms_initial (Suc t)" "sys_primary s2 = primary_engine_initial"
+    "sys_replications s2 = Map.empty" "rt_in_sync (sys_tracker s2) = {p}"
+    "rt_tracked (sys_tracker s2) = {p}" "srv_assigned (sys_routing s2) = {p}"
+    "sys_primary_aid s2 = Some p"
+    "sys_primary_after_writes s2 = Map.empty" "sys_durability s2 = Durability_async"
+    "sys_accepted_writes s2 = {}" "sys_acked_writes s2 = {}"
+    "rls_allowed (sys_listeners s2)" "sys_refreshed_writes s2 = {}"
+    by (simp_all add: s2_def s1_def facts operation_permits_initial_def refr0)
+  have "system_step s2 s3"
+    unfolding s3_def
+  proof (rule sys_primary_write_locked)
+    show "holds_doc_id_lock (sys_held_doc_ids s2) (pwr_id req)"
+      by (simp add: s2_simps req_def holds_doc_id_lock_def)
+    show "op_active (sys_permits s2) > 0"
+      by (simp add: s2_simps)
+    show "rt_primary_mode (sys_tracker s2)"
+      by (simp add: s2_simps)
+    show "Suc t = pts_operation (sys_terms s2)"
+      by (simp add: s2_simps primary_terms_initial_def)
+    show "primary_append_only_fresh req (sys_primary s2)"
+      by (simp add: primary_append_only_fresh_def req_def primary_auto_id_step_def
+                    plan_auto_id_index_mode_def can_optimize_add_document_def
+                    has_auto_generated_id_def)
+  qed
+  with r2 have r3: "system_reachable s3"
+    by (rule document_write_system.reachable_step)
+  have occ: "primary_write_ok (sys_primary s2) req"
+    by (simp add: req_def primary_write_ok_def primary_occ_ok_def primary_if_seq_ok_def
+                  primary_version_ok_def is_version_conflict_for_writes_def)
+  have acc3: "sys_accepted_writes s3 = {w}"
+    using system_apply_primary_write_accept(2)[OF occ, of "Suc t"]
+    by (simp add: s3_def w_def s2_simps primary_engine_initial_def lcp_initial_def
+                  no_ops_performed_def)
+  have s3_simps:
+    "sys_replications s3 = Map.empty" "rt_in_sync (sys_tracker s3) = {p}"
+    "rt_tracked (sys_tracker s3) = {p}" "srv_assigned (sys_routing s3) = {p}"
+    "sys_primary_aid s3 = Some p"
+    "sys_primary_after_writes s3 = Map.empty" "sys_durability s3 = Durability_async"
+    "sys_acked_writes s3 = {}" "sys_refreshed_writes s3 = {}"
+    "rls_allowed (sys_listeners s3)" "op_active (sys_permits s3) = 1"
+    by (simp_all add: s3_def s2_simps system_apply_primary_write_preserves_replication
+                      system_apply_primary_write_preserves_receipt_fields
+                      system_apply_primary_write_preserves_after_write
+                      system_apply_primary_write_preserves_durability
+                      system_apply_primary_write_preserves_tracker
+                      system_apply_primary_write_preserves_allocation_fields
+                      system_apply_primary_write_preserves_allowed
+                      system_apply_primary_write_preserves_permits)
+  have "system_step s3 s4"
+    unfolding s4_def rop_def
+    by (rule sys_mark_primary_applied) (simp_all add: acc3 s3_simps)
+  with r3 have r4: "system_reachable s4"
+    by (rule document_write_system.reachable_step)
+  have may_ack: "replication_may_ack rop"
+    by (simp add: rop_def s3_simps mark_primary_applied_may_ack_iff
+                  system_replication_targets_def system_unavailable_in_sync_def
+                  replication_operation_initial_def)
+  define loc where "loc = Translog_location 1 0 1"
+  have logged: "tl_ops (pes_translog (sys_primary s4)) loc = Some (receipt_translog_op w)"
+    using system_apply_primary_write_accept(1)[OF occ, of "Suc t"]
+    by (simp add: s4_def s3_def s2_simps apply_primary_accept_translog translog_append_ops
+                  loc_def w_def req_def receipt_translog_op_def translog_op_of_replica_op_def
+                  replica_op_of_receipt_def write_receipt_of_def primary_engine_initial_def
+                  lcp_initial_def no_ops_performed_def translog_initial_def)
+  define awa0 where
+    "awa0 = after_write_initial Durability_async (Some loc) True (pes_translog (sys_primary s4))"
+  define s5 where "s5 =
+    s4\<lparr>sys_primary_after_writes := (sys_primary_after_writes s4)(w \<mapsto>
+          after_write_initial (sys_durability s4) (Some loc) True
+            (pes_translog (sys_primary s4)))\<rparr>"
+  have "system_step s4 s5"
+    unfolding s5_def
+  proof (rule sys_after_write_start)
+    show "op_active (sys_permits s4) > 0" by (simp add: s4_def s3_simps)
+    show "w \<in> sys_accepted_writes s4" by (simp add: s4_def acc3)
+    show "w \<in> dom (sys_replications s4)" by (simp add: s4_def)
+    show "w \<notin> sys_acked_writes s4" by (simp add: s4_def s3_simps)
+    show "sys_primary_after_writes s4 w = None" by (simp add: s4_def s3_simps)
+    show "tl_ops (pes_translog (sys_primary s4)) loc = Some (receipt_translog_op w)"
+      by (rule logged)
+    show "True = (wr_refresh_policy w \<noteq> Refresh_none)" by (simp add: wpol pol)
+  qed
+  with r4 have r5: "system_reachable s5"
+    by (rule document_write_system.reachable_step)
+  have aw5: "sys_primary_after_writes s5 w = Some awa0"
+    by (simp add: s5_def awa0_def s4_def s3_simps)
+  define awa1 where "awa1 = after_write_finish_core awa0"
+  define s6 where "s6 = s5\<lparr>sys_primary_after_writes := (sys_primary_after_writes s5)(w \<mapsto> awa1)\<rparr>"
+  have "system_step s5 s6"
+    unfolding s6_def awa1_def by (rule sys_after_write_finish_core) (rule aw5)
+  with r5 have r6: "system_reachable s6"
+    by (rule document_write_system.reachable_step)
+  have awa1_flags: "awa_refresh_pending awa1" "awa_location awa1 = Some loc"
+    "after_write_may_respond (after_write_finish_refresh awa1)"
+    by (simp_all add: awa1_def awa0_def after_write_finish_core_def after_write_initial_def
+                      needs_request_sync_def after_write_may_respond_def
+                      after_write_pending_count_def after_write_finish_refresh_def)
+  have s6_simps:
+    "sys_primary_after_writes s6 w = Some awa1" "sys_replications s6 w = Some rop"
+    "sys_accepted_writes s6 = {w}" "sys_acked_writes s6 = {}" "sys_refreshed_writes s6 = {}"
+    "rls_allowed (sys_listeners s6)"
+    by (simp_all add: s6_def s5_def s4_def acc3 s3_simps)
+  have "\<not> system_ack_ok s6 w"
+    by (rule system_pending_refresh_blocks_ack[OF s6_simps(1) awa1_flags(1)])
+  then show "\<exists>st w awa. system_reachable st \<and> sys_primary_after_writes st w = Some awa
+           \<and> awa_refresh_pending awa \<and> wr_refresh_policy w = pol
+           \<and> rls_allowed (sys_listeners st) \<and> w \<notin> sys_refreshed_writes st
+           \<and> \<not> system_ack_ok st w"
+    using r6 s6_simps awa1_flags(1) wpol by blast
+  obtain s8 where r8: "system_reachable s8"
+    and aw8: "sys_primary_after_writes s8 w = Some (after_write_finish_refresh awa1)"
+    and rep8: "sys_replications s8 w = Some rop"
+    and acc8: "sys_accepted_writes s8 = {w}"
+    and allowed8: "rls_allowed (sys_listeners s8)"
+  proof (cases pol)
+    case Refresh_none
+    with pol show ?thesis by simp
+  next
+    case Refresh_immediate
+    define s8 where "s8 =
+      s6\<lparr>sys_primary_after_writes :=
+            (sys_primary_after_writes s6)(w \<mapsto> after_write_finish_refresh awa1),
+          sys_listeners := post_write_refresh Refresh_immediate loc (sys_listeners s6),
+          sys_refreshed_writes :=
+            (if rls_allowed (sys_listeners s6)
+             then sys_accepted_writes s6 else sys_refreshed_writes s6)\<rparr>"
+    have "system_step s6 s8"
+      unfolding s8_def
+      by (rule sys_after_write_refresh_immediate)
+         (simp_all add: s6_simps awa1_flags wpol Refresh_immediate)
+    with r6 have "system_reachable s8"
+      by (rule document_write_system.reachable_step)
+    then show ?thesis
+      by (rule that) (simp_all add: s8_def s6_simps rls_allowed_post_write_refresh)
+  next
+    case Refresh_wait_until
+    define s7 where "s7 =
+      s6\<lparr>sys_listeners := public_shard_refresh (sys_listeners s6),
+          sys_refreshed_writes :=
+            (if rls_allowed (sys_listeners s6)
+             then sys_accepted_writes s6 else sys_refreshed_writes s6)\<rparr>"
+    have "system_step s6 s7"
+      unfolding s7_def by (rule sys_public_shard_refresh)
+    with r6 have r7: "system_reachable s7"
+      by (rule document_write_system.reachable_step)
+    define s8 where "s8 =
+      s7\<lparr>sys_primary_after_writes :=
+            (sys_primary_after_writes s7)(w \<mapsto> after_write_finish_refresh awa1)\<rparr>"
+    have "system_step s7 s8"
+      unfolding s8_def
+      by (rule sys_after_write_refresh_wait_until)
+         (simp_all add: s7_def s6_simps awa1_flags wpol Refresh_wait_until)
+    with r7 have "system_reachable s8"
+      by (rule document_write_system.reachable_step)
+    then show ?thesis
+      by (rule that)
+         (simp_all add: s8_def s7_def s6_simps public_shard_refresh_preserves_allowed)
+  qed
+  have done8: "\<not> awa_refresh_pending (after_write_finish_refresh awa1)"
+    "\<not> awa_refresh_failed (after_write_finish_refresh awa1)"
+    using after_write_may_respond_refresh_done[OF awa1_flags(3)] by simp_all
+  show "\<exists>st w awa. system_reachable st \<and> sys_primary_after_writes st w = Some awa
+           \<and> wr_refresh_policy w = pol \<and> \<not> awa_refresh_pending awa
+           \<and> \<not> awa_refresh_failed awa \<and> rls_allowed (sys_listeners st)"
+    using r8 aw8 wpol done8 allowed8 by blast
+  have ack8: "system_ack_ok s8 w"
+    using aw8 rep8 may_ack awa1_flags(3) by (simp add: system_ack_ok_def)
+  define s9 where "s9 = s8\<lparr>sys_acked_writes := insert w (sys_acked_writes s8),
+                              sys_ack_history := insert w (sys_ack_history s8)\<rparr>"
+  have "system_step s8 s9"
+    unfolding s9_def by (rule sys_ack_write[OF ack8])
+  with r8 have r9: "system_reachable s9"
+    by (rule document_write_system.reachable_step)
+  have acked9: "w \<in> sys_acked_writes s9" by (simp add: s9_def)
+  have acc9: "sys_accepted_writes s9 = {w}" by (simp add: s9_def acc8)
+  have allowed9: "rls_allowed (sys_listeners s9)" by (simp add: s9_def allowed8)
+  have pne: "wr_refresh_policy w \<noteq> Refresh_none" using wpol pol by simp
+  have "system_search_get s9 (wr_id w) = write_search_result w
+        \<or> receipt_superseded (sys_accepted_writes s9) w"
+    by (rule acked_refresh_policy_search_visible_on_reachable[OF r9 acked9 pne allowed9])
+  then have "system_search_get s9 d = Some c"
+    using acc9 w_fields by (simp add: receipt_superseded_def write_search_result_def)
+  then show "\<exists>st w. system_reachable st \<and> w \<in> sys_acked_writes st
+           \<and> wr_refresh_policy w = pol \<and> rls_allowed (sys_listeners st)
+           \<and> wr_id w = d \<and> wr_kind w = Primary_index \<and> wr_content w = c
+           \<and> system_search_get st d = Some c"
+    using r9 acked9 wpol allowed9 w_fields by blast
+qed
+
 end
