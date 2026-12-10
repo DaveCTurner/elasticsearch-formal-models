@@ -1641,4 +1641,36 @@ next
   then show ?thesis using False k unfolding line_copy_ok_def by blast
 qed
 
+text \<open>A copy that takes over is a copy of the line it starts.\<close>
+
+lemma promoted_copy_in_new_line:
+  assumes reach: "system_reachable st"
+  shows "aid \<in> sys_line_copies (system_hand_over_primary aid st)"
+proof -
+  have "res_parts_ok (sys_replicas st aid)"
+    using system_reachable_engines_ok[OF reach] by (simp add: system_engines_ok_def)
+  then have b: "lcp_bounded (res_lcp (sys_replicas st aid))" by (simp add: engine_parts_ok_def)
+  have "line_start_ok (engine_of_replica (sys_replicas st aid)) (takeover_kept_writes aid st)
+          (sys_history st) (sys_replicas st aid)"
+    unfolding line_start_ok_def
+  proof (intro conjI allI impI ballI)
+    fix s
+    assume "lcp_has_processed (res_lcp (sys_replicas st aid)) s"
+    then show "s \<le> lcp_max_seq_no (pes_lcp (engine_of_replica (sys_replicas st aid)))"
+      using lcp_bounded_processed[OF b] by (simp add: engine_of_replica_def)
+  next
+    fix d
+    show "resolve_doc_version (res_version_map (sys_replicas st aid))
+            (res_lucene (sys_replicas st aid)) d =
+          primary_current_version (engine_of_replica (sys_replicas st aid)) d"
+      by (simp add: primary_current_version_def engine_of_replica_def)
+  next
+    fix k
+    assume "k \<in> takeover_kept_writes aid st"
+    then show "engine_covers_write (sys_history st) (sys_replicas st aid) k"
+      by (simp add: takeover_kept_writes_def)
+  qed
+  then show ?thesis by (simp add: system_hand_over_primary_def line_start_copies_def)
+qed
+
 end

@@ -3639,6 +3639,10 @@ lemma a4_failover_witness:
            \<and> w2 \<in> sys_accepted_writes st
            \<and> w2 = write_receipt_of req (Suc t) 1 (wr_version w2)
            \<and> system_realtime_get st d = Realtime_from_internal c2"
+    and "\<exists>s_ack w st. system_reachable s_ack \<and> w \<in> sys_acked_writes s_ack
+           \<and> r \<in> sys_line_copies s_ack \<and> copy_has_processed s_ack r w
+           \<and> system_step\<^sup>*\<^sup>* s_ack st \<and> system_reachable st
+           \<and> w \<in> sys_kept_writes st \<and> r \<in> sys_line_copies st"
 proof -
   define req where "req =
     \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
@@ -3991,6 +3995,32 @@ proof -
   from st12 have "system_step\<^sup>*\<^sup>* s10 s12" by (rule r_into_rtranclp)
   then have "system_step\<^sup>*\<^sup>* s10 s13" using st13 by (rule rtranclp.rtrancl_into_rtrancl)
   then have steps: "system_step\<^sup>*\<^sup>* s10 s14" using st14 by (rule rtranclp.rtrancl_into_rtrancl)
+  have kept14: "w \<in> sys_kept_writes s14"
+  proof -
+    have wf: "wr_id w = d" "wr_seq_no w = 0" "wr_content w = c" "wr_kind w = Primary_index"
+      by (simp_all add: w_def write_receipt_of_def req_def)
+    have "w \<in> sys_acked_writes s10" by (simp add: s10_def)
+    with system_reachable_history_sets_ok[OF r10] have "w \<in> sys_history s10"
+      by (auto simp: system_history_sets_ok_def)
+    then have h: "w \<in> sys_history s12" by (simp add: s12_def)
+    have "engine_covers_write (sys_history s12) eng w"
+      unfolding engine_covers_write_def
+    proof (rule bexI[of _ w])
+      show "w \<in> sys_history s12" by (rule h)
+      show "wr_id w = wr_id w \<and> (w = w \<or> wr_seq_no w < wr_seq_no w)
+            \<and> wr_seq_no w \<le> lcp_max_seq_no (res_lcp eng)
+            \<and> primary_realtime_get (engine_of_replica eng) (wr_id w) = write_get_result w
+            \<and> lucene_docs (res_lucene eng) (wr_id w) = write_search_result w"
+        using eng_lcp(2)
+        by (simp add: wf engine_of_replica_def primary_realtime_get_def eng_vm eng_lucene
+                      internal_searcher_get_def is_delete_version_def write_get_result_def
+                      write_search_result_def)
+    qed
+    then show ?thesis
+      using h
+      by (simp add: s14_def s13_def system_hand_over_primary_def takeover_kept_writes_def
+                    s12_simps)
+  qed
   show "\<exists>s_ack w st. system_reachable s_ack \<and> w \<in> sys_acked_writes s_ack
           \<and> wr_id w = d \<and> wr_content w = c \<and> wr_seq_no w = 0 \<and> wr_term w = t
           \<and> system_step\<^sup>*\<^sup>* s_ack st
@@ -4027,32 +4057,7 @@ proof -
       by (simp add: system_realtime_get_def s14_def s13_simps engine_of_replica_def
                     primary_realtime_get_def eng_vm eng_lucene internal_searcher_get_def
                     is_delete_version_def)
-    show "w \<in> sys_kept_writes s14"
-    proof -
-      have wf: "wr_id w = d" "wr_seq_no w = 0" "wr_content w = c" "wr_kind w = Primary_index"
-        by (simp_all add: w_def write_receipt_of_def req_def)
-      have "w \<in> sys_acked_writes s10" by (simp add: s10_def)
-      with system_reachable_history_sets_ok[OF r10] have "w \<in> sys_history s10"
-        by (auto simp: system_history_sets_ok_def)
-      then have h: "w \<in> sys_history s12" by (simp add: s12_def)
-      have "engine_covers_write (sys_history s12) eng w"
-        unfolding engine_covers_write_def
-      proof (rule bexI[of _ w])
-        show "w \<in> sys_history s12" by (rule h)
-        show "wr_id w = wr_id w \<and> (w = w \<or> wr_seq_no w < wr_seq_no w)
-              \<and> wr_seq_no w \<le> lcp_max_seq_no (res_lcp eng)
-              \<and> primary_realtime_get (engine_of_replica eng) (wr_id w) = write_get_result w
-              \<and> lucene_docs (res_lucene eng) (wr_id w) = write_search_result w"
-          using eng_lcp(2)
-          by (simp add: wf engine_of_replica_def primary_realtime_get_def eng_vm eng_lucene
-                        internal_searcher_get_def is_delete_version_def write_get_result_def
-                        write_search_result_def)
-      qed
-      then show ?thesis
-        using h
-        by (simp add: s14_def s13_def system_hand_over_primary_def takeover_kept_writes_def
-                      s12_simps)
-    qed
+    show "w \<in> sys_kept_writes s14" by (rule kept14)
   qed
   text \<open>The promoted primary accepts a write conditional on \<open>w\<close>'s seqno and term.\<close>
   define s15 where "s15 = s14\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s14)\<rparr>"
@@ -4160,6 +4165,24 @@ proof -
     show "w2 = write_receipt_of req2 (Suc t) 1 (wr_version w2)"
       by (simp add: w2_def write_receipt_of_def)
     show "system_realtime_get s17 d = Realtime_from_internal c2" by (rule get17)
+  qed
+  show "\<exists>s_ack w st. system_reachable s_ack \<and> w \<in> sys_acked_writes s_ack
+          \<and> r \<in> sys_line_copies s_ack \<and> copy_has_processed s_ack r w
+          \<and> system_step\<^sup>*\<^sup>* s_ack st \<and> system_reachable st
+          \<and> w \<in> sys_kept_writes st \<and> r \<in> sys_line_copies st"
+  proof (intro exI conjI)
+    show "system_reachable s10" by (rule r10)
+    show "w \<in> sys_acked_writes s10" by (simp add: s10_def)
+    show "r \<in> sys_line_copies s10"
+      by (simp add: s10_def s9_def s8w_def s8_def s7_def s6_def s5_def s4_facts)
+    show "copy_has_processed s10 r w"
+      by (simp add: copy_has_processed_def s10_simps lcp_has_processed_def eng_lcp w_def
+                    write_receipt_of_def)
+    show "system_step\<^sup>*\<^sup>* s10 s14" by (rule steps)
+    show "system_reachable s14" by (rule r14)
+    show "w \<in> sys_kept_writes s14" by (rule kept14)
+    show "r \<in> sys_line_copies s14"
+      using promoted_copy_in_new_line[OF r12, of r] by (simp add: s14_def s13_def)
   qed
 qed
 
@@ -4520,10 +4543,12 @@ text \<open>
   copies \<open>p\<close>, \<open>r\<close> and \<open>q\<close>, \<open>p\<close> indexes document \<open>d\<close> at seqno 0 while \<open>r\<close> is
   in sync, and \<open>r\<close> has not applied the write yet. The master then adds \<open>q\<close>,
   which recovers from \<open>p\<close>: its engine starts from \<open>p\<close>'s, which processed the
-  write, and \<open>q\<close> joins the copies of the line. The master fails \<open>p\<close> and
-  promotes \<open>r\<close>. \<open>r\<close>'s engine did not process the write, so \<open>r\<close>'s takeover
-  leaves \<open>q\<close> out of the new line and keeps \<open>r\<close> in it. Java would roll \<open>q\<close>
-  back to the global checkpoint and resync it (FIDELITY_GAPS B9, B10).
+  write, and \<open>q\<close> joins the copies of the line. The master fails \<open>p\<close>, and with
+  it the still initializing \<open>q\<close> (\<^verbatim>\<open>RoutingNodes.failShard:637-663\<close>), and
+  promotes \<open>r\<close>. \<open>q\<close>'s engine is still there. \<open>r\<close>'s engine did not process the
+  write, so \<open>r\<close>'s takeover leaves \<open>q\<close> out of the new line and keeps \<open>r\<close> in
+  it. A Java copy in \<open>q\<close>'s place would roll back to the global checkpoint on
+  seeing \<open>r\<close>'s term (\<^verbatim>\<open>IndexShard.java:4598-4612\<close>; FIDELITY_GAPS B9, B10).
 \<close>
 
 lemma a9_line_copies_witness:
@@ -4769,31 +4794,7 @@ proof -
     from bound[OF this] show False by (simp add: max_r)
   qed
   have r_in: "r \<in> sys_line_copies (system_hand_over_primary r s12)"
-  proof -
-    have "line_start_ok (engine_of_replica (sys_replicas s12 r)) (takeover_kept_writes r s12)
-            (sys_history s12) (sys_replicas s12 r)"
-      unfolding line_start_ok_def
-    proof (intro conjI allI impI ballI)
-      fix s
-      assume "lcp_has_processed (res_lcp (sys_replicas s12 r)) s"
-      then show "s \<le> lcp_max_seq_no (pes_lcp (engine_of_replica (sys_replicas s12 r)))"
-        by (simp add: e_r engine_of_replica_def replica_engine_initial_def
-                      lcp_has_processed_def lcp_initial_def no_ops_performed_def)
-    next
-      fix d
-      show "resolve_doc_version (res_version_map (sys_replicas s12 r))
-              (res_lucene (sys_replicas s12 r)) d =
-            primary_current_version (engine_of_replica (sys_replicas s12 r)) d"
-        by (simp add: primary_current_version_def engine_of_replica_def)
-    next
-      fix k
-      assume "k \<in> takeover_kept_writes r s12"
-      then show "engine_covers_write (sys_history s12) (sys_replicas s12 r) k"
-        by (simp add: takeover_kept_writes_def)
-    qed
-    then show ?thesis
-      by (simp add: system_hand_over_primary_def line_start_copies_def)
-  qed
+    by (rule promoted_copy_in_new_line[OF r12])
   show "\<exists>st w. system_reachable st \<and> system_step st (system_hand_over_primary r st)
           \<and> w \<in> sys_accepted_writes st \<and> q \<in> sys_line_copies st
           \<and> copy_has_processed st q w \<and> \<not> copy_has_processed st r w
