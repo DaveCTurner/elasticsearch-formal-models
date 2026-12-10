@@ -427,13 +427,15 @@ Not a substitute for theory text.
 | Guarantee | `failed_primary_after_write_not_acked` — on reachable states, a write whose primary action failed its sync or refresh is not acked. `failed_primary_after_write_stays_failed` — a step keeps a failed action failed, or drops every action. |
 | Rely | The guarantee is for actions built under REQUEST: Java fixes `sync` in the action's constructor, so a write whose action was built under ASYNC is not synced even if the durability is REQUEST at its ack. Since M107 `needs_refresh` and the refresh step follow the write's policy (Safety / refresh policies); a write holds no permit of its own (A10, O7); Java's engine failure after an fsync failure is left to the crash and shard-failure steps (B19). |
 
-## Safety / failover (M108, FIDELITY_GAPS A9, open)
+## Safety / failover (M108–M109, FIDELITY_GAPS A9, open)
 
 | Role | Claim |
 | --- | --- |
 | Guarantee | `takeover_reads_promoted_engine` — after a takeover by a copy, the acting searcher is a searcher over that copy's own Lucene store, reads are allowed, no listener waits, and a search shows nothing until the next external refresh. |
 | Guarantee | `takeover_keeps_covered_writes` — on reachable states, a takeover keeps every history write that the promoted engine covers (its realtime get and Lucene show the write, or a later history write of its id, at a seqno at or below its maximum), and a realtime get on the new primary returns it or a later kept write. `kept_write_search_visible` gives T1 for them after the new primary's next refresh. `a4_failover_witness` — the acked write the promoted copy applied is kept by the takeover. |
-| Rely | Which acked writes the promoted engine covers is not yet proved (A9, M109–M110); D60 scopes it to takeovers by copies that need no rollback (B9, B10). Replica searchers and refreshes are not modelled (B18), so the promoted searcher claims less visibility than Java's. |
+| Guarantee | `system_msu_ok` (Failover, M109) — on reachable states, the primary's MSU and the MSU each replication request carries cover every earlier accepted write on the write's document (I1) and, for a delete or an index of a live document, the write itself (I2); a copy that applied a write holds at least the MSU its request carried. `replicated_write_msu_covers_earlier_writes`, `replicated_write_msu_below_seq_no` — I1 and I2 as theorems. |
+| Guarantee | `replica_append_only_has_no_gap` — a copy that takes the append-only path for a replicated write has applied every earlier accepted write on its document, and the document was not live before it. `replica_no_append_only_after_later_write` — a copy that applied a later write on the document does not take it. `a9_msu_witness` — reachable states with each theorem's premises. |
+| Rely | Which acked writes the promoted engine covers is not yet proved (A9, M110–M111); D60 scopes it to takeovers by copies that need no rollback (B9, B10). The MSU invariants are over the current line's writes; the permit step's free MSU marker and the global `sys_msu` remain (B3). Replica searchers and refreshes are not modelled (B18), so the promoted searcher claims less visibility than Java's. |
 
 ## Safety / refresh policies (M107, FIDELITY_GAPS A8)
 

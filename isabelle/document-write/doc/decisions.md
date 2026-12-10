@@ -1302,3 +1302,47 @@ O22 records the closure for a second look.
   external refresh, not once reads are allowed: after a restart that is the
   post-recovery refresh, as before; after a takeover, the new primary's next
   refresh.
+
+## D61 — M109 follows Java's MSU rule and proves the Engine javadoc's MSU invariants
+
+(Agent, M109, unattended, D16, D46.)
+
+- Primary rule. M75 advanced the primary's MSU for every index that was not
+  an append-only create. Java advances it iff the operation is not appended
+  to Lucene (`toAppend`, `InternalEngine.java:1388-1391`): every delete
+  (`:2482`), and an index that `processNormally` plans as `updateDocument`,
+  which it does only when the document is live (`:2377-2393`, `:2122-2123`).
+  An index of a deleted or missing document is appended and leaves the MSU
+  alone. The model now uses Java's rule (`primary_advances_msu`). M75's rule
+  was safe, since it only raised the MSU, but it would let the proofs lean
+  on advances Java does not make.
+- Sampling. The request samples the primary's MSU when the write is marked
+  applied (`sys_mark_primary_applied`; Java's `handlePrimaryResult`,
+  `ReplicationOperation.java:187`). Other primary writes may run in
+  between; that only raises the value, and the invariants hold for any
+  sample taken at or after the write.
+- The copy advances its MSU to the request's before planning
+  (`IndexShard.java:4575-4576`). The permit step keeps its free MSU marker,
+  which can only raise a copy's MSU and so only turns the shortcut off. The
+  global `sys_msu` and `sys_advance_msu` stay for B3; no engine reads them.
+- Stale check. The replica compares an operation with the version map, else
+  with the Lucene document's seqno (`compareOpToLuceneDocBasedOnSeqNo`,
+  `:1119-1154`), B5's replica half. It now coincides with the restart
+  replay (`replay_outcome_non_primary_plan`).
+- Invariants. `system_msu_ok` is the Engine javadoc's argument
+  (`Engine.java:2670-2703`) over the current line: I1 (the MSU carried with
+  a write covers every earlier write on its document), I2 (when it is below
+  the write's seqno, the latest earlier write on the document is a delete,
+  or there is none and the document was not live at the line's start), and
+  per copy (a copy that applied a write holds at least its carried MSU).
+  The javadoc's step "MSU(O') is at least seqno(O')" is false for an index
+  of a deleted document; the argument holds through I1 (JAVA-1).
+- Seqno bounds. Every accepted write has a seqno of at least 0 (Java asserts
+  it, `InternalEngine.java:1396`), so advancing to it is never ignored.
+- Tombstones. The model never prunes them (B5). The MSU argument needs only
+  whether a document is live, and a pruned delete reads as not found, which
+  is not live either, so pruning would leave it unchanged.
+- Split. D60 named M109 and M110. The work is M109 (this), M110 (each copy
+  of the line covers the acked writes it applied, under the line's ghost of
+  copies that need no rollback) and M111 (acked writes across such a
+  takeover, T1 and T2 across it, A9's closure with its limits).

@@ -1253,6 +1253,19 @@ actually mutates) unblocks most of the rest.
   `kept_write_search_visible`). Item (a) is still open: which acked writes
   the promoted engine covers. D60 scopes it to takeovers by copies that need
   no rollback (B9, B10) and pulls B3's replica half forward.
+- Since M109 a copy's append-only shortcut is sound for the current line.
+  Each replication request carries the primary's max seqno of updates and
+  deletes, which the primary advances as Java does, and the copy advances
+  its own to it before planning (D61). The Engine javadoc's invariants are
+  proved (`replicated_write_msu_covers_earlier_writes`,
+  `replicated_write_msu_below_seq_no`), and with them that a copy appends a
+  write only once it has applied every earlier write on the document and
+  the document is not live (`replica_append_only_has_no_gap`), and never
+  after applying a later write on it
+  (`replica_no_append_only_after_later_write`); `a9_msu_witness` reaches
+  the premises. Item (a) is still open: that each copy of the line covers
+  the acked writes it applied (M110), and that a takeover by a copy that
+  needs no rollback keeps every acked write (M111).
 
 ### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **OPEN**
 - `sys_primary_write_locked` takes a free `pt`; no `pts_operation`, permit,
@@ -1389,6 +1402,16 @@ actually mutates) unblocks most of the rest.
   non-`Lucene_add_document`.
 - Not met: free `sys_advance_msu` remains; replication requests don't carry
   the primary's MSU (the M88 replica permit step takes a free `msu_marker`).
+- Since M109 (D61, pulled into A9 by D60): the primary advances `pes_msu`
+  by Java's rule, for a delete or an index that updates a live document
+  (`toAppend`, `IE:1388-1391`), not for every explicit-id index; each
+  replication request carries the MSU sampled when the write is marked
+  applied, and the copy advances to it before planning
+  (`IndexShard.java:4575-4576`).
+  The Engine javadoc's I1 and I2 are proved for the current line
+  (`system_msu_ok`), with the copy-side conclusions. Still not met: the
+  global `sys_msu` and its free `sys_advance_msu` (no engine reads them) and
+  the permit step's free `msu_marker`, which only raises a copy's MSU.
 
 ### B4. Realtime-get unsafe-map path and refresh/version-map handoff missing (High)
 - `lvm_before_refresh/after_refresh` used by no System step or refresh def;
@@ -1412,6 +1435,9 @@ actually mutates) unblocks most of the rest.
 - Not met: no `gcDeletes` expiry or `pruneTombstones` (System never prunes the
   map, B4). For a CAS an expired tombstone and a kept one both reject, so T3 is
   unaffected; external versioning against an expired tombstone differs.
+- Since M109 the replica's stale check also falls back to the doc values
+  (`compare_op_to_lucene_doc_on_seq_no`, `IE:1119-1154`), the same comparison
+  as the restart replay (`replay_outcome_non_primary_plan`).
 
 ### B6. Failed primary op consuming a seqno is not modelled (Medium)
 - Java `IE:1398-1427`: Lucene doc failure after seqno ⇒ `innerNoOp`; replicated

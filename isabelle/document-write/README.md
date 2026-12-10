@@ -221,6 +221,10 @@ theorem acked_refresh_policy_search_visible_on_reachable: (* T1 for IMMEDIATE an
 theorem finished_refresh_covers_write_on_reachable: (* the primary's refresh finishes only once a refresh covers the write — M107 *)
 theorem takeover_reads_promoted_engine: (* a takeover gives the new primary the promoted copy's own searcher; nothing visible until its next refresh — M108 *)
 theorem takeover_keeps_covered_writes: (* a takeover keeps every history write the promoted engine covers, realtime-visible — M108 *)
+theorem replicated_write_msu_covers_earlier_writes: (* I1: the MSU a request carries covers every earlier write on its document — M109 *)
+theorem replicated_write_msu_below_seq_no: (* I2: an MSU below the write's seqno means the document was not live before it — M109 *)
+theorem replica_append_only_has_no_gap: (* a copy appends a write only after every earlier write on its document, with the document not live — M109 *)
+theorem replica_no_append_only_after_later_write: (* a copy that applied a later write on the document does not append the earlier one — M109 *)
 ```
 
 ## 5. Assumptions (initial A\*)
