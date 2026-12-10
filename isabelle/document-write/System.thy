@@ -1145,7 +1145,28 @@ text \<open>
   increased as part of its promotion (\<^verbatim>\<open>IndexShard.java:690\<close>). M97: the
   promoted copy is a started one (\<^verbatim>\<open>IndexShard.java:704\<close>); a copy the
   master initialized as primary recovers from its store instead.
+
+  M102: the copy the promotion replaces is closed. The master failed it, so
+  its node removes the shard and keeps its data
+  (\<^verbatim>\<open>IndicesClusterStateService.java:928-943\<close>). The copy's store keeps its
+  last commit and the synced part of its translog, as after a crash, and the
+  copy takes no further step until it restarts from that store. Java's close
+  syncs the translog first (\<^verbatim>\<open>Translog.close\<close>, \<^verbatim>\<open>Translog.java:411-427\<close>); in
+  the model that is a translog sync (\<open>sys_primary_translog_sync\<close>, enabled in
+  any state with an acting primary) just before the promotion. Without that
+  sync the close stands for the old node crashing before it applies the
+  change.
 \<close>
+
+definition closed_primary_stores :: "system_state \<Rightarrow> allocation_id \<Rightarrow> durable_baseline" where
+  "closed_primary_stores st =
+     (case sys_primary_aid st of
+        None \<Rightarrow> sys_stores st
+      | Some q \<Rightarrow>
+          (sys_stores st)(q := store_after_crash (sys_stores st q) (pes_translog (sys_primary st))))"
+
+definition closed_primary_copies :: "system_state \<Rightarrow> allocation_id set" where
+  "closed_primary_copies st = sys_crashed_copies st \<union> set_option (sys_primary_aid st)"
 
 definition system_hand_over_primary ::
   "allocation_id \<Rightarrow> system_state \<Rightarrow> system_state"
@@ -1167,7 +1188,9 @@ definition system_hand_over_primary ::
        sys_accepted_writes := {},
        sys_acked_writes := {},
        sys_refreshed_writes := {},
-       sys_restored_versions := primary_current_version (engine_of_replica (sys_replicas st aid))
+       sys_restored_versions := primary_current_version (engine_of_replica (sys_replicas st aid)),
+       sys_stores := closed_primary_stores st,
+       sys_crashed_copies := closed_primary_copies st
      \<rparr>"
 
 text \<open>
@@ -1327,14 +1350,191 @@ definition primary_commit :: "primary_engine_state \<Rightarrow> durable_baselin
        \<rparr>"
 
 text \<open>
+  M102: a crashed copy that the master allocates as primary from its store
+  restarts from that store (\<^verbatim>\<open>StoreRecovery.internalRecoverFromStore\<close>,
+  \<^verbatim>\<open>StoreRecovery.java:390-482\<close>; \<^verbatim>\<open>IndexShard.openEngineAndRecoverFromTranslog\<close>,
+  \<^verbatim>\<open>IndexShard.java:2532-2553\<close>). The engine opens on the store's commit
+  (\<^verbatim>\<open>InternalEngine.java:290-390\<close>):
+  \<^item> its checkpoint tracker starts at the commit's max seqno and local
+    checkpoint (\<^verbatim>\<open>:311\<close>, \<^verbatim>\<open>:381-391\<close>);
+  \<^item> its version map is empty, so lookups go to Lucene (\<^verbatim>\<open>:4540-4541\<close>,
+    \<^verbatim>\<open>:1119-1152\<close>);
+  \<^item> its max-seqno-of-updates is the larger of the commit's max seqno and the
+    translog's (\<^verbatim>\<open>:347\<close>); the translog operations at or below the local
+    checkpoint do not raise it;
+  \<^item> its translog opens on the store's synced operations and writes a new
+    generation (\<^verbatim>\<open>Translog.java:215-223\<close>);
+  \<^item> its global checkpoint is \<^verbatim>\<open>NO_OPS_PERFORMED\<close>; Java reads it from the
+    translog checkpoint (\<^verbatim>\<open>IndexShard.java:2515-2527\<close>, open decision O20).
+\<close>
+
+definition store_lcp :: "durable_baseline \<Rightarrow> local_checkpoint_tracker" where
+  "store_lcp db =
+     \<lparr>
+       lcp_max_seq_no           = db_max_seq_no db,
+       lcp_processed_checkpoint = db_local_checkpoint db,
+       lcp_persisted_checkpoint = db_local_checkpoint db,
+       lcp_processed_pending    = {}
+     \<rparr>"
+
+text \<open>
+  The operations the replay reads: those above the commit's local checkpoint
+  (\<^verbatim>\<open>InternalEngine.recoverFromTranslogInternal\<close>, \<^verbatim>\<open>:682\<close>). Java's snapshot
+  returns them newest generation first (\<^verbatim>\<open>MultiSnapshot.java:56-70\<close>); the
+  step takes them in any order.
+\<close>
+
+definition store_replay_locations :: "durable_baseline \<Rightarrow> translog_location set" where
+  "store_replay_locations db =
+     {loc. \<exists>tlop. tl_ops (db_translog db) loc = Some tlop
+                  \<and> db_local_checkpoint db < translog_op_seq_no tlop}"
+
+definition replay_max_seq_no :: "durable_baseline \<Rightarrow> translog_location list \<Rightarrow> seq_no" where
+  "replay_max_seq_no db locs =
+     fold (\<lambda>loc m. case tl_ops (db_translog db) loc of
+                     None \<Rightarrow> m
+                   | Some tlop \<Rightarrow> max m (translog_op_seq_no tlop))
+       locs (db_max_seq_no db)"
+
+definition store_engine :: "durable_baseline \<Rightarrow> translog_location list \<Rightarrow> replica_engine_state" where
+  "store_engine db locs =
+     \<lparr>
+       res_version_map       = lvm_initial,
+       res_lcp               = store_lcp db,
+       res_msu               = replay_max_seq_no db locs,
+       res_global_checkpoint = no_ops_performed,
+       res_lucene            = db_lucene db,
+       res_translog          = translog_reopen (db_translog db)
+     \<rparr>"
+
+text \<open>
+  Each operation is replayed with origin \<^verbatim>\<open>LOCAL_TRANSLOG_RECOVERY\<close>
+  (\<^verbatim>\<open>IndexShard.java:2481-2512\<close>) through the non-primary plan, which compares
+  the operation with the version map, else with the document in Lucene
+  (\<^verbatim>\<open>InternalEngine.compareOpToLuceneDocBasedOnSeqNo\<close>, \<^verbatim>\<open>:1119-1152\<close>). A
+  replayed operation is not appended to the translog again and is persisted
+  at once (\<^verbatim>\<open>:1410-1413\<close>, \<^verbatim>\<open>:1448-1451\<close>); a no-op is marked processed and
+  persisted (\<^verbatim>\<open>:2852-2860\<close>).
+\<close>
+
+definition replay_compare ::
+  "live_version_map \<Rightarrow> lucene_store \<Rightarrow> replica_operation \<Rightarrow> op_vs_lucene_doc_status"
+  where
+  "replay_compare m store op =
+     (case resolve_doc_version m store (ro_id op) of
+        None \<Rightarrow> Lucene_doc_not_found
+      | Some v \<Rightarrow> if ro_seq_no op > lvv_seq_no v then Op_newer else Op_stale_or_equal)"
+
+definition replay_outcome ::
+  "replica_engine_state \<Rightarrow> replica_operation \<Rightarrow> replica_apply_outcome"
+  where
+  "replay_outcome e op =
+     (if has_been_processed_before (res_lcp e) (ro_seq_no op) then Replica_skip_processed
+      else if ro_kind op = Replica_index \<and> msu_allows_append_only (res_msu e) (res_lcp e)
+      then Replica_apply
+      else if replay_compare (res_version_map e) (res_lucene e) op = Op_stale_or_equal
+      then Replica_stale
+      else Replica_apply)"
+
+definition replay_replica_op ::
+  "replica_operation \<Rightarrow> replica_engine_state \<Rightarrow> replica_engine_state"
+  where
+  "replay_replica_op op e =
+     (case replay_outcome e op of
+        Replica_skip_processed \<Rightarrow>
+          replica_mark_persisted_from_translog op (replica_add_to_translog op e)
+      | Replica_stale \<Rightarrow>
+          replica_mark_persisted_from_translog op
+            (mark_replica_seq_processed (ro_seq_no op) (replica_add_to_translog op e))
+      | Replica_apply \<Rightarrow> apply_replica_op op e)"
+
+definition replay_translog_op ::
+  "translog_operation \<Rightarrow> replica_engine_state \<Rightarrow> replica_engine_state"
+  where
+  "replay_translog_op tlop e =
+     (case tlop of
+        Translog_index d s t v c \<Rightarrow>
+          replay_replica_op
+            \<lparr>ro_id = d, ro_kind = Replica_index, ro_seq_no = s, ro_primary_term = t,
+             ro_origin = Origin_local_translog_recovery, ro_doc_version = v,
+             ro_content = c\<rparr> e
+      | Translog_delete d s t v \<Rightarrow>
+          replay_replica_op
+            \<lparr>ro_id = d, ro_kind = Replica_delete, ro_seq_no = s, ro_primary_term = t,
+             ro_origin = Origin_local_translog_recovery, ro_doc_version = v,
+             ro_content = Doc_deleted\<rparr> e
+      | Translog_no_op s t \<Rightarrow>
+          e\<lparr>res_lcp := lcp_mark_persisted s (lcp_mark_processed s (res_lcp e))\<rparr>)"
+
+definition restart_engine :: "durable_baseline \<Rightarrow> translog_location list \<Rightarrow> replica_engine_state" where
+  "restart_engine db locs =
+     fold (\<lambda>loc e. case tl_ops (db_translog db) loc of
+                     None \<Rightarrow> e
+                   | Some tlop \<Rightarrow> replay_translog_op tlop e)
+       locs (store_engine db locs)"
+
+text \<open>
+  The restarted engine, with the auto-id clock the commit records
+  (\<^verbatim>\<open>InternalEngine.java:313\<close>, \<^verbatim>\<open>:635-644\<close>). The replay ends with a flush
+  (\<^verbatim>\<open>:706\<close>), whose commit is \<open>primary_commit\<close> of this engine.
+\<close>
+
+definition restarted_primary :: "durable_baseline \<Rightarrow> translog_location list \<Rightarrow> primary_engine_state" where
+  "restarted_primary db locs =
+     (engine_of_replica (restart_engine db locs))\<lparr>
+       pes_auto_id := auto_id_restore_from_commit (db_max_unsafe_auto_id db)\<rparr>"
+
+text \<open>
+  After the flush the shard fills the seqno gaps at its term
+  (\<^verbatim>\<open>StoreRecovery.java:470\<close>, \<^verbatim>\<open>InternalEngine.fillSeqNoGaps\<close>,
+  \<^verbatim>\<open>InternalEngine.java:607-633\<close>; the no-ops' translog entries are FIDELITY_GAPS
+  B8). The shard is new, as after the empty-store recovery: its terms are the
+  index's, its tracker is in replica mode, it has fresh operation permits and
+  no promotion or relocation, and reads wait for its post-recovery
+  (\<^verbatim>\<open>StoreRecovery.java:472\<close>). The copy is live again. The write history
+  restarts, as at any change of acting primary (O19).
+\<close>
+
+definition system_restart_from_store ::
+  "allocation_id \<Rightarrow> translog_location list \<Rightarrow> system_state \<Rightarrow> system_state"
+  where
+  "system_restart_from_store aid locs st =
+     st\<lparr>
+       sys_primary := (restarted_primary (sys_stores st aid) locs)\<lparr>
+         pes_lcp := fill_seq_no_gaps_lcp (pes_lcp (restarted_primary (sys_stores st aid) locs))\<rparr>,
+       sys_primary_aid := Some aid,
+       sys_tracker := replication_tracker_initial no_ops_performed,
+       sys_terms := primary_terms_initial (srv_primary_term (sys_routing st)),
+       sys_permits := operation_permits_initial,
+       sys_promotion := None,
+       sys_relocation := None,
+       sys_held_doc_ids := {},
+       sys_realtime := realtime_get_initial,
+       sys_listeners := refresh_listeners_initial,
+       sys_msu := msu_initial,
+       sys_stores := (sys_stores st)(aid :=
+         primary_commit (restarted_primary (sys_stores st aid) locs)),
+       sys_after_write := None,
+       sys_replica_after_writes := (\<lambda>_. Map.empty),
+       sys_replications := Map.empty,
+       sys_accepted_writes := {},
+       sys_acked_writes := {},
+       sys_refreshed_writes := {},
+       sys_restored_versions := primary_current_version (restarted_primary (sys_stores st aid) locs),
+       sys_crashed_copies := sys_crashed_copies st - {aid}
+     \<rparr>"
+
+text \<open>
   M101: crashes, syncs and flushes.
   \<^item> A crash ends one copy's process at any time
     (\<open>sys_crash_primary\<close>, \<open>sys_crash_replica\<close>). Its store keeps the last
     commit and the synced part of the translog the copy was writing; unsynced
-    operations are lost. The copy takes no further step: Java's restarted
-    node rejoins under a new id and the master fails the old copies
-    (\<^verbatim>\<open>AllocationService.disassociateDeadNodes\<close>, \<^verbatim>\<open>AllocationService.java:354\<close>,
-    NODE_LEFT at \<^verbatim>\<open>:787\<close>).
+    operations are lost. Java's restarted node rejoins under a new id and the
+    master fails the old copies (\<^verbatim>\<open>AllocationService.disassociateDeadNodes\<close>,
+    \<^verbatim>\<open>AllocationService.java:354\<close>, NODE_LEFT at \<^verbatim>\<open>:787\<close>). The copy takes no
+    further step until the master allocates it as primary from its store and it
+    restarts from that store (M102, \<open>sys_restart_from_store\<close>). A live copy
+    that its node closes is a sync followed by a crash.
   \<^item> A crashed primary stops acting. Its node's in-memory shard state goes:
     engine, tracker, operation permits, promotion, relocation, uid locks,
     realtime map, refresh listeners, max-seqno-of-updates and after-write
@@ -1350,6 +1550,12 @@ text \<open>
     checkpoint, as the after-write syncs do (B19).
   \<^item> The primary's after-write sync syncs its translog up to the action's
     location; that location is still free (FIDELITY_GAPS A7).
+  \<^item> M102: the master starts a primary only on a shard-started event at the
+    index's current term (\<^verbatim>\<open>ShardStartedTaskExecutor.java:113-133\<close>). The
+    shard reports the term it was created with
+    (\<^verbatim>\<open>IndicesClusterStateService.java:1664-1678\<close>), which the model reads as the
+    shard's pending term. So the master does not start an older shard of an
+    allocation id that it has initialized again.
 \<close>
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -1602,6 +1808,12 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      system_step st
        (st\<lparr>sys_routing := initialize_primary aid (sys_routing st),
            sys_used_allocations := insert aid (sys_used_allocations st)\<rparr>)"
+| sys_master_initialize_existing_primary:
+    "srv_primary (sys_routing st) = None \<Longrightarrow>
+     srv_serving (sys_routing st) = {} \<Longrightarrow>
+     aid \<in> rt_in_sync (srv_tracker (sys_routing st)) \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_routing := initialize_existing_primary aid (sys_routing st)\<rparr>)"
 | sys_recover_from_store:
     "srv_primary (sys_routing st) = Some aid \<Longrightarrow>
      aid \<in> system_initializing_copies st \<Longrightarrow>
@@ -1609,10 +1821,20 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      sys_primary_aid st \<noteq> Some aid \<Longrightarrow>
      aid \<notin> sys_crashed_copies st \<Longrightarrow>
      system_step st (system_recover_from_store aid st)"
+| sys_restart_from_store:
+    "srv_primary (sys_routing st) = Some aid \<Longrightarrow>
+     aid \<in> system_initializing_copies st \<Longrightarrow>
+     rt_in_sync (srv_tracker (sys_routing st)) \<noteq> {} \<Longrightarrow>
+     sys_primary_aid st = None \<Longrightarrow>
+     aid \<in> sys_crashed_copies st \<Longrightarrow>
+     distinct locs \<Longrightarrow>
+     set locs = store_replay_locations (sys_stores st aid) \<Longrightarrow>
+     system_step st (system_restart_from_store aid locs st)"
 | sys_master_start_primary:
     "srv_primary (sys_routing st) = Some aid \<Longrightarrow>
      aid \<in> system_initializing_copies st \<Longrightarrow>
      sys_primary_aid st = Some aid \<Longrightarrow>
+     pts_pending (sys_terms st) = srv_primary_term (sys_routing st) \<Longrightarrow>
      rls_allowed (sys_listeners st) \<Longrightarrow>
      system_step st (st\<lparr>sys_routing := start_replica aid (sys_routing st)\<rparr>)"
 | sys_fail_shard_copy:
@@ -1973,6 +2195,11 @@ next
   case (sys_recover_from_store aid)
   then have "sys_tracker st' = replication_tracker_initial no_ops_performed"
     by (simp add: system_recover_from_store_def)
+  then show ?thesis by (rule fresh)
+next
+  case (sys_restart_from_store aid locs)
+  then have "sys_tracker st' = replication_tracker_initial no_ops_performed"
+    by (simp add: system_restart_from_store_def)
   then show ?thesis by (rule fresh)
 next
   case (sys_crash_primary p)
@@ -2405,6 +2632,11 @@ proof -
     then show ?thesis
       by (simp add: system_recover_from_store_def primary_terms_initial_def
                     primary_terms_well_formed_def)
+  next
+    case (sys_restart_from_store aid locs)
+    then show ?thesis
+      by (simp add: system_restart_from_store_def primary_terms_initial_def
+                    primary_terms_well_formed_def)
   qed (simp_all add: system_set_cs_observer_def system_hand_over_primary_def
                      system_complete_relocation_handoff_def
                      system_apply_primary_write_preserves_terms)
@@ -2608,7 +2840,8 @@ next
     by (auto simp: system_write_receipts_ok_def system_realtime_get_def)
 qed (simp_all add: system_write_receipts_ok_def system_realtime_get_def
                    system_set_cs_observer_def system_hand_over_primary_def
-                   system_complete_relocation_handoff_def system_recover_from_store_def)
+                   system_complete_relocation_handoff_def system_recover_from_store_def
+                   system_restart_from_store_def)
 
 lemma system_reachable_write_receipts_ok:
   "system_reachable st \<Longrightarrow> system_write_receipts_ok st"
@@ -3054,6 +3287,12 @@ next
     using search_receipts_initial
     by (simp add: system_search_receipts_ok_def system_recover_from_store_def
                   refresh_listeners_initial_def)
+next
+  case (sys_restart_from_store aid locs)
+  then show ?thesis
+    using search_receipts_initial
+    by (simp add: system_search_receipts_ok_def system_restart_from_store_def
+                  refresh_listeners_initial_def)
 qed (simp_all add: system_search_receipts_ok_def system_set_cs_observer_def
                    system_complete_relocation_handoff_def)
 
@@ -3109,7 +3348,8 @@ next
 qed (auto simp: system_refreshed_allowed_def system_set_cs_observer_def
                 public_shard_refresh_preserves_allowed force_refresh_preserves_allowed
                 rls_allowed_post_write_refresh system_hand_over_primary_def
-                system_complete_relocation_handoff_def system_recover_from_store_def)
+                system_complete_relocation_handoff_def system_recover_from_store_def
+                system_restart_from_store_def)
 
 lemma system_reachable_refreshed_allowed:
   "system_reachable st \<Longrightarrow> system_refreshed_allowed st"
@@ -3179,6 +3419,7 @@ proof (cases rule: system_step.cases)
   then show ?thesis by (simp add: system_apply_steps_preserve_routing_promotion)
 qed (simp_all add: system_set_cs_observer_def system_hand_over_primary_def
                    system_complete_relocation_handoff_def system_recover_from_store_def
+                   system_restart_from_store_def
                    system_apply_primary_write_preserves_receipt_fields
                    fail_and_promote_term(1) fail_node_copies_term(1)
                    complete_primary_relocation_term)
@@ -3235,6 +3476,10 @@ proof -
     case (sys_recover_from_store aid)
     then show ?thesis
       by (simp add: system_terms_ok_def system_recover_from_store_def primary_terms_initial_def)
+  next
+    case (sys_restart_from_store aid locs)
+    then show ?thesis
+      by (simp add: system_terms_ok_def system_restart_from_store_def primary_terms_initial_def)
   next
     case (sys_crash_primary p)
     then show ?thesis
@@ -3332,6 +3577,15 @@ next
   finally show ?thesis
     using sys_recover_from_store
     by (simp add: system_recover_from_store_def primary_terms_initial_def)
+next
+  case (sys_restart_from_store aid locs)
+  have "pts_operation (sys_terms st) \<le> pts_pending (sys_terms st)"
+    using g by (simp add: system_guarantee_holds_def primary_terms_well_formed_def)
+  also have "\<dots> \<le> srv_primary_term (sys_routing st)"
+    using terms by (simp add: system_terms_ok_def)
+  finally show ?thesis
+    using sys_restart_from_store
+    by (simp add: system_restart_from_store_def primary_terms_initial_def)
 qed (simp_all add: system_set_cs_observer_def system_apply_primary_write_preserves_terms
                    system_hand_over_primary_def system_complete_relocation_handoff_def)
 
@@ -3586,6 +3840,12 @@ next
                   resolve_doc_version_def lucene_version_of_def lvm_get_def
                   lvm_get_for_write_def lvm_initial_def version_lookup_empty_def
                   lucene_initial_def)
+next
+  case (sys_restart_from_store aid locs)
+  then show ?thesis
+    by (simp add: system_occ_history_ok_def system_current_version_def
+                  system_restart_from_store_def last_accepted_write_def
+                  primary_current_version_def)
 qed (simp_all add: system_occ_history_ok_def system_current_version_def
                    primary_current_version_def system_set_cs_observer_def
                    system_complete_relocation_handoff_def)
@@ -3650,7 +3910,8 @@ next
     by (simp add: system_apply_replica_permit_preserves_receipts)
 qed (use new in \<open>simp_all add: system_set_cs_observer_def system_hand_over_primary_def
                                 system_complete_relocation_handoff_def
-                                system_recover_from_store_def\<close>)
+                                system_recover_from_store_def
+                                system_restart_from_store_def\<close>)
 
 subsection \<open>The primary engine has processed every accepted write (M95)\<close>
 
@@ -3735,7 +3996,8 @@ next
 qed (use inv in \<open>simp_all add: system_primary_processed_ok_def system_set_cs_observer_def
                                system_hand_over_primary_def
                                system_complete_relocation_handoff_def
-                               system_recover_from_store_def\<close>)
+                               system_recover_from_store_def
+                               system_restart_from_store_def\<close>)
 
 lemma system_reachable_primary_processed_ok:
   "system_reachable st \<Longrightarrow> system_primary_processed_ok st"
@@ -4611,7 +4873,8 @@ next
 qed (use inv in \<open>simp_all add: system_replica_after_writes_ok_def copy_has_processed_def
                                replica_write_logged_def
                                system_set_cs_observer_def system_hand_over_primary_def
-                               system_recover_from_store_def\<close>)
+                               system_recover_from_store_def
+                               system_restart_from_store_def\<close>)
 
 lemma system_step_preserves_replication_ok:
   assumes inv: "system_replication_ok st"
@@ -5002,6 +5265,11 @@ next
     by (simp add: system_replication_ok_def system_recover_from_store_def
                   replication_tracker_initial_def)
 next
+  case (sys_restart_from_store aid locs)
+  then show ?thesis
+    by (simp add: system_replication_ok_def system_restart_from_store_def
+                  replication_tracker_initial_def)
+next
   case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
   then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
     by (metis snd_conv)
@@ -5220,6 +5488,7 @@ proof -
                                      system_hand_over_primary_def
                                      system_complete_relocation_handoff_def
                                      system_recover_from_store_def
+                                     system_restart_from_store_def
                                split: if_splits\<close>)
   then show "rop = mark_primary_applied (system_replication_targets st)
                      (system_unavailable_in_sync st) replication_operation_initial"
@@ -5337,6 +5606,7 @@ qed (use old new in \<open>auto simp: system_set_cs_observer_def
                                  system_hand_over_primary_def
                                  system_complete_relocation_handoff_def
                                  system_recover_from_store_def
+                                 system_restart_from_store_def
                            split: if_splits\<close>)
 
 text \<open>An ack event needs the write's own operation to allow it.\<close>
@@ -5357,7 +5627,8 @@ qed (use before after in \<open>auto simp: system_set_cs_observer_def
                                      system_apply_primary_write_preserves_receipt_fields
                                      system_hand_over_primary_def
                                      system_complete_relocation_handoff_def
-                                     system_recover_from_store_def\<close>)
+                                     system_recover_from_store_def
+                                     system_restart_from_store_def\<close>)
 
 subsection \<open>Relocation holds the operation block (M95, FIDELITY_GAPS A4)\<close>
 
@@ -5523,7 +5794,7 @@ qed (use inv in \<open>simp_all add: system_relocation_ok_def system_set_cs_obse
                                system_apply_primary_write_preserves_tracker
                                system_apply_primary_write_preserves_permits
                                interrupt_keeps_flags remove_in_sync_def
-                               system_recover_from_store_def
+                               system_recover_from_store_def system_restart_from_store_def
                                replication_tracker_initial_def\<close>)
 
 lemma system_reachable_relocation_ok:
@@ -5552,7 +5823,8 @@ proof (cases rule: system_step.cases)
     by (simp add: system_apply_replica_permit_preserves_receipts)
 qed (use new in \<open>simp_all add: system_set_cs_observer_def system_hand_over_primary_def
                                system_complete_relocation_handoff_def
-                               system_recover_from_store_def\<close>)
+                               system_recover_from_store_def
+                               system_restart_from_store_def\<close>)
 
 text \<open>
   Once a relocation has drained the source's permits, the source accepts no
@@ -5893,6 +6165,16 @@ next
        (use sys_master_initialize_primary fr s in
           \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
 next
+  case (sys_master_initialize_existing_primary aid)
+  note s = initialize_existing_primary_ids[OF sys_master_initialize_existing_primary(4)]
+  have r: "aid \<in> routing_ids (sys_routing st)"
+    using sys_master_initialize_existing_primary by (simp add: routing_ids_def)
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_master_initialize_existing_primary s r in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
+next
   case (sys_recover_from_store aid)
   show ?thesis
     by (rule system_peer_recovery_step_intro[OF used peer,
@@ -5900,6 +6182,15 @@ next
        (use sys_recover_from_store in
           \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def routing_ids_def
                       routing_in_sync_ids_def system_recover_from_store_def
+                      known_allocation_ids_def replication_tracker_initial_def\<close>)
+next
+  case (sys_restart_from_store aid locs)
+  show ?thesis
+    by (rule system_peer_recovery_step_intro[OF used peer,
+          where N = "{}" and P = "{}" and M = "{}"])
+       (use sys_restart_from_store in
+          \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def routing_ids_def
+                      routing_in_sync_ids_def system_restart_from_store_def
                       known_allocation_ids_def replication_tracker_initial_def\<close>)
 next
   case (sys_crash_primary p)
@@ -6058,6 +6349,10 @@ lemma system_step_routing_cases:
       "sys_routing st' = initialize_primary aid (sys_routing st)"
       "srv_primary (sys_routing st) = None" "srv_serving (sys_routing st) = {}"
       "rt_in_sync (srv_tracker (sys_routing st)) = {}" "aid \<notin> sys_used_allocations st"
+  | (initialize_existing_primary) aid where
+      "sys_routing st' = initialize_existing_primary aid (sys_routing st)"
+      "srv_primary (sys_routing st) = None" "srv_serving (sys_routing st) = {}"
+      "aid \<in> rt_in_sync (srv_tracker (sys_routing st))"
   | (start) aid where "sys_routing st' = start_replica aid (sys_routing st)"
       "srv_relocation_target (sys_routing st) \<noteq> Some aid
        \<or> srv_primary (sys_routing st) = Some aid"
@@ -6083,6 +6378,11 @@ next
   case (sys_master_initialize_primary aid)
   show ?thesis
     by (rule initialize_primary[of aid]) (use sys_master_initialize_primary in simp_all)
+next
+  case (sys_master_initialize_existing_primary aid)
+  show ?thesis
+    by (rule initialize_existing_primary[of aid])
+       (use sys_master_initialize_existing_primary in simp_all)
 next
   case (sys_master_start_replica aid rr)
   show ?thesis
@@ -6131,7 +6431,7 @@ next
     by (simp add: system_apply_replica_permit_preserves_allocation_fields)
   then show ?thesis by (rule same)
 qed (rule same; simp add: system_hand_over_primary_def system_complete_relocation_handoff_def
-                          system_recover_from_store_def
+                          system_recover_from_store_def system_restart_from_store_def
                           system_apply_primary_write_preserves_allocation_fields)+
 
 text \<open>
@@ -6224,11 +6524,12 @@ qed
 
 text \<open>
   A copy becomes the routing's primary only by its promotion, as a started
-  in-sync copy, in the change that fails the active primary, or by an
-  empty-store allocation of an unused id, both at a higher primary term, or as
-  the target of a primary relocation, at the same term
+  in-sync copy, in the change that fails the active primary, by an
+  empty-store allocation of an unused id, or (M102) by an allocation of an
+  in-sync id from its existing store while no copy is active, all at a higher
+  primary term, or as the target of a primary relocation, at the same term
   (\<^verbatim>\<open>IndexMetadataUpdater.java:53-56, 90-98\<close>; \<^verbatim>\<open>RoutingNodes.failShard\<close>,
-  \<^verbatim>\<open>RoutingNodes.startShard\<close>).
+  \<^verbatim>\<open>RoutingNodes.startShard\<close>; \<^verbatim>\<open>PrimaryShardAllocator.java:103-123\<close>).
 \<close>
 
 lemma system_step_new_routing_primary:
@@ -6238,12 +6539,17 @@ lemma system_step_new_routing_primary:
   shows "srv_primary_term (sys_routing st) < srv_primary_term (sys_routing st')
            \<and> (aid \<in> srv_serving (sys_routing st) \<and> aid \<in> rt_in_sync (srv_tracker (sys_routing st))
               \<or> aid \<notin> sys_used_allocations st \<and> srv_serving (sys_routing st) = {}
-                \<and> rt_in_sync (srv_tracker (sys_routing st)) = {})
+                \<and> rt_in_sync (srv_tracker (sys_routing st)) = {}
+              \<or> aid \<in> rt_in_sync (srv_tracker (sys_routing st))
+                \<and> srv_serving (sys_routing st) = {} \<and> srv_primary (sys_routing st) = None)
          \<or> srv_relocation_target (sys_routing st) = Some aid
            \<and> srv_primary_term (sys_routing st') = srv_primary_term (sys_routing st)"
   using step
 proof (cases rule: system_step_routing_cases)
   case (initialize_primary a)
+  then show ?thesis using new by simp
+next
+  case (initialize_existing_primary a)
   then show ?thesis using new by simp
 next
   case complete_relocation
@@ -6292,8 +6598,9 @@ qed (simp_all add: complete_primary_relocation_term start_primary_relocation_def
 text \<open>
   M97, under reachability alone: once a copy of the shard has started, the
   master's in-sync set stays non-empty, so no empty-store primary is ever
-  allocated again, and every later new primary is a started in-sync copy
-  promoted at a higher term or the target of a primary relocation.
+  allocated again. Every later new primary is an in-sync copy at a higher
+  term, either started and promoted or (M102) allocated from its store while
+  no copy is active, or the target of a primary relocation.
 \<close>
 
 theorem in_sync_never_empty_after_start:
@@ -6316,8 +6623,9 @@ corollary new_primary_after_start:
     and "srv_primary (sys_routing s2) = Some aid"
     and "srv_primary (sys_routing s1) \<noteq> Some aid"
   shows "srv_primary_term (sys_routing s1) < srv_primary_term (sys_routing s2)
-           \<and> aid \<in> srv_serving (sys_routing s1)
            \<and> aid \<in> rt_in_sync (srv_tracker (sys_routing s1))
+           \<and> (aid \<in> srv_serving (sys_routing s1)
+              \<or> srv_serving (sys_routing s1) = {} \<and> srv_primary (sys_routing s1) = None)
          \<or> srv_relocation_target (sys_routing s1) = Some aid
            \<and> srv_primary_term (sys_routing s2) = srv_primary_term (sys_routing s1)"
 proof -
@@ -6351,6 +6659,9 @@ next
   then show ?thesis using ok by (simp add: relocation_target_ok_def)
 next
   case (initialize_primary aid)
+  then show ?thesis using ok by (auto simp: relocation_target_ok_def)
+next
+  case (initialize_existing_primary aid)
   then show ?thesis using ok by (auto simp: relocation_target_ok_def)
 next
   case (start aid)
@@ -6419,6 +6730,9 @@ next
   then show ?thesis using sp by (auto simp: started_primary_ok_def)
 next
   case (initialize_primary aid)
+  then show ?thesis using sp by (auto simp: started_primary_ok_def)
+next
+  case (initialize_existing_primary aid)
   then show ?thesis using sp by (auto simp: started_primary_ok_def)
 next
   case (start aid)
@@ -6525,8 +6839,8 @@ qed
 
 text \<open>
   The node takes over as primary only from the routing's primary, or as the
-  target of the relocation it runs, and only by a promotion, a store recovery
-  or a relocation handoff.
+  target of the relocation it runs, and only by a promotion, a store recovery,
+  a restart from the store (M102) or a relocation handoff.
 \<close>
 
 lemma system_step_new_acting_primary:
@@ -6538,6 +6852,10 @@ lemma system_step_new_acting_primary:
          \<or> srv_primary (sys_routing st) = Some aid \<and> aid \<in> system_initializing_copies st
            \<and> rt_in_sync (srv_tracker (sys_routing st)) = {}
            \<and> st' = system_recover_from_store aid st
+         \<or> srv_primary (sys_routing st) = Some aid \<and> aid \<in> system_initializing_copies st
+           \<and> rt_in_sync (srv_tracker (sys_routing st)) \<noteq> {}
+           \<and> sys_primary_aid st = None \<and> aid \<in> sys_crashed_copies st
+           \<and> (\<exists>locs. st' = system_restart_from_store aid locs st)
          \<or> (\<exists>rel source. sys_relocation st = Some rel \<and> rel_target rel = aid
               \<and> st' = system_complete_relocation_handoff source aid st)"
   using step
@@ -6547,6 +6865,9 @@ proof (cases rule: system_step.cases)
 next
   case (sys_recover_from_store a)
   then show ?thesis using new by (simp add: system_recover_from_store_def)
+next
+  case (sys_restart_from_store a locs)
+  then show ?thesis using new by (auto simp: system_restart_from_store_def)
 next
   case (sys_relocation_complete_handoff rel source)
   then show ?thesis using new by (auto simp: system_complete_relocation_handoff_def)
@@ -6623,6 +6944,7 @@ proof -
     then show ?thesis using rel by (simp add: system_relocation_ok_def)
   qed (simp_all add: system_set_cs_observer_def system_hand_over_primary_def
                      system_complete_relocation_handoff_def system_recover_from_store_def
+                     system_restart_from_store_def
                      operation_permits_initial_def system_apply_primary_write_preserves_permits
                      begin_block_operations_def
                split: if_splits)
@@ -6680,7 +7002,7 @@ next
   then show ?thesis
     using mode left by (simp add: system_apply_replica_permit_preserves_tracker)
 qed (use mode left in \<open>simp_all add: system_set_cs_observer_def system_hand_over_primary_def
-                                    system_recover_from_store_def
+                                    system_recover_from_store_def system_restart_from_store_def
                                     system_complete_relocation_handoff_def
                                     system_apply_primary_write_preserves_tracker
                                     interrupt_keeps_flags remove_in_sync_def\<close>)
@@ -6758,9 +7080,10 @@ next
                     system_apply_replica_permit_preserves_relocation
                     system_apply_replica_permit_preserves_replication
                     system_apply_replica_permit_preserves_receipts)
-  qed (use mode none writes unserved in
+  qed (use mode none writes unserved empty in
          \<open>simp_all add: system_ack_ok_def system_set_cs_observer_def
-                       system_recover_from_store_def replication_tracker_initial_def
+                       system_recover_from_store_def system_restart_from_store_def
+                       replication_tracker_initial_def
                        interrupt_keeps_flags remove_in_sync_def\<close>)
   with True show ?thesis by (simp add: system_unstarted_ok_def)
 qed
@@ -6787,6 +7110,90 @@ theorem unstarted_shard_has_no_writes:
   by (simp_all add: system_unstarted_ok_def)
 
 text \<open>
+  M102: while no copy acts as primary, the node is not in primary mode and has
+  no promotion, relocation, replication operation, accepted write or acked
+  write. A crash of the acting primary clears them, and only an acting primary
+  starts them. So a restart from the store discards no write.
+\<close>
+
+definition system_idle_ok :: "system_state \<Rightarrow> bool" where
+  "system_idle_ok st \<longleftrightarrow>
+     (sys_primary_aid st = None \<longrightarrow>
+        \<not> rt_primary_mode (sys_tracker st)
+        \<and> sys_promotion st = None \<and> sys_relocation st = None
+        \<and> sys_replications st = Map.empty
+        \<and> sys_accepted_writes st = {} \<and> sys_acked_writes st = {})"
+
+lemma system_idle_ok_initial:
+  "system_idle_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_idle_ok_def system_initial_def replication_tracker_initial_def)
+
+lemma system_step_preserves_idle_ok:
+  assumes inv: "system_idle_ok st" and step: "system_step st st'"
+  shows "system_idle_ok st'"
+proof (cases "sys_primary_aid st' = None")
+  case False
+  then show ?thesis unfolding system_idle_ok_def by blast
+next
+  case True
+  show ?thesis
+    using step
+  proof (cases rule: system_step.cases)
+    case (sys_crash_primary p)
+    then show ?thesis by (simp add: system_idle_ok_def replication_tracker_initial_def)
+  next
+    case (sys_recovery_initiate_tracking aid rr tracker')
+    then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+      using initiate_tracking_keeps(5) by blast
+    with sys_recovery_initiate_tracking inv show ?thesis by (simp add: system_idle_ok_def)
+  next
+    case (sys_recovery_mark_in_sync aid rr tracker' waiting)
+    then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+      using begin_mark_keeps_flags(1) by blast
+    with sys_recovery_mark_in_sync inv show ?thesis by (simp add: system_idle_ok_def)
+  next
+    case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
+    then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+      using notify_keeps_flags(1) by blast
+    with sys_tracker_lcp_may_notify inv show ?thesis by (simp add: system_idle_ok_def)
+  next
+    case (sys_tracker_update_from_master version tracker')
+    then have "rt_primary_mode tracker' = rt_primary_mode (sys_tracker st)"
+      using update_from_master_keeps_flags by blast
+    with sys_tracker_update_from_master inv show ?thesis by (simp add: system_idle_ok_def)
+  next
+    case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+    then have st': "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+      by (metis snd_conv)
+    with True have "sys_primary_aid st = None"
+      by (simp add: system_apply_replica_permit_preserves_allocation_fields)
+    with st' inv show ?thesis
+      by (simp add: system_idle_ok_def system_apply_replica_permit_preserves_tracker
+                    system_apply_steps_preserve_routing_promotion
+                    system_apply_replica_permit_preserves_relocation
+                    system_apply_replica_permit_preserves_replication
+                    system_apply_replica_permit_preserves_receipts
+                    system_apply_replica_permit_preserves_allocation_fields)
+  qed (use True inv in
+         \<open>auto simp: system_idle_ok_def system_ack_ok_def system_set_cs_observer_def
+                    system_hand_over_primary_def system_recover_from_store_def
+                    system_restart_from_store_def system_complete_relocation_handoff_def
+                    system_apply_primary_write_preserves_allocation_fields
+                    interrupt_keeps_flags remove_in_sync_def\<close>)
+qed
+
+lemma system_reachable_idle_ok:
+  "system_reachable st \<Longrightarrow> system_idle_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def using system_idle_ok_initial by auto
+next
+  case (reachable_step state state')
+  then show ?case using system_step_preserves_idle_ok by blast
+qed
+
+text \<open>
   So when the node takes over as primary it keeps every accepted and acked
   write, unless it hands over to a promoted copy, where the model restarts the
   write history (\<open>system_hand_over_primary\<close>).
@@ -6804,7 +7211,11 @@ proof -
   have "rt_in_sync (srv_tracker (sys_routing st)) = {} \<Longrightarrow>
           sys_accepted_writes st = {} \<and> sys_acked_writes st = {}"
     using unstarted_shard_has_no_writes(2,3)[OF reach] by blast
-  with system_step_new_acting_primary[OF step new old] show ?thesis
+  moreover have "sys_primary_aid st = None \<Longrightarrow>
+          sys_accepted_writes st = {} \<and> sys_acked_writes st = {}"
+    using system_reachable_idle_ok[OF reach] by (simp add: system_idle_ok_def)
+  ultimately show ?thesis
+    using system_step_new_acting_primary[OF step new old]
     by (auto simp: system_complete_relocation_handoff_def)
 qed
 
@@ -6879,12 +7290,18 @@ next
   with inv show ?thesis by (auto simp: system_crashed_ok_def)
 next
   case (sys_start_promotion aid)
-  with inv show ?thesis
-    by (auto simp: system_crashed_ok_def system_hand_over_primary_def)
+  have "set_option (sys_primary_aid st) \<subseteq> sys_used_allocations st"
+    using used by (auto simp: system_used_ok_def system_allocation_ids_def)
+  with sys_start_promotion inv show ?thesis
+    by (auto simp: system_crashed_ok_def system_hand_over_primary_def closed_primary_copies_def)
 next
   case (sys_recover_from_store aid)
   with inv show ?thesis
     by (auto simp: system_crashed_ok_def system_recover_from_store_def)
+next
+  case (sys_restart_from_store aid locs)
+  with inv show ?thesis
+    by (auto simp: system_crashed_ok_def system_restart_from_store_def)
 next
   case (sys_relocation_complete_handoff rel source)
   with inv show ?thesis
@@ -6917,14 +7334,18 @@ qed
 
 text \<open>
   A crashed copy stays crashed, and no step changes its engine entry or its
-  store (until M102 restores it).
+  store, until it restarts from that store (M102).
 \<close>
 
 lemma system_step_crashed_inert:
   assumes ok: "system_crashed_ok st" and step: "system_step st st'"
     and dead: "aid \<in> sys_crashed_copies st"
   shows "aid \<in> sys_crashed_copies st' \<and> sys_replicas st' aid = sys_replicas st aid
-         \<and> sys_stores st' aid = sys_stores st aid"
+         \<and> sys_stores st' aid = sys_stores st aid
+         \<or> srv_primary (sys_routing st) = Some aid \<and> aid \<in> system_initializing_copies st
+           \<and> sys_primary_aid st = None
+           \<and> (\<exists>locs. distinct locs \<and> set locs = store_replay_locations (sys_stores st aid)
+                \<and> st' = system_restart_from_store aid locs st)"
   using step
 proof (cases rule: system_step.cases)
   case (sys_replica_permit_acquire aid' op_term gcp msu_marker outcome)
@@ -6952,12 +7373,149 @@ next
   with sys_crash_primary dead show ?thesis by simp
 next
   case (sys_start_promotion aid')
-  with dead show ?thesis by (simp add: system_hand_over_primary_def)
+  with ok dead have "sys_primary_aid st \<noteq> Some aid" by (auto simp: system_crashed_ok_def)
+  with sys_start_promotion dead show ?thesis
+    by (auto simp: system_hand_over_primary_def closed_primary_stores_def
+                   closed_primary_copies_def split: option.splits)
 next
   case (sys_recover_from_store aid')
   with dead have "aid' \<noteq> aid" by auto
   with sys_recover_from_store dead show ?thesis by (simp add: system_recover_from_store_def)
+next
+  case (sys_restart_from_store aid' locs)
+  show ?thesis
+  proof (cases "aid' = aid")
+    case True
+    with sys_restart_from_store show ?thesis by blast
+  next
+    case False
+    with sys_restart_from_store dead show ?thesis by (simp add: system_restart_from_store_def)
+  qed
 qed (use dead in \<open>auto simp: system_set_cs_observer_def\<close>)
+
+subsection \<open>The replay of a restart (M102)\<close>
+
+text \<open>
+  Each replayed operation is processed, and a processed seqno stays processed.
+  The replay does not append to the translog, and it changes a document only
+  when a replayed operation names it.
+\<close>
+
+abbreviation replay_fold ::
+  "translog \<Rightarrow> translog_location list \<Rightarrow> replica_engine_state \<Rightarrow> replica_engine_state"
+  where
+  "replay_fold tr locs e \<equiv>
+     fold (\<lambda>loc e. case tl_ops tr loc of None \<Rightarrow> e | Some tlop \<Rightarrow> replay_translog_op tlop e)
+       locs e"
+
+lemma restart_engine_replay_fold:
+  "restart_engine db locs = replay_fold (db_translog db) locs (store_engine db locs)"
+  by (simp add: restart_engine_def)
+
+lemma replay_outcome_skip:
+  "replay_outcome e op = Replica_skip_processed \<Longrightarrow> lcp_has_processed (res_lcp e) (ro_seq_no op)"
+  by (auto simp: replay_outcome_def has_been_processed_before_def split: if_splits)
+
+lemma replay_replica_op_keeps_processed:
+  assumes "lcp_has_processed (res_lcp e) s"
+  shows "lcp_has_processed (res_lcp (replay_replica_op op e)) s"
+proof -
+  have "lcp_has_processed (res_lcp (mark_replica_seq_processed n e')) s"
+    if "res_lcp e' = res_lcp e" for n e'
+    using mark_replica_seq_processed_keeps_processed[of e' s n] assms that by simp
+  then show ?thesis
+    using assms
+    by (simp add: replay_replica_op_def apply_replica_op_lcp split: replica_apply_outcome.splits)
+qed
+
+lemma replay_replica_op_processes:
+  assumes "ro_seq_no op = s"
+  shows "lcp_has_processed (res_lcp (replay_replica_op op e)) s"
+proof -
+  have "lcp_has_processed (res_lcp (mark_replica_seq_processed (ro_seq_no op) e')) (ro_seq_no op)"
+    for e'
+    by (rule mark_replica_seq_processed_records)
+  then show ?thesis
+    using replay_outcome_skip[of e op] assms
+    by (auto simp: replay_replica_op_def apply_replica_op_lcp split: replica_apply_outcome.splits)
+qed
+
+lemma replay_replica_op_translog:
+  assumes "origin_is_from_translog (ro_origin op)"
+  shows "res_translog (replay_replica_op op e) = res_translog e"
+  using assms
+  by (simp add: replay_replica_op_def apply_replica_op_def replica_add_to_translog_def Let_def
+           split: replica_apply_outcome.splits)
+
+lemma replay_replica_op_lucene_other:
+  assumes "ro_id op \<noteq> d"
+  shows "lucene_docs (res_lucene (replay_replica_op op e)) d = lucene_docs (res_lucene e) d
+         \<and> lucene_meta (res_lucene (replay_replica_op op e)) d = lucene_meta (res_lucene e) d"
+  using assms
+  by (simp add: replay_replica_op_def apply_replica_op_def Let_def lucene_index_doc_def
+                lucene_index_def lucene_delete_def
+           split: replica_apply_outcome.splits replica_op_kind.splits)
+
+lemma replay_translog_op_keeps_processed:
+  "lcp_has_processed (res_lcp e) s \<Longrightarrow> lcp_has_processed (res_lcp (replay_translog_op tlop e)) s"
+  by (cases tlop)
+     (simp_all add: replay_translog_op_def replay_replica_op_keeps_processed
+                    lcp_mark_processed_keeps_processed)
+
+lemma replay_translog_op_processes:
+  "lcp_has_processed (res_lcp (replay_translog_op tlop e)) (translog_op_seq_no tlop)"
+  by (cases tlop)
+     (simp_all add: replay_translog_op_def replay_replica_op_processes
+                    lcp_mark_processed_records_or_below)
+
+lemma replay_translog_op_translog:
+  "res_translog (replay_translog_op tlop e) = res_translog e"
+  by (cases tlop)
+     (simp_all add: replay_translog_op_def replay_replica_op_translog origin_is_from_translog_def)
+
+lemma replay_translog_op_lucene_other:
+  assumes "translog_op_doc tlop \<noteq> Some d"
+  shows "lucene_docs (res_lucene (replay_translog_op tlop e)) d = lucene_docs (res_lucene e) d
+         \<and> lucene_meta (res_lucene (replay_translog_op tlop e)) d = lucene_meta (res_lucene e) d"
+  using assms
+  by (cases tlop) (simp_all add: replay_translog_op_def replay_replica_op_lucene_other)
+
+lemma replay_fold_keeps_processed:
+  "lcp_has_processed (res_lcp e) s \<Longrightarrow> lcp_has_processed (res_lcp (replay_fold tr locs e)) s"
+  by (induction locs arbitrary: e)
+     (auto simp: replay_translog_op_keeps_processed split: option.splits)
+
+lemma replay_fold_processes:
+  assumes "loc \<in> set locs" and "tl_ops tr loc = Some tlop"
+  shows "lcp_has_processed (res_lcp (replay_fold tr locs e)) (translog_op_seq_no tlop)"
+  using assms
+proof (induction locs arbitrary: e)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons l locs)
+  show ?case
+  proof (cases "loc \<in> set locs")
+    case True
+    then show ?thesis using Cons.IH Cons.prems(2) by simp
+  next
+    case False
+    with Cons.prems have "l = loc" by simp
+    with Cons.prems(2) show ?thesis
+      by (simp add: replay_fold_keeps_processed replay_translog_op_processes)
+  qed
+qed
+
+lemma replay_fold_translog:
+  "res_translog (replay_fold tr locs e) = res_translog e"
+  by (induction locs arbitrary: e) (auto simp: replay_translog_op_translog split: option.splits)
+
+lemma replay_fold_lucene_other:
+  assumes "\<forall>loc \<in> set locs. \<forall>tlop. tl_ops tr loc = Some tlop \<longrightarrow> translog_op_doc tlop \<noteq> Some d"
+  shows "lucene_docs (res_lucene (replay_fold tr locs e)) d = lucene_docs (res_lucene e) d
+         \<and> lucene_meta (res_lucene (replay_fold tr locs e)) d = lucene_meta (res_lucene e) d"
+  using assms
+  by (induction locs arbitrary: e) (auto simp: replay_translog_op_lucene_other split: option.splits)
 
 end
 

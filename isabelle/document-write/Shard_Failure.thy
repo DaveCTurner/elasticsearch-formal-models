@@ -353,6 +353,35 @@ lemma initialize_primary_fields [simp]:
   "srv_cluster (initialize_primary aid st) = srv_cluster st"
   by (simp_all add: initialize_primary_def)
 
+text \<open>
+  M102: with an in-sync set but no active copy, the master allocates the
+  primary to a node that holds an in-sync copy, from that copy's store and
+  under its allocation id (\<^verbatim>\<open>PrimaryShardAllocator\<close>,
+  \<^verbatim>\<open>PrimaryShardAllocator.java:60-66, 103-123, 162\<close>;
+  \<^verbatim>\<open>RoutingNodes.initializeShard\<close>, \<^verbatim>\<open>RoutingNodes.java:467-478\<close>;
+  \<^verbatim>\<open>ShardRouting.initialize\<close>, \<^verbatim>\<open>ShardRouting.java:526-533\<close>). The id is
+  initializing again, so it is no longer failed, and the term rises as for any
+  initialized primary.
+\<close>
+
+definition initialize_existing_primary ::
+  "allocation_id \<Rightarrow> shard_routing_view \<Rightarrow> shard_routing_view"
+  where
+  "initialize_existing_primary aid st =
+     st\<lparr>srv_assigned := insert aid (srv_assigned st), srv_failed := srv_failed st - {aid},
+        srv_primary := Some aid, srv_primary_term := Suc (srv_primary_term st)\<rparr>"
+
+lemma initialize_existing_primary_fields [simp]:
+  "srv_assigned (initialize_existing_primary aid st) = insert aid (srv_assigned st)"
+  "srv_serving (initialize_existing_primary aid st) = srv_serving st"
+  "srv_failed (initialize_existing_primary aid st) = srv_failed st - {aid}"
+  "srv_primary (initialize_existing_primary aid st) = Some aid"
+  "srv_primary_term (initialize_existing_primary aid st) = Suc (srv_primary_term st)"
+  "srv_relocation_target (initialize_existing_primary aid st) = srv_relocation_target st"
+  "srv_tracker (initialize_existing_primary aid st) = srv_tracker st"
+  "srv_cluster (initialize_existing_primary aid st) = srv_cluster st"
+  by (simp_all add: initialize_existing_primary_def)
+
 subsection \<open>Primary relocation (M95)\<close>
 
 text \<open>
@@ -1142,6 +1171,12 @@ lemma initialize_primary_ids:
   "routing_ids (initialize_primary aid st) \<subseteq> insert aid (routing_ids st)"
   "routing_in_sync_ids (initialize_primary aid st) \<subseteq> insert aid (routing_in_sync_ids st)"
   by (auto simp: routing_ids_def routing_in_sync_ids_def)
+
+lemma initialize_existing_primary_ids:
+  assumes "aid \<in> rt_in_sync (srv_tracker st)"
+  shows "routing_ids (initialize_existing_primary aid st) \<subseteq> routing_ids st"
+    and "routing_in_sync_ids (initialize_existing_primary aid st) \<subseteq> routing_in_sync_ids st"
+  using assms by (auto simp: routing_ids_def routing_in_sync_ids_def)
 
 lemma start_replica_ids:
   assumes "aid \<in> srv_assigned st"

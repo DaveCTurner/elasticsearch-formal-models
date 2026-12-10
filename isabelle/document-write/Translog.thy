@@ -222,4 +222,30 @@ proof
     by (cases "tl_ops tr l") (simp_all add: translog_durable_def)
 qed
 
+text \<open>
+  M102: an operation's seqno, and the translog an engine opens on a store: the
+  store's operations, with a new generation for what it writes next
+  (\<^verbatim>\<open>Translog.java:215-223\<close>).
+\<close>
+
+fun translog_op_seq_no :: "translog_operation \<Rightarrow> seq_no" where
+  "translog_op_seq_no (Translog_index _ s _ _ _) = s"
+| "translog_op_seq_no (Translog_delete _ s _ _) = s"
+| "translog_op_seq_no (Translog_no_op s _) = s"
+
+fun translog_op_doc :: "translog_operation \<Rightarrow> document_id option" where
+  "translog_op_doc (Translog_index d _ _ _ _) = Some d"
+| "translog_op_doc (Translog_delete d _ _ _) = Some d"
+| "translog_op_doc (Translog_no_op _ _) = None"
+
+definition translog_reopen :: "translog \<Rightarrow> translog" where
+  "translog_reopen tr = tr\<lparr>tl_generation := Suc (tl_generation tr), tl_next_offset := 0\<rparr>"
+
+lemma translog_reopen_fields [simp]:
+  "tl_ops (translog_reopen tr) = tl_ops tr"
+  "tl_synced (translog_reopen tr) = tl_synced tr"
+  "tl_generation (translog_reopen tr) = Suc (tl_generation tr)"
+  "tl_next_offset (translog_reopen tr) = 0"
+  by (simp_all add: translog_reopen_def)
+
 end

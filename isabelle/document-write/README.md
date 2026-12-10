@@ -204,7 +204,8 @@ theorem unstarted_shard_has_no_writes: (* nothing accepted or acked before a cop
 theorem started_copy_has_started_primary: (* fail and promote in one change: no started copy without a started primary — M99 *)
 theorem acked_write_durable_on_replicas: (* ack ⇒ each targeted copy finished its after-write, under REQUEST with the write synced in its translog — M100 *)
 theorem crash_keeps_durable_stores: (* a crash at any time keeps every copy's commit and synced translog — M101 *)
-theorem crashed_copy_inert: (* a crashed copy never acts again and its store does not change — M101 *)
+theorem crashed_copy_inert: (* a crashed copy changes only by a restart from its store — M101, M102 *)
+theorem restart_replays_store: (* a restart opens the commit, replays the synced translog and acts at the routing term — M102 *)
 ```
 
 ## 5. Assumptions (initial A\*)
@@ -214,7 +215,7 @@ theorem crashed_copy_inert: (* a crashed copy never acts again and its store doe
 | A1 | Single logical shard for the subject model. |
 | A2 | Register contents obey sensible allocation/primary-term discipline; register **mechanics** are M2. |
 | A3 | Replication/recovery messages may be delayed, reordered, duplicated, or dropped. |
-| A4 | Crash loses only non-durable state per durability model; the last commit + synced translog = recovery baseline (per copy since M101). |
+| A4 | Crash loses only non-durable state per durability model; the last commit + synced translog = recovery baseline (per copy since M101); a crashed copy restarts from it (M102). |
 | A5 | Same-id primary mutates serialize under uid lock. |
 | A6 | Replica/recovery ops never carry `ifSeqNo`/`ifPrimaryTerm`. |
 | A7 | Primary seqno assign only after successful OCC plan. |

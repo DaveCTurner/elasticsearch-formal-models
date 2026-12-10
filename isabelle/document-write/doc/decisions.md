@@ -932,3 +932,91 @@ What M101 builds:
 - `sys_crashed_copies` holds the crashed ids. `system_crashed_ok` (the
   acting primary is live, and only assigned ids crash) holds on every
   reachable state. Before M102 no crashed copy comes back.
+
+## D53 — M102 restarts a crashed copy from its store, and the master allocates it there
+
+(Agent, M102, unattended, D16, D46.) Part 2 of A6 (D52). The choices
+follow Java at the pin.
+
+- Master. `sys_master_initialize_existing_primary aid` fires when the
+  routing has no primary and no started copy, and `aid` is in the master's
+  in-sync set. It assigns `aid` again, clears its failure, makes it the
+  primary and raises the term (`initialize_existing_primary`). Java's
+  `PrimaryShardAllocator` handles an unassigned primary whose recovery
+  source is EXISTING_STORE (`PrimaryShardAllocator.java:60-66`), allocates
+  only to a node whose shard state reports an in-sync id (`:103-123`) and
+  uses that id (`:162`, `:396`); `RoutingNodes.initializeShard`
+  (`RoutingNodes.java:467-478`) and `ShardRouting.initialize`
+  (`ShardRouting.java:526-533`) keep it, and
+  `IndexMetadataUpdater.shardInitialized` raises the term for any
+  initialized primary (`IndexMetadataUpdater.java:53-56`). The node's
+  shard-state fetch is not modelled: the master may pick any in-sync id,
+  and only a crashed copy with that id can restart (below). This resolves
+  O16.
+- Restart. `sys_restart_from_store aid locs` fires when `aid` is the
+  routing's initializing primary, the in-sync set is non-empty, `aid` has
+  crashed, no copy acts as primary, and `locs` lists each store location
+  above the commit's local checkpoint once. It follows
+  `StoreRecovery.internalRecoverFromStore` (`StoreRecovery.java:390-482`):
+  - The engine opens on the commit (`store_engine`;
+    `InternalEngine.java:290-390`): the tracker at the commit's max seqno
+    and local checkpoint (`:311`, `:381-391`), an empty version map (lookups
+    go to Lucene, `:1119-1152`), max-seqno-of-updates the larger of the
+    commit's max seqno and the replayed operations' (`:347`; an operation
+    at or below the local checkpoint cannot raise it), and the translog on
+    its synced operations with a new generation (`Translog.java:215-223`).
+  - Each listed operation is replayed with origin LOCAL_TRANSLOG_RECOVERY
+    (`IndexShard.java:2481-2512`, `:2550`) through the non-primary plan
+    (`replay_translog_op`). It is not appended again and is persisted at
+    once (`:1410-1413`, `:1448-1451`). Java's snapshot returns each seqno
+    once, newest generation first (`MultiSnapshot.java:56-70`); the step
+    takes any order, which covers Java's.
+  - The replay ends with a flush (`recoverFromTranslogInternal`, `:706`),
+    so the store becomes `primary_commit` of the replayed engine, and the
+    seqno gaps are filled at the shard's term (`StoreRecovery.java:470`,
+    `fillSeqNoGaps:607-633`; the no-ops' translog entries are B8). The
+    auto-id clock is the commit's (`:313`, `:635-644`).
+  - The shard is new (`IndexShard.java:464-473`): terms at the routing's
+    term, a replica-mode tracker, fresh permits and uid locks, no
+    promotion or relocation, and listeners off until its post-recovery
+    (`StoreRecovery.java:472`). The tracker's global checkpoint is
+    `NO_OPS_PERFORMED`; Java reads it from the translog checkpoint
+    (`IndexShard.java:2515-2527`). That is O20.
+  - The write history restarts, as at any change of acting primary. With
+    no acting primary there is nothing to discard (`system_idle_ok`), so
+    the restart loses no write the model records; keeping the history
+    across the crash itself is M103 (O19).
+- One acting primary. The restart needs `sys_primary_aid st = None`,
+  because the model has one primary engine (A9). A copy the master failed
+  but whose node is still up must first crash (or be closed, below), as
+  Java's node closes the old shard before it creates the new one for the
+  same shard id.
+- Close at promotion. `system_hand_over_primary` closes the acting primary
+  it replaces: that copy's store keeps its commit and the synced part of
+  its translog (`closed_primary_stores`) and the copy joins
+  `sys_crashed_copies` (`closed_primary_copies`). Java's node removes a
+  shard the routing no longer lists and keeps its data
+  (`IndicesClusterStateService.java:928-943`). The removal does not flush
+  (`IndexService.closeShard` flushes only when the whole index service
+  closes, `IndexService.java:706`); the engine closes the translog, which
+  syncs it (`InternalEngine.closeNoLock:3598`, `Translog.close`,
+  `Translog.java:411-427`), and rolls back the index writer, so the store
+  keeps its last commit. A `sys_primary_translog_sync` just before the
+  promotion gives Java's close. Without it the close stands for the old
+  node crashing before it applies the change, which Java also allows.
+  Without this close the replaced copy would keep a live engine nobody
+  models, and the restart could not reach it.
+- Start. `sys_master_start_primary` now needs the shard's pending term to
+  equal the routing's term. Java's master ignores a shard-started entry
+  whose term is not the index's current term
+  (`ShardStartedTaskExecutor.java:113-133`), and the shard reports the
+  term it was created with (`IndicesClusterStateService.java:1664-1678`).
+  Without the guard the master could start an older, still running shard
+  of an id it has allocated again at a higher term.
+- Invariant. `system_idle_ok`: with no acting primary, the node is not in
+  primary mode and has no promotion, relocation, replication operation,
+  accepted or acked write. A primary crash clears them and only an acting
+  primary starts them.
+- `restart_from_store_enabled` needs the store's replay set to be finite
+  so the step can list it. Every reachable translog is finite, but no
+  invariant says so yet (O21).

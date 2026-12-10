@@ -740,6 +740,65 @@ actually mutates) unblocks most of the rest.
     history across crashes and re-proves T1–T3 there. The primary's own
     REQUEST durability needs A7's location. Acks across failover need A9,
     B9 and B13.
+- Since M102 (part 2 of 3, D53):
+  - With no routing primary and no started copy, the master allocates an
+    in-sync copy as primary from its own store, under the same allocation
+    id, and raises the term (`sys_master_initialize_existing_primary`,
+    `initialize_existing_primary`; `PrimaryShardAllocator.java:60-66,
+    103-123, 162`, `RoutingNodes.initializeShard`, `ShardRouting.initialize`
+    with the existing id, `IndexMetadataUpdater.shardInitialized`). O16 is
+    resolved.
+  - A crashed copy that the master allocated this way restarts from its
+    store while no copy acts as primary (`sys_restart_from_store`,
+    `system_restart_from_store`; `StoreRecovery.internalRecoverFromStore`,
+    `IndexShard.openEngineAndRecoverFromTranslog`):
+    - the engine opens on the commit (`store_engine`): checkpoint tracker
+      at the commit's max seqno and local checkpoint, empty version map,
+      max-seqno-of-updates from the commit and the replayed operations, and
+      the translog reopened on its synced operations with a new generation;
+    - each store operation above the commit's local checkpoint is replayed
+      once, in an order the step picks, with origin LOCAL_TRANSLOG_RECOVERY
+      through the non-primary plan, which compares with the version map and
+      then with Lucene (`replay_translog_op`, `restart_engine`); a replayed
+      operation is not appended again and is persisted at once;
+    - the engine flushes, so the store's commit becomes the replayed
+      engine's, and the seqno gaps are filled; the auto-id clock is the
+      commit's;
+    - the shard is new: terms at the routing's term, a replica-mode tracker,
+      fresh permits and uid locks, no promotion or relocation, listeners off
+      until post-recovery. The copy leaves `sys_crashed_copies`.
+  - A promotion closes the acting primary it replaces
+    (`system_hand_over_primary`): that copy's store keeps its commit and
+    the synced part of its translog, and the copy joins
+    `sys_crashed_copies`, as Java's node closes a copy the master removed
+    (`IndicesClusterStateService.java:928-943`).
+  - The master starts a primary only from a shard created at the routing's
+    term (`sys_master_start_primary` needs the shard's pending term to be
+    the routing term; `ShardStartedTaskExecutor.java:113-133`), so an older
+    shard of a re-allocated id is never started.
+  - Theorems: `existing_store_primary_enabled`, `restart_from_store_enabled`
+    (needs the store's replay set to be finite, O21), `restart_replays_store`
+    (on reachable states a step that brings a crashed copy back is such a
+    restart; afterwards the copy acts as primary at the routing term, its
+    translog holds the store's operations in a new generation, every
+    operation in the store is processed, a document no replayed operation
+    names is the commit's, and the store's commit has the engine's
+    documents), `crashed_copy_inert` (a crashed copy changes only by that
+    restart), `crash_keeps_durable_stores` and `crash_resets_primary_node`
+    (also for the promotion's close), and the invariant `system_idle_ok`
+    (with no acting primary there is no primary mode, promotion,
+    relocation, replication operation, accepted or acked write), so the
+    restart discards no write and `takeover_keeps_writes` keeps its
+    statement. `a6_restart_witness` is the non-vacuity witness: a write
+    acked and synced before the primary's crash is again visible to a
+    realtime get after the restart, and the restarted primary accepts a
+    new write at a higher term.
+  - Still open (M103): the primary's crash still clears the write history
+    and acks (O19), so T1–T3 still cover writes since the last crash; M103
+    keeps them across crashes and restarts and re-proves T1–T3 there,
+    including that no (seqno, term) names two writes. The restart's global
+    checkpoint is `NO_OPS_PERFORMED`, not the translog checkpoint's (O20).
+    The gap no-ops write no translog entries (B8).
 
 ### A7. After-write action is free-floating
 - Model: `System.thy:872-893`, `Write_Durability.thy:36-90`. `loc`, `needs_refresh`,
