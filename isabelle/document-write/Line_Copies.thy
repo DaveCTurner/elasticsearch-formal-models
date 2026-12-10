@@ -743,4 +743,380 @@ proof -
   show ?thesis using c1 c2 c3 c4 by (simp add: line_copy_ok_def)
 qed
 
+subsection \<open>A copy of the line processes a write of the line\<close>
+
+lemma line_mark_persisted_lcp [simp]:
+  "lcp_has_processed (res_lcp (replica_mark_persisted_from_translog op e)) s =
+     lcp_has_processed (res_lcp e) s"
+  "lcp_max_seq_no (res_lcp (replica_mark_persisted_from_translog op e)) =
+     lcp_max_seq_no (res_lcp e)"
+  "lcp_processed_checkpoint (res_lcp (replica_mark_persisted_from_translog op e)) =
+     lcp_processed_checkpoint (res_lcp e)"
+  by (simp_all add: replica_mark_persisted_from_translog_def)
+
+lemma replica_apply_step_keeps_store:
+  assumes "replay_outcome e op \<noteq> Replica_apply"
+  shows "res_version_map (snd (replica_apply_step op e)) = res_version_map e
+         \<and> res_lucene (snd (replica_apply_step op e)) = res_lucene e"
+  using assms
+  by (auto simp: replica_apply_step_def replay_outcome_non_primary_plan
+                 mark_replica_seq_processed_def
+           split: replica_apply_outcome.split)
+
+lemma replica_apply_step_applies:
+  assumes "replay_outcome e op = Replica_apply"
+  shows "snd (replica_apply_step op e) = apply_replica_op op e"
+  using assms by (simp add: replica_apply_step_def replay_outcome_non_primary_plan)
+
+lemma replica_apply_step_processed_iff:
+  assumes b: "lcp_bounded (res_lcp e)"
+  shows "lcp_has_processed (res_lcp (snd (replica_apply_step op e))) s \<longleftrightarrow>
+           lcp_has_processed (res_lcp e) s \<or> s = ro_seq_no op"
+proof (cases "replay_outcome e op")
+  case Replica_skip_processed
+  then have "lcp_has_processed (res_lcp e) (ro_seq_no op)" by (rule replay_outcome_skip)
+  moreover have "snd (replica_apply_step op e) =
+                   replica_mark_persisted_from_translog op (replica_add_to_translog op e)"
+    using Replica_skip_processed
+    by (simp add: replica_apply_step_def replay_outcome_non_primary_plan)
+  ultimately show ?thesis by auto
+next
+  case Replica_stale
+  then have "snd (replica_apply_step op e) =
+               replica_mark_persisted_from_translog op
+                 (mark_replica_seq_processed (ro_seq_no op) (replica_add_to_translog op e))"
+    by (simp add: replica_apply_step_def replay_outcome_non_primary_plan)
+  then show ?thesis
+    using mark_replica_seq_processed_lcp_facts(1)[of "replica_add_to_translog op e" "ro_seq_no op" s] b
+    by simp
+next
+  case Replica_apply
+  then have "snd (replica_apply_step op e) = apply_replica_op op e"
+    by (rule replica_apply_step_applies)
+  then show ?thesis
+    using mark_replica_seq_processed_lcp_facts(1)[OF b, of "ro_seq_no op" s]
+    by (simp add: apply_replica_op_lcp)
+qed
+
+lemma replica_apply_step_other_doc:
+  assumes "d \<noteq> ro_id op"
+  shows "lvm_get (res_version_map (snd (replica_apply_step op e))) d = lvm_get (res_version_map e) d"
+    and "lucene_docs (res_lucene (snd (replica_apply_step op e))) d = lucene_docs (res_lucene e) d"
+    and "lucene_meta (res_lucene (snd (replica_apply_step op e))) d = lucene_meta (res_lucene e) d"
+  using assms
+  by (auto simp: replica_apply_step_def apply_replica_op_store lvm_get_put_index_iff
+                 lvm_get_put_delete_iff lucene_index_doc_def lucene_index_def lucene_delete_def
+                 mark_replica_seq_processed_def
+           split: replica_apply_outcome.split replica_op_kind.split)
+
+lemma apply_receipt_version:
+  "copy_version (apply_replica_op (replica_op_of_receipt w) e) (wr_id w) = Some (receipt_version w)"
+  by (cases "wr_kind w")
+     (simp_all add: copy_version_def resolve_doc_version_def apply_replica_op_store
+                    replica_op_of_receipt_def receipt_version_def lvm_get_put_index_iff
+                    lvm_get_put_delete_iff)
+
+lemma apply_receipt_shows:
+  "engine_shows (apply_replica_op (replica_op_of_receipt w) e) w"
+  by (cases "wr_kind w")
+     (simp_all add: engine_shows_def primary_realtime_get_def engine_of_replica_def
+                    apply_replica_op_store replica_op_of_receipt_def lvm_get_put_index_iff
+                    lvm_get_put_delete_iff is_delete_version_def internal_searcher_get_def
+                    write_get_result_def write_search_result_def lucene_index_doc_def
+                    lucene_index_def lucene_delete_def)
+
+lemma replay_outcome_unprocessed:
+  assumes np: "\<not> lcp_has_processed (res_lcp e) (ro_seq_no op)"
+  shows "replay_outcome e op \<noteq> Replica_skip_processed"
+    and "replay_outcome e op = Replica_stale \<Longrightarrow>
+           \<exists>v. copy_version e (ro_id op) = Some v \<and> ro_seq_no op \<le> lvv_seq_no v"
+    and "replay_outcome e op = Replica_apply \<Longrightarrow>
+           (ro_kind op = Replica_index \<and> res_msu e \<le> lcp_processed_checkpoint (res_lcp e))
+           \<or> (\<forall>v. copy_version e (ro_id op) = Some v \<longrightarrow> lvv_seq_no v < ro_seq_no op)"
+  using np
+  by (auto simp: replay_outcome_def has_been_processed_before_def msu_allows_append_only_def
+                 replay_compare_def copy_version_def
+           split: if_splits option.splits)
+
+text \<open>
+  A copy of the line that processes a write of the line stays a copy of the
+  line. Java's replica plan (\<^verbatim>\<open>InternalEngine.planIndexingAsNonPrimary\<close>,
+  \<^verbatim>\<open>InternalEngine.java:2172-2205\<close>) skips an op it processed, takes the
+  append-only path only when the max seqno of updates is at or below the
+  processed checkpoint, and otherwise compares with the document's version.
+  The max seqno of updates the copy received covers the write's earlier writes,
+  so the append-only path never overwrites a later write, and a stale op is one
+  behind a later write the copy already processed.
+\<close>
+
+lemma line_copy_ok_replica_write:
+  assumes reach: "system_reachable st"
+    and ok: "line_copy_ok st r"
+    and rop: "sys_replications st w = Some rop"
+    and rep': "sys_replicas st' r =
+                 snd (replica_apply_step (replica_op_of_receipt w)
+                        (replica_advance_msu (rop_msu rop) (sys_replicas st r)))"
+    and A': "sys_accepted_writes st' = sys_accepted_writes st"
+    and K': "sys_kept_writes st' = sys_kept_writes st"
+    and R': "sys_restored_versions st' = sys_restored_versions st"
+    and H': "sys_history st' = sys_history st"
+    and P': "lcp_max_seq_no (pes_lcp (sys_primary st')) = lcp_max_seq_no (pes_lcp (sys_primary st))"
+  shows "line_copy_ok st' r"
+proof -
+  let ?A = "sys_accepted_writes st"
+  let ?e = "sys_replicas st r"
+  let ?e1 = "replica_advance_msu (rop_msu rop) ?e"
+  let ?op = "replica_op_of_receipt w"
+  let ?e' = "snd (replica_apply_step ?op ?e1)"
+  let ?o = "replay_outcome ?e1 ?op"
+  let ?d0 = "wr_id w"
+  let ?s0 = "wr_seq_no w"
+  have bounds: "system_seq_no_bounds_ok st" by (rule system_reachable_seq_no_bounds[OF reach])
+  have wr: "system_write_receipts_ok st" by (rule system_reachable_write_receipts_ok[OF reach])
+  have occ: "system_occ_history_ok st" by (rule system_reachable_occ_history_ok[OF reach])
+  have eng: "system_engines_ok st" by (rule system_reachable_engines_ok[OF reach])
+  have base: "system_line_base_ok st" by (rule system_reachable_line_base_ok[OF reach])
+  have fin: "finite ?A" by (rule accepted_writes_finite[OF bounds wr occ])
+  have wA: "w \<in> ?A" using wr rop by (auto simp: system_write_receipts_ok_def)
+  have s0le: "?s0 \<le> lcp_max_seq_no (pes_lcp (sys_primary st))"
+    using wr wA by (simp add: system_write_receipts_ok_def)
+  have uniq: "w1 = w2" if "w1 \<in> ?A" "w2 \<in> ?A" "wr_seq_no w1 = wr_seq_no w2" for w1 w2
+    using occ that by (auto simp: system_occ_history_ok_def)
+  have rok: "res_parts_ok ?e" using eng by (simp add: system_engines_ok_def)
+  have b1: "lcp_bounded (res_lcp ?e1)" using rok by (simp add: engine_parts_ok_def)
+  have rok': "res_parts_ok ?e'" using res_parts_ok_replica_apply_step[of ?e1 ?op] rok by simp
+  have proc': "lcp_has_processed (res_lcp ?e') s \<longleftrightarrow> lcp_has_processed (res_lcp ?e) s \<or> s = ?s0"
+    for s
+    using replica_apply_step_processed_iff[OF b1, of ?op s] by (simp add: replica_op_of_receipt_def)
+  have cp': "copy_has_processed st' r w'' \<longleftrightarrow> copy_has_processed st r w'' \<or> w'' = w"
+    if "w'' \<in> ?A" for w''
+    using proc'[of "wr_seq_no w''"] uniq[OF that wA] by (auto simp: copy_has_processed_def rep')
+  have other: "lvm_get (res_version_map ?e') d = lvm_get (res_version_map ?e) d"
+    "lucene_docs (res_lucene ?e') d = lucene_docs (res_lucene ?e) d"
+    "lucene_meta (res_lucene ?e') d = lucene_meta (res_lucene ?e) d" if "d \<noteq> ?d0" for d
+    using replica_apply_step_other_doc[of d ?op ?e1] that
+    by (simp_all add: replica_op_of_receipt_def)
+  have mx: "lcp_max_seq_no (res_lcp ?e) \<le> lcp_max_seq_no (res_lcp ?e')"
+    using replica_apply_step_max[of "lcp_max_seq_no (res_lcp ?e)" ?e1 ?op] by simp
+  have "lcp_has_processed (res_lcp ?e') ?s0" using proc' by simp
+  then have s0mx: "?s0 \<le> lcp_max_seq_no (res_lcp ?e')"
+    using rok' by (auto simp: engine_parts_ok_def intro: lcp_bounded_processed)
+  have msu': "res_msu ?e' = advance_max_seq_no_of_updates (rop_msu rop) (res_msu ?e)"
+    by (simp add: replica_apply_step_msu)
+  have msu_mono: "res_msu ?e \<le> res_msu ?e'" using msu' advance_msu_monotone by simp
+  have cv1: "copy_version ?e1 = copy_version ?e" by (simp add: copy_version_def)
+  have C1: "s \<le> lcp_max_seq_no (pes_lcp (sys_primary st))"
+    if "lcp_has_processed (res_lcp ?e) s" for s
+    using ok that unfolding line_copy_ok_def by blast
+  have C2: "wr_seq_no w' \<le> lcp_max_seq_no (res_lcp ?e)
+            \<and> copy_version ?e (wr_id w') = Some (receipt_version w') \<and> engine_shows ?e w'"
+    if "latest_processed st r w'" for w'
+    using ok that unfolding line_copy_ok_def by blast
+  have C3: "copy_version ?e d = sys_restored_versions st d
+            \<and> (\<forall>k \<in> sys_kept_writes st. wr_id k = d \<longrightarrow> engine_covers_write (sys_history st) ?e k)"
+    if "\<forall>w'' \<in> ?A. wr_id w'' = d \<longrightarrow> \<not> copy_has_processed st r w''" for d
+    using ok that unfolding line_copy_ok_def by blast
+  have C4: "wr_seq_no w' \<le> res_msu ?e"
+    if "w'' \<in> ?A" "copy_has_processed st r w''" "w' \<in> earlier_writes ?A w''" for w'' w'
+    using ok that unfolding line_copy_ok_def by blast
+  have later_unprocessed: "?s0 < wr_seq_no w''"
+    if "w'' \<in> ?A" "copy_has_processed st r w''" "?s0 \<le> wr_seq_no w''"
+       "\<not> lcp_has_processed (res_lcp ?e) ?s0" for w''
+  proof -
+    have "w'' \<noteq> w" using that(2,4) by (auto simp: copy_has_processed_def)
+    then have "wr_seq_no w'' \<noteq> ?s0" using uniq[OF that(1) wA] by blast
+    then show ?thesis using that(3) by simp
+  qed
+  have np1: "\<not> lcp_has_processed (res_lcp ?e1) (ro_seq_no ?op)"
+    if "\<not> lcp_has_processed (res_lcp ?e) ?s0"
+    using that by (simp add: replica_op_of_receipt_def)
+  have AP: "wr_seq_no w'' < ?s0"
+    if np: "\<not> lcp_has_processed (res_lcp ?e) ?s0" and o: "?o = Replica_apply"
+       and w'': "w'' \<in> ?A" "wr_id w'' = ?d0" "copy_has_processed st r w''" for w''
+  proof (rule ccontr)
+    assume "\<not> wr_seq_no w'' < ?s0"
+    then have lt: "?s0 < wr_seq_no w''" using later_unprocessed[OF w''(1,3) _ np] by simp
+    from replay_outcome_unprocessed(3)[OF np1[OF np] o]
+    show False
+    proof
+      assume ao: "ro_kind ?op = Replica_index \<and> res_msu ?e1 \<le> lcp_processed_checkpoint (res_lcp ?e1)"
+      have "w \<in> earlier_writes ?A w''" using wA w'' lt by (simp add: earlier_writes_def)
+      then have "?s0 \<le> res_msu ?e" using C4[OF w''(1,3)] by blast
+      moreover have "res_msu ?e \<le> res_msu ?e1" by (simp add: advance_msu_monotone)
+      ultimately have "?s0 \<le> lcp_processed_checkpoint (res_lcp ?e)" using ao by simp
+      then have "lcp_has_processed (res_lcp ?e) ?s0" by (rule lcp_has_processed_at_or_below_checkpoint)
+      with np show False by simp
+    next
+      assume cmp: "\<forall>v. copy_version ?e1 (ro_id ?op) = Some v \<longrightarrow> lvv_seq_no v < ro_seq_no ?op"
+      obtain wl where wl: "latest_processed st r wl" "wr_id wl = wr_id w''"
+          "wr_seq_no w'' \<le> wr_seq_no wl"
+        using latest_processed_exists[OF fin w''(1,3)] by blast
+      have "copy_version ?e ?d0 = Some (receipt_version wl)" using C2[OF wl(1)] wl(2) w''(2) by simp
+      then have "wr_seq_no wl < ?s0" using cmp cv1 by (simp add: replica_op_of_receipt_def)
+      then show False using lt wl(3) by simp
+    qed
+  qed
+  have ST: "\<exists>wl \<in> ?A. wr_id wl = ?d0 \<and> copy_has_processed st r wl \<and> ?s0 < wr_seq_no wl"
+    if np: "\<not> lcp_has_processed (res_lcp ?e) ?s0" and o: "?o = Replica_stale"
+  proof -
+    obtain v where v: "copy_version ?e ?d0 = Some v" "?s0 \<le> lvv_seq_no v"
+      using replay_outcome_unprocessed(2)[OF np1[OF np] o] cv1
+      by (auto simp: replica_op_of_receipt_def)
+    show ?thesis
+    proof (cases "\<exists>w'' \<in> ?A. wr_id w'' = ?d0 \<and> copy_has_processed st r w''")
+      case True
+      then obtain w'' where w'': "w'' \<in> ?A" "wr_id w'' = ?d0" "copy_has_processed st r w''"
+        by blast
+      obtain wl where wl: "latest_processed st r wl" "wr_id wl = wr_id w''"
+          "wr_seq_no w'' \<le> wr_seq_no wl"
+        using latest_processed_exists[OF fin w''(1,3)] by blast
+      have wlA: "wl \<in> ?A" "copy_has_processed st r wl"
+        using wl(1) by (simp_all add: latest_processed_def)
+      have "copy_version ?e ?d0 = Some (receipt_version wl)" using C2[OF wl(1)] wl(2) w''(2) by simp
+      then have "?s0 \<le> wr_seq_no wl" using v by simp
+      then have "?s0 < wr_seq_no wl" by (rule later_unprocessed[OF wlA _ np])
+      then show ?thesis using wlA wl(2) w''(2) by auto
+    next
+      case False
+      then have "copy_version ?e ?d0 = sys_restored_versions st ?d0" using C3[of ?d0] by blast
+      then have "lvv_seq_no v < ?s0" using base v(1) wA by (auto simp: system_line_base_ok_def)
+      then show ?thesis using v(2) by simp
+    qed
+  qed
+  have keep_of: "copy_version ?e' (wr_id w') = copy_version ?e (wr_id w')
+                 \<and> engine_shows ?e' w' = engine_shows ?e w'"
+    if "?o \<noteq> Replica_apply" for w'
+  proof -
+    have k: "res_version_map ?e' = res_version_map ?e \<and> res_lucene ?e' = res_lucene ?e"
+      using replica_apply_step_keeps_store[where e = ?e1 and op = ?op] that by simp
+    have "engine_shows ?e' w' = engine_shows ?e w'" by (rule engine_shows_cong) (simp_all add: k)
+    then show ?thesis using k by (simp add: copy_version_def)
+  qed
+  have c1: "\<forall>s. lcp_has_processed (res_lcp (sys_replicas st' r)) s \<longrightarrow>
+              s \<le> lcp_max_seq_no (pes_lcp (sys_primary st'))"
+    using proc' C1 s0le by (auto simp: rep' P')
+  have c2: "wr_seq_no w' \<le> lcp_max_seq_no (res_lcp (sys_replicas st' r))
+            \<and> copy_version (sys_replicas st' r) (wr_id w') = Some (receipt_version w')
+            \<and> engine_shows (sys_replicas st' r) w'"
+    if lp: "latest_processed st' r w'" for w'
+  proof -
+    have w'A: "w' \<in> ?A" and p': "copy_has_processed st' r w'"
+      and top: "\<forall>w'' \<in> ?A. wr_id w'' = wr_id w' \<longrightarrow> copy_has_processed st' r w'' \<longrightarrow>
+                  wr_seq_no w'' \<le> wr_seq_no w'"
+      using lp by (simp_all add: latest_processed_def A')
+    show ?thesis
+    proof (cases "wr_id w' = ?d0")
+      case False
+      have same: "copy_has_processed st' r w'' \<longleftrightarrow> copy_has_processed st r w''"
+        if "w'' \<in> ?A" "wr_id w'' = wr_id w'" for w''
+        using cp'[OF that(1)] that(2) False by auto
+      have old: "latest_processed st r w'"
+        unfolding latest_processed_def using w'A p' top same by auto
+      have "copy_version ?e' (wr_id w') = copy_version ?e (wr_id w')"
+        by (rule copy_version_cong) (simp_all add: other[OF False])
+      moreover have "engine_shows ?e' w' = engine_shows ?e w'"
+        by (rule engine_shows_cong) (simp_all add: other[OF False])
+      ultimately show ?thesis using C2[OF old] mx by (auto simp: rep')
+    next
+      case True
+      have ge: "?s0 \<le> wr_seq_no w'" using top wA True cp'[OF wA] by auto
+      show ?thesis
+      proof (cases "lcp_has_processed (res_lcp ?e) ?s0")
+        case pr: True
+        have o: "?o = Replica_skip_processed"
+          using pr by (simp add: replay_outcome_def has_been_processed_before_def
+                                 replica_op_of_receipt_def)
+        have cpw: "copy_has_processed st r w" using pr by (simp add: copy_has_processed_def)
+        have old: "latest_processed st r w'"
+          unfolding latest_processed_def using w'A p' top cp' cpw by auto
+        show ?thesis using C2[OF old] keep_of[of w'] o mx by (auto simp: rep')
+      next
+        case np: False
+        have "?o \<noteq> Replica_skip_processed" by (rule replay_outcome_unprocessed(1)[OF np1[OF np]])
+        then consider (is_stale) "?o = Replica_stale" | (is_apply) "?o = Replica_apply"
+          by (cases ?o) auto
+        then show ?thesis
+        proof cases
+          case is_apply
+          have w'w: "w' = w"
+          proof (rule ccontr)
+            assume "w' \<noteq> w"
+            then have "copy_has_processed st r w'" using cp'[OF w'A] p' by simp
+            then have "wr_seq_no w' < ?s0" using AP[OF np is_apply w'A True] by simp
+            then show False using ge by simp
+          qed
+          have "?e' = apply_replica_op ?op ?e1"
+            by (rule replica_apply_step_applies[OF is_apply])
+          then show ?thesis
+            using s0mx apply_receipt_version[of w ?e1] apply_receipt_shows[of w ?e1] w'w
+            by (simp add: rep')
+        next
+          case is_stale
+          obtain wl where wl: "wl \<in> ?A" "wr_id wl = ?d0" "copy_has_processed st r wl"
+              "?s0 < wr_seq_no wl"
+            using ST[OF np is_stale] by blast
+          have "wr_seq_no wl \<le> wr_seq_no w'" using top wl(1,2,3) True cp'[OF wl(1)] by auto
+          then have "w' \<noteq> w" using wl(4) by auto
+          then have pw': "copy_has_processed st r w'" using cp'[OF w'A] p' by simp
+          have old: "latest_processed st r w'"
+            unfolding latest_processed_def using w'A pw' top cp' by auto
+          show ?thesis using C2[OF old] keep_of[of w'] is_stale mx by (auto simp: rep')
+        qed
+      qed
+    qed
+  qed
+  have c3: "copy_version (sys_replicas st' r) d = sys_restored_versions st' d
+            \<and> (\<forall>k \<in> sys_kept_writes st'. wr_id k = d \<longrightarrow>
+                 engine_covers_write (sys_history st') (sys_replicas st' r) k)"
+    if none: "\<forall>w'' \<in> sys_accepted_writes st'. wr_id w'' = d \<longrightarrow> \<not> copy_has_processed st' r w''"
+    for d
+  proof -
+    have dne: "d \<noteq> ?d0" using none wA cp'[OF wA] by (auto simp: A')
+    have none0: "\<forall>w'' \<in> ?A. wr_id w'' = d \<longrightarrow> \<not> copy_has_processed st r w''"
+      using none cp' by (auto simp: A')
+    have old: "copy_version ?e d = sys_restored_versions st d"
+      "\<forall>k \<in> sys_kept_writes st. wr_id k = d \<longrightarrow> engine_covers_write (sys_history st) ?e k"
+      using C3[OF none0] by simp_all
+    have "copy_version ?e' d = copy_version ?e d"
+      by (rule copy_version_cong) (simp_all add: other[OF dne])
+    moreover have "engine_covers_write (sys_history st) ?e' k"
+      if k: "k \<in> sys_kept_writes st" "wr_id k = d" for k
+    proof -
+      have kd: "wr_id k \<noteq> ?d0" using k(2) dne by simp
+      have cov: "engine_covers_write (sys_history st) ?e k" using old(2) k by blast
+      show ?thesis
+        by (rule engine_covers_write_mono[OF cov order_refl other(1)[OF kd] other(2)[OF kd] mx])
+    qed
+    ultimately show ?thesis using old(1) by (simp add: rep' K' R' H')
+  qed
+  have c4: "\<forall>w'' \<in> sys_accepted_writes st'. copy_has_processed st' r w'' \<longrightarrow>
+              (\<forall>w' \<in> earlier_writes (sys_accepted_writes st') w''.
+                 wr_seq_no w' \<le> res_msu (sys_replicas st' r))"
+  proof (intro ballI impI)
+    fix w'' w'
+    assume w'': "w'' \<in> sys_accepted_writes st'" and p: "copy_has_processed st' r w''"
+      and w': "w' \<in> earlier_writes (sys_accepted_writes st') w''"
+    have w''A: "w'' \<in> ?A" using w'' A' by simp
+    have w'E: "w' \<in> earlier_writes ?A w''" using w' A' by simp
+    show "wr_seq_no w' \<le> res_msu (sys_replicas st' r)"
+    proof (cases "w'' = w")
+      case True
+      have w'A: "w' \<in> ?A" "wr_id w' = wr_id w" "wr_seq_no w' < wr_seq_no w"
+        using w'E True by (simp_all add: earlier_writes_def)
+      have le: "wr_seq_no w' \<le> rop_msu rop"
+        by (rule replicated_write_msu_covers_earlier_writes[OF reach rop w'A])
+      have "0 \<le> wr_seq_no w'" using bounds w'A(1) by (simp add: system_seq_no_bounds_ok_def)
+      then have "is_assigned_seq_no (rop_msu rop)" using le by (simp add: is_assigned_seq_no_def)
+      then have "rop_msu rop \<le> res_msu ?e'" by (simp add: msu' advance_msu_raises_to_seq)
+      then show ?thesis using le by (simp add: rep')
+    next
+      case False
+      then have "copy_has_processed st r w''" using cp'[OF w''A] p by simp
+      then have "wr_seq_no w' \<le> res_msu ?e" using C4 w''A w'E by blast
+      then show ?thesis using msu_mono by (simp add: rep')
+    qed
+  qed
+  show ?thesis using c1 c2 c3 c4 by (simp add: line_copy_ok_def)
+qed
+
 end
