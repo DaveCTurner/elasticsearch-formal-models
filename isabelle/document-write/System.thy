@@ -29,6 +29,7 @@ text \<open>
   to its own replication operation (several run at once, as in Java), also
   kept since the last crash. M92: a receipt also carries the primary term and version the
   primary assigned (the write response's \<^verbatim>\<open>_primary_term\<close>, \<^verbatim>\<open>_version\<close>).
+  M107: and its request's refresh policy.
   \<open>sys_restored_versions\<close> is the version each id resolved to right after the
   last crash (none initially).
 
@@ -78,13 +79,15 @@ record write_receipt =
   wr_term :: primary_term
   wr_version :: doc_version
   wr_content :: document_content
+  wr_refresh_policy :: refresh_policy
 
 definition write_receipt_of ::
   "primary_write_request \<Rightarrow> primary_term \<Rightarrow> seq_no \<Rightarrow> doc_version \<Rightarrow> write_receipt"
   where
   "write_receipt_of req pt seq_no ver =
      \<lparr>wr_id = pwr_id req, wr_kind = pwr_kind req, wr_seq_no = seq_no,
-      wr_term = pt, wr_version = ver, wr_content = pwr_content req\<rparr>"
+      wr_term = pt, wr_version = ver, wr_content = pwr_content req,
+      wr_refresh_policy = pwr_refresh_policy req\<rparr>"
 
 record system_state =
   sys_primary :: primary_engine_state
@@ -177,8 +180,9 @@ definition system_set_cs_observer ::
 text \<open>
   The ack of write \<open>w\<close> reads \<open>w\<close>'s own replication operation and the
   primary's after-write action for \<open>w\<close> (M106, FIDELITY_GAPS A7). With no
-  action the ack needs ASYNC: Java's action under ASYNC with no refresh
-  finishes as soon as it runs (\<^verbatim>\<open>TransportWriteAction.java:459-467\<close>).
+  action the ack needs ASYNC and refresh policy NONE (M107, A8): Java's action
+  with neither a sync nor a refresh finishes as soon as it runs
+  (\<^verbatim>\<open>TransportWriteAction.java:416-439\<close>, \<^verbatim>\<open>:459-467\<close>).
 \<close>
 
 definition system_ack_ok :: "system_state \<Rightarrow> write_receipt \<Rightarrow> bool" where
@@ -188,6 +192,7 @@ definition system_ack_ok :: "system_state \<Rightarrow> write_receipt \<Rightarr
       | Some rop \<Rightarrow> replication_may_ack rop) \<and>
      (case sys_primary_after_writes st w of
         None \<Rightarrow> sys_durability st \<noteq> Durability_request
+                \<and> wr_refresh_policy w = Refresh_none
       | Some awa \<Rightarrow> after_write_may_respond awa)"
 
 lemma system_ack_ok_operation:
@@ -1662,6 +1667,18 @@ text \<open>
     Its durability is read when it is built (\<^verbatim>\<open>TransportWriteAction.java:433\<close>).
     A failed sync or refresh fails the response (\<^verbatim>\<open>:442-457\<close>). The action's
     sync syncs the primary's translog up to that location.
+  \<^item> M107 (FIDELITY_GAPS A8): an action needs a refresh when the write's
+    refresh policy is not NONE (\<^verbatim>\<open>TransportWriteAction.java:426\<close>), on the
+    primary and on each replica (\<^verbatim>\<open>:488-498\<close>). The primary's IMMEDIATE refresh
+    is an external refresh (\<^verbatim>\<open>PostWriteRefresh.java:92-94\<close>). Its WAIT_UNTIL
+    refresh waits for a refresh listener on the write's location
+    (\<^verbatim>\<open>:96-102\<close>), which answers once an external refresh covers the
+    location (\<^verbatim>\<open>RefreshListeners.java:132-167\<close>; external listener,
+    \<^verbatim>\<open>IndexShard.java:4281\<close>), or at once while reads are not allowed
+    (\<^verbatim>\<open>IndexShard.java:4998-5020\<close>). The location is assigned when the
+    write is accepted, so it is covered once an external refresh ran after
+    that: \<open>w \<in> sys_refreshed_writes\<close>. The listener list only steers the
+    forced refresh, whose cap \<open>sys_force_refresh_wait_until\<close> leaves free.
   \<^item> M102: the master starts a primary only on a shard-started event at the
     index's current term (\<^verbatim>\<open>ShardStartedTaskExecutor.java:113-133\<close>). The
     shard reports the term it was created with
@@ -2092,6 +2109,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      w \<notin> sys_acked_writes st \<Longrightarrow>
      sys_primary_after_writes st w = None \<Longrightarrow>
      tl_ops (pes_translog (sys_primary st)) loc = Some (receipt_translog_op w) \<Longrightarrow>
+     needs_refresh = (wr_refresh_policy w \<noteq> Refresh_none) \<Longrightarrow>
      system_step st
        (st\<lparr>sys_primary_after_writes := (sys_primary_after_writes st)(w \<mapsto>
              after_write_initial (sys_durability st) (Some loc) needs_refresh
@@ -2123,19 +2141,28 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      system_step st
        (st\<lparr>sys_primary_after_writes :=
              (sys_primary_after_writes st)(w \<mapsto> sync_after_write_fail awa)\<rparr>)"
-| sys_after_write_finish_refresh:
+| sys_after_write_refresh_immediate:
     "sys_primary_after_writes st w = Some awa \<Longrightarrow>
      awa_refresh_pending awa \<Longrightarrow>
      awa_location awa = Some loc \<Longrightarrow>
+     wr_refresh_policy w = Refresh_immediate \<Longrightarrow>
      system_step st
        (st\<lparr>
           sys_primary_after_writes :=
             (sys_primary_after_writes st)(w \<mapsto> after_write_finish_refresh awa),
-          sys_listeners := post_write_refresh policy loc (sys_listeners st),
+          sys_listeners := post_write_refresh Refresh_immediate loc (sys_listeners st),
           sys_refreshed_writes :=
-            (if rls_allowed (sys_listeners st) \<and> policy = Refresh_immediate
+            (if rls_allowed (sys_listeners st)
              then sys_accepted_writes st else sys_refreshed_writes st)
         \<rparr>)"
+| sys_after_write_refresh_wait_until:
+    "sys_primary_after_writes st w = Some awa \<Longrightarrow>
+     awa_refresh_pending awa \<Longrightarrow>
+     wr_refresh_policy w = Refresh_wait_until \<Longrightarrow>
+     (rls_allowed (sys_listeners st) \<longrightarrow> w \<in> sys_refreshed_writes st) \<Longrightarrow>
+     system_step st
+       (st\<lparr>sys_primary_after_writes :=
+             (sys_primary_after_writes st)(w \<mapsto> after_write_finish_refresh awa)\<rparr>)"
 | sys_after_write_refresh_fail:
     "sys_primary_after_writes st w = Some awa \<Longrightarrow>
      awa_refresh_pending awa \<Longrightarrow>
@@ -2164,6 +2191,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      aid \<in> rop_targets rop \<Longrightarrow>
      sys_replica_after_writes st aid w = None \<Longrightarrow>
      aid \<notin> sys_crashed_copies st \<Longrightarrow>
+     needs_refresh = (wr_refresh_policy w \<noteq> Refresh_none) \<Longrightarrow>
      system_step st
        (st\<lparr>sys_replicas := (sys_replicas st)(aid :=
              snd (replica_apply_step (replica_op_of_receipt w) (sys_replicas st aid))),
@@ -3373,19 +3401,19 @@ next
             \<open>auto simp: rls_searcher_force_refresh_for_wait_until\<close>)
   qed
 next
-  case (sys_after_write_finish_refresh w awa loc policy)
+  case (sys_after_write_refresh_immediate w awa loc)
   show ?thesis
-  proof (cases "rls_allowed (sys_listeners st) \<and> policy = Refresh_immediate")
+  proof (cases "rls_allowed (sys_listeners st)")
     case True
     show ?thesis
       by (rule system_search_receipts_refreshed[OF inv])
-         (use sys_after_write_finish_refresh True in
+         (use sys_after_write_refresh_immediate True in
             \<open>simp_all add: rls_searcher_post_write_refresh\<close>)
   next
     case False
     show ?thesis
       by (rule system_search_receipts_same[OF inv])
-         (use sys_after_write_finish_refresh False in
+         (use sys_after_write_refresh_immediate False in
             \<open>auto simp: rls_searcher_post_write_refresh\<close>)
   qed
 next

@@ -574,9 +574,11 @@ proof -
      pwr_auto_id_timestamp = unset_auto_generated_timestamp,
      pwr_is_retry = False, pwr_origin = orig,
      pwr_version_type = Version_internal, pwr_version = versions_match_any,
-     pwr_content = c\<rparr>"
+     pwr_content = c, pwr_refresh_policy = Refresh_none\<rparr>"
   define w where
     "w = write_receipt_of req (Suc t) 0 (primary_assigned_version req primary_engine_initial)"
+  have pol: "wr_refresh_policy w = Refresh_none"
+    by (simp add: w_def write_receipt_of_def req_def)
   obtain s0 where r0: "system_reachable s0" and oc: "one_copy_state p (Suc t) s0"
     using index_created_witness by blast
   note facts = oc[unfolded one_copy_state_def]
@@ -656,7 +658,7 @@ proof -
   with r3 have r4: "system_reachable s4"
     by (rule document_write_system.reachable_step)
   have ack4: "system_ack_ok s4 w"
-    by (simp add: s4_def s3_simps system_ack_ok_def mark_primary_applied_may_ack_iff
+    by (simp add: s4_def s3_simps pol system_ack_ok_def mark_primary_applied_may_ack_iff
                   system_replication_targets_def system_unavailable_in_sync_def
                   replication_operation_initial_def)
   have "system_step s4 s5"
@@ -927,7 +929,7 @@ proof -
      pwr_if_primary_term = None, pwr_auto_id_timestamp = 0,
      pwr_is_retry = False, pwr_origin = orig,
      pwr_version_type = Version_internal, pwr_version = versions_match_any,
-     pwr_content = c\<rparr>"
+     pwr_content = c, pwr_refresh_policy = Refresh_none\<rparr>"
   define w where
     "w = write_receipt_of req t 0 (primary_assigned_version req primary_engine_initial)"
   obtain t0 where t0: "t = Suc t0" using t by (cases t) simp_all
@@ -1188,9 +1190,11 @@ proof -
      pwr_auto_id_timestamp = unset_auto_generated_timestamp,
      pwr_is_retry = False, pwr_origin = orig,
      pwr_version_type = Version_internal, pwr_version = versions_match_any,
-     pwr_content = c\<rparr>"
+     pwr_content = c, pwr_refresh_policy = Refresh_none\<rparr>"
   define v where "v = primary_assigned_version req primary_engine_initial"
   define w where "w = write_receipt_of req (Suc t) 0 v"
+  have pol: "wr_refresh_policy w = Refresh_none"
+    by (simp add: w_def write_receipt_of_def req_def)
   obtain s0 where r0: "system_reachable s0" and oc: "one_copy_state p (Suc t) s0"
     using index_created_witness by blast
   note facts = oc[unfolded one_copy_state_def]
@@ -1285,7 +1289,7 @@ proof -
   with r3 have r4: "system_reachable s4"
     by (rule document_write_system.reachable_step)
   have ack4: "system_ack_ok s4 w"
-    by (simp add: s4_def s3_simps system_ack_ok_def mark_primary_applied_may_ack_iff
+    by (simp add: s4_def s3_simps pol system_ack_ok_def mark_primary_applied_may_ack_iff
                   system_replication_targets_def system_unavailable_in_sync_def
                   replication_operation_initial_def)
   have "system_step s4 s5"
@@ -1520,9 +1524,11 @@ proof -
      pwr_auto_id_timestamp = unset_auto_generated_timestamp,
      pwr_is_retry = False, pwr_origin = Origin_primary,
      pwr_version_type = Version_internal, pwr_version = versions_match_any,
-     pwr_content = c\<rparr>"
+     pwr_content = c, pwr_refresh_policy = Refresh_none\<rparr>"
   define v where "v = primary_assigned_version req primary_engine_initial"
   define w where "w = write_receipt_of req (Suc t) 0 v"
+  have pol: "wr_refresh_policy w = Refresh_none"
+    by (simp add: w_def write_receipt_of_def req_def)
   obtain s0 where r0: "system_reachable s0" and oc: "one_copy_state p (Suc t) s0"
     using index_created_witness by blast
   note facts = oc[unfolded one_copy_state_def]
@@ -1617,7 +1623,7 @@ proof -
   with r3 have r4: "system_reachable s4"
     by (rule document_write_system.reachable_step)
   have ack4: "system_ack_ok s4 w"
-    by (simp add: s4_def s3_simps system_ack_ok_def mark_primary_applied_may_ack_iff
+    by (simp add: s4_def s3_simps pol system_ack_ok_def mark_primary_applied_may_ack_iff
                   system_replication_targets_def system_unavailable_in_sync_def
                   replication_operation_initial_def)
   have "system_step s4 s5"
@@ -1933,7 +1939,7 @@ proof -
      pwr_auto_id_timestamp = unset_auto_generated_timestamp,
      pwr_is_retry = False, pwr_origin = Origin_primary,
      pwr_version_type = Version_internal, pwr_version = versions_match_any,
-     pwr_content = c2\<rparr>"
+     pwr_content = c2, pwr_refresh_policy = Refresh_none\<rparr>"
   define s8 where "s8 = s7\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s7)\<rparr>"
   have st8: "system_step s7 s8"
     unfolding s8_def
@@ -2502,7 +2508,7 @@ proof -
      pwr_auto_id_timestamp = unset_auto_generated_timestamp,
      pwr_is_retry = False, pwr_origin = Origin_primary,
      pwr_version_type = Version_internal, pwr_version = versions_match_any,
-     pwr_content = c2\<rparr>"
+     pwr_content = c2, pwr_refresh_policy = Refresh_none\<rparr>"
   have req2_fields: "pwr_id req2 = d" "pwr_kind req2 = Primary_index"
     by (simp_all add: req2_def)
   define s8 where "s8 = s7\<lparr>sys_held_doc_ids := insert d (sys_held_doc_ids s7)\<rparr>"
@@ -3311,9 +3317,11 @@ proof -
      pwr_auto_id_timestamp = unset_auto_generated_timestamp,
      pwr_is_retry = False, pwr_origin = orig,
      pwr_version_type = Version_internal, pwr_version = versions_match_any,
-     pwr_content = c\<rparr>"
+     pwr_content = c, pwr_refresh_policy = Refresh_none\<rparr>"
   define w where
     "w = write_receipt_of req t 0 (primary_assigned_version req primary_engine_initial)"
+  have pol: "wr_refresh_policy w = Refresh_none"
+    by (simp add: w_def write_receipt_of_def req_def)
   obtain s4 where r4: "system_reachable s4" and tc4: "two_copy_state p r t s4"
     using a4_recovery_witness(3)[OF pr t] by blast
   note s4_facts = tc4[unfolded two_copy_state_def]
@@ -3459,7 +3467,7 @@ proof -
   have "system_step s8 s8w"
     unfolding s8w_def
     by (rule sys_replica_write[where rop = op8])
-       (simp_all add: s8_simps op8_s8 op8_fields none8)
+       (simp_all add: s8_simps op8_s8 op8_fields none8 pol)
   with r8 have r8w: "system_reachable s8w"
     by (rule document_write_system.reachable_step)
   have s8w_simps:
@@ -3489,7 +3497,7 @@ proof -
   have ack9: "system_ack_ok s9 w"
     using op8_fields(5,6) op9_copies
     by (simp add: system_ack_ok_def s9_def s8w_simps replication_may_ack_iff op9_def
-                  copy_action_pending_def)
+                  copy_action_pending_def pol)
   define s10 where "s10 = s9\<lparr>sys_acked_writes := insert w (sys_acked_writes s9),
                                 sys_ack_history := insert w (sys_ack_history s9)\<rparr>"
   have "system_step s9 s10"
@@ -3546,7 +3554,7 @@ proof -
   have ack10': "system_ack_ok s10' w"
     using op8_fields(5,6) op10'_copies
     by (simp add: system_ack_ok_def s10'_def s9'_def s8_simps replication_may_ack_iff
-                  op10'_def op9'_def copy_action_pending_def)
+                  op10'_def op9'_def copy_action_pending_def pol)
   define s11' where "s11' = s10'\<lparr>sys_acked_writes := insert w (sys_acked_writes s10'),
                                     sys_ack_history := insert w (sys_ack_history s10')\<rparr>"
   have "system_step s10' s11'"
@@ -3615,9 +3623,11 @@ proof -
      pwr_auto_id_timestamp = unset_auto_generated_timestamp,
      pwr_is_retry = False, pwr_origin = orig,
      pwr_version_type = Version_internal, pwr_version = versions_match_any,
-     pwr_content = c\<rparr>"
+     pwr_content = c, pwr_refresh_policy = Refresh_none\<rparr>"
   define w where
     "w = write_receipt_of req t 0 (primary_assigned_version req primary_engine_initial)"
+  have pol: "wr_refresh_policy w = Refresh_none"
+    by (simp add: w_def write_receipt_of_def req_def)
   obtain s4 where r4: "system_reachable s4" and tc4: "two_copy_state p r t s4"
     using a4_recovery_witness(3)[OF pr t] by blast
   note s4_facts = tc4[unfolded two_copy_state_def]
@@ -3736,7 +3746,7 @@ proof -
   have "system_step s8 s8w"
     unfolding s8w_def
     by (rule sys_replica_write[where rop = op8])
-       (simp_all add: s8_simps op8_s8 op8_fields none8)
+       (simp_all add: s8_simps op8_s8 op8_fields none8 pol)
   with r8 have r8w: "system_reachable s8w"
     by (rule document_write_system.reachable_step)
   have s8w_simps:
@@ -3768,7 +3778,7 @@ proof -
   have ack9: "system_ack_ok s9 w"
     using op8_fields(5,6) op9_copies
     by (simp add: system_ack_ok_def s9_def s8w_simps replication_may_ack_iff op9_def
-                  copy_action_pending_def)
+                  copy_action_pending_def pol)
   define s10 where "s10 = s9\<lparr>sys_acked_writes := insert w (sys_acked_writes s9),
                                 sys_ack_history := insert w (sys_ack_history s9)\<rparr>"
   have "system_step s9 s10"
@@ -4012,7 +4022,7 @@ proof -
      pwr_auto_id_timestamp = unset_auto_generated_timestamp,
      pwr_is_retry = False, pwr_origin = orig,
      pwr_version_type = Version_internal, pwr_version = versions_match_any,
-     pwr_content = c2\<rparr>"
+     pwr_content = c2, pwr_refresh_policy = Refresh_none\<rparr>"
   have fresh2: "primary_append_only_fresh req2 (sys_primary s16)"
     by (simp add: primary_append_only_fresh_def req2_def primary_auto_id_step_def
                   plan_auto_id_index_mode_def can_optimize_add_document_def
@@ -4148,11 +4158,13 @@ proof -
      pwr_auto_id_timestamp = unset_auto_generated_timestamp,
      pwr_is_retry = False, pwr_origin = orig,
      pwr_version_type = Version_internal, pwr_version = versions_match_any,
-     pwr_content = c\<rparr>"
+     pwr_content = c, pwr_refresh_policy = Refresh_none\<rparr>"
   have req_fields: "pwr_id req = d" "pwr_kind req = Primary_index" "pwr_content req = c"
     by (simp_all add: req_def)
   define w where
     "w = write_receipt_of req t 0 (primary_assigned_version req primary_engine_initial)"
+  have pol: "wr_refresh_policy w = Refresh_none"
+    by (simp add: w_def write_receipt_of_def req_def)
   define eng where "eng = snd (apply_primary_accept req t primary_engine_initial)"
   have fresh: "primary_append_only_fresh req primary_engine_initial"
     by (simp add: primary_append_only_fresh_def req_def primary_auto_id_step_def
@@ -4277,7 +4289,7 @@ proof -
     "sys_recoveries s6 = Map.empty" "sys_crashed_copies s6 = {}"
     by (simp_all add: s6_def s5_simps acc5 prim5)
   have ack6: "system_ack_ok s6 w"
-    using ack_op6 by (simp add: system_ack_ok_def op6_s6 s6_simps)
+    using ack_op6 by (simp add: system_ack_ok_def op6_s6 s6_simps pol)
   define s7 where "s7 = s6\<lparr>sys_acked_writes := insert w (sys_acked_writes s6),
                               sys_ack_history := insert w (sys_ack_history s6)\<rparr>"
   have "system_step s6 s7"
@@ -4637,7 +4649,7 @@ proof -
      pwr_auto_id_timestamp = unset_auto_generated_timestamp,
      pwr_is_retry = False, pwr_origin = orig,
      pwr_version_type = Version_internal, pwr_version = versions_match_any,
-     pwr_content = c2\<rparr>"
+     pwr_content = c2, pwr_refresh_policy = Refresh_none\<rparr>"
   have fresh2: "primary_append_only_fresh req2 (sys_primary s17)"
     by (simp add: primary_append_only_fresh_def req2_def primary_auto_id_step_def
                   plan_auto_id_index_mode_def can_optimize_add_document_def
@@ -4794,9 +4806,11 @@ proof -
      pwr_auto_id_timestamp = unset_auto_generated_timestamp,
      pwr_is_retry = False, pwr_origin = orig,
      pwr_version_type = Version_internal, pwr_version = versions_match_any,
-     pwr_content = c\<rparr>"
+     pwr_content = c, pwr_refresh_policy = Refresh_none\<rparr>"
   define w where
     "w = write_receipt_of req t 0 (primary_assigned_version req primary_engine_initial)"
+  have pol: "wr_refresh_policy w = Refresh_none"
+    by (simp add: w_def write_receipt_of_def req_def)
   obtain s4 where r4: "system_reachable s4" and tc4: "two_copy_state p r t s4"
     using a4_recovery_witness(3)[OF pr t] by blast
   note s4_facts = tc4[unfolded two_copy_state_def]
@@ -4943,7 +4957,7 @@ proof -
   have "system_step s8 s8w"
     unfolding s8w_def
     by (rule sys_replica_write[where rop = op8])
-       (simp_all add: s8_simps op8_s8 op8_fields none8)
+       (simp_all add: s8_simps op8_s8 op8_fields none8 pol)
   with r8 have r8w: "system_reachable s8w"
     by (rule document_write_system.reachable_step)
   have s8w_simps:
@@ -5046,6 +5060,7 @@ proof -
     show "sys_primary_after_writes s9 w = None" by (simp add: s9_def s8y_simps)
     show "tl_ops (pes_translog (sys_primary s9)) loc_p = Some (receipt_translog_op w)"
       by (rule logged_p)
+    show "False = (wr_refresh_policy w \<noteq> Refresh_none)" by (simp add: pol)
   qed
   with r9 have r10a: "system_reachable s10a"
     by (rule document_write_system.reachable_step)
@@ -5383,9 +5398,11 @@ proof -
      pwr_auto_id_timestamp = unset_auto_generated_timestamp,
      pwr_is_retry = False, pwr_origin = orig,
      pwr_version_type = Version_internal, pwr_version = versions_match_any,
-     pwr_content = c\<rparr>"
+     pwr_content = c, pwr_refresh_policy = Refresh_none\<rparr>"
   define w where
     "w = write_receipt_of req t 0 (primary_assigned_version req primary_engine_initial)"
+  have pol: "wr_refresh_policy w = Refresh_none"
+    by (simp add: w_def write_receipt_of_def req_def)
   obtain s4 where r4: "system_reachable s4" and tc4: "two_copy_state p r t s4"
     using a4_recovery_witness(3)[OF pr t] by blast
   note s4_facts = tc4[unfolded two_copy_state_def]
@@ -5519,7 +5536,7 @@ proof -
   have "system_step s8 s8w"
     unfolding s8w_def
     by (rule sys_replica_write[where rop = op8])
-       (simp_all add: s8_simps op8_s8 op8_fields none8)
+       (simp_all add: s8_simps op8_s8 op8_fields none8 pol)
   with r8 have r8w: "system_reachable s8w"
     by (rule document_write_system.reachable_step)
   have s8w_simps:
@@ -5548,7 +5565,7 @@ proof -
   have ack9: "system_ack_ok s9 w"
     using op8_fields(5,6) op9_copies
     by (simp add: system_ack_ok_def s9_def s8w_simps replication_may_ack_iff op9_def
-                  copy_action_pending_def)
+                  copy_action_pending_def pol)
   define s10 where "s10 = s9\<lparr>sys_acked_writes := insert w (sys_acked_writes s9),
                                 sys_ack_history := insert w (sys_ack_history s9)\<rparr>"
   have "system_step s9 s10"
@@ -5909,7 +5926,10 @@ next
   case (sys_after_write_sync_fail w' awa')
   with aw failed show ?thesis by (cases "w' = w") (auto simp: sync_after_write_fail_def)
 next
-  case (sys_after_write_finish_refresh w' awa' loc policy)
+  case (sys_after_write_refresh_immediate w' awa' loc)
+  with aw failed show ?thesis by (cases "w' = w") (auto simp: after_write_finish_refresh_def)
+next
+  case (sys_after_write_refresh_wait_until w' awa')
   with aw failed show ?thesis by (cases "w' = w") (auto simp: after_write_finish_refresh_def)
 next
   case (sys_after_write_refresh_fail w' awa')

@@ -1,6 +1,6 @@
 theory Primary_Write
   imports Live_Version_Map Local_Checkpoint_Tracker Auto_Id Operation_Origin
-    Lucene Translog Max_Seq_No_Of_Updates
+    Lucene Translog Max_Seq_No_Of_Updates Refresh_Listeners
 begin
 
 section \<open>Primary write path\<close>
@@ -15,6 +15,8 @@ text \<open>
   \<open>Origin_primary\<close> (document failure on primary is not tragic).
   M58: \<^verbatim>\<open>VersionType\<close> / MATCH_* OCC after ifSeqNo/ifPrimaryTerm, matching
   \<^verbatim>\<open>planIndexingAsPrimaryWithVersion\<close>; accept stores \<open>updateVersion\<close>.
+  M107: requests carry their refresh policy (\<^verbatim>\<open>WriteRequest.getRefreshPolicy\<close>).
+  The engine ignores it; the write's after-write actions read it.
 \<close>
 
 datatype primary_write_kind = Primary_index | Primary_delete
@@ -30,6 +32,7 @@ record primary_write_request =
   pwr_version_type :: version_type
   pwr_version :: doc_version
   pwr_content :: document_content
+  pwr_refresh_policy :: refresh_policy
 
 datatype primary_plan_outcome =
     Primary_accept

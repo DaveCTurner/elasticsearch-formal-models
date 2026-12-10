@@ -2694,19 +2694,19 @@ next
             \<open>auto simp: rls_searcher_force_refresh_for_wait_until force_refresh_preserves_allowed\<close>)
   qed
 next
-  case (sys_after_write_finish_refresh w awa loc policy)
+  case (sys_after_write_refresh_immediate w awa loc)
   show ?thesis
-  proof (cases "rls_allowed (sys_listeners st) \<and> policy = Refresh_immediate")
+  proof (cases "rls_allowed (sys_listeners st)")
     case True
     show ?thesis
       by (rule system_kept_search_refreshed[OF inv])
-         (use sys_after_write_finish_refresh True in
+         (use sys_after_write_refresh_immediate True in
             \<open>simp_all add: rls_searcher_post_write_refresh rls_allowed_post_write_refresh\<close>)
   next
     case False
     show ?thesis
       by (rule system_kept_search_same[OF inv])
-         (use sys_after_write_finish_refresh False in
+         (use sys_after_write_refresh_immediate False in
             \<open>auto simp: rls_searcher_post_write_refresh rls_allowed_post_write_refresh\<close>)
   qed
 next
@@ -3153,17 +3153,31 @@ next
       using after_write_may_respond_flags(1)[OF that(2)] sys_after_write_sync_fail by simp
   qed (use sys_after_write_sync_fail in simp_all)
 next
-  case (sys_after_write_finish_refresh w awa loc policy)
+  case (sys_after_write_refresh_immediate w awa loc)
   show ?thesis
-  proof (rule system_primary_after_writes_ok_update[OF inv _ sys_after_write_finish_refresh(2)])
+  proof (rule system_primary_after_writes_ok_update[OF inv _ sys_after_write_refresh_immediate(2)])
     show "primary_write_logged (sys_primary st') w (after_write_finish_refresh awa)"
       if "primary_write_logged (sys_primary st) w awa"
-      using that sys_after_write_finish_refresh
+      using that sys_after_write_refresh_immediate
       by (simp add: primary_write_logged_def after_write_finish_refresh_def)
     show "after_write_may_respond (after_write_finish_refresh awa)"
       if "w \<in> sys_acked_writes st" and "after_write_may_respond awa"
-      using after_write_may_respond_flags(2)[OF that(2)] sys_after_write_finish_refresh by simp
-  qed (use sys_after_write_finish_refresh in simp_all)
+      using after_write_may_respond_flags(2)[OF that(2)] sys_after_write_refresh_immediate
+      by simp
+  qed (use sys_after_write_refresh_immediate in simp_all)
+next
+  case (sys_after_write_refresh_wait_until w awa)
+  show ?thesis
+  proof (rule system_primary_after_writes_ok_update[OF inv _ sys_after_write_refresh_wait_until(2)])
+    show "primary_write_logged (sys_primary st') w (after_write_finish_refresh awa)"
+      if "primary_write_logged (sys_primary st) w awa"
+      using that sys_after_write_refresh_wait_until
+      by (simp add: primary_write_logged_def after_write_finish_refresh_def)
+    show "after_write_may_respond (after_write_finish_refresh awa)"
+      if "w \<in> sys_acked_writes st" and "after_write_may_respond awa"
+      using after_write_may_respond_flags(2)[OF that(2)] sys_after_write_refresh_wait_until
+      by simp
+  qed (use sys_after_write_refresh_wait_until in simp_all)
 next
   case (sys_after_write_refresh_fail w awa)
   show ?thesis
@@ -3292,5 +3306,202 @@ proof -
   with req after_write_may_respond_flags(1,3)[OF may] show ?thesis
     by (auto simp: primary_write_logged_def)
 qed
+
+subsection \<open>Refresh policies (M107, FIDELITY_GAPS A8)\<close>
+
+text \<open>
+  While reads are allowed, a write whose refresh policy is IMMEDIATE or
+  WAIT_UNTIL is refreshed once its primary action has finished its refresh
+  without failing, and so once it is acked. An IMMEDIATE action refreshes the
+  external reader; a WAIT_UNTIL action finishes only once the write is
+  refreshed, or while reads are not allowed. The post-recovery refresh that
+  allows reads refreshes every accepted write. Every engine change drops the
+  actions and the acks.
+\<close>
+
+definition system_refresh_policies_ok :: "system_state \<Rightarrow> bool" where
+  "system_refresh_policies_ok st \<longleftrightarrow>
+     (\<forall>w awa. sys_primary_after_writes st w = Some awa \<longrightarrow>
+        wr_refresh_policy w \<noteq> Refresh_none \<longrightarrow>
+        \<not> awa_refresh_pending awa \<longrightarrow> \<not> awa_refresh_failed awa \<longrightarrow>
+        rls_allowed (sys_listeners st) \<longrightarrow> w \<in> sys_refreshed_writes st)
+     \<and> (\<forall>w \<in> sys_acked_writes st. wr_refresh_policy w \<noteq> Refresh_none \<longrightarrow>
+          rls_allowed (sys_listeners st) \<longrightarrow> w \<in> sys_refreshed_writes st)"
+
+lemma system_refresh_policies_ok_initial:
+  "system_refresh_policies_ok (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_refresh_policies_ok_def system_initial_def)
+
+lemma after_write_may_respond_refresh_done:
+  assumes "after_write_may_respond awa"
+  shows "\<not> awa_refresh_pending awa" and "\<not> awa_refresh_failed awa"
+  using assms
+  by (auto simp: after_write_may_respond_def after_write_pending_count_def split: if_splits)
+
+text \<open>A step that refreshes every accepted write and keeps the actions and the acks.\<close>
+
+lemma system_refresh_policies_ok_refreshed_all:
+  assumes pa: "system_primary_after_writes_ok st"
+    and wr: "system_write_receipts_ok st"
+    and aw: "sys_primary_after_writes st' = sys_primary_after_writes st"
+    and ack: "sys_acked_writes st' = sys_acked_writes st"
+    and refreshed: "sys_refreshed_writes st' = sys_accepted_writes st"
+  shows "system_refresh_policies_ok st'"
+proof -
+  have "w \<in> sys_accepted_writes st" if "sys_primary_after_writes st w = Some awa" for w awa
+    using system_primary_after_writes_okD(1)[OF pa that] .
+  moreover have "sys_acked_writes st \<subseteq> sys_accepted_writes st"
+    using wr by (simp add: system_write_receipts_ok_def)
+  ultimately show ?thesis
+    using aw ack refreshed unfolding system_refresh_policies_ok_def by auto
+qed
+
+lemma system_step_preserves_refresh_policies_ok:
+  assumes inv: "system_refresh_policies_ok st"
+    and pa: "system_primary_after_writes_ok st"
+    and wr: "system_write_receipts_ok st"
+    and step: "system_step st st'"
+  shows "system_refresh_policies_ok st'"
+  using step
+proof (cases rule: system_step.cases)
+  case (sys_after_write_start w loc needs_refresh)
+  then show ?thesis
+    using inv
+    by (auto simp: system_refresh_policies_ok_def after_write_initial_def split: if_splits)
+next
+  case (sys_after_write_finish_core w awa)
+  then show ?thesis
+    using inv
+    by (auto simp: system_refresh_policies_ok_def after_write_finish_core_def split: if_splits)
+next
+  case (sys_after_write_sync w awa loc)
+  then show ?thesis
+    using inv
+    by (auto simp: system_refresh_policies_ok_def sync_after_write_def
+             split: if_splits option.splits)
+next
+  case (sys_after_write_sync_fail w awa)
+  then show ?thesis
+    using inv
+    by (auto simp: system_refresh_policies_ok_def sync_after_write_fail_def split: if_splits)
+next
+  case (sys_after_write_refresh_immediate w awa loc)
+  show ?thesis
+  proof (cases "rls_allowed (sys_listeners st)")
+    case True
+    have acc: "w' \<in> sys_accepted_writes st" if "sys_primary_after_writes st w' = Some b" for w' b
+      using system_primary_after_writes_okD(1)[OF pa that] .
+    have "sys_acked_writes st \<subseteq> sys_accepted_writes st"
+      using wr by (simp add: system_write_receipts_ok_def)
+    with acc True sys_after_write_refresh_immediate show ?thesis
+      by (auto simp: system_refresh_policies_ok_def rls_allowed_post_write_refresh
+               split: if_splits)
+  next
+    case False
+    with sys_after_write_refresh_immediate show ?thesis
+      by (simp add: system_refresh_policies_ok_def rls_allowed_post_write_refresh)
+  qed
+next
+  case (sys_after_write_refresh_wait_until w awa)
+  then show ?thesis
+    using inv
+    by (auto simp: system_refresh_policies_ok_def after_write_finish_refresh_def split: if_splits)
+next
+  case (sys_after_write_refresh_fail w awa)
+  then show ?thesis
+    using inv
+    by (auto simp: system_refresh_policies_ok_def after_write_fail_refresh_def split: if_splits)
+next
+  case (sys_ack_write w)
+  have new: "w \<in> sys_refreshed_writes st"
+    if pol: "wr_refresh_policy w \<noteq> Refresh_none" and al: "rls_allowed (sys_listeners st)"
+  proof (cases "sys_primary_after_writes st w")
+    case None
+    with sys_ack_write(2) pol show ?thesis by (auto simp: system_ack_ok_def)
+  next
+    case (Some awa)
+    with sys_ack_write(2) have "after_write_may_respond awa"
+      by (simp add: system_ack_ok_def split: option.splits)
+    with Some inv pol al show ?thesis
+      using after_write_may_respond_refresh_done[of awa]
+      by (auto simp: system_refresh_policies_ok_def)
+  qed
+  show ?thesis
+    using inv new sys_ack_write(1) by (auto simp: system_refresh_policies_ok_def)
+next
+  case sys_public_shard_refresh
+  show ?thesis
+  proof (cases "rls_allowed (sys_listeners st)")
+    case True
+    show ?thesis
+      by (rule system_refresh_policies_ok_refreshed_all[OF pa wr])
+         (use sys_public_shard_refresh True in simp_all)
+  next
+    case False
+    with inv sys_public_shard_refresh show ?thesis
+      by (simp add: system_refresh_policies_ok_def public_shard_refresh_preserves_allowed)
+  qed
+next
+  case sys_primary_post_recovery
+  show ?thesis
+    by (rule system_refresh_policies_ok_refreshed_all[OF pa wr])
+       (use sys_primary_post_recovery in simp_all)
+next
+  case (sys_force_refresh_wait_until max_listeners)
+  show ?thesis
+  proof (cases "rls_allowed (sys_listeners st)
+                \<and> \<not> length (rls_listeners (sys_listeners st)) < max_listeners")
+    case True
+    show ?thesis
+      by (rule system_refresh_policies_ok_refreshed_all[OF pa wr])
+         (use sys_force_refresh_wait_until True in simp_all)
+  next
+    case False
+    with inv sys_force_refresh_wait_until show ?thesis
+      by (simp add: system_refresh_policies_ok_def force_refresh_preserves_allowed)
+  qed
+next
+  case (sys_primary_write_locked req pt)
+  then show ?thesis
+    using inv
+    by (simp add: system_refresh_policies_ok_def system_apply_primary_write_preserves_after_write
+                  system_apply_primary_write_preserves_receipt_fields
+                  system_apply_primary_write_preserves_allowed)
+next
+  case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+  then have st': "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+    by (metis snd_conv)
+  have "sys_primary_after_writes st' = sys_primary_after_writes st"
+    by (simp add: st' system_apply_replica_permit_def Let_def split: prod.splits)
+  then show ?thesis
+    using inv
+    by (simp add: system_refresh_policies_ok_def st'
+                  system_apply_replica_permit_preserves_receipts
+                  system_apply_replica_permit_preserves_listeners)
+qed (use inv in \<open>simp_all add: system_refresh_policies_ok_def system_set_cs_observer_def
+                               system_hand_over_primary_def system_recover_from_store_def
+                               system_restart_from_store_def
+                               system_complete_relocation_handoff_def\<close>)
+
+lemma system_reachable_refresh_policies_ok:
+  "system_reachable st \<Longrightarrow> system_refresh_policies_ok st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def using system_refresh_policies_ok_initial by auto
+next
+  case (reachable_step state state')
+  then show ?case
+    using system_step_preserves_refresh_policies_ok system_reachable_primary_after_writes_ok
+          system_reachable_write_receipts_ok
+    by blast
+qed
+
+lemma reachable_acked_refresh_policy_refreshed:
+  assumes "system_reachable st" and "w \<in> sys_acked_writes st"
+    and "wr_refresh_policy w \<noteq> Refresh_none" and "rls_allowed (sys_listeners st)"
+  shows "w \<in> sys_refreshed_writes st"
+  using system_reachable_refresh_policies_ok[OF assms(1)] assms(2-4)
+  by (auto simp: system_refresh_policies_ok_def)
 
 end
