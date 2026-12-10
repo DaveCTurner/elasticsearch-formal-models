@@ -5520,4 +5520,102 @@ proof -
   qed
 qed
 
+subsection \<open>A crashed copy can always come back (M105, FIDELITY_GAPS A6)\<close>
+
+text \<open>
+  On a reachable state every store's replay set is finite
+  (\<open>reachable_store_replay_finite\<close>), so the restart needs only its own guards.
+  With no routing primary, no started copy and no acting primary, the master
+  can allocate a crashed in-sync copy as primary from its store
+  (\<^verbatim>\<open>PrimaryShardAllocator\<close>, EXISTING_STORE) and the copy can then restart
+  from it (\<^verbatim>\<open>IndexShard.openEngineAndRecoverFromTranslog\<close>). A copy of its own
+  line keeps every acked write whose operation its store holds.
+\<close>
+
+theorem reachable_restart_enabled:
+  assumes "system_reachable st"
+    and "srv_primary (sys_routing st) = Some aid" and "aid \<in> system_initializing_copies st"
+    and "rt_in_sync (srv_tracker (sys_routing st)) \<noteq> {}" and "sys_primary_aid st = None"
+    and "aid \<in> sys_crashed_copies st"
+  shows "\<exists>st'. system_step st st' \<and> sys_primary_aid st' = Some aid
+           \<and> aid \<notin> sys_crashed_copies st'"
+  by (rule restart_from_store_enabled[OF assms(2-6) reachable_store_replay_finite[OF assms(1)]])
+
+lemma allocate_and_restart_crashed_copy:
+  assumes r: "system_reachable st"
+    and np: "srv_primary (sys_routing st) = None" and ns: "srv_serving (sys_routing st) = {}"
+    and ins: "aid \<in> rt_in_sync (srv_tracker (sys_routing st))"
+    and pn: "sys_primary_aid st = None" and dead: "aid \<in> sys_crashed_copies st"
+  obtains st' st'' where "system_step st st'" and "system_reachable st'"
+    and "system_step st' st''" and "sys_primary_aid st'' = Some aid"
+    and "aid \<in> sys_crashed_copies st'" and "aid \<notin> sys_crashed_copies st''"
+    and "sys_stores st' = sys_stores st" and "sys_own_stores st' = sys_own_stores st"
+    and "sys_ack_history st' = sys_ack_history st"
+proof -
+  let ?st' = "st\<lparr>sys_routing := initialize_existing_primary aid (sys_routing st)\<rparr>"
+  have step: "system_step st ?st'"
+    using np ns ins by (rule sys_master_initialize_existing_primary)
+  have r': "system_reachable ?st'"
+    by (rule document_write_system.reachable_step[OF r step])
+  have rp: "srv_primary (sys_routing ?st') = Some aid"
+    and init: "aid \<in> system_initializing_copies ?st'"
+    using ns ins by (auto simp: system_initializing_copies_def)
+  have isn: "rt_in_sync (srv_tracker (sys_routing ?st')) \<noteq> {}"
+    using ins by auto
+  have pn': "sys_primary_aid ?st' = None" and dead': "aid \<in> sys_crashed_copies ?st'"
+    using pn dead by simp_all
+  obtain st'' where s2: "system_step ?st' st''" and pa: "sys_primary_aid st'' = Some aid"
+    and rv: "aid \<notin> sys_crashed_copies st''"
+    using reachable_restart_enabled[OF r' rp init isn pn' dead'] by blast
+  show ?thesis
+    by (rule that[OF step r' s2 pa dead' rv]) simp_all
+qed
+
+theorem crashed_in_sync_copy_restarts:
+  assumes "system_reachable st"
+    and "srv_primary (sys_routing st) = None" and "srv_serving (sys_routing st) = {}"
+    and "aid \<in> rt_in_sync (srv_tracker (sys_routing st))"
+    and "sys_primary_aid st = None" and "aid \<in> sys_crashed_copies st"
+  shows "\<exists>st' st''. system_step st st' \<and> system_step st' st''
+           \<and> sys_primary_aid st'' = Some aid \<and> aid \<notin> sys_crashed_copies st''"
+  by (rule allocate_and_restart_crashed_copy[OF assms]) blast
+
+theorem crashed_copy_restart_keeps_acks:
+  assumes r: "system_reachable st"
+    and np: "srv_primary (sys_routing st) = None" and ns: "srv_serving (sys_routing st) = {}"
+    and ins: "aid \<in> rt_in_sync (srv_tracker (sys_routing st))"
+    and pn: "sys_primary_aid st = None" and dead: "aid \<in> sys_crashed_copies st"
+    and own: "aid \<in> sys_own_stores st"
+  shows "\<exists>st' st''. system_step st st' \<and> system_step st' st''
+           \<and> sys_primary_aid st'' = Some aid \<and> aid \<notin> sys_crashed_copies st''
+           \<and> (\<forall>w \<in> sys_ack_history st.
+                 store_has_op (sys_stores st aid) (receipt_translog_op w) \<longrightarrow>
+                 w \<in> sys_kept_writes st''
+                 \<and> (\<exists>w' \<in> sys_kept_writes st''. wr_id w' = wr_id w
+                      \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+                      \<and> system_realtime_get st'' (wr_id w) = write_get_result w'))"
+proof -
+  obtain st' st'' where step: "system_step st st'" and r': "system_reachable st'"
+    and step': "system_step st' st''" and pa: "sys_primary_aid st'' = Some aid"
+    and dead': "aid \<in> sys_crashed_copies st'" and revived: "aid \<notin> sys_crashed_copies st''"
+    and stores: "sys_stores st' = sys_stores st" and owns: "sys_own_stores st' = sys_own_stores st"
+    and acks: "sys_ack_history st' = sys_ack_history st"
+    by (rule allocate_and_restart_crashed_copy[OF r np ns ins pn dead])
+  have own': "aid \<in> sys_own_stores st'" using own owns by simp
+  have kept: "w \<in> sys_kept_writes st''
+              \<and> (\<exists>w' \<in> sys_kept_writes st''. wr_id w' = wr_id w
+                   \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+                   \<and> system_realtime_get st'' (wr_id w) = write_get_result w')"
+    if acked: "w \<in> sys_ack_history st"
+      and has: "store_has_op (sys_stores st aid) (receipt_translog_op w)" for w
+  proof -
+    have acked': "w \<in> sys_ack_history st'" using acked acks by simp
+    have has': "store_has_op (sys_stores st' aid) (receipt_translog_op w)" using has stores by simp
+    show ?thesis
+      using restart_keeps_durable_acks[OF r' step' dead' revived own' acked' has'] by blast
+  qed
+  show ?thesis
+    using step step' pa revived kept by blast
+qed
+
 end

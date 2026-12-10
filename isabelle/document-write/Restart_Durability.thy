@@ -2789,4 +2789,178 @@ next
     by blast
 qed
 
+subsection \<open>Finite translogs\<close>
+
+text \<open>
+  M105: every translog of the primary engine, of a replica engine and of a
+  store holds finitely many operations, as a Java translog holds one
+  operation per append (\<^verbatim>\<open>TranslogWriter.add\<close>). A step appends at most one
+  operation; the others copy, sync, filter or reopen a translog. So the
+  operations a restart replays form a finite set on every reachable state.
+\<close>
+
+definition translog_finite :: "translog \<Rightarrow> bool" where
+  "translog_finite tr \<longleftrightarrow> finite (dom (tl_ops tr))"
+
+definition system_translogs_finite :: "system_state \<Rightarrow> bool" where
+  "system_translogs_finite st \<longleftrightarrow>
+     translog_finite (pes_translog (sys_primary st))
+     \<and> (\<forall>aid. translog_finite (res_translog (sys_replicas st aid)))
+     \<and> (\<forall>aid. translog_finite (db_translog (sys_stores st aid)))"
+
+lemma translog_finite_simps [simp]:
+  "translog_finite translog_initial"
+  "translog_finite (translog_sync_up_to loc tr) = translog_finite tr"
+  "translog_finite (translog_reopen tr) = translog_finite tr"
+  "translog_finite (snd (translog_append op n tr)) = translog_finite tr"
+  by (simp_all add: translog_finite_def translog_initial_def translog_sync_up_to_def
+                    translog_append_ops)
+
+lemma translog_finite_durable:
+  assumes "translog_finite tr"
+  shows "translog_finite (translog_durable tr)"
+proof -
+  have "dom (tl_ops (translog_durable tr)) \<subseteq> dom (tl_ops tr)"
+    by (auto simp: translog_durable_def split: if_splits)
+  then show ?thesis using assms finite_subset unfolding translog_finite_def by blast
+qed
+
+lemma translog_finite_fields:
+  "pes_translog primary_engine_initial = translog_initial"
+  "res_translog replica_engine_initial = translog_initial"
+  "db_translog empty_store = translog_initial"
+  "pes_translog (engine_of_replica e) = res_translog e"
+  "res_translog (replica_engine_of_primary pes gcp tr) = tr"
+  "db_translog (primary_commit pes) = translog_durable (pes_translog pes)"
+  by (simp_all add: primary_engine_initial_def replica_engine_initial_def empty_store_def
+                    engine_of_replica_def replica_engine_of_primary_def primary_commit_def
+                    capture_baseline_def)
+
+lemma translog_finite_replica:
+  "translog_finite (res_translog (replica_add_to_translog op e)) = translog_finite (res_translog e)"
+  "translog_finite (res_translog (snd (replica_apply_step op e))) =
+     translog_finite (res_translog e)"
+  "translog_finite (res_translog (replica_sync_translog loc e)) = translog_finite (res_translog e)"
+  by (simp_all add: replica_add_to_translog_def replica_apply_step_translog
+                    replica_sync_translog_def)
+
+lemma system_translogs_finite_initial:
+  "system_translogs_finite (system_initial required initial_gcp term initial_cs)"
+  by (simp add: system_translogs_finite_def system_initial_def translog_finite_fields)
+
+lemma system_step_preserves_translogs_finite:
+  assumes inv: "system_translogs_finite st" and step: "system_step st st'"
+  shows "system_translogs_finite st'"
+proof -
+  have eng: "translog_finite (pes_translog (sys_primary st))"
+    and rep: "\<And>aid. translog_finite (res_translog (sys_replicas st aid))"
+    and sto: "\<And>aid. translog_finite (db_translog (sys_stores st aid))"
+    using inv by (simp_all add: system_translogs_finite_def)
+  note f = translog_finite_fields translog_finite_replica translog_finite_durable
+  show ?thesis
+    using step
+  proof (cases rule: system_step.cases)
+    case (sys_recovery_initiate_tracking aid rr tracker')
+    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def f)
+  next
+    case (sys_start_promotion aid)
+    have "translog_finite (db_translog (closed_primary_stores st q))" for q
+      using sto eng translog_finite_durable
+      by (auto simp: closed_primary_stores_def split: option.split)
+    then show ?thesis
+      using sys_start_promotion rep
+      by (simp add: system_translogs_finite_def system_hand_over_primary_def f)
+  next
+    case (sys_relocation_complete_handoff rel source)
+    then show ?thesis
+      using eng rep sto
+      by (simp add: system_translogs_finite_def system_complete_relocation_handoff_def f)
+  next
+    case (sys_recover_from_store aid)
+    then show ?thesis
+      using rep sto by (simp add: system_translogs_finite_def system_recover_from_store_def f)
+  next
+    case (sys_restart_from_store aid locs)
+    then show ?thesis
+      using rep sto
+      by (simp add: system_translogs_finite_def system_restart_from_store_def f
+                    restarted_primary_fields)
+  next
+    case (sys_primary_flush p loc)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def f)
+  next
+    case (sys_primary_translog_sync loc)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def)
+  next
+    case (sys_after_write_sync awa)
+    then show ?thesis
+      using eng rep sto by (simp add: system_translogs_finite_def split: option.split)
+  next
+    case (sys_crash_primary p)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def f)
+  next
+    case (sys_crash_replica r)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def f)
+  next
+    case (sys_primary_write_locked req pt)
+    then have st': "st' = system_apply_primary_write req pt st" by simp
+    have "translog_finite (pes_translog (sys_primary st'))"
+    proof (cases "primary_write_ok (sys_primary st) req")
+      case True
+      then show ?thesis
+        using eng
+        by (simp add: st' system_apply_primary_write_accept apply_primary_accept_translog)
+    next
+      case False
+      then show ?thesis using eng by (simp add: st' system_apply_primary_write_reject)
+    qed
+    then show ?thesis
+      using rep sto
+      by (simp add: st' system_translogs_finite_def
+                    system_apply_primary_write_preserves_crash_fields)
+  next
+    case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
+    then have "st' = snd (system_apply_replica_permit aid op_term gcp msu_marker st)"
+      by (metis snd_conv)
+    then show ?thesis
+      using eng rep sto
+      by (simp add: system_translogs_finite_def system_apply_replica_permit_def Let_def
+               split: prod.splits)
+  next
+    case (sys_replica_write w rop aid needs_refresh)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def f)
+  next
+    case (sys_replica_translog_sync aid loc)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def f)
+  next
+    case (sys_replica_after_write_sync aid w awa loc)
+    then show ?thesis using eng rep sto by (simp add: system_translogs_finite_def f)
+  qed (use eng rep sto in \<open>simp_all add: system_translogs_finite_def system_set_cs_observer_def
+                                        f\<close>)
+qed
+
+lemma system_reachable_translogs_finite:
+  "system_reachable st \<Longrightarrow> system_translogs_finite st"
+proof (induction rule: document_write_system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case
+    unfolding system_is_initial_def using system_translogs_finite_initial by auto
+next
+  case (reachable_step state state')
+  then show ?case using system_step_preserves_translogs_finite by blast
+qed
+
+lemma reachable_store_replay_finite:
+  assumes "system_reachable st"
+  shows "finite (store_replay_locations (sys_stores st aid))"
+proof -
+  have "finite (dom (tl_ops (db_translog (sys_stores st aid))))"
+    using system_reachable_translogs_finite[OF assms]
+    by (simp add: system_translogs_finite_def translog_finite_def)
+  moreover have "store_replay_locations (sys_stores st aid) \<subseteq>
+                   dom (tl_ops (db_translog (sys_stores st aid)))"
+    by (auto simp: store_replay_locations_def)
+  ultimately show ?thesis using finite_subset by blast
+qed
+
 end
