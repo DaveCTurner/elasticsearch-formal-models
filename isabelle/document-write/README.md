@@ -225,6 +225,10 @@ theorem replicated_write_msu_covers_earlier_writes: (* I1: the MSU a request car
 theorem replicated_write_msu_below_seq_no: (* I2: an MSU below the write's seqno means the document was not live before it — M109 *)
 theorem replica_append_only_has_no_gap: (* a copy appends a write only after every earlier write on its document, with the document not live — M109 *)
 theorem replica_no_append_only_after_later_write: (* a copy that applied a later write on the document does not append the earlier one — M109 *)
+theorem line_copy_covers_processed_writes: (* a copy of the acting primary's line covers every accepted write it processed — M110 *)
+theorem line_copy_covers_acked_writes: (* so it covers every acked write it processed — M110 *)
+theorem line_copy_covers_kept_writes: (* and every write the line kept from before it started — M110 *)
+theorem promoted_copy_in_new_line: (* a copy that takes over is a copy of the line it starts — M110 *)
 ```
 
 ## 5. Assumptions (initial A\*)

@@ -1346,3 +1346,47 @@ O22 records the closure for a second look.
   of the line covers the acked writes it applied, under the line's ghost of
   copies that need no rollback) and M111 (acked writes across such a
   takeover, T1 and T2 across it, A9's closure with its limits).
+
+## D62 — M110's line copies: a ghost set of the copies that agree with the line
+
+(Agent, M110, unattended, D16, D46.)
+
+- The set. D60 planned a ghost of the copies that hold a seqno above the
+  promoted copy's maximum, with the theorem about copies outside it. M110
+  records the complement, strengthened: `sys_line_copies` holds the copies
+  that agree with the acting primary's line. At each line start (a
+  takeover, the empty-store recovery, a restart from the store, the
+  primary's crash) it becomes the copies whose engine processed nothing
+  above the new engine's max seqno, resolves every document to the version
+  the new engine resolves and covers its kept writes (`line_start_ok`).
+  Agreement on versions is added so that, on a document the line has not
+  written, a copy of the line resolves the line's base. No guard reads the
+  set; it only selects the copies the theorems are about.
+- Why not every copy. A copy that processed a seqno above the new engine's
+  max skips the new primary's operation at that seqno
+  (`hasBeenProcessedBefore`); Java rolls it back first
+  (`IndexShard.java:4598-4612`). A copy that lacks an operation the new
+  engine has gets it from the resync (`:768`). Neither is modelled (B9,
+  B10).
+- Who joins mid-line. A peer recovery target joins when tracking starts,
+  where the model copies the primary's engine (D31, B11); a relocation
+  handoff's source joins, since its engine becomes the target's replica
+  entry. Every replica write after that is the line's.
+- Well-formedness. The per-copy invariant needs every engine's version-map
+  and Lucene seqnos at most its max seqno and a version-map delete to hide
+  the Lucene document (`system_engines_ok`), and the line's restored
+  versions and kept writes below its writes (`system_line_base_ok`). Both
+  are reachable invariants, so the theorems assume neither.
+- Coverage shape. Per document, the invariant tracks the latest line write
+  the copy processed (`latest_processed`): the copy resolves its version,
+  and its realtime get and Lucene show it. Coverage of earlier writes
+  follows (`engine_covers_write` allows a later write of the id). On a
+  document with no processed line write, the copy resolves the line's
+  restored version and covers the kept writes.
+- Witness. Leaving a copy out at a takeover needs a third copy: `q`
+  recovers from `p` after `p`'s write, the master fails `p` (and the still
+  initializing `q`, as Java does) and promotes `r`, whose engine lacks the
+  write. `two_copy_state` gained three facts for it: `r` is in the line
+  set, the used allocations are `{p, r}`, and only `r` has a recovery.
+- Split unchanged: M111 proves that a takeover by a copy of the line keeps
+  every acked write, and closes A9 with its limits.

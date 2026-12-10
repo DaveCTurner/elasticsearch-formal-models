@@ -1266,6 +1266,19 @@ actually mutates) unblocks most of the rest.
   the premises. Item (a) is still open: that each copy of the line covers
   the acked writes it applied (M110), and that a takeover by a copy that
   needs no rollback keeps every acked write (M111).
+- Since M110 each copy of the acting primary's line shows the writes it
+  processed. A ghost set, `sys_line_copies`, holds the copies that agreed
+  with the new primary engine when the line started (processed nothing
+  above its max seqno, resolve every document as it does, cover its kept
+  writes) and those that recovered from the line's primary since (D62). On
+  reachable states each of them covers every accepted, and so every acked,
+  write it processed (`line_copy_covers_processed_writes`,
+  `line_copy_covers_acked_writes`) and every kept write
+  (`line_copy_covers_kept_writes`); a copy that takes over is a copy of the
+  line it starts (`promoted_copy_in_new_line`). Copies outside the set need
+  Java's rollback and resync (B9, B10); `a9_line_copies_witness` has one.
+  Item (a) is still open: that a takeover by a copy of the line keeps every
+  acked write (M111).
 
 ### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **OPEN**
 - `sys_primary_write_locked` takes a free `pt`; no `pts_operation`, permit,
