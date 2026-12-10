@@ -63,6 +63,12 @@ text \<open>
   accepted and \<open>sys_ack_history\<close> every ack a client has seen. No step
   removes from them, so they survive crashes, closes and restarts. The sets
   above stay per engine: they restart when another engine takes over.
+
+  M104 (FIDELITY_GAPS A6): \<open>sys_own_stores\<close> are the copies whose store only
+  the copy's own primary engine has written since the copy recovered from an
+  empty store, through its crashes and restarts. \<open>sys_kept_writes\<close> are the
+  history writes whose operations the acting engine read from such a store
+  at its restart. Both are ghost state.
 \<close>
 
 record write_receipt =
@@ -112,6 +118,8 @@ record system_state =
   sys_crashed_copies :: "allocation_id set"
   sys_history :: "write_receipt set"
   sys_ack_history :: "write_receipt set"
+  sys_own_stores :: "allocation_id set"
+  sys_kept_writes :: "write_receipt set"
 
 definition system_initial ::
   "nat \<Rightarrow> seq_no \<Rightarrow> primary_term \<Rightarrow> cluster_state \<Rightarrow> system_state"
@@ -148,7 +156,9 @@ definition system_initial ::
        sys_peer_allocations = {},
        sys_crashed_copies = {},
        sys_history = {},
-       sys_ack_history = {}
+       sys_ack_history = {},
+       sys_own_stores = {},
+       sys_kept_writes = {}
      \<rparr>"
 
 definition system_cs_observer :: "system_state \<Rightarrow> cluster_state_observer" where
@@ -1251,7 +1261,9 @@ definition system_hand_over_primary ::
        sys_refreshed_writes := {},
        sys_restored_versions := primary_current_version (engine_of_replica (sys_replicas st aid)),
        sys_stores := closed_primary_stores st,
-       sys_crashed_copies := closed_primary_copies st
+       sys_crashed_copies := closed_primary_copies st,
+       sys_own_stores := sys_own_stores st - {aid},
+       sys_kept_writes := {}
      \<rparr>"
 
 text \<open>
@@ -1288,7 +1300,9 @@ definition system_recover_from_store :: "allocation_id \<Rightarrow> system_stat
        sys_accepted_writes := {},
        sys_acked_writes := {},
        sys_refreshed_writes := {},
-       sys_restored_versions := Map.empty
+       sys_restored_versions := Map.empty,
+       sys_own_stores := insert aid (sys_own_stores st - set_option (sys_primary_aid st)),
+       sys_kept_writes := {}
      \<rparr>"
 
 text \<open>
@@ -1365,7 +1379,8 @@ definition system_complete_relocation_handoff ::
        sys_permits := operation_permits_initial,
        sys_promotion := None,
        sys_relocation := None,
-       sys_held_doc_ids := {}
+       sys_held_doc_ids := {},
+       sys_own_stores := sys_own_stores st - {source, target}
      \<rparr>"
 
 text \<open>
@@ -1555,7 +1570,32 @@ text \<open>
   (\<^verbatim>\<open>StoreRecovery.java:472\<close>). The copy is live again. The engine's write
   sets restart, as at any change of acting primary; the run's history and ack
   record carry over (M103).
+
+  M104: the engine's searchers open on its Lucene store when the engine opens
+  (\<^verbatim>\<open>InternalEngine.java:329\<close>, \<^verbatim>\<open>:856-864\<close>), so the listeners' searcher holds
+  the restarted Lucene store and shows nothing until the post-recovery
+  refresh. When the store is of the copy's own line, the history writes whose
+  operations are in its translog become the engine's kept writes.
 \<close>
+
+definition receipt_translog_op :: "write_receipt \<Rightarrow> translog_operation" where
+  "receipt_translog_op w = translog_op_of_replica_op (replica_op_of_receipt w)"
+
+definition store_has_op :: "durable_baseline \<Rightarrow> translog_operation \<Rightarrow> bool" where
+  "store_has_op db op \<longleftrightarrow> (\<exists>loc. tl_ops (db_translog db) loc = Some op)"
+
+definition restart_searcher :: "lucene_store \<Rightarrow> engine_searcher_with_history" where
+  "restart_searcher lu =
+     \<lparr>esh_searcher = \<lparr>es_store = lu, es_external_generation = 0, es_internal_generation = 0\<rparr>,
+      esh_last_change_gen = (\<lambda>_. Some 0)\<rparr>"
+
+definition restart_kept_writes ::
+  "allocation_id \<Rightarrow> system_state \<Rightarrow> write_receipt set"
+  where
+  "restart_kept_writes aid st =
+     (if aid \<in> sys_own_stores st
+      then {w \<in> sys_history st. store_has_op (sys_stores st aid) (receipt_translog_op w)}
+      else {})"
 
 definition system_restart_from_store ::
   "allocation_id \<Rightarrow> translog_location list \<Rightarrow> system_state \<Rightarrow> system_state"
@@ -1572,7 +1612,8 @@ definition system_restart_from_store ::
        sys_relocation := None,
        sys_held_doc_ids := {},
        sys_realtime := realtime_get_initial,
-       sys_listeners := refresh_listeners_initial,
+       sys_listeners := refresh_listeners_initial\<lparr>
+         rls_searcher := restart_searcher (pes_lucene (restarted_primary (sys_stores st aid) locs))\<rparr>,
        sys_msu := msu_initial,
        sys_stores := (sys_stores st)(aid :=
          primary_commit (restarted_primary (sys_stores st aid) locs)),
@@ -1583,7 +1624,8 @@ definition system_restart_from_store ::
        sys_acked_writes := {},
        sys_refreshed_writes := {},
        sys_restored_versions := primary_current_version (restarted_primary (sys_stores st aid) locs),
-       sys_crashed_copies := sys_crashed_copies st - {aid}
+       sys_crashed_copies := sys_crashed_copies st - {aid},
+       sys_kept_writes := restart_kept_writes aid st
      \<rparr>"
 
 text \<open>
@@ -1678,7 +1720,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
            sys_stores := (sys_stores st)(aid :=
              (primary_commit (sys_primary st))\<lparr>
                db_translog := translog_durable (res_translog (sys_replicas st aid))\<rparr>),
-           sys_recoveries := (sys_recoveries st)(aid \<mapsto> rr\<lparr>prc_phase := Recovery_tracked\<rparr>)\<rparr>)"
+           sys_recoveries := (sys_recoveries st)(aid \<mapsto> rr\<lparr>prc_phase := Recovery_tracked\<rparr>),
+           sys_own_stores := sys_own_stores st - {aid}\<rparr>)"
 | sys_recovery_mark_in_sync:
     "sys_recoveries st aid = Some rr \<Longrightarrow>
      prc_phase rr = Recovery_tracked \<Longrightarrow>
@@ -1982,7 +2025,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
           sys_accepted_writes := {},
           sys_acked_writes := {},
           sys_refreshed_writes := {},
-          sys_restored_versions := Map.empty
+          sys_restored_versions := Map.empty,
+          sys_kept_writes := {}
         \<rparr>)"
 | sys_crash_replica:
     "r \<in> sys_used_allocations st \<Longrightarrow>
@@ -3354,9 +3398,8 @@ next
 next
   case (sys_restart_from_store aid locs)
   then show ?thesis
-    using search_receipts_initial
     by (simp add: system_search_receipts_ok_def system_restart_from_store_def
-                  refresh_listeners_initial_def)
+                  search_receipts_ok_def restart_searcher_def)
 qed (simp_all add: system_search_receipts_ok_def system_set_cs_observer_def
                    system_complete_relocation_handoff_def)
 
@@ -5237,7 +5280,8 @@ next
                        (primary_commit (sys_primary st))\<lparr>
                          db_translog := translog_durable (res_translog (sys_replicas st aid))\<rparr>),
                      sys_recoveries := (sys_recoveries st)(aid \<mapsto>
-                       rr\<lparr>prc_phase := Recovery_tracked\<rparr>)\<rparr>"
+                       rr\<lparr>prc_phase := Recovery_tracked\<rparr>),
+                     sys_own_stores := sys_own_stores st - {aid}\<rparr>"
     and it: "initiate_tracking aid (sys_tracker st) = Some tracker'"
     by simp_all
   have accepted: "w \<in> sys_accepted_writes st" if "sys_replications st w = Some rop" for w rop
@@ -7307,9 +7351,6 @@ definition system_durable_store :: "system_state \<Rightarrow> allocation_id \<R
      (if aid \<in> sys_crashed_copies st then sys_stores st aid
       else store_after_crash (sys_stores st aid) (copy_translog st aid))"
 
-definition store_has_op :: "durable_baseline \<Rightarrow> translog_operation \<Rightarrow> bool" where
-  "store_has_op db op \<longleftrightarrow> (\<exists>loc. tl_ops (db_translog db) loc = Some op)"
-
 text \<open>
   The acting primary is live, and only copies the master assigned can have
   crashed, so a copy the master allocates afresh is live.
@@ -7328,6 +7369,8 @@ lemma system_apply_primary_write_preserves_crash_fields:
   "sys_crashed_copies (system_apply_primary_write req pt st) = sys_crashed_copies st"
   "sys_stores (system_apply_primary_write req pt st) = sys_stores st"
   "sys_replicas (system_apply_primary_write req pt st) = sys_replicas st"
+  "sys_own_stores (system_apply_primary_write req pt st) = sys_own_stores st"
+  "sys_kept_writes (system_apply_primary_write req pt st) = sys_kept_writes st"
   by (simp_all add: system_apply_primary_write_def Let_def split: prod.splits)
 
 lemma system_apply_replica_permit_preserves_crash_fields:
@@ -8353,9 +8396,6 @@ text \<open>
   The other steps copy, sync, filter or reopen what a copy holds. A no-op
   names no document.
 \<close>
-
-definition receipt_translog_op :: "write_receipt \<Rightarrow> translog_operation" where
-  "receipt_translog_op w = translog_op_of_replica_op (replica_op_of_receipt w)"
 
 definition version_in_history ::
   "write_receipt set \<Rightarrow> document_id \<Rightarrow> live_version_value \<Rightarrow> bool"

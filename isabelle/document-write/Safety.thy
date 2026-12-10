@@ -1,5 +1,5 @@
 theory Safety
-  imports System Predicates_System Safe_Commit
+  imports System Restart_Durability Predicates_System Safe_Commit
 begin
 
 section \<open>Headline safety theorems\<close>
@@ -1773,7 +1773,8 @@ proof -
       sys_accepted_writes := {},
       sys_acked_writes := {},
       sys_refreshed_writes := {},
-      sys_restored_versions := Map.empty
+      sys_restored_versions := Map.empty,
+      sys_kept_writes := {}
     \<rparr>"
   have st1: "system_step s0 s1"
     unfolding s1_def by (rule sys_crash_primary[OF s0(1)])
@@ -1866,19 +1867,19 @@ proof -
     "sys_terms s4 = primary_terms_initial (Suc (Suc (Suc t)))"
     "sys_tracker s4 = replication_tracker_initial no_ops_performed"
     "sys_promotion s4 = None" "sys_retired_allocations s4 = {}"
-    "sys_listeners s4 = refresh_listeners_initial" "sys_held_doc_ids s4 = {}"
+    "\<not> rls_allowed (sys_listeners s4)" "sys_held_doc_ids s4 = {}"
     "sys_permits s4 = operation_permits_initial" "sys_crashed_copies s4 = {}"
     "0 \<le> lcp_processed_checkpoint (pes_lcp (sys_primary s4))"
     using order_trans[OF lcp4 fill_mono]
     by (simp_all add: s4_def system_restart_from_store_def routing3 s3_simps
-                      restarted_primary_def engine_of_replica_def)
+                      restarted_primary_def engine_of_replica_def refresh_listeners_initial_def)
   text \<open>\<open>p\<close> finishes its recovery, the master starts it and it activates.\<close>
   define s5 where "s5 =
     s4\<lparr>sys_listeners := public_shard_refresh (enable_refresh_listeners (sys_listeners s4)),
         sys_refreshed_writes := sys_accepted_writes s4\<rparr>"
   have st5: "system_step s4 s5"
     unfolding s5_def
-    by (rule sys_primary_post_recovery) (simp add: s4_simps refresh_listeners_initial_def)
+    by (rule sys_primary_post_recovery) (simp add: s4_simps)
   define s6 where "s6 = s5\<lparr>sys_routing := start_replica p (sys_routing s5)\<rparr>"
   have st6: "system_step s5 s6"
     unfolding s6_def
@@ -2314,7 +2315,8 @@ proof -
       sys_accepted_writes := {},
       sys_acked_writes := {},
       sys_refreshed_writes := {},
-      sys_restored_versions := Map.empty
+      sys_restored_versions := Map.empty,
+      sys_kept_writes := {}
     \<rparr>"
   have st1: "system_step s0 s1"
     unfolding s1_def by (rule sys_crash_primary[OF s0(1)])
@@ -2382,16 +2384,17 @@ proof -
     "sys_terms s4 = primary_terms_initial (Suc (Suc (Suc t)))"
     "sys_tracker s4 = replication_tracker_initial no_ops_performed"
     "sys_promotion s4 = None" "sys_retired_allocations s4 = {}"
-    "sys_listeners s4 = refresh_listeners_initial" "sys_held_doc_ids s4 = {}"
+    "\<not> rls_allowed (sys_listeners s4)" "sys_held_doc_ids s4 = {}"
     "sys_permits s4 = operation_permits_initial" "sys_crashed_copies s4 = {}"
-    by (simp_all add: s4_def system_restart_from_store_def routing3 s3_simps)
+    by (simp_all add: s4_def system_restart_from_store_def routing3 s3_simps
+                      refresh_listeners_initial_def)
   text \<open>\<open>p\<close> finishes its recovery, the master starts it and it activates.\<close>
   define s5 where "s5 =
     s4\<lparr>sys_listeners := public_shard_refresh (enable_refresh_listeners (sys_listeners s4)),
         sys_refreshed_writes := sys_accepted_writes s4\<rparr>"
   have st5: "system_step s4 s5"
     unfolding s5_def
-    by (rule sys_primary_post_recovery) (simp add: s4_simps refresh_listeners_initial_def)
+    by (rule sys_primary_post_recovery) (simp add: s4_simps)
   define s6 where "s6 = s5\<lparr>sys_routing := start_replica p (sys_routing s5)\<rparr>"
   have st6: "system_step s5 s6"
     unfolding s6_def
@@ -3031,7 +3034,8 @@ proof -
         sys_stores := (sys_stores s5)(r :=
           (primary_commit (sys_primary s5))\<lparr>
             db_translog := translog_durable (res_translog (sys_replicas s5 r))\<rparr>),
-        sys_recoveries := (sys_recoveries s5)(r \<mapsto> rr0\<lparr>prc_phase := Recovery_tracked\<rparr>)\<rparr>"
+        sys_recoveries := (sys_recoveries s5)(r \<mapsto> rr0\<lparr>prc_phase := Recovery_tracked\<rparr>),
+        sys_own_stores := sys_own_stores s5 - {r}\<rparr>"
   have "system_step s5 s6"
     unfolding s6_def
     by (rule sys_recovery_initiate_tracking[OF _ _ _ _ _ _ _ it])
@@ -4317,7 +4321,8 @@ proof -
          sys_stores := (sys_stores s9s)(q :=
            (primary_commit (sys_primary s9s))\<lparr>
              db_translog := translog_durable (res_translog (sys_replicas s9s q))\<rparr>),
-         sys_recoveries := (sys_recoveries s9s)(q \<mapsto> rq0\<lparr>prc_phase := Recovery_tracked\<rparr>)\<rparr>"
+         sys_recoveries := (sys_recoveries s9s)(q \<mapsto> rq0\<lparr>prc_phase := Recovery_tracked\<rparr>),
+         sys_own_stores := sys_own_stores s9s - {q}\<rparr>"
   have st9t: "system_step s9s s9t"
     unfolding s9t_def
     by (rule sys_recovery_initiate_tracking[OF _ _ _ _ _ _ _ it9])
