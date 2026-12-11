@@ -3091,7 +3091,7 @@ proof -
     unfolding s5_def rr0_def
     by (rule sys_recovery_start)
        (simp_all add: s4_simps routing3 T2_fields rp permit_available_def
-                      operation_permits_initial_def)
+                      operation_permits_initial_def primary_terms_initial_def)
   with r4 have r5: "system_reachable s5"
     by (rule document_write_system.reachable_step)
   have s5_simps: "sys_tracker s5 = T2" "sys_routing s5 = sys_routing s3"
@@ -3281,7 +3281,7 @@ proof -
   have "system_step s9 s10"
     unfolding s10_def
     by (rule sys_master_start_replica[where rr = rr4])
-       (simp_all add: system_initializing_copies_def s9_simps routing3 rp rr4_fields)
+       (simp_all add: system_initializing_copies_def s9_simps routing3 rp pr rr4_fields)
   with r9 have r10: "system_reachable s10"
     by (rule document_write_system.reachable_step)
   have s10_extra: "\<forall>a. a \<noteq> r \<longrightarrow> sys_recoveries s10 a = None"
@@ -3542,7 +3542,10 @@ proof -
     show "r \<in> rt_in_sync (sys_tracker s10)"
       by (simp add: s10_def s9_def s8w_simps s4_facts)
   qed
-  text \<open>Failure: \<open>r\<close> fails, the master removes it, and the write is acked.\<close>
+  text \<open>
+    Failure: \<open>r\<close> fails, the master fails it, the primary completes the
+    request, and the write is acked.
+  \<close>
   define op9' where
     "op9' = op8\<lparr>rop_copies := (rop_copies op8)(r \<mapsto> Copy_fail_shard_pending)\<rparr>"
   have rec9': "record_replica_response r Replica_failure op8 = Some op9'"
@@ -3554,27 +3557,48 @@ proof -
        (simp_all add: op8_s8 rec9')
   with r8 have r9': "system_reachable s9'"
     by (rule document_write_system.reachable_step)
+  have routing9': "sys_routing s9' = sys_routing s4"
+    by (simp add: s9'_def s8_def s7_simps)
+  define cv' where "cv' = cluster_state_value (srv_cluster (sys_routing s9'))"
+  define s9m where "s9m =
+    s9'\<lparr>sys_routing :=
+          fail_and_promote r None (\<lambda>x. Some x) (Cluster_state_success cv') (sys_routing s9')\<rparr>"
+  have "system_step s9' s9m"
+    unfolding s9m_def by (rule sys_fail_shard_copy)
+  with r9' have r9m: "system_reachable s9m"
+    by (rule document_write_system.reachable_step)
+  have routing9m: "r \<notin> rt_in_sync (srv_tracker (sys_routing s9m))"
+    "r \<notin> system_initializing_copies s9m"
+    using pr
+    by (auto simp: s9m_def routing9' cv'_def fail_and_promote_def fail_shard_copy_def
+                   active_primary_fails_def cluster_state_rmw_allowed_def
+                   in_sync_after_removal_def remove_from_in_sync_def copies_failed_with_def
+                   system_initializing_copies_def s4_facts)
   define op10' where
     "op10' = op9'\<lparr>rop_copies := (rop_copies op9')(r \<mapsto> Copy_removed)\<rparr>"
   have fail10': "complete_fail_shard r op9' = Some op10'"
     by (simp add: complete_fail_shard_Some op10'_def op9'_def)
   define s10' where "s10' =
-    s9'\<lparr>
-      sys_replications := (sys_replications s9')(w \<mapsto> op10'),
-      sys_tracker := remove_in_sync r (sys_tracker s9'),
-      sys_retired_allocations := insert r (sys_retired_allocations s9')
+    s9m\<lparr>
+      sys_replications := (sys_replications s9m)(w \<mapsto> op10'),
+      sys_tracker := remove_in_sync r (sys_tracker s9m),
+      sys_retired_allocations := insert r (sys_retired_allocations s9m)
     \<rparr>"
-  have "system_step s9' s10'"
+  have "system_step s9m s10'"
     unfolding s10'_def
-    by (rule sys_replication_complete_fail_shard[where rop = op9'])
-       (simp_all add: s9'_def fail10')
-  with r9' have r10': "system_reachable s10'"
+  proof (rule sys_replication_complete_fail_shard[where rop = op9'])
+    show "sys_replications s9m w = Some op9'" by (simp add: s9m_def s9'_def)
+    show "complete_fail_shard r op9' = Some op10'" by (rule fail10')
+    show "r \<notin> rt_in_sync (srv_tracker (sys_routing s9m))" by (rule routing9m(1))
+    show "r \<notin> system_initializing_copies s9m" by (rule routing9m(2))
+  qed
+  with r9m have r10': "system_reachable s10'"
     by (rule document_write_system.reachable_step)
   have op10'_copies: "rop_copies op10' a = (if a = r then Some Copy_removed else None)" for a
     using op8_fields(4)[of a] by (simp add: op10'_def op9'_def)
   have ack10': "system_ack_ok s10' w"
     using op8_fields(5,6) op10'_copies
-    by (simp add: system_ack_ok_def s10'_def s9'_def s8_simps replication_may_ack_iff
+    by (simp add: system_ack_ok_def s10'_def s9m_def s9'_def s8_simps replication_may_ack_iff
                   op10'_def op9'_def copy_action_pending_def pol)
   define s11' where "s11' = s10'\<lparr>sys_acked_writes := insert w (sys_acked_writes s10'),
                                     sys_ack_history := insert w (sys_ack_history s10')\<rparr>"
@@ -3595,9 +3619,9 @@ proof -
     show "rop_copies op10' r = Some Copy_removed" by (simp add: op10'_def)
     show "\<not> copy_has_processed s11' r w"
       using r_initial_unprocessed
-      by (simp add: copy_has_processed_def s11'_def s10'_def s9'_def s8_simps seq_w)
+      by (simp add: copy_has_processed_def s11'_def s10'_def s9m_def s9'_def s8_simps seq_w)
     show "r \<notin> rt_in_sync (sys_tracker s11')"
-      by (simp add: s11'_def s10'_def s9'_def s8_simps)
+      by (simp add: s11'_def s10'_def s9m_def s9'_def s8_simps)
     show "r \<in> sys_retired_allocations s11'"
       by (simp add: s11'_def s10'_def)
   qed
@@ -3979,6 +4003,15 @@ proof -
       by (simp add: s13_simps)
     show "r \<notin> sys_retired_allocations s13"
       by (simp add: s13_simps)
+    show "rt_in_sync (srv_tracker (sys_routing s13)) - {r} \<subseteq> rt_in_sync (sys_tracker s13)"
+    proof -
+      have "rt_in_sync (srv_tracker (sys_routing s12)) \<subseteq> {r}"
+        using pr active
+        by (auto simp: s12_def cv_def fail_and_promote_def fail_shard_copy_def s10_simps
+                       s4_facts cluster_state_rmw_allowed_def in_sync_after_removal_def
+                       remove_from_in_sync_def copies_failed_with_def)
+      then show ?thesis by (auto simp: s13_simps)
+    qed
     show "bump_terms_under_block (pps_primary_term pps0) (sys_terms s13) (sys_permits s13) =
             Some (primary_terms_initial (Suc t), operation_permits_initial)"
       using bump by (simp add: s13_simps pps0_def primary_promotion_initial_def)
@@ -4706,7 +4739,8 @@ proof -
   define s10 where "s10 = s9\<lparr>sys_recoveries := (sys_recoveries s9)(q \<mapsto> rr0)\<rparr>"
   have "system_step s9 s10"
     unfolding s10_def rr0_def
-    by (rule sys_recovery_start) (simp_all add: s9_simps s4_facts T9_fields qp qr)
+    by (rule sys_recovery_start)
+       (simp_all add: s9_simps s4_facts T9_fields qp qr primary_terms_initial_def)
   with r9 have r10: "system_reachable s10"
     by (rule document_write_system.reachable_step)
   define T11 where "T11 = T9\<lparr>rt_tracked := insert q (rt_tracked T9)\<rparr>"
@@ -5099,7 +5133,7 @@ proof -
     unfolding s9s_def rq0_def
     by (rule sys_recovery_start)
        (simp_all add: s9u_def s9_simps routing9 T9_fields pq[symmetric] permit_available_def
-                      operation_permits_initial_def)
+                      operation_permits_initial_def primary_terms_initial_def)
   from r9u st9s have r9s: "system_reachable s9s"
     by (rule document_write_system.reachable_step)
   have s9s_simps: "sys_tracker s9s = T9" "sys_routing s9s = sys_routing s9"

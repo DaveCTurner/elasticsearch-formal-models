@@ -40,7 +40,8 @@ text \<open>
   Each shard copy has its own replica engine (\<open>sys_replicas\<close>, by allocation
   id). \<open>sys_retired_allocations\<close> are the copies the master failed or marked
   stale for a replication operation; allocation ids are never reused, so such a
-  copy never becomes in-sync again.
+  copy never becomes in-sync again. Since M111 the primary retires a copy only
+  once the master's routing has it neither in-sync nor initializing.
 
   M94: \<open>sys_primary_aid\<close> is the copy acting as primary, whose engine is
   \<open>sys_primary\<close> and whose node state is \<open>sys_tracker\<close>, \<open>sys_terms\<close>,
@@ -1799,6 +1800,29 @@ text \<open>
     (\<^verbatim>\<open>IndicesClusterStateService.java:1664-1678\<close>), which the model reads as the
     shard's pending term. So the master does not start an older shard of an
     allocation id that it has initialized again.
+  \<^item> M111 (FIDELITY_GAPS A9), four premises in Java's order:
+    \<^item> A fail-shard or mark-stale request completes only once the master has
+      the copy neither in-sync nor initializing. The master fails the copy
+      (and marks it stale) or removes it from the in-sync set, and answers
+      after it applied that (\<^verbatim>\<open>ShardFailedTaskExecutor.java:83-148\<close>); the
+      primary goes on only on that answer (\<^verbatim>\<open>ReplicationOperation.java:242-246\<close>,
+      \<^verbatim>\<open>:332-337\<close>). The master's term check (\<^verbatim>\<open>:83-107\<close>) is not
+      modelled, which leaves a superset of Java's runs.
+    \<^item> Primary mode activates only once the tracker's in-sync set holds every
+      copy the master has in-sync, other than the copy itself:
+      \<^verbatim>\<open>IndexShard.updateShardState\<close> applies the master's in-sync set
+      (\<^verbatim>\<open>IndexShard.java:634-636\<close>) before it activates primary mode for a
+      started primary (\<^verbatim>\<open>:686\<close>) or in the promotion's term bump (\<^verbatim>\<open>:743\<close>).
+    \<^item> The master starts the routing's primary only as a primary
+      (\<open>sys_master_start_primary\<close>), at the current term
+      (\<^verbatim>\<open>ShardStartedTaskExecutor.java:113-136\<close>), never through a peer
+      recovery's start.
+    \<^item> A peer recovery starts only from a source at the routing's term. The
+      source is an active primary (\<^verbatim>\<open>PeerRecoverySourceService.java:186-189\<close>)
+      whose tracker knows the target from the master
+      (\<^verbatim>\<open>ReplicationTracker.initiateTracking\<close>), so it applied the routing
+      that initialized the target, and with it that routing's term
+      (\<^verbatim>\<open>IndexShard.java:682-727\<close>).
 \<close>
 
 inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool" where
@@ -1837,6 +1861,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      source \<in> srv_serving (sys_routing st) \<Longrightarrow>
      sys_primary_aid st = Some source \<Longrightarrow>
      rt_primary_mode (sys_tracker st) \<Longrightarrow>
+     pts_pending (sys_terms st) = srv_primary_term (sys_routing st) \<Longrightarrow>
      permit_available (sys_permits st) \<Longrightarrow>
      rt_local_checkpoints (sys_tracker st) aid \<noteq> None \<Longrightarrow>
      aid \<noteq> source \<Longrightarrow>
@@ -1903,6 +1928,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_master_start_replica:
     "aid \<in> system_initializing_copies st \<Longrightarrow>
      srv_relocation_target (sys_routing st) \<noteq> Some aid \<Longrightarrow>
+     srv_primary (sys_routing st) \<noteq> Some aid \<Longrightarrow>
      sys_recoveries st aid = Some rr \<Longrightarrow>
      prc_phase rr = Recovery_done \<Longrightarrow>
      system_step st (st\<lparr>sys_routing := start_replica aid (sys_routing st)\<rparr>)"
@@ -1926,6 +1952,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      pps_phase pps = Promotion_idle \<Longrightarrow>
      sys_primary_aid st = Some aid \<Longrightarrow>
      aid \<notin> sys_retired_allocations st \<Longrightarrow>
+     rt_in_sync (srv_tracker (sys_routing st)) - {aid} \<subseteq> rt_in_sync (sys_tracker st) \<Longrightarrow>
      bump_terms_under_block (pps_primary_term pps) (sys_terms st) (sys_permits st) =
        Some (terms', permits') \<Longrightarrow>
      activate_primary_mode aid (lcp_processed_checkpoint (pes_lcp (sys_primary st)))
@@ -2366,6 +2393,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_replication_complete_mark_stale:
     "sys_replications st w = Some rop \<Longrightarrow>
      complete_mark_stale aid rop = Some rop' \<Longrightarrow>
+     aid \<notin> rt_in_sync (srv_tracker (sys_routing st)) \<Longrightarrow>
+     aid \<notin> system_initializing_copies st \<Longrightarrow>
      system_step st
        (st\<lparr>
           sys_replications := (sys_replications st)(w \<mapsto> rop'),
@@ -2375,6 +2404,8 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_replication_complete_fail_shard:
     "sys_replications st w = Some rop \<Longrightarrow>
      complete_fail_shard aid rop = Some rop' \<Longrightarrow>
+     aid \<notin> rt_in_sync (srv_tracker (sys_routing st)) \<Longrightarrow>
+     aid \<notin> system_initializing_copies st \<Longrightarrow>
      system_step st
        (st\<lparr>
           sys_replications := (sys_replications st)(w \<mapsto> rop'),
@@ -2385,6 +2416,7 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
     "activate_primary_mode primary_aid local_checkpoint (sys_tracker st) =
        Some tracker' \<Longrightarrow>
      primary_aid \<notin> sys_retired_allocations st \<Longrightarrow>
+     rt_in_sync (srv_tracker (sys_routing st)) - {primary_aid} \<subseteq> rt_in_sync (sys_tracker st) \<Longrightarrow>
      local_checkpoint = lcp_processed_checkpoint (pes_lcp (sys_primary st)) \<Longrightarrow>
      srv_primary (sys_routing st) = Some primary_aid \<Longrightarrow>
      primary_aid \<in> srv_serving (sys_routing st) \<Longrightarrow>
