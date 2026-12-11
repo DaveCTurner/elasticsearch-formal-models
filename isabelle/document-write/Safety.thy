@@ -1,6 +1,6 @@
 theory Safety
-  imports System Restart_Durability Failover Line_Copies Started_Copies Predicates_System
-    Safe_Commit
+  imports System Restart_Durability Failover Line_Copies Started_Copies Acked_Copies
+    Predicates_System Safe_Commit
 begin
 
 section \<open>Headline safety theorems\<close>
@@ -3659,7 +3659,9 @@ text \<open>
   activates primary mode for \<open>r\<close>. The promoted engine serves the acked write
   by realtime get, keeps it as a kept write (M108), and accepts a write
   conditional on that write's seqno and term, at term \<open>t + 1\<close> and the next
-  seqno.
+  seqno. Part 4 is the state before the takeover, with the premises of
+  \<open>takeover_keeps_acked_writes\<close> (M112); part 5 refreshes the new primary,
+  after which a search shows the acked write.
 \<close>
 
 lemma a4_failover_witness:
@@ -3688,6 +3690,15 @@ lemma a4_failover_witness:
            \<and> r \<in> sys_line_copies s_ack \<and> copy_has_processed s_ack r w
            \<and> system_step\<^sup>*\<^sup>* s_ack st \<and> system_reachable st
            \<and> w \<in> sys_kept_writes st \<and> r \<in> sys_line_copies st"
+    and "\<exists>st w. system_reachable st \<and> w \<in> sys_acked_writes st
+           \<and> r \<in> srv_serving (sys_routing st) \<and> sys_primary_aid st \<noteq> Some r
+           \<and> r \<in> sys_line_copies st \<and> system_step st (system_hand_over_primary r st)"
+    and "\<exists>s_ack w st. system_reachable s_ack \<and> w \<in> sys_acked_writes s_ack
+           \<and> wr_id w = d \<and> wr_content w = c
+           \<and> system_step\<^sup>*\<^sup>* s_ack st \<and> system_reachable st
+           \<and> sys_primary_aid st = Some r \<and> p \<in> srv_failed (sys_routing st)
+           \<and> w \<in> sys_kept_writes st \<and> searcher_refreshed (rls_searcher (sys_listeners st))
+           \<and> system_search_get st d = Some c"
 proof -
   define req where "req =
     \<lparr>pwr_id = d, pwr_kind = Primary_index, pwr_if_seq_no = None,
@@ -4237,6 +4248,81 @@ proof -
     show "w \<in> sys_kept_writes s14" by (rule kept14)
     show "r \<in> sys_line_copies s14"
       using promoted_copy_in_new_line[OF r12, of r] by (simp add: s14_def s13_def)
+  qed
+  show "\<exists>st w. system_reachable st \<and> w \<in> sys_acked_writes st
+          \<and> r \<in> srv_serving (sys_routing st) \<and> sys_primary_aid st \<noteq> Some r
+          \<and> r \<in> sys_line_copies st \<and> system_step st (system_hand_over_primary r st)"
+  proof (intro exI conjI)
+    show "system_reachable s12" by (rule r12)
+    show "w \<in> sys_acked_writes s12" by (simp add: s12_def s10_def)
+    show "r \<in> srv_serving (sys_routing s12)" by (rule routing12(4))
+    show "sys_primary_aid s12 \<noteq> Some r" using pr by (simp add: s12_simps)
+    show "r \<in> sys_line_copies s12"
+      by (simp add: s12_def s10_def s9_def s8w_def s8_def s7_def s6_def s5_def s4_facts)
+    show "system_step s12 (system_hand_over_primary r s12)" using st13 by (simp add: s13_def)
+  qed
+  text \<open>The new primary refreshes; a search then shows the acked write.\<close>
+  have wf14: "wr_id w = d" "wr_seq_no w = 0" "wr_content w = c" "wr_kind w = Primary_index"
+    by (simp_all add: w_def write_receipt_of_def req_def)
+  define s14r where "s14r =
+    s14\<lparr>sys_listeners := public_shard_refresh (sys_listeners s14),
+        sys_refreshed_writes :=
+          (if rls_allowed (sys_listeners s14) then sys_accepted_writes s14
+           else sys_refreshed_writes s14)\<rparr>"
+  have st14r: "system_step s14 s14r"
+    unfolding s14r_def by (rule sys_public_shard_refresh)
+  from r14 st14r have r14r: "system_reachable s14r"
+    by (rule document_write_system.reachable_step)
+  have allowed14: "rls_allowed (sys_listeners s14)"
+    by (simp add: s14_def s13_def system_hand_over_primary_def)
+  have ref14r: "searcher_refreshed (rls_searcher (sys_listeners s14r))"
+    using allowed14 by (simp add: s14r_def rls_searcher_public_shard_refresh)
+  have acc14r: "sys_accepted_writes s14r = {}"
+    by (simp add: s14r_def s14_def s13_def system_hand_over_primary_def)
+  have w14r: "w \<in> sys_kept_writes s14r"
+    using kept14 by (simp add: s14r_def)
+  have seq14r: "wr_seq_no w' \<le> 0" if "w' \<in> sys_kept_writes s14r" for w'
+  proof -
+    from that have "engine_covers_write (sys_history s12) eng w'"
+      by (simp add: s14r_def s14_def s13_def system_hand_over_primary_def
+                    takeover_kept_writes_def s12_simps)
+    then show ?thesis using eng_lcp(2) by (auto simp: engine_covers_write_def)
+  qed
+  have nsup: "\<not> receipt_superseded (sys_kept_writes s14r \<union> sys_accepted_writes s14r) w"
+  proof
+    assume "receipt_superseded (sys_kept_writes s14r \<union> sys_accepted_writes s14r) w"
+    then obtain w' where w': "w' \<in> sys_kept_writes s14r" and lt: "wr_seq_no w < wr_seq_no w'"
+      using acc14r by (auto simp: receipt_superseded_def)
+    from seq14r[OF w'] lt wf14(2) show False by simp
+  qed
+  have "w \<in> {w \<in> sys_kept_writes s14r. searcher_refreshed (rls_searcher (sys_listeners s14r))}
+            \<union> sys_refreshed_writes s14r"
+    using w14r ref14r by simp
+  with system_reachable_kept_search_ok[OF r14r]
+  have "receipt_superseded (sys_kept_writes s14r \<union> sys_accepted_writes s14r) w
+        \<or> engine_visible_in_scope (rls_searcher (sys_listeners s14r)) Searcher_external (wr_id w) =
+            write_search_result w"
+    unfolding system_kept_search_ok_def search_receipts_ok_def by blast
+  with nsup have search14r: "system_search_get s14r d = Some c"
+    by (simp add: system_search_get_def wf14 write_search_result_def)
+  show "\<exists>s_ack w st. system_reachable s_ack \<and> w \<in> sys_acked_writes s_ack
+          \<and> wr_id w = d \<and> wr_content w = c
+          \<and> system_step\<^sup>*\<^sup>* s_ack st \<and> system_reachable st
+          \<and> sys_primary_aid st = Some r \<and> p \<in> srv_failed (sys_routing st)
+          \<and> w \<in> sys_kept_writes st \<and> searcher_refreshed (rls_searcher (sys_listeners st))
+          \<and> system_search_get st d = Some c"
+  proof (intro exI conjI)
+    show "system_reachable s10" by (rule r10)
+    show "w \<in> sys_acked_writes s10" by (simp add: s10_def)
+    show "wr_id w = d" by (rule wf14(1))
+    show "wr_content w = c" by (rule wf14(3))
+    show "system_step\<^sup>*\<^sup>* s10 s14r" using steps st14r by (rule rtranclp.rtrancl_into_rtrancl)
+    show "system_reachable s14r" by (rule r14r)
+    show "sys_primary_aid s14r = Some r" by (simp add: s14r_def s14_def s13_simps)
+    show "p \<in> srv_failed (sys_routing s14r)" by (simp add: s14r_def s14_def s13_simps routing12)
+    show "w \<in> sys_kept_writes s14r" by (rule w14r)
+    show "searcher_refreshed (rls_searcher (sys_listeners s14r))" by (rule ref14r)
+    show "system_search_get s14r d = Some c" by (rule search14r)
   qed
 qed
 
@@ -6167,6 +6253,37 @@ theorem takeover_keeps_covered_writes:
 proof -
   show kept: "w \<in> sys_kept_writes st'"
     using st' h cov by (simp add: system_hand_over_primary_def takeover_kept_writes_def)
+  have r': "system_reachable st'" using r step by (rule document_write_system.reachable_step)
+  have "sys_accepted_writes st' = {}" using st' by (simp add: system_hand_over_primary_def)
+  then show "\<exists>w' \<in> sys_kept_writes st'. wr_id w' = wr_id w
+           \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+           \<and> system_realtime_get st' (wr_id w) = write_get_result w'"
+    using kept_write_realtime_visible[OF r' kept] by simp
+qed
+
+text \<open>
+  M112 (FIDELITY_GAPS A9): a takeover by a started copy of the acting
+  primary's line keeps every acked write and every kept write
+  (\<open>takeover_keeps_acked_writes\<close>). A realtime get on the new primary returns
+  each of them or a later write of its id that the takeover also kept. The
+  takeover keeps them as kept writes, which stay until the next line starts;
+  once the new primary has refreshed, a search shows each of them unless a
+  later kept or accepted write supersedes it (\<open>kept_write_search_visible\<close>).
+\<close>
+
+theorem takeover_acked_writes_visible:
+  assumes r: "system_reachable st" and step: "system_step st st'"
+    and st': "st' = system_hand_over_primary aid st"
+    and serving: "aid \<in> srv_serving (sys_routing st)" and other: "sys_primary_aid st \<noteq> Some aid"
+    and line: "aid \<in> sys_line_copies st"
+    and w: "w \<in> sys_acked_writes st \<union> sys_kept_writes st"
+  shows "w \<in> sys_kept_writes st'"
+    and "\<exists>w' \<in> sys_kept_writes st'. wr_id w' = wr_id w
+           \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+           \<and> system_realtime_get st' (wr_id w) = write_get_result w'"
+proof -
+  show kept: "w \<in> sys_kept_writes st'"
+    using takeover_keeps_acked_writes[OF r serving other line] w st' by blast
   have r': "system_reachable st'" using r step by (rule document_write_system.reachable_step)
   have "sys_accepted_writes st' = {}" using st' by (simp add: system_hand_over_primary_def)
   then show "\<exists>w' \<in> sys_kept_writes st'. wr_id w' = wr_id w

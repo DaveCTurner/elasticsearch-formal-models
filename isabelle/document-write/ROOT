@@ -42,5 +42,6 @@ session Elasticsearch_Document_Write = HOL +
     "Failover"
     "Line_Copies"
     "Started_Copies"
+    "Acked_Copies"
     "Predicates_System"
     "Safety"
