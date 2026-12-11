@@ -1,5 +1,6 @@
 theory Safety
-  imports System Restart_Durability Failover Line_Copies Predicates_System Safe_Commit
+  imports System Restart_Durability Failover Line_Copies Started_Copies Predicates_System
+    Safe_Commit
 begin
 
 section \<open>Headline safety theorems\<close>

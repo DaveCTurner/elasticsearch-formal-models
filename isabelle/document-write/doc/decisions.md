@@ -1390,3 +1390,49 @@ O22 records the closure for a second look.
   set, the used allocations are `{p, r}`, and only `r` has a recovery.
 - Split unchanged: M111 proves that a takeover by a copy of the line keeps
   every acked write, and closes A9 with its limits.
+
+## D63 — M111: a write reaches every started copy; four of Java's orders become premises
+
+(Agent, M111, unattended, D16, D46.)
+
+- Two holes. Planning M111's takeover theorem showed that a write could skip
+  a started copy, so a takeover by that copy could lose an acked write.
+  (1) A completed fail-shard or mark-stale retired the copy on the primary
+  while the master's routing still had it in-sync, so the master could
+  later promote it. Java's primary goes on only once the master has failed
+  the copy or removed it from the in-sync set
+  (`ShardFailedTaskExecutor.java:83-148`, `ReplicationOperation.java:242-246`,
+  `:332-337`). (2) A promoted copy's tracker could enter primary mode before
+  it applied the master's in-sync set, so its writes skipped the other
+  started copies. Java applies the routing table first
+  (`IndexShard.java:634-636`, before `:686` and `:743`).
+- Four premises, each one of Java's orders: a completion needs the copy
+  neither in the master's in-sync set nor initializing; both activations of
+  primary mode need the tracker's in-sync set to hold the master's, other
+  than the copy itself; the master starts the routing's primary only as a
+  primary (`sys_master_start_primary`, `ShardStartedTaskExecutor.java:113-136`);
+  a peer recovery starts only from a source whose pending term is the
+  routing's term (`PeerRecoverySourceService.java:186-189`: the source is an
+  active primary, which applied the routing that initialized the target at
+  that routing's term, `IndexShard.java:682-727`). The completion premise
+  reads the master's routing directly and has no term check; Java's master
+  rejects a request from an older term (B13), so the model allows more.
+  None of the four blocks a Java run: the tracker reaches the master's
+  in-sync set through `sys_tracker_update_from_master`, whose premise holds
+  because retired copies are out of that set.
+- Invariant (`system_started_copies_ok`, theory `Started_Copies`). Retired
+  copies are neither in the master's in-sync set nor initializing; started
+  copies are assigned; an initializing copy other than the routing's
+  primary has a recovery record only while the acting primary's pending
+  term is the routing's term; in replica mode an acting primary has no such
+  record and nothing is accepted, replicated or acked; in primary mode the
+  tracker tracks every started copy, the acting primary while the master
+  knows it, every such copy whose recovery was finalized, and the
+  relocation target while the master knows it. The third part is what lets
+  a promotion start in replica mode: its pending term is below the routing's,
+  so no recovery record can be one the new primary's tracker lacks.
+- Split. D62's M111 becomes two steps: M111 (this) proves that each write's
+  replication targets every started copy other than the acting primary;
+  M112 proves that every such copy processed every acked write, that a
+  takeover by a copy of the line keeps every acked write, T1 and T2 across
+  it, and closes A9 with its limits.
