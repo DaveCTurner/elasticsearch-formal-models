@@ -2771,18 +2771,23 @@ subsection \<open>A3 — acks follow the sampled replication group (M93)\<close>
 
 text \<open>
   An acked write's operation sampled the in-sync copies other than the primary
-  (\<open>system_step_new_replication_group\<close>). Every one of them that is still
-  in-sync has processed the write: the others were failed or marked stale by
-  the master and retired (\<open>acked_write_replicated_or_removed\<close>).
+  (\<open>system_step_new_replication_group\<close>). Every one of them that the master
+  still lists in-sync has processed the write: the others were failed or
+  marked stale by the master and retired (\<open>acked_write_replicated_or_removed\<close>),
+  and the master never lists a retired copy in-sync again
+  (\<open>retired_copy_never_started\<close>). As in Java, the primary's own tracker may
+  still list such a copy until it applies the master's routing
+  (\<open>a3_replication_witnesses\<close>).
 \<close>
 
 theorem acked_write_on_in_sync_copies:
   assumes "system_reachable st" and "w \<in> sys_acked_writes st"
   shows "\<exists>rop. sys_replications st w = Some rop \<and> replication_may_ack rop
-           \<and> (\<forall>aid \<in> rt_in_sync (sys_tracker st).
+           \<and> (\<forall>aid \<in> rt_in_sync (srv_tracker (sys_routing st)).
                 aid \<in> rop_targets rop \<union> rop_unavailable rop \<longrightarrow>
                 copy_has_processed st aid w)"
-  using acked_write_replicated_or_removed[OF assms] by blast
+  using acked_write_replicated_or_removed[OF assms] retired_copy_never_started[OF assms(1)]
+  by blast
 
 subsection \<open>A4 — primary allocation (M97)\<close>
 
@@ -3064,8 +3069,6 @@ proof -
     show "update_from_master 1 (rt_in_sync (srv_tracker (sys_routing s3)))
             (system_initializing_copies s3) (sys_tracker s3) = Some T2"
       using T2 by (simp add: routing3 init3 s3_simps)
-    show "rt_in_sync (srv_tracker (sys_routing s3)) \<inter> sys_retired_allocations s3 = {}"
-      by (simp add: routing3 s3_simps)
   qed
   with r3 have r4: "system_reachable s4"
     by (rule document_write_system.reachable_step)
@@ -3306,7 +3309,11 @@ text \<open>
   in-sync. After one index write the primary-completion step creates an
   operation whose only target is \<open>r\<close>, and the write cannot be acked yet. It is
   acked after \<open>r\<close> applies it, or after \<open>r\<close> answers with a failure and the
-  master fails it, which removes \<open>r\<close> from the in-sync set.
+  master fails it, which removes \<open>r\<close> from the master's in-sync set and
+  retires it. As in Java, the primary's tracker still lists \<open>r\<close> in-sync after
+  that ack (part 3). The primary drops \<open>r\<close> when it applies the master's
+  routing (part 5; \<^verbatim>\<open>ReplicationTracker.updateFromMaster\<close>,
+  \<^verbatim>\<open>ReplicationTracker.java:1172-1180\<close>).
 \<close>
 
 lemma a3_replication_witnesses:
@@ -3323,12 +3330,20 @@ lemma a3_replication_witnesses:
     and "\<exists>st w rop. system_reachable st \<and> w \<in> sys_acked_writes st
            \<and> sys_replications st w = Some rop \<and> rop_targets rop = {r}
            \<and> rop_copies rop r = Some Copy_removed
-           \<and> \<not> copy_has_processed st r w \<and> r \<notin> rt_in_sync (sys_tracker st)
+           \<and> \<not> copy_has_processed st r w
+           \<and> r \<notin> rt_in_sync (srv_tracker (sys_routing st))
+           \<and> r \<in> rt_in_sync (sys_tracker st)
            \<and> r \<in> sys_retired_allocations st"
     and "\<exists>st st' w rop. system_reachable st \<and> system_step st st'
            \<and> sys_replications st w = None \<and> sys_replications st' w = Some rop
            \<and> srv_serving (sys_routing st) = {p, r} \<and> sys_primary_aid st = Some p
            \<and> rt_primary_mode (sys_tracker st) \<and> rop_targets rop = {r}"
+    and "\<exists>st st'. system_reachable st \<and> system_step st st'
+           \<and> r \<in> sys_retired_allocations st \<and> r \<in> rt_in_sync (sys_tracker st)
+           \<and> st' = st\<lparr>sys_tracker := sys_tracker st'\<rparr>
+           \<and> (\<exists>v. update_from_master v (rt_in_sync (srv_tracker (sys_routing st)))
+                    (system_initializing_copies st) (sys_tracker st) = Some (sys_tracker st'))
+           \<and> r \<notin> rt_in_sync (sys_tracker st') \<and> r \<notin> rt_tracked (sys_tracker st')"
 proof -
   define t :: primary_term where "t = 1"
   have t: "0 < t" by (simp add: t_def)
@@ -3595,6 +3610,13 @@ proof -
                    active_primary_fails_def cluster_state_rmw_allowed_def
                    in_sync_after_removal_def remove_from_in_sync_def copies_failed_with_def
                    system_initializing_copies_def s4_facts)
+  have routing9m_sets: "rt_in_sync (srv_tracker (sys_routing s9m)) = {p}"
+    "system_initializing_copies s9m = {}"
+    using pr
+    by (auto simp: s9m_def routing9' cv'_def fail_and_promote_def fail_shard_copy_def
+                   active_primary_fails_def cluster_state_rmw_allowed_def
+                   in_sync_after_removal_def remove_from_in_sync_def copies_failed_with_def
+                   system_initializing_copies_def s4_facts)
   define op10' where
     "op10' = op9'\<lparr>rop_copies := (rop_copies op9')(r \<mapsto> Copy_removed)\<rparr>"
   have fail10': "complete_fail_shard r op9' = Some op10'"
@@ -3602,7 +3624,6 @@ proof -
   define s10' where "s10' =
     s9m\<lparr>
       sys_replications := (sys_replications s9m)(w \<mapsto> op10'),
-      sys_tracker := remove_in_sync r (sys_tracker s9m),
       sys_retired_allocations := insert r (sys_retired_allocations s9m)
     \<rparr>"
   have "system_step s9m s10'"
@@ -3627,10 +3648,18 @@ proof -
     unfolding s11'_def by (rule sys_ack_write[OF ack10'])
   with r10' have r11': "system_reachable s11'"
     by (rule document_write_system.reachable_step)
+  have tracker11': "sys_tracker s11' = sys_tracker s4"
+    by (simp add: s11'_def s10'_def s9m_def s9'_def s8_simps)
+  have routing11': "rt_in_sync (srv_tracker (sys_routing s11')) = {p}"
+    "system_initializing_copies s11' = {}"
+    using routing9m_sets
+    by (simp_all add: s11'_def s10'_def system_initializing_copies_def)
   show "\<exists>st w rop. system_reachable st \<and> w \<in> sys_acked_writes st
           \<and> sys_replications st w = Some rop \<and> rop_targets rop = {r}
           \<and> rop_copies rop r = Some Copy_removed
-          \<and> \<not> copy_has_processed st r w \<and> r \<notin> rt_in_sync (sys_tracker st)
+          \<and> \<not> copy_has_processed st r w
+          \<and> r \<notin> rt_in_sync (srv_tracker (sys_routing st))
+          \<and> r \<in> rt_in_sync (sys_tracker st)
           \<and> r \<in> sys_retired_allocations st"
   proof (intro exI conjI)
     show "system_reachable s11'" by (rule r11')
@@ -3641,10 +3670,51 @@ proof -
     show "\<not> copy_has_processed s11' r w"
       using r_initial_unprocessed
       by (simp add: copy_has_processed_def s11'_def s10'_def s9m_def s9'_def s8_simps seq_w)
-    show "r \<notin> rt_in_sync (sys_tracker s11')"
-      by (simp add: s11'_def s10'_def s9m_def s9'_def s8_simps)
+    show "r \<notin> rt_in_sync (srv_tracker (sys_routing s11'))"
+      using pr by (simp add: routing11')
+    show "r \<in> rt_in_sync (sys_tracker s11')"
+      by (simp add: tracker11' s4_facts)
     show "r \<in> sys_retired_allocations s11'"
       by (simp add: s11'_def s10'_def)
+  qed
+  text \<open>\<open>p\<close> applies the master's routing, which drops \<open>r\<close> from its tracker.\<close>
+  define v12 where "v12 = Suc (rt_applied_cluster_state_version (sys_tracker s4))"
+  have "\<exists>T. update_from_master v12 {p} {} (sys_tracker s4) = Some T"
+    by (simp add: update_from_master_def v12_def master_in_sync_ids_locally_known_def s4_facts
+                  remove_unknown_allocations_def Let_def)
+  then obtain T12 where T12: "update_from_master v12 {p} {} (sys_tracker s4) = Some T12"
+    by blast
+  have T12_fields: "r \<notin> rt_in_sync T12" "r \<notin> rt_tracked T12"
+    using T12 s4_facts pr
+    by (auto simp: update_from_master_def v12_def master_in_sync_ids_locally_known_def
+                   remove_unknown_allocations_def known_allocation_ids_def
+                   add_initializing_ids_primary_def advance_global_checkpoint_def Let_def
+             split: if_splits)
+  define s12' where "s12' = s11'\<lparr>sys_tracker := T12\<rparr>"
+  have st12': "system_step s11' s12'"
+    unfolding s12'_def
+  proof (rule sys_tracker_update_from_master[where version = v12])
+    show "update_from_master v12 (rt_in_sync (srv_tracker (sys_routing s11')))
+            (system_initializing_copies s11') (sys_tracker s11') = Some T12"
+      using T12 by (simp add: routing11' tracker11')
+  qed
+  show "\<exists>st st'. system_reachable st \<and> system_step st st'
+          \<and> r \<in> sys_retired_allocations st \<and> r \<in> rt_in_sync (sys_tracker st)
+          \<and> st' = st\<lparr>sys_tracker := sys_tracker st'\<rparr>
+          \<and> (\<exists>v. update_from_master v (rt_in_sync (srv_tracker (sys_routing st)))
+                   (system_initializing_copies st) (sys_tracker st) = Some (sys_tracker st'))
+          \<and> r \<notin> rt_in_sync (sys_tracker st') \<and> r \<notin> rt_tracked (sys_tracker st')"
+  proof (intro exI conjI)
+    show "system_reachable s11'" by (rule r11')
+    show "system_step s11' s12'" by (rule st12')
+    show "r \<in> sys_retired_allocations s11'" by (simp add: s11'_def s10'_def)
+    show "r \<in> rt_in_sync (sys_tracker s11')" by (simp add: tracker11' s4_facts)
+    show "s12' = s11'\<lparr>sys_tracker := sys_tracker s12'\<rparr>" by (simp add: s12'_def)
+    show "update_from_master v12 (rt_in_sync (srv_tracker (sys_routing s11')))
+            (system_initializing_copies s11') (sys_tracker s11') = Some (sys_tracker s12')"
+      using T12 by (simp add: s12'_def routing11' tracker11')
+    show "r \<notin> rt_in_sync (sys_tracker s12')" by (simp add: s12'_def T12_fields)
+    show "r \<notin> rt_tracked (sys_tracker s12')" by (simp add: s12'_def T12_fields)
   qed
 qed
 
@@ -4827,8 +4897,6 @@ proof -
     show "update_from_master v (rt_in_sync (srv_tracker (sys_routing s8)))
             (system_initializing_copies s8) (sys_tracker s8) = Some T9"
       using T9 by (simp add: in_sync8 init8 s8_simps)
-    show "rt_in_sync (srv_tracker (sys_routing s8)) \<inter> sys_retired_allocations s8 = {}"
-      by (simp add: in_sync8 s8_simps)
   qed
   with r8 have r9: "system_reachable s9"
     by (rule document_write_system.reachable_step)
@@ -5273,8 +5341,6 @@ proof -
     show "update_from_master 1 (rt_in_sync (srv_tracker (sys_routing s9)))
             (system_initializing_copies s9) (sys_tracker s9) = Some T9"
       using T9 by (simp add: routing9 init9 s9_simps)
-    show "rt_in_sync (srv_tracker (sys_routing s9)) \<inter> sys_retired_allocations s9 = {}"
-      by (simp add: routing9 s9_simps)
   qed
   from r9 st9u have r9u: "system_reachable s9u"
     by (rule document_write_system.reachable_step)
@@ -5688,7 +5754,7 @@ lemma a5_replica_durability_witness:
            \<and> sys_replications st w = Some rop \<and> rop_targets rop = {r}
            \<and> rop_copies rop r = Some Copy_replicated
            \<and> replica_holds_durably (sys_replicas st r) (replica_op_of_receipt w)
-           \<and> r \<in> rt_in_sync (sys_tracker st) \<and> sys_primary_aid st \<noteq> Some r
+           \<and> r \<in> rt_in_sync (srv_tracker (sys_routing st)) \<and> sys_primary_aid st \<noteq> Some r
            \<and> r \<notin> sys_crashed_copies st
            \<and> sys_replica_after_writes st r w = Some awa
            \<and> awa_durability awa = Durability_request
@@ -5816,6 +5882,7 @@ proof -
     "sys_primary_after_writes s8 = Map.empty" "sys_durability s8 = Durability_request"
     "sys_acked_writes s8 = {}" "sys_retired_allocations s8 = {}"
     "sys_crashed_copies s8 = {}" "sys_primary_aid s8 = Some p"
+    "sys_routing s8 = sys_routing s4"
     by (simp_all add: s8_def s7_simps)
   have none8: "sys_replica_after_writes s8 r w = None"
   proof -
@@ -5875,6 +5942,7 @@ proof -
     "sys_primary_after_writes s8w = Map.empty" "sys_durability s8w = Durability_request"
     "sys_acked_writes s8w = {}" "sys_retired_allocations s8w = {}"
     "sys_crashed_copies s8w = {}" "sys_primary_aid s8w = Some p"
+    "sys_routing s8w = sys_routing s4"
     by (simp_all add: s8w_def s8_simps awa9_def e9_def)
   have no_ack8w: "\<not> system_ack_ok s8w w"
   proof
@@ -5920,6 +5988,7 @@ proof -
     "sys_primary_after_writes s8y = Map.empty" "sys_durability s8y = Durability_request"
     "sys_acked_writes s8y = {}" "sys_retired_allocations s8y = {}"
     "sys_crashed_copies s8y = {}" "sys_primary_aid s8y = Some p"
+    "sys_routing s8y = sys_routing s4"
     by (simp_all add: s8y_def s8w_simps awa9s_def e9s_def)
   text \<open>\<open>r\<close> answers success.\<close>
   define op9 where "op9 = op8\<lparr>rop_copies := (rop_copies op8)(r \<mapsto> Copy_replicated)\<rparr>"
@@ -6048,6 +6117,7 @@ proof -
     "sys_replica_after_writes s11 r w = Some awa9s" "sys_tracker s11 = sys_tracker s4"
     "sys_primary_aid s11 = Some p" "sys_crashed_copies s11 = {}"
     "sys_primary_after_writes s11 w = Some (sync_after_write (after_write_finish_core awa_p))"
+    "sys_routing s11 = sys_routing s4"
     by (simp_all add: s11_def s10c_def s10b_def s10a_def s9_def s8y_simps)
   have covers: "translog_synced_covers (translog_sync_up_to loc9 (res_translog e9)) loc9"
     using op9_logged by (rule translog_sync_up_to_covers)
@@ -6058,7 +6128,7 @@ proof -
           \<and> sys_replications st w = Some rop \<and> rop_targets rop = {r}
           \<and> rop_copies rop r = Some Copy_replicated
           \<and> replica_holds_durably (sys_replicas st r) (replica_op_of_receipt w)
-          \<and> r \<in> rt_in_sync (sys_tracker st) \<and> sys_primary_aid st \<noteq> Some r
+          \<and> r \<in> rt_in_sync (srv_tracker (sys_routing st)) \<and> sys_primary_aid st \<noteq> Some r
           \<and> r \<notin> sys_crashed_copies st
           \<and> sys_replica_after_writes st r w = Some awa
           \<and> awa_durability awa = Durability_request
@@ -6075,7 +6145,7 @@ proof -
     show "replica_holds_durably (sys_replicas s11 r) (replica_op_of_receipt w)"
       using op9_logged covers
       by (auto simp: replica_holds_durably_def s11_simps e9s_def)
-    show "r \<in> rt_in_sync (sys_tracker s11)" by (simp add: s11_simps s4_facts)
+    show "r \<in> rt_in_sync (srv_tracker (sys_routing s11))" by (simp add: s11_simps s4_facts)
     show "sys_primary_aid s11 \<noteq> Some r" using pr by (simp add: s11_simps)
     show "r \<notin> sys_crashed_copies s11" by (simp add: s11_simps)
     show "sys_replica_after_writes s11 r w = Some awa9s" by (rule s11_simps(5))
@@ -6321,16 +6391,16 @@ qed
 text \<open>
   REQUEST against ASYNC on the replicas. Under REQUEST a replica syncs its
   translog before it answers (\<^verbatim>\<open>TransportWriteAction.AsyncAfterWriteAction\<close>,
-  M100), so an in-sync replica the acked write targeted has the write's
-  operation on disk, and a crash of that replica keeps it in its store.
-  Under ASYNC the replica answers before the sync, and its crash may lose
-  the operation (\<open>a6_async_replica_loss_witness\<close>).
+  M100), so a replica the acked write targeted and the master still lists
+  in-sync has the write's operation on disk, and a crash of that replica
+  keeps it in its store. Under ASYNC the replica answers before the sync,
+  and its crash may lose the operation (\<open>a6_async_replica_loss_witness\<close>).
 \<close>
 
 theorem acked_request_write_durable_in_replica_stores:
   assumes r: "system_reachable st" and acked: "w \<in> sys_acked_writes st"
     and rop: "sys_replications st w = Some rop" and tgt: "aid \<in> rop_targets rop"
-    and insync: "aid \<in> rt_in_sync (sys_tracker st)"
+    and insync: "aid \<in> rt_in_sync (srv_tracker (sys_routing st))"
     and replica: "sys_primary_aid st \<noteq> Some aid" and live: "aid \<notin> sys_crashed_copies st"
   shows "\<exists>awa. sys_replica_after_writes st aid w = Some awa \<and> after_write_may_respond awa
            \<and> (awa_durability awa = Durability_request \<longrightarrow>
@@ -6342,14 +6412,16 @@ proof -
                    \<and> after_write_may_respond awa
                    \<and> (awa_durability awa = Durability_request \<longrightarrow>
                         replica_holds_durably (sys_replicas st aid) (replica_op_of_receipt w)))
-                \<or> (aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st))"
+                \<or> aid \<in> sys_retired_allocations st"
     using acked_write_durable_on_replicas[OF r acked] by blast
   from rop rop' have "rop' = rop" by simp
-  with all tgt insync obtain awa where awa: "sys_replica_after_writes st aid w = Some awa"
+  moreover have "aid \<notin> sys_retired_allocations st"
+    using retired_copy_never_started[OF r] insync by blast
+  ultimately obtain awa where awa: "sys_replica_after_writes st aid w = Some awa"
     and may: "after_write_may_respond awa"
     and dur: "awa_durability awa = Durability_request \<longrightarrow>
                 replica_holds_durably (sys_replicas st aid) (replica_op_of_receipt w)"
-    by blast
+    using all tgt by blast
   have "store_has_op (system_durable_store st aid) (receipt_translog_op w)"
     if "replica_holds_durably (sys_replicas st aid) (replica_op_of_receipt w)"
     using that live replica
@@ -6362,7 +6434,7 @@ qed
 corollary acked_request_write_survives_replica_crash:
   assumes r: "system_reachable st" and acked: "w \<in> sys_acked_writes st"
     and rop: "sys_replications st w = Some rop" and tgt: "aid \<in> rop_targets rop"
-    and insync: "aid \<in> rt_in_sync (sys_tracker st)"
+    and insync: "aid \<in> rt_in_sync (srv_tracker (sys_routing st))"
     and replica: "sys_primary_aid st \<noteq> Some aid" and live: "aid \<notin> sys_crashed_copies st"
     and awa: "sys_replica_after_writes st aid w = Some awa"
     and req: "awa_durability awa = Durability_request"
@@ -6395,7 +6467,7 @@ lemma a6_async_replica_loss_witness:
            \<and> w \<in> sys_acked_writes st
            \<and> sys_replications st w = Some rop \<and> rop_targets rop = {r}
            \<and> rop_copies rop r = Some Copy_replicated
-           \<and> r \<in> rt_in_sync (sys_tracker st) \<and> sys_primary_aid st \<noteq> Some r
+           \<and> r \<in> rt_in_sync (srv_tracker (sys_routing st)) \<and> sys_primary_aid st \<noteq> Some r
            \<and> r \<notin> sys_crashed_copies st
            \<and> sys_replica_after_writes st r w = Some awa
            \<and> awa_durability awa = Durability_async
@@ -6515,6 +6587,7 @@ proof -
     "sys_acked_writes s8 = {}" "sys_retired_allocations s8 = {}"
     "sys_crashed_copies s8 = {}" "sys_primary_aid s8 = Some p"
     "sys_used_allocations s8 = sys_used_allocations s4"
+    "sys_routing s8 = sys_routing s4"
     by (simp_all add: s8_def s7_simps)
   have none8: "sys_replica_after_writes s8 r w = None"
   proof -
@@ -6564,6 +6637,7 @@ proof -
     "sys_acked_writes s8w = {}" "sys_retired_allocations s8w = {}"
     "sys_crashed_copies s8w = {}" "sys_primary_aid s8w = Some p"
     "sys_used_allocations s8w = sys_used_allocations s4"
+    "sys_routing s8w = sys_routing s4"
     by (simp_all add: s8w_def s8_simps awa9_def e9_def)
   text \<open>\<open>r\<close> answers success before any sync.\<close>
   define op9 where "op9 = op8\<lparr>rop_copies := (rop_copies op8)(r \<mapsto> Copy_replicated)\<rparr>"
@@ -6594,6 +6668,7 @@ proof -
     "sys_replica_after_writes s10 r w = Some awa9" "sys_tracker s10 = sys_tracker s4"
     "sys_primary_aid s10 = Some p" "sys_crashed_copies s10 = {}"
     "sys_used_allocations s10 = sys_used_allocations s4"
+    "sys_routing s10 = sys_routing s4"
     by (simp_all add: s10_def s9_def s8w_simps)
   text \<open>\<open>r\<close>'s node crashes.\<close>
   define s11 where "s11 =
@@ -6616,7 +6691,7 @@ proof -
     show "sys_replications s10 w = Some op9" by (rule s10_simps(3))
     show "rop_targets op9 = {r}" by (simp add: op9_def op8_fields)
     show "rop_copies op9 r = Some Copy_replicated" by (simp add: op9_def)
-    show "r \<in> rt_in_sync (sys_tracker s10)" by (simp add: s10_simps s4_facts)
+    show "r \<in> rt_in_sync (srv_tracker (sys_routing s10))" by (simp add: s10_simps s4_facts)
     show "sys_primary_aid s10 \<noteq> Some r" using pr by (simp add: s10_simps)
     show "r \<notin> sys_crashed_copies s10" by (simp add: s10_simps)
     show "sys_replica_after_writes s10 r w = Some awa9" by (rule s10_simps(5))

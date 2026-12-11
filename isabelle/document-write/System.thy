@@ -41,7 +41,9 @@ text \<open>
   id). \<open>sys_retired_allocations\<close> are the copies the master failed or marked
   stale for a replication operation; allocation ids are never reused, so such a
   copy never becomes in-sync again. Since M111 the primary retires a copy only
-  once the master's routing has it neither in-sync nor initializing.
+  once the master's routing has it neither in-sync nor initializing. Since
+  M113 the primary's tracker keeps the copy until it applies that routing
+  (\<^verbatim>\<open>ReplicationTracker.updateFromMaster\<close>, \<^verbatim>\<open>ReplicationTracker.java:1172-1180\<close>).
 
   M94: \<open>sys_primary_aid\<close> is the copy acting as primary, whose engine is
   \<open>sys_primary\<close> and whose node state is \<open>sys_tracker\<close>, \<open>sys_terms\<close>,
@@ -2398,7 +2400,6 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      system_step st
        (st\<lparr>
           sys_replications := (sys_replications st)(w \<mapsto> rop'),
-          sys_tracker := remove_in_sync aid (sys_tracker st),
           sys_retired_allocations := insert aid (sys_retired_allocations st)
         \<rparr>)"
 | sys_replication_complete_fail_shard:
@@ -2409,7 +2410,6 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
      system_step st
        (st\<lparr>
           sys_replications := (sys_replications st)(w \<mapsto> rop'),
-          sys_tracker := remove_in_sync aid (sys_tracker st),
           sys_retired_allocations := insert aid (sys_retired_allocations st)
         \<rparr>)"
 | sys_tracker_activate_primary:
@@ -2432,7 +2432,6 @@ inductive system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> 
 | sys_tracker_update_from_master:
     "update_from_master version (rt_in_sync (srv_tracker (sys_routing st)))
        (system_initializing_copies st) (sys_tracker st) = Some tracker' \<Longrightarrow>
-     rt_in_sync (srv_tracker (sys_routing st)) \<inter> sys_retired_allocations st = {} \<Longrightarrow>
      system_step st (st\<lparr>sys_tracker := tracker'\<rparr>)"
 
 definition system_is_initial :: "system_state \<Rightarrow> bool" where
@@ -2487,7 +2486,6 @@ lemma system_step_tracker_cases:
       "update_local_checkpoint_may_notify aid lcp (sys_tracker st) = Some (sys_tracker st')"
   | (from_master) v I J where
       "update_from_master v I J (sys_tracker st) = Some (sys_tracker st')"
-  | (remove) aid where "sys_tracker st' = remove_in_sync aid (sys_tracker st)"
   | (initiate) aid where "initiate_tracking aid (sys_tracker st) = Some (sys_tracker st')"
   | (mark) aid lcp w where
       "begin_mark_allocation_in_sync aid lcp (sys_tracker st) = Some (sys_tracker st', w)"
@@ -2556,14 +2554,6 @@ next
     by simp
   then show ?thesis by (rule from_master)
 next
-  case (sys_replication_complete_mark_stale w rop aid rop')
-  then have "sys_tracker st' = remove_in_sync aid (sys_tracker st)" by simp
-  then show ?thesis by (rule remove)
-next
-  case (sys_replication_complete_fail_shard w rop aid rop')
-  then have "sys_tracker st' = remove_in_sync aid (sys_tracker st)" by simp
-  then show ?thesis by (rule remove)
-next
   case (sys_recovery_initiate_tracking aid rr tracker')
   then have "initiate_tracking aid (sys_tracker st) = Some (sys_tracker st')" by simp
   then show ?thesis by (rule initiate)
@@ -2622,9 +2612,6 @@ proof -
   next
     case (from_master v I J)
     then show ?thesis using t update_from_master_preserves_tracker_gcp_ok by blast
-  next
-    case (remove aid)
-    then show ?thesis using t remove_in_sync_preserves_tracker_gcp_ok by simp
   next
     case (initiate aid)
     then show ?thesis using t initiate_tracking_preserves_tracker_gcp_ok by blast
@@ -2688,9 +2675,6 @@ proof -
   next
     case (from_master v I J)
     then show ?thesis using t update_from_master_preserves_tracking_ok by blast
-  next
-    case (remove aid)
-    then show ?thesis using t remove_in_sync_preserves_tracking_ok by simp
   next
     case (initiate aid)
     then show ?thesis using t initiate_tracking_preserves_tracking_ok by blast
@@ -4319,7 +4303,9 @@ text \<open>
   the write's primary op completed (\<open>system_step_creates_replication\<close>,
   \<open>system_step_keeps_replication_group\<close>). A copy recorded as replicated has
   processed the write's seqno on its own engine; a copy recorded as removed was
-  failed or marked stale at the master, is retired and is never in-sync again.
+  failed or marked stale at the master and is retired. The master never puts a
+  retired copy back in-sync (\<open>retired_copy_never_started\<close>, M111); the
+  primary's tracker drops it when it applies the master's routing (M113).
   An ack names a write whose operation finished without failure.
 \<close>
 
@@ -4341,8 +4327,7 @@ definition system_replication_ok :: "system_state \<Rightarrow> bool" where
   "system_replication_ok st \<longleftrightarrow>
      (\<forall>w rop. sys_replications st w = Some rop \<longrightarrow> replication_copies_ok st w rop)
      \<and> (\<forall>w \<in> sys_acked_writes st.
-          \<exists>rop. sys_replications st w = Some rop \<and> replication_may_ack rop)
-     \<and> sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
+          \<exists>rop. sys_replications st w = Some rop \<and> replication_may_ack rop)"
 
 lemma replication_copies_ok_mono:
   assumes "replication_copies_ok st w rop"
@@ -4356,13 +4341,12 @@ lemma system_replication_ok_cong:
     and "sys_acked_writes a = sys_acked_writes b"
     and "\<And>aid. res_lcp (sys_replicas a aid) = res_lcp (sys_replicas b aid)"
     and "sys_retired_allocations a = sys_retired_allocations b"
-    and "rt_in_sync (sys_tracker a) = rt_in_sync (sys_tracker b)"
   shows "system_replication_ok a = system_replication_ok b"
 proof -
   have "replication_copies_ok a w rop = replication_copies_ok b w rop" for w rop
     using assms(3,4) by (simp add: replication_copies_ok_def copy_has_processed_def)
   then show ?thesis
-    using assms(1,2,4,5) by (simp add: system_replication_ok_def)
+    using assms(1,2) by (simp add: system_replication_ok_def)
 qed
 
 lemma system_replication_initial:
@@ -4434,7 +4418,6 @@ lemma system_replication_ok_update_op:
                        copy_has_processed st' aid w"
     and removed: "rop_copies rop' aid = Some Copy_removed \<Longrightarrow>
                     aid \<in> sys_retired_allocations st'"
-    and in_sync': "sys_retired_allocations st' \<inter> rt_in_sync (sys_tracker st') = {}"
   shows "system_replication_ok st'"
 proof -
   from inv have ops: "\<And>w0 r. sys_replications st w0 = Some r \<Longrightarrow>
@@ -4472,31 +4455,21 @@ proof -
     with not_acked have "w0 \<noteq> w" by blast
     with acked[OF w0] ops' show ?thesis by simp
   qed
-  from ok' acked_ok in_sync' show ?thesis
+  from ok' acked_ok show ?thesis
     by (auto simp: system_replication_ok_def)
 qed
 
 lemma system_replication_ok_tracker_update:
   assumes inv: "system_replication_ok st"
-    and sub: "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> A"
-    and fresh: "A \<inter> sys_retired_allocations st = {}"
   shows "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
-proof -
-  from inv have "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
-    by (simp add: system_replication_ok_def)
-  with sub fresh have "sys_retired_allocations st \<inter> rt_in_sync tracker' = {}"
-    by blast
-  with inv show ?thesis
-    by (simp add: system_replication_ok_def replication_copies_ok_def
-                  copy_has_processed_def)
-qed
+  using inv by (simp add: system_replication_ok_def replication_copies_ok_def
+                          copy_has_processed_def)
 
 lemma system_replication_ok_processed_mono:
   assumes inv: "system_replication_ok st"
     and ops': "sys_replications st' = sys_replications st"
     and acked': "sys_acked_writes st' = sys_acked_writes st"
     and retired': "sys_retired_allocations st' = sys_retired_allocations st"
-    and in_sync': "rt_in_sync (sys_tracker st') = rt_in_sync (sys_tracker st)"
     and mono: "\<And>a w. copy_has_processed st a w \<Longrightarrow> copy_has_processed st' a w"
   shows "system_replication_ok st'"
 proof -
@@ -4508,7 +4481,7 @@ proof -
       using retired' by simp
     from ok mono ret show ?thesis by (rule replication_copies_ok_mono)
   qed
-  with inv ops' acked' retired' in_sync' show ?thesis
+  with inv ops' acked' show ?thesis
     by (auto simp: system_replication_ok_def)
 qed
 
@@ -5216,7 +5189,6 @@ proof (cases rule: system_step.cases)
                               replication_copies_ok st w0 r"
     and acked: "\<And>w0. w0 \<in> sys_acked_writes st \<Longrightarrow>
                   \<exists>r. sys_replications st w0 = Some r \<and> replication_may_ack r"
-    and retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
     by (auto simp: system_replication_ok_def)
   have new_ok: "replication_copies_ok st' w ?rop"
     using st' mark_primary_applied_well_formed
@@ -5241,7 +5213,7 @@ proof (cases rule: system_step.cases)
     moreover from this(1) none have "w0 \<noteq> w" by auto
     ultimately show ?thesis using st' by simp
   qed
-  from ok' acked_ok retired st' show ?thesis
+  from ok' acked_ok show ?thesis
     by (auto simp: system_replication_ok_def)
 next
   case (sys_ack_write w)
@@ -5284,8 +5256,6 @@ next
     by (simp add: copy_has_processed_def)
   have not_removed: "rop_copies rop' aid \<noteq> Some Copy_removed"
     using rec by (rule copy_steps_new_states(1))
-  from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
-    by (simp add: system_replication_ok_def)
   show ?thesis
     using inv rop
   proof (rule system_replication_ok_update_op)
@@ -5294,7 +5264,7 @@ next
           \<or> complete_mark_stale aid rop = Some rop'
           \<or> fail_no_longer_primary aid rop = Some rop'"
       using rec by simp
-  qed (use st' mono processed not_removed retired in simp_all)
+  qed (use st' mono processed not_removed in simp_all)
 next
   case (sys_replication_record_failure w rop aid rop')
   then have st': "st' = st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> rop')\<rparr>"
@@ -5303,8 +5273,6 @@ next
     by simp_all
   have pending: "rop_copies rop' aid = Some Copy_fail_shard_pending"
     using rec by (rule replica_failure_keeps_operation_alive(2))
-  from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
-    by (simp add: system_replication_ok_def)
   show ?thesis
     using inv rop
   proof (rule system_replication_ok_update_op)
@@ -5313,7 +5281,7 @@ next
           \<or> complete_mark_stale aid rop = Some rop'
           \<or> fail_no_longer_primary aid rop = Some rop'"
       using rec by simp
-  qed (use st' pending retired in \<open>simp_all add: copy_has_processed_def\<close>)
+  qed (use st' pending in \<open>simp_all add: copy_has_processed_def\<close>)
 next
   case (sys_replication_no_longer_primary w rop aid rop')
   then have st': "st' = st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> rop')\<rparr>"
@@ -5322,8 +5290,6 @@ next
     by simp_all
   have state: "rop_copies rop' aid = Some Copy_no_longer_primary"
     using copy_steps_new_states(5)[OF nlp] by simp
-  from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
-    by (simp add: system_replication_ok_def)
   show ?thesis
     using inv rop
   proof (rule system_replication_ok_update_op)
@@ -5332,11 +5298,10 @@ next
           \<or> complete_mark_stale aid rop = Some rop'
           \<or> fail_no_longer_primary aid rop = Some rop'"
       using nlp by simp
-  qed (use st' state retired in \<open>simp_all add: copy_has_processed_def\<close>)
+  qed (use st' state in \<open>simp_all add: copy_has_processed_def\<close>)
 next
   case (sys_replication_complete_mark_stale w rop aid rop')
   then have st': "st' = st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> rop'),
-                          sys_tracker := remove_in_sync aid (sys_tracker st),
                           sys_retired_allocations :=
                             insert aid (sys_retired_allocations st)\<rparr>"
     and rop: "sys_replications st w = Some rop"
@@ -5344,11 +5309,6 @@ next
     by simp_all
   have state: "rop_copies rop' aid = Some Copy_removed"
     using completed by (rule copy_steps_new_states(4))
-  from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
-    by (simp add: system_replication_ok_def)
-  then have retired': "insert aid (sys_retired_allocations st)
-                         \<inter> (rt_in_sync (sys_tracker st) - {aid}) = {}"
-    by blast
   show ?thesis
     using inv rop
   proof (rule system_replication_ok_update_op)
@@ -5357,11 +5317,10 @@ next
           \<or> complete_mark_stale aid rop = Some rop'
           \<or> fail_no_longer_primary aid rop = Some rop'"
       using completed by simp
-  qed (use st' state retired' in \<open>auto simp: copy_has_processed_def\<close>)
+  qed (use st' state in \<open>auto simp: copy_has_processed_def\<close>)
 next
   case (sys_replication_complete_fail_shard w rop aid rop')
   then have st': "st' = st\<lparr>sys_replications := (sys_replications st)(w \<mapsto> rop'),
-                          sys_tracker := remove_in_sync aid (sys_tracker st),
                           sys_retired_allocations :=
                             insert aid (sys_retired_allocations st)\<rparr>"
     and rop: "sys_replications st w = Some rop"
@@ -5369,11 +5328,6 @@ next
     by simp_all
   have state: "rop_copies rop' aid = Some Copy_removed"
     using completed by (rule copy_steps_new_states(3))
-  from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
-    by (simp add: system_replication_ok_def)
-  then have retired': "insert aid (sys_retired_allocations st)
-                         \<inter> (rt_in_sync (sys_tracker st) - {aid}) = {}"
-    by blast
   show ?thesis
     using inv rop
   proof (rule system_replication_ok_update_op)
@@ -5382,16 +5336,11 @@ next
           \<or> complete_mark_stale aid rop = Some rop'
           \<or> fail_no_longer_primary aid rop = Some rop'"
       using completed by simp
-  qed (use st' state retired' in \<open>auto simp: copy_has_processed_def\<close>)
+  qed (use st' state in \<open>auto simp: copy_has_processed_def\<close>)
 next
   case (sys_tracker_activate_primary primary_aid local_checkpoint tracker')
-  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>"
-    and "rt_in_sync tracker' = insert primary_aid (rt_in_sync (sys_tracker st))"
-    and "primary_aid \<notin> sys_retired_allocations st"
-    using activate_primary_in_sync by simp_all
-  then have "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {primary_aid}"
-    and "{primary_aid} \<inter> sys_retired_allocations st = {}" by auto
-  with inv have "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
+  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp
+  from inv have "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
     by (rule system_replication_ok_tracker_update)
   then show ?thesis unfolding st' .
 next
@@ -5400,21 +5349,7 @@ next
     using inv by (simp add: system_replication_ok_def system_hand_over_primary_def)
 next
   case (sys_promotion_activate pps aid terms' permits' tracker1 tracker')
-  then have act: "activate_primary_mode aid
-                    (lcp_processed_checkpoint (pes_lcp (sys_primary st)))
-                    (sys_tracker st) = Some tracker1"
-    and nt: "update_local_checkpoint_may_notify aid
-               (lcp_processed_checkpoint (fill_seq_no_gaps_lcp (pes_lcp (sys_primary st))))
-               tracker1 = Some tracker'"
-    and fresh: "{aid} \<inter> sys_retired_allocations st = {}"
-    by simp_all
-  have "rt_in_sync tracker1 = insert aid (rt_in_sync (sys_tracker st))"
-    using act by (rule activate_primary_in_sync)
-  moreover have "rt_in_sync tracker' \<subseteq> insert aid (rt_in_sync tracker1)"
-    using nt by (rule notify_in_sync_subset)
-  ultimately have sub: "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {aid}"
-    by auto
-  from inv sub fresh have "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
+  from inv have "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
     by (rule system_replication_ok_tracker_update)
   moreover have "system_replication_ok st' =
                    system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
@@ -5422,11 +5357,8 @@ next
   ultimately show ?thesis by simp
 next
   case (sys_relocation_start_handoff rel source tracker')
-  then have ho: "start_relocation_handoff (sys_tracker st) = Some tracker'" by simp
-  then have sub: "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {}"
-    using relocation_handoff_keeps_in_sync(1) by simp
-  with inv have "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
-    by (rule system_replication_ok_tracker_update) simp
+  from inv have "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
+    by (rule system_replication_ok_tracker_update)
   moreover have "system_replication_ok st' =
                    system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
     using sys_relocation_start_handoff
@@ -5434,11 +5366,8 @@ next
   ultimately show ?thesis by simp
 next
   case (sys_relocation_abort_handoff rel tracker' permits')
-  then have ho: "abort_relocation_handoff (sys_tracker st) = Some tracker'" by simp
-  then have sub: "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {}"
-    using relocation_handoff_keeps_in_sync(2) by simp
-  with inv have "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
-    by (rule system_replication_ok_tracker_update) simp
+  from inv have "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
+    by (rule system_replication_ok_tracker_update)
   moreover have "system_replication_ok st' =
                    system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
     using sys_relocation_abort_handoff
@@ -5479,9 +5408,7 @@ next
   have acked': "\<forall>w \<in> sys_acked_writes st'.
                   \<exists>rop. sys_replications st' w = Some rop \<and> replication_may_ack rop"
     using inv st' by (simp add: system_replication_ok_def system_complete_relocation_handoff_def)
-  have retired': "sys_retired_allocations st' \<inter> rt_in_sync (sys_tracker st') = {}"
-    using inv st' by (simp add: system_replication_ok_def system_complete_relocation_handoff_def)
-  from ok' acked' retired' show ?thesis
+  from ok' acked' show ?thesis
     by (simp add: system_replication_ok_def)
 next
   case (sys_recovery_initiate_tracking aid rr tracker')
@@ -5527,24 +5454,15 @@ next
   have acked': "\<forall>w \<in> sys_acked_writes st'.
                   \<exists>rop. sys_replications st' w = Some rop \<and> replication_may_ack rop"
     using inv st' by (simp add: system_replication_ok_def)
-  have retired': "sys_retired_allocations st' \<inter> rt_in_sync (sys_tracker st') = {}"
-    using inv st' initiate_tracking_in_sync[OF it] by (simp add: system_replication_ok_def)
-  from ok' acked' retired' show ?thesis
+  from ok' acked' show ?thesis
     by (simp add: system_replication_ok_def)
 next
   case (sys_recovery_mark_in_sync aid rr tracker' waiting)
   then have st': "st' = st\<lparr>sys_tracker := tracker',
                      sys_recoveries := (sys_recoveries st)(aid \<mapsto>
                        rr\<lparr>prc_phase := Recovery_marking\<rparr>)\<rparr>"
-    and bm: "begin_mark_allocation_in_sync aid
-               (lcp_processed_checkpoint (res_lcp (sys_replicas st aid))) (sys_tracker st) =
-               Some (tracker', waiting)"
-    and fresh: "aid \<notin> sys_retired_allocations st"
     by simp_all
-  from bm have "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {aid}"
-    using begin_mark_sets(2) by auto
-  moreover from fresh have "{aid} \<inter> sys_retired_allocations st = {}" by auto
-  ultimately have "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
+  have "system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
     by (rule system_replication_ok_tracker_update[OF inv])
   moreover have "system_replication_ok st' =
                    system_replication_ok (st\<lparr>sys_tracker := tracker'\<rparr>)"
@@ -5556,32 +5474,20 @@ next
   from sys_recovery_fail have st': "st' = st\<lparr>sys_recoveries := (sys_recoveries st)(aid \<mapsto>
                        rr\<lparr>prc_failed := True\<rparr>), sys_tracker := ?t\<rparr>"
     by simp
-  have "rt_in_sync ?t \<subseteq> rt_in_sync (sys_tracker st) \<union> {}"
-    by (simp add: interrupt_sets)
-  then have "system_replication_ok (st\<lparr>sys_tracker := ?t\<rparr>)"
-    by (rule system_replication_ok_tracker_update[OF inv]) simp
+  have "system_replication_ok (st\<lparr>sys_tracker := ?t\<rparr>)"
+    by (rule system_replication_ok_tracker_update[OF inv])
   moreover have "system_replication_ok st' = system_replication_ok (st\<lparr>sys_tracker := ?t\<rparr>)"
     unfolding st' by (rule system_replication_ok_cong) simp_all
   ultimately show ?thesis by simp
 next
   case (sys_tracker_lcp_may_notify allocation_id local_checkpoint tracker')
-  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>"
-    and "rt_in_sync tracker' \<subseteq> insert allocation_id (rt_in_sync (sys_tracker st))"
-    and "allocation_id \<notin> sys_retired_allocations st"
-    using notify_in_sync_subset by simp_all
-  then have "rt_in_sync tracker' \<subseteq> rt_in_sync (sys_tracker st) \<union> {allocation_id}"
-    and "{allocation_id} \<inter> sys_retired_allocations st = {}" by auto
-  with inv show ?thesis
+  then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp
+  from inv show ?thesis
     unfolding st' by (rule system_replication_ok_tracker_update)
 next
   case (sys_tracker_update_from_master version tracker')
   then have st': "st' = st\<lparr>sys_tracker := tracker'\<rparr>" by simp
-  from sys_tracker_update_from_master
-  have "rt_in_sync tracker' \<subseteq>
-          rt_in_sync (sys_tracker st) \<union> rt_in_sync (srv_tracker (sys_routing st))"
-    and "rt_in_sync (srv_tracker (sys_routing st)) \<inter> sys_retired_allocations st = {}"
-    using update_from_master_in_sync_subset by simp_all
-  with inv show ?thesis
+  from inv show ?thesis
     unfolding st' by (rule system_replication_ok_tracker_update)
 next
   case (sys_recover_from_store aid)
@@ -5658,8 +5564,10 @@ qed
 text \<open>
   The A3 invariant, under reachability alone: an acked write's operation
   finished without failure, and every copy in the group it sampled has
-  processed the write's seqno on its own engine or was removed from the
-  in-sync set by a completed fail-shard or mark-stale and stays out of it.
+  processed the write's seqno on its own engine or was removed by a
+  completed fail-shard or mark-stale and is retired. The master never lists
+  a retired copy in-sync again (\<open>retired_copy_never_started\<close>, M111); the
+  primary's tracker drops it when it applies the master's routing (M113).
 \<close>
 
 theorem acked_write_replicated_or_removed:
@@ -5667,10 +5575,8 @@ theorem acked_write_replicated_or_removed:
     and "w \<in> sys_acked_writes st"
   shows "\<exists>rop. sys_replications st w = Some rop \<and> replication_may_ack rop
            \<and> (\<forall>aid \<in> rop_targets rop.
-                copy_has_processed st aid w
-                \<or> (aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st)))
-           \<and> (\<forall>aid \<in> rop_unavailable rop.
-                aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st))"
+                copy_has_processed st aid w \<or> aid \<in> sys_retired_allocations st)
+           \<and> (\<forall>aid \<in> rop_unavailable rop. aid \<in> sys_retired_allocations st)"
 proof -
   have inv: "system_replication_ok st"
     using assms(1) by (rule system_reachable_replication_ok)
@@ -5679,22 +5585,18 @@ proof -
     using assms(2) by (auto simp: system_replication_ok_def)
   from inv rop have ok: "replication_copies_ok st w rop"
     by (simp add: system_replication_ok_def)
-  from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
-    by (simp add: system_replication_ok_def)
   from ok have wf: "replication_operation_well_formed rop"
     by (simp add: replication_copies_ok_def)
-  have removed: "aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st)"
+  have removed: "aid \<in> sys_retired_allocations st"
     if "rop_copies rop aid = Some Copy_removed" for aid
-    using that ok retired by (auto simp: replication_copies_ok_def)
+    using that ok by (auto simp: replication_copies_ok_def)
   have replicated: "copy_has_processed st aid w"
     if "rop_copies rop aid = Some Copy_replicated" for aid
     using that ok by (simp add: replication_copies_ok_def)
   have targets: "\<forall>aid \<in> rop_targets rop.
-                   copy_has_processed st aid w
-                   \<or> (aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st))"
+                   copy_has_processed st aid w \<or> aid \<in> sys_retired_allocations st"
     using replication_may_ack_resolved(1)[OF ack wf] removed replicated by blast
-  have unavailable: "\<forall>aid \<in> rop_unavailable rop.
-                       aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st)"
+  have unavailable: "\<forall>aid \<in> rop_unavailable rop. aid \<in> sys_retired_allocations st"
     using replication_may_ack_resolved(2)[OF ack wf] removed by blast
   from rop ack targets unavailable show ?thesis by blast
 qed
@@ -5712,7 +5614,7 @@ definition replica_holds_durably :: "replica_engine_state \<Rightarrow> replica_
 text \<open>
   The A5 invariant, under reachability alone: every copy the acked write's
   operation targeted either finished its own after-write action for the
-  write, or was removed from the in-sync set and stays out of it. Under
+  write, or was removed and is retired. Under
   REQUEST durability a finished action means the copy's translog holds the
   write's operation at a synced location. Under ASYNC the copy may answer
   before its translog syncs, as in Java.
@@ -5727,7 +5629,7 @@ theorem acked_write_durable_on_replicas:
                    \<and> after_write_may_respond awa
                    \<and> (awa_durability awa = Durability_request \<longrightarrow>
                         replica_holds_durably (sys_replicas st aid) (replica_op_of_receipt w)))
-                \<or> (aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st)))"
+                \<or> aid \<in> sys_retired_allocations st)"
 proof -
   have inv: "system_replication_ok st"
     using assms(1) by (rule system_reachable_replication_ok)
@@ -5738,13 +5640,11 @@ proof -
     using assms(2) by (auto simp: system_replication_ok_def)
   from inv rop have ok: "replication_copies_ok st w rop"
     by (simp add: system_replication_ok_def)
-  from inv have retired: "sys_retired_allocations st \<inter> rt_in_sync (sys_tracker st) = {}"
-    by (simp add: system_replication_ok_def)
   from ok have wf: "replication_operation_well_formed rop"
     by (simp add: replication_copies_ok_def)
-  have removed: "aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st)"
+  have removed: "aid \<in> sys_retired_allocations st"
     if "rop_copies rop aid = Some Copy_removed" for aid
-    using that ok retired by (auto simp: replication_copies_ok_def)
+    using that ok by (auto simp: replication_copies_ok_def)
   have replicated:
     "\<exists>awa. sys_replica_after_writes st aid w = Some awa
        \<and> after_write_may_respond awa
@@ -5775,7 +5675,7 @@ proof -
                       \<and> after_write_may_respond awa
                       \<and> (awa_durability awa = Durability_request \<longrightarrow>
                            replica_holds_durably (sys_replicas st aid) (replica_op_of_receipt w)))
-                   \<or> (aid \<in> sys_retired_allocations st \<and> aid \<notin> rt_in_sync (sys_tracker st))"
+                   \<or> aid \<in> sys_retired_allocations st"
     using replication_may_ack_resolved(1)[OF ack wf] removed replicated by blast
   from rop ack targets show ?thesis by blast
 qed
@@ -6599,19 +6499,17 @@ next
                       routing_in_sync_ids_def system_initializing_copies_def\<close>)
 next
   case (sys_replication_complete_mark_stale w rop aid rop')
-  note s = remove_in_sync_sets[of aid "sys_tracker st"]
   show ?thesis
     by (rule system_peer_recovery_step_intro[OF used peer,
           where N = "{}" and P = "{}" and M = "{}"])
-       (use sys_replication_complete_mark_stale s in
+       (use sys_replication_complete_mark_stale in
           \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
 next
   case (sys_replication_complete_fail_shard w rop aid rop')
-  note s = remove_in_sync_sets[of aid "sys_tracker st"]
   show ?thesis
     by (rule system_peer_recovery_step_intro[OF used peer,
           where N = "{}" and P = "{}" and M = "{}"])
-       (use sys_replication_complete_fail_shard s in
+       (use sys_replication_complete_fail_shard in
           \<open>auto simp: system_allocation_ids_def system_in_sync_ids_def\<close>)
 next
   case (sys_replica_permit_acquire aid op_term gcp msu_marker outcome)
