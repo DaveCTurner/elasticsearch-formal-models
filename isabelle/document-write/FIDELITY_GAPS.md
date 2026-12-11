@@ -229,7 +229,8 @@ actually mutates) unblocks most of the rest.
   `remoteShardFailed`, `TransportWriteAction.java:518-546`). Completing
   fail-shard or mark-stale removes the copy from tracker in-sync and retires
   its allocation id (`sys_retired_allocations`); tracker steps never put a
-  retired id back in-sync (D19). `system_ack_ok st w` reads w's own operation
+  retired id back in-sync (D19; since M113 the tracker drops the copy at the
+  routing update instead, see (d)). `system_ack_ok st w` reads w's own operation
   and `sys_ack_write` acks that one write. Reachable invariant
   `system_replication_ok` (induction over every step). Key statements:
   `acked_write_replicated_or_removed` (`System.thy`): `system_reachable st ∧ w
@@ -268,7 +269,12 @@ actually mutates) unblocks most of the rest.
   count as processed. (c) The after-write part of `system_ack_ok` is the single global
   `sys_after_write` (A7). (d) The model drops the copy from the primary's
   tracker when the master acknowledges fail-shard or mark-stale; Java's tracker
-  drops it when it applies the next cluster state (D19). (e) The group reads
+  drops it when it applies the next cluster state (D19). Fixed in M113 (D65):
+  the completion leaves the tracker, and the primary drops the copy when it
+  applies the master's routing (`ReplicationTracker.java:1172-1180`). A
+  removed target is retired, and `acked_write_on_in_sync_copies` reads the
+  master's in-sync set, which never lists a retired copy again
+  (`retired_copy_never_started`). (e) The group reads
   the current routing view, not the routing table the tracker last applied
   (A9). (f) The operation holds no primary operation permit, so it can span a
   term bump (A10, B15); `onNoLongerPrimary` does not fail the primary shard
@@ -1334,6 +1340,16 @@ actually mutates) unblocks most of the rest.
 
   T1–T3 and A3 hold per line; an acked write of an earlier line survives
   as a kept write. Restarts are A6's.
+- Follow-up M113 (O3, D65): a completed fail-shard or mark-stale no longer
+  edits the primary's tracker. The primary drops the copy when it applies
+  the master's routing (`update_from_master`, as
+  `ReplicationTracker.updateFromMaster`, `ReplicationTracker.java:1172-1180`),
+  and that update refuses no retired id. Until then the copy stays in the
+  tracker's in-sync set and in later writes' groups, as in Java, whose
+  replication group drops a copy only there (`:1210-1211`).
+  `a3_replication_witnesses` (3) reaches an acked write whose removed copy
+  is out of the master's in-sync set and still in the tracker's, and (5)
+  the routing update that drops it. The theorems above did not change.
 
 ### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **OPEN**
 - `sys_primary_write_locked` takes a free `pt`; no `pts_operation`, permit,
@@ -1683,6 +1699,10 @@ actually mutates) unblocks most of the rest.
   `sys_assign_shard_copy` is gone, so no step puts a copy into serving or
   in-sync at allocation. Whether B12 closes is decided when it is reached
   in document order.
+- Since M113 (D65): `update_from_master` refuses no retired id (the D19
+  refusal noted under M93 is gone). A failed copy leaves the tracker when
+  the primary applies the routing that dropped it, as in Java. Recovery and
+  checkpoint steps still refuse retired ids (O27).
 
 ### B13. Master-side failure handling is abstract and lacks term checks (High)
 - `Cluster_State` is `typedecl` with opaque `modify_step`; `fail_shard_copy` has no
@@ -1751,6 +1771,10 @@ actually mutates) unblocks most of the rest.
   actions, `TransportReplicationAction.java:794-797`), and the primary feeds
   that to the tracker. The model's notify step still takes a free
   checkpoint, and the recovery's mark takes the target's processed one.
+- Since M113 (D65): a failed copy stays in the primary's tracker until the
+  routing update. The recovery start, tracking start, mark in-sync and
+  notify steps still refuse a retired id, where Java's tracker accepts the
+  id until it applies the routing that dropped it (O27).
 
 ### B15. Permits: `bump_terms_under_block` atomic and zeroes `op_active` (Medium) — **OPEN**
 - Hides the `pending > operation` window with in-flight ops; discards held

@@ -4,6 +4,14 @@ Index of modelling decisions. Newest first in the index; full text below.
 
 | Id | Title | Settled |
 | --- | --- | --- |
+| D65 | M113: the primary's tracker keeps a removed copy until it applies the master's routing | M113 (agent, D16; replaces part of D19) |
+| D64 | M112: every started copy processed every acked write; A9 closes with its limits | M112 (agent, D16) |
+| D63 | M111: a write reaches every started copy; four of Java's orders become premises | M111 (agent, D16) |
+| D62 | M110's line copies: a ghost set of the copies that agree with the line | M110 (agent, D16) |
+| D61 | M109 follows Java's MSU rule and proves the Engine javadoc's MSU invariants | M109 (agent, D16) |
+| D60 | A9 is proved for takeovers that need no rollback; a promoted copy reads its own engine | M108 (agent, D16) |
+| D59 | M107 ties a write's after-write refresh to its refresh policy; A8 closed | M107 (agent, D16) |
+| D58 | M106 gives each primary write its own after-write action; A7 closed | M106 (agent, D16) |
 | D57 | A6 closed after M105; the primary's REQUEST durability moves to A7, other stores to B9/B10/B11, acks across failover to A9 | after M105 (agent, D16) |
 | D56 | M104 proves T1 and T2 across restarts for stores of the copy's own line | M104 (agent, D16) |
 | D55 | Commit and push every green checkpoint | during M104 (David) |
@@ -212,6 +220,10 @@ older state that still lists the id; the model rules that window out. Effect:
 the model's in-sync set can lead Java's local one, so later writes skip the
 failed copy and the GCP can advance earlier. A3's guarantee is stated on the
 master-side removal, which both share.
+
+Since M113 (D65) the tracker keeps the copy until the primary applies the
+master's routing, and that update refuses no retired id, as in Java. The
+other refusals stay (O27).
 
 ## D20 — One replica engine per allocation id
 
@@ -1509,3 +1521,42 @@ O22 records the closure for a second look.
     published states and their versions, which is B13's stale-view
     question; the runs it adds end in a failed recovery or a copy the
     master never starts.
+
+## D65 — M113: the primary's tracker keeps a removed copy until it applies the master's routing
+
+(Agent, M113, unattended, D16, D46; replaces D19's removal at the completion
+and its refusal in the routing update.)
+
+- Java: once `failShardIfNeeded` or `markShardCopyAsStaleIfNeeded` answers,
+  the primary goes on without touching its tracker
+  (`ReplicationOperation.java:242-246`, `:332-337`). An entry leaves the
+  tracker only in `updateFromMaster`, which drops every id the master lists
+  neither in-sync nor initializing (`ReplicationTracker.java:1158-1219`,
+  `:1172-1180`) and has no check for failed ids.
+- The model now does the same. A completed fail-shard or mark-stale retires
+  the copy and leaves `sys_tracker` alone; `sys_tracker_update_from_master`
+  has no retired-id premise. Since M111 a completion needs the copy out of
+  the master's in-sync set and not initializing (D63), and the master never
+  lists a retired copy in-sync again (`retired_copy_never_started`), so the
+  primary's next routing update drops the copy.
+- What changes in the proofs. `system_replication_ok` no longer says that
+  the tracker's in-sync set holds no retired copy, because Java's can until
+  the routing update. Theorems about in-sync copies read the master's set:
+  `acked_write_on_in_sync_copies` and the REQUEST replica-durability
+  theorems (`acked_request_write_durable_in_replica_stores`,
+  `acked_request_write_survives_replica_crash`), with
+  `retired_copy_never_started` excluding retired copies.
+  `acked_write_replicated_or_removed` and `acked_write_durable_on_replicas`
+  say a removed copy is retired. `a3_replication_witnesses` (3) reaches an
+  acked write whose removed copy is out of the master's in-sync set and
+  still in the tracker's, and (5) the routing update that drops it.
+- Effect on runs. Until the routing update the removed copy stays tracked,
+  so later writes still target it and the global checkpoint waits for it.
+  Java's replication group also drops a copy only when `updateFromMaster`
+  recomputes it (`:1210-1211`). A failed answer from the copy leads to another fail-shard
+  completion, which the master's state already allows. The A9 invariant
+  (`acked_copies_ok`) needed no change: it follows started and tracked
+  initializing copies, never retired ones.
+- Not changed: the recovery start, tracking start, mark in-sync and notify
+  steps still refuse a retired id, where Java's tracker accepts it until
+  the routing update removes its entry. That is O27 (B14, B17).

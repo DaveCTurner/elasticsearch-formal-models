@@ -197,7 +197,7 @@ Define at M1: `acked`, `realtime_visible`, `search_visible`, `refreshed_for`,
 theorem seqno_occ_correct_on_reachable: (* T3 — M18, restated M92 *)
 theorem acked_realtime_get_visible_on_reachable: (* T2 — M19, restated M90 *)
 theorem acked_refreshed_search_visible_on_reachable: (* T1 — M20, restated M91 *)
-theorem acked_write_on_in_sync_copies: (* ack ⇒ sampled in-sync copies applied — M93 *)
+theorem acked_write_on_in_sync_copies: (* ack ⇒ sampled copies the master lists in-sync applied — M93, restated M113 *)
 theorem peer_copy_in_sync_only_after_recovery: (* replica in-sync only via its recovery — M96 *)
 theorem in_sync_never_empty_after_start: (* no empty-store primary once a copy was active — M97 *)
 theorem unstarted_shard_has_no_writes: (* nothing accepted or acked before a copy started — M98 *)
@@ -238,6 +238,8 @@ theorem acked_write_on_tracked_copies: (* so did every tracked initializing copy
 theorem takeover_keeps_acked_writes: (* a takeover by a started copy of the line keeps every acked and kept write — M112 *)
 theorem takeover_acked_writes_visible: (* T2 for them on the new primary; T1 once it has refreshed — M112 *)
 theorem relocation_keeps_acked_writes: (* a relocation handoff keeps every acked write, with T2 on the target — M112 *)
+theorem acked_request_write_durable_in_replica_stores: (* REQUEST: a targeted copy the master lists in-sync has the acked write in its store — M104, restated M113 *)
+lemma a3_replication_witnesses: (* (3) the tracker keeps a removed copy after the ack; (5) the routing update drops it — M93, M113 *)
 ```
 
 ## 5. Assumptions (initial A\*)
