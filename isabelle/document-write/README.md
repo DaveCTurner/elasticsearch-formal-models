@@ -233,6 +233,11 @@ theorem retired_copy_never_started: (* a retired copy is never in the master's i
 theorem replica_mode_writes_nothing: (* in replica mode nothing is accepted, replicated or acked — M111 *)
 theorem primary_tracks_started_copies: (* in primary mode the tracker tracks every started copy — M111 *)
 theorem new_replication_targets_started_copies: (* a write's new replication operation targets every started copy other than the acting primary — M111 *)
+theorem acked_write_on_started_copies: (* every started copy other than the acting primary processed every acked write — M112 *)
+theorem acked_write_on_tracked_copies: (* so did every tracked initializing copy other than the routing's primary — M112 *)
+theorem takeover_keeps_acked_writes: (* a takeover by a started copy of the line keeps every acked and kept write — M112 *)
+theorem takeover_acked_writes_visible: (* T2 for them on the new primary; T1 once it has refreshed — M112 *)
+theorem relocation_keeps_acked_writes: (* a relocation handoff keeps every acked write, with T2 on the target — M112 *)
 ```
 
 ## 5. Assumptions (initial A\*)

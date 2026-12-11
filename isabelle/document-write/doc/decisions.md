@@ -1436,3 +1436,76 @@ O22 records the closure for a second look.
   M112 proves that every such copy processed every acked write, that a
   takeover by a copy of the line keeps every acked write, T1 and T2 across
   it, and closes A9 with its limits.
+
+## D64 — M112: every started copy processed every acked write; A9 closes with its limits
+
+(Agent, M112, unattended, D16, D46.)
+
+- The copies followed (`covered_copies`, theory `Acked_Copies`): the started
+  copies, and the initializing copies other than the routing's primary that
+  the acting primary's tracker tracks, all without the acting primary. Java's
+  replication targets are the tracked copies (`ReplicationGroup.java:47-73`),
+  so a tracked initializing copy receives every write from the moment it is
+  tracked, and the master starts it only once its recovery is finalized,
+  when the tracker already tracks it (M111). Following those copies too is
+  what lets the master's start of a replica keep the invariant. The routing's
+  primary and the acting primary are left out: the master starts the
+  routing's primary only as a primary and completes a relocation only for
+  the acting primary, and the acting primary's processed writes are the
+  primary engine's (`system_primary_processed_ok`).
+- The invariant (`acked_copies_ok`) has two parts: each write's replication
+  operation targets every followed copy unless that copy has processed the
+  write, and every followed copy has processed every acked write. The first
+  is what makes an ack imply processing: an operation acks only when every
+  target was replicated or removed (`replication_may_ack_resolved`), a
+  removed target is retired, and a retired copy is never started or
+  initializing (`retired_copy_never_started`). No step premise was added;
+  M111's premises are enough.
+- How a copy joins the set: when tracking starts the model copies the
+  primary's engine to it (D31, B11), so it has processed every accepted
+  write, and so every replicated and acked one (`system_write_receipts_ok`);
+  a relocation handoff's source keeps its engine as its replica entry; the
+  master starts an initializing copy the tracker already tracks; a fresh id
+  is never tracked. Failures, unassignments and the primary's routing
+  updates only shrink the set; in replica mode nothing is replicated or
+  acked (M111); a line start resets the per-write history.
+- The takeover (`takeover_keeps_acked_writes`): a started copy of the line
+  other than the acting primary has processed every acked write, so as a
+  copy of the line it covers it (`line_copy_covers_acked_writes`) and every
+  kept write (`line_copy_covers_kept_writes`), and the takeover keeps them
+  all as kept writes. Java promotes only a started replica
+  (`RoutingNodes.java:758-763`) and keeps its engine (`IndexShard.java:751`).
+  A relocation handoff keeps the line, so acked writes stay acked and T2
+  holds for them on the target (`relocation_keeps_acked_writes`).
+- A9 closes. Its headline, no lost acked writes across failover, recovery
+  and relocation, is proved within these limits, each another gap's:
+  - Takeovers by copies outside the line need Java's rollback and resync
+    (B9, B10). Java also restores a rolled-back copy's history from its
+    translog when it is promoted (`IndexShard.java:744-756`); without
+    rollback the model has nothing to restore.
+  - The deposed primary stops at the takeover; Java's keeps running at the
+    old term until it learns the new routing (B9, B13).
+  - The new primary's search shows nothing until its first external
+    refresh (B18), and its auto-id clock starts initial (B2).
+  - The replica permit is still the shared `sys_permits` (A10). The
+    replication group reads the master's routing, not the routing the
+    tracker last applied (B12, B13).
+  - T1–T3 and A3 hold per line. An acked write of an earlier line survives
+    as a kept write: its realtime get and, after a refresh, its search
+    show it or a later write of its id. A chain of takeovers by copies of
+    the line keeps every write acked in any of those lines.
+  - Restarts are A6's (T1 and T2 across restarts from consistent stores).
+- Open decisions filed under A9:
+  - O4 (the history restarts at a primary change) is resolved: the
+    per-line sets still restart, but the takeover carries every acked and
+    kept write over as a kept write, so clients' acks survive the failover.
+  - O3 (the tracker drops a failed copy at the master's acknowledgement) is
+    resolved toward Java in M113, before A10. Java's tracker drops an id
+    only in `updateFromMaster` (`ReplicationTracker.java:1172-1180`), and
+    since M111 the master has dropped the copy before the completion, so
+    the model's routing update can do the same.
+  - O12 (the acting primary applies only the master's current routing)
+    moves to B13. Applying an older published routing needs the master's
+    published states and their versions, which is B13's stale-view
+    question; the runs it adds end in a failed recovery or a copy the
+    master never starts.

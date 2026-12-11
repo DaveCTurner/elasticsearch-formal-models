@@ -6293,6 +6293,32 @@ proof -
 qed
 
 text \<open>
+  A relocation handoff keeps the line (M95): the target's primary engine is
+  the source's, and the accepted, acked and kept writes carry over, so T2
+  holds for each acked write on the target. The source joins the line with
+  its own engine as its replica engine, until the master completes the
+  relocation and removes it.
+\<close>
+
+theorem relocation_keeps_acked_writes:
+  assumes r: "system_reachable st" and step: "system_step st st'"
+    and st': "st' = system_complete_relocation_handoff source target st"
+    and w: "w \<in> sys_acked_writes st"
+  shows "w \<in> sys_acked_writes st'"
+    and "\<exists>w' \<in> sys_accepted_writes st'. wr_id w' = wr_id w
+           \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+           \<and> system_realtime_get st' (wr_id w) = write_get_result w'"
+proof -
+  show acked: "w \<in> sys_acked_writes st'"
+    using w st' by (simp add: system_complete_relocation_handoff_def)
+  have r': "system_reachable st'" using r step by (rule document_write_system.reachable_step)
+  show "\<exists>w' \<in> sys_accepted_writes st'. wr_id w' = wr_id w
+           \<and> (w' = w \<or> wr_seq_no w < wr_seq_no w')
+           \<and> system_realtime_get st' (wr_id w) = write_get_result w'"
+    by (rule acked_realtime_get_visible_on_reachable[OF r' acked])
+qed
+
+text \<open>
   REQUEST against ASYNC on the replicas. Under REQUEST a replica syncs its
   translog before it answers (\<^verbatim>\<open>TransportWriteAction.AsyncAfterWriteAction\<close>,
   M100), so an in-sync replica the acked write targeted has the write's

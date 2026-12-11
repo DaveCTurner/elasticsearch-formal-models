@@ -10,8 +10,8 @@ independently re-verified. Nothing was run in Isabelle.
 
 **Status: every gap below is OPEN except A1 (closed after M91), A2 (closed
 after M92), A3 (closed after M93), A4 (closed after M99), A5 (closed
-after M100), A6 (closed after M105), A7 (closed after M106) and A8 (closed
-after M107).** *Attempted*
+after M100), A6 (closed after M105), A7 (closed after M106), A8 (closed
+after M107) and A9 (closed after M112).** *Attempted*
 notes record model changes made after the review (M74 onward); an attempt does
 not close a gap. A gap may be marked closed only after its key theorem
 statements are quoted and checked: no premise assumes the conclusion,
@@ -1172,7 +1172,7 @@ actually mutates) unblocks most of the rest.
   place and the criterion holds on reachable states; the limits belong to
   A9 and B18.
 
-### A9. Components are private copies, not coupled to the engine Safety reads
+### A9. Components are private copies, not coupled to the engine Safety reads — **CLOSED** (M108–M112; takeovers by copies outside the line are B9/B10; the deposed primary is B9/B13; per-copy permits are A10; per-copy searchers are B18; the auto-id clock is B2)
 - Promotion (`pps_lcp`), Recovery (`rec_lcp`, `rec_version_map`, `rec_target_lucene`),
   Relocation (`rel_searcher`, `rel_listeners`, unused `rel_tracker`) are copies.
   Gap-fill, resync, recovery and handoff never touch `sys_primary`/`sys_replica`.
@@ -1303,6 +1303,37 @@ actually mutates) unblocks most of the rest.
   `a9_started_copies_witness` reaches it. Item (a) is still open: that every
   started copy processed every acked write, so that a takeover by a copy of
   the line keeps them all (M112).
+- Since M112 item (a) is fixed for takeovers by copies of the line (D64).
+  On reachable states (`system_reachable_acked_copies_ok`, theory
+  `Acked_Copies`) each write's replication operation targets every started
+  copy and every tracked initializing copy other than the acting primary,
+  unless that copy has processed the write, and each of those copies has
+  processed every acked write (`acked_write_on_started_copies`,
+  `acked_write_on_tracked_copies`). A takeover by a started copy of the
+  line other than the acting primary keeps every acked write and every
+  kept write as a kept write (`takeover_keeps_acked_writes`). A realtime
+  get on the new primary shows each of them or a later write of its id
+  (`takeover_acked_writes_visible`), and once the new primary has
+  refreshed, a search shows each unless a later kept or accepted write
+  supersedes it (`kept_write_search_visible`). A relocation handoff keeps
+  the line, so acked writes stay acked and T2 holds for them on the
+  target (`relocation_keeps_acked_writes`). `a4_failover_witness` (4)
+  reaches the takeover's premises with an acked write, and (5) refreshes
+  the new primary and finds the acked write by search. A9 is closed. Its
+  limits are other gaps':
+  - takeovers by copies outside the line need rollback and resync (B9,
+    B10); Java also restores a rolled-back copy's history from its
+    translog when it is promoted (`IndexShard.java:744-756`);
+  - the deposed primary stops at the takeover (B9, B13);
+  - the new primary's search shows nothing until its first refresh, and a
+    replica's own searcher and listeners are not modelled (B18);
+  - the new primary's auto-id clock starts initial (B2);
+  - the replica permit is still the shared `sys_permits` (A10);
+  - the replication group reads the master's routing, not the routing the
+    tracker last applied (B12, B13).
+
+  T1–T3 and A3 hold per line; an acked write of an earlier line survives
+  as a kept write. Restarts are A6's.
 
 ### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **OPEN**
 - `sys_primary_write_locked` takes a free `pt`; no `pts_operation`, permit,
