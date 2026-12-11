@@ -1405,7 +1405,7 @@ O22 records the closure for a second look.
   `:332-337`). (2) A promoted copy's tracker could enter primary mode before
   it applied the master's in-sync set, so its writes skipped the other
   started copies. Java applies the routing table first
-  (`IndexShard.java:634-636`, before `:686` and `:743`).
+  (`IndexShard.java:634-636`, before `:686` and `:741`).
 - Four premises, each one of Java's orders: a completion needs the copy
   neither in the master's in-sync set nor initializing; both activations of
   primary mode need the tracker's in-sync set to hold the master's, other
@@ -1424,7 +1424,7 @@ O22 records the closure for a second look.
   copies are neither in the master's in-sync set nor initializing; started
   copies are assigned; an initializing copy other than the routing's
   primary has a recovery record only while the acting primary's pending
-  term is the routing's term; in replica mode an acting primary has no such
+  term is at least the routing's term; in replica mode an acting primary has no such
   record and nothing is accepted, replicated or acked; in primary mode the
   tracker tracks every started copy, the acting primary while the master
   knows it, every such copy whose recovery was finalized, and the

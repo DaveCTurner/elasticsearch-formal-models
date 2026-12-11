@@ -3325,6 +3325,10 @@ lemma a3_replication_witnesses:
            \<and> rop_copies rop r = Some Copy_removed
            \<and> \<not> copy_has_processed st r w \<and> r \<notin> rt_in_sync (sys_tracker st)
            \<and> r \<in> sys_retired_allocations st"
+    and "\<exists>st st' w rop. system_reachable st \<and> system_step st st'
+           \<and> sys_replications st w = None \<and> sys_replications st' w = Some rop
+           \<and> srv_serving (sys_routing st) = {p, r} \<and> sys_primary_aid st = Some p
+           \<and> rt_primary_mode (sys_tracker st) \<and> rop_targets rop = {r}"
 proof -
   define t :: primary_term where "t = 1"
   have t: "0 < t" by (simp add: t_def)
@@ -3459,6 +3463,22 @@ proof -
     show "\<not> copy_has_processed s8 r w"
       using r_initial_unprocessed by (simp add: copy_has_processed_def s8_simps seq_w)
     show "\<not> system_ack_ok s8 w" by (rule no_ack8)
+  qed
+  show "\<exists>st st' w rop. system_reachable st \<and> system_step st st'
+          \<and> sys_replications st w = None \<and> sys_replications st' w = Some rop
+          \<and> srv_serving (sys_routing st) = {p, r} \<and> sys_primary_aid st = Some p
+          \<and> rt_primary_mode (sys_tracker st) \<and> rop_targets rop = {r}"
+  proof (intro exI conjI)
+    show "system_reachable s7" by (rule r7)
+    show "system_step s7 s8"
+      unfolding s8_def
+      by (rule sys_mark_primary_applied) (simp_all add: acc7 s7_simps)
+    show "sys_replications s7 w = None" by (simp add: s7_simps)
+    show "sys_replications s8 w = Some op8" by (rule op8_s8)
+    show "srv_serving (sys_routing s7) = {p, r}" by (simp add: s7_simps s4_facts)
+    show "sys_primary_aid s7 = Some p" by (simp add: s7_simps)
+    show "rt_primary_mode (sys_tracker s7)" by (simp add: s7_simps s4_facts)
+    show "rop_targets op8 = {r}" by (rule op8_fields(1))
   qed
   have none8: "sys_replica_after_writes s8 r w = None"
   proof -
@@ -4845,6 +4865,55 @@ proof -
     show "\<not> copy_has_processed s12 r w" by (rule not_r)
     show "q \<notin> sys_line_copies (system_hand_over_primary r s12)" by (rule q_out)
     show "r \<in> sys_line_copies (system_hand_over_primary r s12)" by (rule r_in)
+  qed
+qed
+
+text \<open>
+  Non-vacuity of the M111 started copies (FIDELITY_GAPS A9). In the run of
+  \<open>a3_replication_witnesses\<close> the primary \<open>p\<close> and the replica \<open>r\<close> are both
+  started and the tracker is in primary mode; the step that creates the
+  operation for \<open>p\<close>'s write targets \<open>r\<close>, the one started copy other than
+  \<open>p\<close>, so \<open>new_replication_targets_started_copies\<close> and
+  \<open>primary_tracks_started_copies\<close> have a non-empty instance. In the failure
+  branch of that run the master fails \<open>r\<close> and it is retired, which
+  \<open>retired_copy_never_started\<close> keeps out of the master's in-sync set and the
+  started and initializing copies. The initial state is reachable in replica
+  mode.
+\<close>
+
+lemma a9_started_copies_witness:
+  fixes p r :: allocation_id
+  assumes pr: "p \<noteq> r"
+  shows "\<exists>st st' w rop. system_reachable st \<and> system_step st st'
+           \<and> sys_replications st w = None \<and> sys_replications st' w = Some rop
+           \<and> rt_primary_mode (sys_tracker st)
+           \<and> srv_serving (sys_routing st) - set_option (sys_primary_aid st) = {r}
+           \<and> r \<in> rop_targets rop"
+    and "\<exists>st. system_reachable st \<and> r \<in> sys_retired_allocations st"
+    and "\<exists>st. system_reachable st \<and> \<not> rt_primary_mode (sys_tracker st)"
+proof -
+  obtain st st' w rop where reach: "system_reachable st" and step: "system_step st st'"
+    and none: "sys_replications st w = None" and some: "sys_replications st' w = Some rop"
+    and srv: "srv_serving (sys_routing st) = {p, r}" and pa: "sys_primary_aid st = Some p"
+    and mode: "rt_primary_mode (sys_tracker st)" and tg: "rop_targets rop = {r}"
+    using a3_replication_witnesses(4)[OF pr] by blast
+  have started: "srv_serving (sys_routing st) - set_option (sys_primary_aid st) = {r}"
+    using srv pa pr by auto
+  have tr: "r \<in> rop_targets rop" by (simp add: tg)
+  show "\<exists>st st' w rop. system_reachable st \<and> system_step st st'
+          \<and> sys_replications st w = None \<and> sys_replications st' w = Some rop
+          \<and> rt_primary_mode (sys_tracker st)
+          \<and> srv_serving (sys_routing st) - set_option (sys_primary_aid st) = {r}
+          \<and> r \<in> rop_targets rop"
+    using reach step none some mode started tr by blast
+  show "\<exists>st. system_reachable st \<and> r \<in> sys_retired_allocations st"
+    using a3_replication_witnesses(3)[OF pr] by blast
+  show "\<exists>st. system_reachable st \<and> \<not> rt_primary_mode (sys_tracker st)"
+  proof (intro exI conjI)
+    show "system_reachable (system_initial 0 no_ops_performed 1 undefined)"
+      by (rule document_write_system.reachable_initial) (auto simp: system_is_initial_def)
+    show "\<not> rt_primary_mode (sys_tracker (system_initial 0 no_ops_performed 1 undefined))"
+      by (simp add: system_initial_def replication_tracker_initial_def)
   qed
 qed
 

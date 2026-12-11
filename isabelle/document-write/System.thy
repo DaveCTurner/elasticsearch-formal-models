@@ -1812,7 +1812,7 @@ text \<open>
       copy the master has in-sync, other than the copy itself:
       \<^verbatim>\<open>IndexShard.updateShardState\<close> applies the master's in-sync set
       (\<^verbatim>\<open>IndexShard.java:634-636\<close>) before it activates primary mode for a
-      started primary (\<^verbatim>\<open>:686\<close>) or in the promotion's term bump (\<^verbatim>\<open>:743\<close>).
+      started primary (\<^verbatim>\<open>:686\<close>) or in the promotion's term bump (\<^verbatim>\<open>:741\<close>).
     \<^item> The master starts the routing's primary only as a primary
       (\<open>sys_master_start_primary\<close>), at the current term
       (\<^verbatim>\<open>ShardStartedTaskExecutor.java:113-136\<close>), never through a peer

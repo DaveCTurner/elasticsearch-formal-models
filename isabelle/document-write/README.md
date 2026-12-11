@@ -229,6 +229,10 @@ theorem line_copy_covers_processed_writes: (* a copy of the acting primary's lin
 theorem line_copy_covers_acked_writes: (* so it covers every acked write it processed — M110 *)
 theorem line_copy_covers_kept_writes: (* and every write the line kept from before it started — M110 *)
 theorem promoted_copy_in_new_line: (* a copy that takes over is a copy of the line it starts — M110 *)
+theorem retired_copy_never_started: (* a retired copy is never in the master's in-sync set, started or initializing — M111 *)
+theorem replica_mode_writes_nothing: (* in replica mode nothing is accepted, replicated or acked — M111 *)
+theorem primary_tracks_started_copies: (* in primary mode the tracker tracks every started copy — M111 *)
+theorem new_replication_targets_started_copies: (* a write's new replication operation targets every started copy other than the acting primary — M111 *)
 ```
 
 ## 5. Assumptions (initial A\*)

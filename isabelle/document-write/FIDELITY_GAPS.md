@@ -1278,7 +1278,31 @@ actually mutates) unblocks most of the rest.
   line it starts (`promoted_copy_in_new_line`). Copies outside the set need
   Java's rollback and resync (B9, B10); `a9_line_copies_witness` has one.
   Item (a) is still open: that a takeover by a copy of the line keeps every
-  acked write (M111).
+  acked write (M112).
+- Since M111 each write's replication reaches every started copy. Four of
+  Java's orders are now step premises (D63):
+  - a fail-shard or mark-stale completes only once the master has the copy
+    neither in-sync nor initializing (`ShardFailedTaskExecutor.java:83-148`;
+    the master's term check is not modelled, B13);
+  - both activations of primary mode need the tracker's in-sync set to hold
+    the master's, other than the copy itself (`IndexShard.java:634-636`
+    before `:686` and `:741`);
+  - the master starts the routing's primary only as a primary
+    (`ShardStartedTaskExecutor.java:113-136`);
+  - a peer recovery starts only from a source at the routing's term
+    (`PeerRecoverySourceService.java:186-189`, `IndexShard.java:682-727`).
+
+  On reachable states (`system_started_copies_ok`, theory `Started_Copies`)
+  a retired copy is never in the master's in-sync set, started or
+  initializing (`retired_copy_never_started`). In replica mode nothing is
+  accepted, replicated or acked (`replica_mode_writes_nothing`). In primary
+  mode the tracker tracks every started copy
+  (`primary_tracks_started_copies`), so the step that creates a write's
+  replication operation targets every started copy other than the acting
+  primary (`new_replication_targets_started_copies`);
+  `a9_started_copies_witness` reaches it. Item (a) is still open: that every
+  started copy processed every acked write, so that a takeover by a copy of
+  the line keeps them all (M112).
 
 ### A10. Primary write is unguarded by term, permits, tracker mode, routing, relocation — **OPEN**
 - `sys_primary_write_locked` takes a free `pt`; no `pts_operation`, permit,
