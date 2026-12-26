@@ -11,4 +11,10 @@
 **/tla/*.pdf
 **/tla/*.old
 **/*~
-cluster/isabelle/output
+/isabelle/cluster-coordination-old/output
+**/__pycache__/*
+**/*.bak
+.codex
+
+# nav index (isabelle/tools/nav)
+.index/
