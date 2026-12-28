@@ -61,7 +61,7 @@ Steps are grouped into phases; each ends in a commit. Subagents do the bulk of e
 ### Phase B - specification extension (phase 1b)
 
 - **B1. Re-triage server-side rows.** In `REQUIREMENTS.md`, reclassify response and connection obligations (previously out of scope) into: in scope as a trace predicate / REST-layer contract / out of scope with reason. Priority order: (i) malformed input implies 4xx and close; (ii) response framing, connection close and keep-alive, pipelining order; (iii) `Expect`, `Host`, status-code requirements; (iv) protocol-level method and header semantics that ES implements; (v) the rest.
-- **B2. Response grammar.** Transcribe the response-side rules of RFC 9112 (status-line, response framing and chunked encoding as emitted by a server) in the same quote-and-define style.
+- **B2. Response grammar (minimal, done).** Only what C1 needs to recognise a 4xx status line is used; `RFC/RFC9112_Response.thy` also holds a small response-head transcription, but further response-side modelling (response framing, keep-alive, pipelining order) is deferred: the work focuses on request handling.
 - **B3. `Trace.thy`.** Define connection traces, the `conforms` predicate, selection/leniency parameterisation, and embed the existing request-side classification (stream classes) as the input-side view of a trace.
 - **B4. Priority-(i) family.** Define the "malformed input implies 4xx and close" predicate per requirement row (status from the row, close origin per A-12 in `REQUIREMENTS.md`), plus the C2 and C3 predicates.
 - **B5. Phase-1 gaps.** Prove chunked prefix-freeness (`chunked_body_decodes`) and the bare-LF stream lemma listed in `README.md`, since the implementation proofs need them.
@@ -84,7 +84,7 @@ Steps are grouped into phases; each ends in a commit. Subagents do the bulk of e
 - **E1. C1, decoder level.** One lemma per requirement row: `stream_malformed` because of that row implies the decoder emits a failure. Unproved rows form an explicit exception list. A failed proof means a transcription error or a real bug: re-read the Java; if real, add or confirm the `ASSUMED_FIXES.md` entry, encode the fix and continue.
 - **E2. C1, pipeline level.** Decoder failure implies a 4xx response with the row's status and the connection is closed (`pipeline_400_and_close`).
 - **E3. C2 and C3.** Well-formed requests are not rejected at the syntax layer; incomplete input produces no premature response, up to documented leniencies.
-- **E4. Priority-(ii) to (iv) families.** For each family in the B1 order: define the trace predicate, prove it of the machine given the contracts, record exceptions and contract obligations.
+- **E4. Request-side families beyond malformed input (response-side families deferred).** For each family in the B1 order: define the trace predicate, prove it of the machine given the contracts, record exceptions and contract obligations.
 - **E5. Coverage matrix.** Fill in the README matrix (row, spec predicate, model, proof, contract, assumed fix; proved / exception / contract / out of scope).
 
 ### Phase F - review and documentation
