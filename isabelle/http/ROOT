@@ -42,3 +42,4 @@ session Elasticsearch_HTTP = HOL +
     "Impl/Elasticsearch_Http_Framing_Agreement"
     "Impl/Elasticsearch_Http_Header_Accumulation"
     "Impl/Elasticsearch_Http_Framing_Lift"
+    "Impl/Elasticsearch_Http_Chunk_Size_Agreement"

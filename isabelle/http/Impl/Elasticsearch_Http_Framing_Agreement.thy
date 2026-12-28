@@ -22,6 +22,8 @@ text \<open>
     @{text es_te_last_chunked_implies_chunked_final} (what @{const netty_is_last_transfer_encoding_chunked} accepts is a list whose final coding is @{verbatim \<open>chunked\<close>} for the spec),
     @{text es_transfer_encoding_defect_decoder_fails} (R9112-6.3-04: a final coding other than chunked makes @{const netty_read_headers_transfer_encoding} fail).
   \<^enum> The two steps in sequence, as @{const netty_read_headers_finish} runs them: @{text es_framing_defect_fails_content_length_then_transfer_encoding}.
+  \<^enum> Content-Length together with Transfer-Encoding (R9112-6.3-02), section 3b: @{text es_transfer_encoding_with_content_length_decoder_fails} and the sequence version
+    @{text es_transfer_encoding_with_content_length_fails_content_length_then_transfer_encoding}.
 
   \<^bold>\<open>Hypotheses.\<close> @{text es_framing_hypotheses} collects them in one predicate: the strict reading of Content-Length lists (no list of equal values,
   @{text CL_list_of_equal_values} off in the specification and @{text allow_duplicate_content_lengths} off in the decoder configuration), the decoder fix AF-24 (quote-aware Transfer-Encoding lists), and the use of the RFC 9112 Transfer-Encoding rules in the decoder (so that HTTP/1.0 with Transfer-Encoding is rejected).
@@ -466,6 +468,91 @@ next
     case (Netty_st_fails st1 e)
     then show ?thesis by (simp add: netty_st_bind_def)
   qed
+qed
+
+section \<open>3b. Content-Length together with Transfer-Encoding (R9112-6.3-02, R9112-6.1-12)\<close>
+
+text \<open>
+  The assumed-fixes configuration sets @{text use_rfc9112_transfer_encoding}, so Netty rejects a request that has both fields (Java @{verbatim \<open>handleTransferEncodingChunkedWithContentLength\<close>}
+  throws @{text Content_length_not_allowed_exception}) and a Transfer-Encoding on any version other than HTTP/1.1 (@{text Transfer_encoding_not_allowed_exception}; this is also the
+  HTTP/1.0 case of R9112-6.1-14: framing treated as faulty). The row R9112-6.3-02 (@{const pred_R9112_6_3_02}) is OUGHT and is not in the default selection; the lemma below is what a selection
+  that enables it needs. The Content-Length step may rewrite the Content-Length field but never removes it, so the Transfer-Encoding step still sees it.
+\<close>
+
+lemma es_headers_set_content_length_present:
+  \<open>netty_headers_get_all (netty_headers_set h netty_header_name_content_length v) netty_header_name_content_length \<noteq> []\<close>
+  by (simp add: netty_headers_get_all_def netty_headers_set_def netty_headers_remove_def netty_ascii_string_equals_ignore_case_def)
+
+lemma es_content_length_step_keeps_content_length_present:
+  assumes \<open>netty_read_headers_content_length variant config st = Netty_st_ok st3\<close>
+    \<open>netty_headers_get_all (netty_ds_headers st) netty_header_name_content_length \<noteq> []\<close>
+  shows \<open>netty_headers_get_all (netty_ds_headers st3) netty_header_name_content_length \<noteq> []\<close>
+proof -
+  obtain m where m: \<open>netty_ds_message st = Some m\<close>
+    using assms(2) by (cases \<open>netty_ds_message st\<close>) (auto simp: netty_ds_headers_def netty_headers_get_all_def)
+  let ?cl_fields = \<open>netty_headers_get_all (netty_ds_headers st) netty_header_name_content_length\<close>
+  note ok = assms(1)[unfolded netty_read_headers_content_length_def Let_def, simplified assms(2)]
+  show ?thesis
+  proof (cases \<open>netty_normalize_and_get_content_length ?cl_fields (netty_config_allow_duplicate_content_lengths config)\<close>)
+    case (Netty_throws e)
+    with ok show ?thesis by simp
+  next
+    case (Netty_returns n)
+    note ok2 = ok[simplified Netty_returns, simplified]
+    show ?thesis
+    proof (cases \<open>length ?cl_fields > 1 \<or> \<not> netty_is_length_equal (netty_string_trim (hd ?cl_fields)) n\<close>)
+      case True
+      show ?thesis
+      proof (cases \<open>n = - 1\<close>)
+        case True
+        with ok2 show ?thesis using assms(2) by (auto simp: es_ds_headers_content_length_update)
+      next
+        case False
+        with ok2 True have e: \<open>st3 = netty_ds_set_headers (st\<lparr> netty_ds_content_length := n \<rparr>)
+            (netty_headers_set (netty_ds_headers st) netty_header_name_content_length (netty_decimal_of_nat (nat n)))\<close> by (simp del: netty_decimal_of_nat.simps)
+        have mm: \<open>netty_ds_message (st\<lparr> netty_ds_content_length := n \<rparr>) = Some m\<close> using m by simp
+        show ?thesis by (subst e, subst es_ds_headers_set_headers[OF mm]) (rule es_headers_set_content_length_present)
+      qed
+    next
+      case False
+      with ok2 have \<open>st3 = st\<lparr> netty_ds_content_length := n \<rparr> \<or> n = - 1 \<and> st3 = st\<lparr> netty_ds_content_length := n \<rparr>\<close> by (auto split: if_splits)
+      with assms(2) show ?thesis by (auto simp: es_ds_headers_content_length_update)
+    qed
+  qed
+qed
+
+theorem es_transfer_encoding_with_content_length_decoder_fails:
+  assumes \<open>es_framing_hypotheses cfg variant config\<close>
+    \<open>netty_headers_get_all (netty_ds_headers st) netty_header_name_content_length \<noteq> []\<close>
+    \<open>netty_headers_get_all (netty_ds_headers st) netty_header_name_transfer_encoding \<noteq> []\<close>
+  shows \<open>\<exists>st1 e. netty_read_headers_transfer_encoding variant config st = Netty_st_fails st1 e\<close>
+proof (rule ccontr)
+  assume \<open>\<not> (\<exists>st1 e. netty_read_headers_transfer_encoding variant config st = Netty_st_fails st1 e)\<close>
+  then obtain st' where ok: \<open>netty_read_headers_transfer_encoding variant config st = Netty_st_ok st'\<close>
+    by (cases \<open>netty_read_headers_transfer_encoding variant config st\<close>) auto
+  have rfc: \<open>netty_config_use_rfc9112_transfer_encoding config\<close> using assms(1) by (simp add: es_framing_hypotheses_def)
+  from ok rfc assms(2,3) show False
+    by (auto simp: netty_read_headers_transfer_encoding_def netty_headers_contains_def netty_handle_transfer_encoding_chunked_with_content_length_def
+        netty_is_decoding_request_def Let_def netty_st_bind_def split: if_splits netty_result.splits netty_st_result.splits)
+qed
+
+theorem es_transfer_encoding_with_content_length_fails_content_length_then_transfer_encoding:
+  assumes \<open>es_framing_hypotheses cfg variant config\<close>
+    \<open>netty_headers_get_all (netty_ds_headers st) netty_header_name_content_length = field_values req ''Content-Length''\<close>
+    \<open>netty_headers_get_all (netty_ds_headers st) netty_header_name_transfer_encoding = field_values req ''Transfer-Encoding''\<close>
+    \<open>pred_R9112_6_3_02 cfg req\<close>
+  shows \<open>\<exists>st1 e. netty_st_bind (netty_read_headers_content_length variant config st) (netty_read_headers_transfer_encoding variant config) =
+    Netty_st_fails st1 e\<close>
+proof (cases \<open>netty_read_headers_content_length variant config st\<close>)
+  case (Netty_st_ok st3)
+  from assms(4) have cl: \<open>field_values req ''Content-Length'' \<noteq> []\<close> and te: \<open>field_values req ''Transfer-Encoding'' \<noteq> []\<close> by (simp_all add: pred_R9112_6_3_02_def)
+  from es_content_length_step_keeps_content_length_present[OF Netty_st_ok] assms(2) cl
+  have \<open>netty_headers_get_all (netty_ds_headers st3) netty_header_name_content_length \<noteq> []\<close> by simp
+  moreover from es_content_length_step_keeps_transfer_encoding[OF Netty_st_ok] assms(3) te have \<open>netty_headers_get_all (netty_ds_headers st3) netty_header_name_transfer_encoding \<noteq> []\<close> by simp
+  ultimately show ?thesis using es_transfer_encoding_with_content_length_decoder_fails[OF assms(1)] Netty_st_ok by (simp add: netty_st_bind_def)
+next
+  case (Netty_st_fails st1 e)
+  then show ?thesis by (simp add: netty_st_bind_def)
 qed
 
 section \<open>4. Examples\<close>

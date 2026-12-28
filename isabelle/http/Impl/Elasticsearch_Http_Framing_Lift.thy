@@ -36,6 +36,15 @@ text \<open>
 definition es_framing_defective_request :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
   \<open>es_framing_defective_request cfg req = (pred_R9112_6_3_04 cfg req \<or> pred_R9112_6_3_05 cfg req)\<close>
 
+text \<open>
+  Row R9112-6.3-02 (@{const pred_R9112_6_3_02}: both Transfer-Encoding and Content-Length) is also a header-phase framing defect for the decoder: under the RFC 9112 rules of the assumed-fixes
+  configuration Netty rejects the combination (@{text es_transfer_encoding_with_content_length_decoder_fails}). The doom therefore ranges over the larger predicate
+  @{text es_framing_failing_request}; the trace theorems for the default selection keep @{const es_framing_defective_request}, because row 6.3-02 is not in @{const enabled_default}.
+\<close>
+
+definition es_framing_failing_request :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>es_framing_failing_request cfg req = (es_framing_defective_request cfg req \<or> pred_R9112_6_3_02 cfg req)\<close>
+
 definition es_framing_lift_hypotheses :: \<open>server_config \<Rightarrow> es_machine_config \<Rightarrow> bool\<close> where
   \<open>es_framing_lift_hypotheses cfg config =
     (es_bridge_scope config \<and> es_framing_hypotheses cfg (es_mc_decoder_variant config) (es_mc_decoder_config config))\<close>
@@ -129,7 +138,7 @@ text \<open>
 
 definition es_framing_doom :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> netty_decoder_state \<Rightarrow> int list list \<Rightarrow> bool\<close> where
   \<open>es_framing_doom cfg req st ls =
-    (netty_ds_message st \<noteq> None \<and> es_pending_valid st \<and> es_framing_defective_request cfg req \<and>
+    (netty_ds_message st \<noteq> None \<and> es_pending_valid st \<and> es_framing_failing_request cfg req \<and>
      (\<exists>earlier later_lines later_fields. req_fields req = earlier @ later_fields \<and> list_all2 parses_field_line later_lines later_fields \<and>
         ls = map netty_bytes_of_string later_lines \<and> es_headers_so_far st = es_headers_of_fields earlier))\<close>
 
@@ -142,7 +151,7 @@ text \<open>The doom unfolded, as an elimination rule (a single \<open>blast\<cl
 lemma es_framing_doom_E:
   assumes \<open>es_framing_doom cfg req st ls\<close>
   obtains earlier later_lines later_fields where
-    \<open>es_framing_defective_request cfg req\<close> \<open>netty_ds_message st \<noteq> None\<close> \<open>es_pending_valid st\<close>
+    \<open>es_framing_failing_request cfg req\<close> \<open>netty_ds_message st \<noteq> None\<close> \<open>es_pending_valid st\<close>
     \<open>req_fields req = earlier @ later_fields\<close> \<open>list_all2 parses_field_line later_lines later_fields\<close>
     \<open>ls = map netty_bytes_of_string later_lines\<close> \<open>es_headers_so_far st = es_headers_of_fields earlier\<close>
   using assms unfolding es_framing_doom_def by (elim conjE exE) (rule that; assumption)
@@ -167,7 +176,7 @@ lemma es_framing_doom_kept_by_handle_line:
   shows \<open>es_framing_doom cfg req st1 ls\<close>
 proof -
   from assms(2) obtain earlier later_lines later_fields where
-    defective: \<open>es_framing_defective_request cfg req\<close> and message: \<open>netty_ds_message st \<noteq> None\<close> and valid: \<open>es_pending_valid st\<close> and
+    defective: \<open>es_framing_failing_request cfg req\<close> and message: \<open>netty_ds_message st \<noteq> None\<close> and valid: \<open>es_pending_valid st\<close> and
     fields: \<open>req_fields req = earlier @ later_fields\<close> and lines: \<open>list_all2 parses_field_line later_lines later_fields\<close> and
     shape: \<open>line # ls = map netty_bytes_of_string later_lines\<close> and so_far: \<open>es_headers_so_far st = es_headers_of_fields earlier\<close>
     by (rule es_framing_doom_E)
@@ -200,7 +209,7 @@ lemma es_framing_doom_at_end_fails:
   shows \<open>\<exists>st1 exception. netty_read_headers_finish variant config st = Netty_st_fails st1 exception \<and> es_message_line st1 = es_message_line st\<close>
 proof -
   from assms(2) obtain earlier later_lines later_fields where
-    defective: \<open>es_framing_defective_request cfg req\<close> and message: \<open>netty_ds_message st \<noteq> None\<close> and valid: \<open>es_pending_valid st\<close> and
+    defective: \<open>es_framing_failing_request cfg req\<close> and message: \<open>netty_ds_message st \<noteq> None\<close> and valid: \<open>es_pending_valid st\<close> and
     fields: \<open>req_fields req = earlier @ later_fields\<close> and lines: \<open>list_all2 parses_field_line later_lines later_fields\<close> and
     shape: \<open>[] = map netty_bytes_of_string later_lines\<close> and so_far: \<open>es_headers_so_far st = es_headers_of_fields earlier\<close>
     by (rule es_framing_doom_E)
@@ -218,10 +227,22 @@ proof -
   next
     case (Netty_st_ok st2)
     then have st2: \<open>st2 = ?st1\<close> by (auto simp: netty_check_host_header_assumed_fix_af_04_def Let_def split: option.splits if_splits)
-    from es_framing_defect_fails_content_length_then_transfer_encoding[OF assms(1), of st2 req]
-      headers es_get_all_content_length es_get_all_transfer_encoding defective st2
-    obtain st3 exception where \<open>netty_st_bind (netty_read_headers_content_length variant config st2) (netty_read_headers_transfer_encoding variant config) = Netty_st_fails st3 exception\<close>
-      by (auto simp: es_framing_defective_request_def)
+    from defective have \<open>\<exists>st3 exception. netty_st_bind (netty_read_headers_content_length variant config st2) (netty_read_headers_transfer_encoding variant config) = Netty_st_fails st3 exception\<close>
+      unfolding es_framing_failing_request_def
+    proof
+      assume \<open>es_framing_defective_request cfg req\<close>
+      from es_framing_defect_fails_content_length_then_transfer_encoding[OF assms(1), of st2 req]
+        headers es_get_all_content_length es_get_all_transfer_encoding this st2
+      show \<open>\<exists>st3 exception. netty_st_bind (netty_read_headers_content_length variant config st2) (netty_read_headers_transfer_encoding variant config) = Netty_st_fails st3 exception\<close>
+        by (auto simp: es_framing_defective_request_def)
+    next
+      assume \<open>pred_R9112_6_3_02 cfg req\<close>
+      from es_transfer_encoding_with_content_length_fails_content_length_then_transfer_encoding[OF assms(1), of st2 req]
+        headers es_get_all_content_length es_get_all_transfer_encoding this st2
+      show \<open>\<exists>st3 exception. netty_st_bind (netty_read_headers_content_length variant config st2) (netty_read_headers_transfer_encoding variant config) = Netty_st_fails st3 exception\<close>
+        by simp
+    qed
+    then obtain st3 exception where \<open>netty_st_bind (netty_read_headers_content_length variant config st2) (netty_read_headers_transfer_encoding variant config) = Netty_st_fails st3 exception\<close> by blast
     then show ?thesis using pending(1) Netty_st_ok by (auto simp: netty_read_headers_finish_def netty_st_bind_def)
   qed
   then obtain st3 exception where \<open>netty_read_headers_finish variant config st = Netty_st_fails st3 exception\<close> by blast
@@ -304,8 +325,8 @@ proof -
   then show ?thesis using m_plain cr_ws request_line_contains_no_lf[OF m t v] by auto
 qed
 
-theorem es_decoder_fails_first_head_of_framing_defect:
-  assumes \<open>es_framing_lift_hypotheses cfg config\<close> \<open>parses_request raw req\<close> \<open>es_framing_defective_request cfg req\<close>
+theorem es_decoder_fails_first_head_of_framing_failure:
+  assumes \<open>es_framing_lift_hypotheses cfg config\<close> \<open>parses_request raw req\<close> \<open>es_framing_failing_request cfg req\<close>
   shows \<open>es_decoder_fails_first_head config raw\<close>
 proof -
   from assms(1) have scope: \<open>es_bridge_scope config\<close> and framing: \<open>es_framing_hypotheses cfg (es_mc_decoder_variant config) (es_mc_decoder_config config)\<close>
@@ -354,7 +375,43 @@ proof -
   ultimately show ?thesis by (simp add: es_decoder_fails_first_head_def)
 qed
 
+theorem es_decoder_fails_first_head_of_framing_defect:
+  assumes \<open>es_framing_lift_hypotheses cfg config\<close> \<open>parses_request raw req\<close> \<open>es_framing_defective_request cfg req\<close>
+  shows \<open>es_decoder_fails_first_head config raw\<close>
+  using assms es_decoder_fails_first_head_of_framing_failure by (simp add: es_framing_failing_request_def)
+
 section \<open>4. Trace level\<close>
+
+lemma es_head_only_pred_R9112_6_3_02: \<open>head_only pred_R9112_6_3_02\<close>
+  by (simp add: head_only_def pred_R9112_6_3_02_def field_values_body_update)
+
+lemma es_framing_row_02_in_table: \<open>(rq_R9112_6_3_02, Semantic pred_R9112_6_3_02) \<in> set requirement_table\<close>
+  by (simp add: requirement_table_def)
+
+text \<open>
+  Row R9112-6.3-02 is OUGHT with a close of origin @{text Close_extension}: a selection that enables it and a closing-origin set that contains that origin gets the same result.
+  The default selection and @{const closing_default} do not, so there is no headline for it.
+\<close>
+
+theorem es_c1_trace_of_transfer_encoding_with_content_length:
+  assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_framing_lift_hypotheses cfg config\<close>
+    \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_6_3_02\<close> \<open>rq_close rq_R9112_6_3_02 \<in> closing_origins\<close>
+    \<open>parses_request (received_bytes trace) req\<close> \<open>pred_R9112_6_3_02 cfg req\<close>
+  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
+proof -
+  let ?raw = \<open>received_bytes trace\<close>
+  from es_parsed_request_head_lines[OF assms(7), of \<open>lenient cfg\<close>]
+  have norm: \<open>normalise (lenient cfg) ?raw = ?raw\<close> by blast
+  have parsed: \<open>parses_request (normalise (lenient cfg) ?raw) req\<close> using assms(7) norm by simp
+  have rejects: \<open>es_row_prescribes_rejection closing_origins cfg sel ?raw\<close>
+    unfolding es_row_prescribes_rejection_def
+    using es_framing_row_02_in_table assms(5,6,8) parsed
+    by (intro exI[of _ rq_R9112_6_3_02] exI[of _ \<open>Semantic pred_R9112_6_3_02\<close>])
+      (auto simp: rq_R9112_6_3_02_def mkreq_def requirement_template_def)
+  have decoder: \<open>es_decoder_fails_first_head config ?raw\<close>
+    by (rule es_decoder_fails_first_head_of_framing_failure[OF assms(3,7)]) (simp add: es_framing_failing_request_def assms(8))
+  show ?thesis by (rule es_c1_trace_of_violated_row[OF assms(1,2) rejects decoder])
+qed
 
 theorem es_c1_trace_of_framing_defect:
   assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_framing_lift_hypotheses cfg config\<close>
@@ -412,6 +469,20 @@ lemma
   \<open>es_ex_answered_400_and_closed [es_ex_head_with (''Transfer-Encoding: chunked, gzip'' @ netty_ex_crlf)]\<close>
   \<open>es_ex_answered_400_and_closed (es_ex_one_octet_per_read (es_ex_head_with (''Transfer-Encoding: chunked, gzip'' @ netty_ex_crlf)))\<close>
   \<open>es_ex_answered_400_and_closed (es_ex_cut_in_the_middle (es_ex_head_with (''Content-Length: 5'' @ netty_ex_crlf @ ''Content-Length: 6'' @ netty_ex_crlf)))\<close>
+  \<open>es_ex_answered_400_and_closed [es_ex_head_with (''Transfer-Encoding: chunked'' @ netty_ex_crlf @ ''Content-Length: 5'' @ netty_ex_crlf)]\<close>
+  \<open>es_ex_answered_400_and_closed (es_ex_one_octet_per_read (es_ex_head_with (''Content-Length: 5'' @ netty_ex_crlf @ ''Transfer-Encoding: chunked'' @ netty_ex_crlf)))\<close>
   by eval+
+
+text \<open>
+  HTTP/1.0 with Transfer-Encoding (R9112-6.1-14 says the framing is faulty) is rejected as well: the answer is a 400 in the HTTP/1.0 dialect and the connection is closed.
+  The specification has no rejection row for it, so this is a decoder-level fact only.
+\<close>
+
+lemma
+  \<open>(case es_machine_ex_trace es_machine_assumed_fixes (es_machine_ex_segments [''POST / HTTP/1.0'' @ netty_ex_crlf @ ''Transfer-Encoding: chunked'' @ netty_ex_crlf @ netty_ex_crlf]) of
+      Some trace \<Rightarrow> last trace = Connection_closed_by_server \<and>
+        (case last (butlast trace) of Server_bytes_sent bytes \<Rightarrow> take 12 bytes = ''HTTP/1.0 400'' | _ \<Rightarrow> False)
+    | None \<Rightarrow> False)\<close>
+  by eval
 
 end
