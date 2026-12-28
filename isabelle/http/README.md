@@ -35,6 +35,7 @@ RFC 3986 (URI). Plain text copies are used for quotation and line references.
 | `Requirements/` | Prose (non-ABNF) requirements as individually tagged predicates; the framing/stream model. |
 | `wip/`          | Unfinished theories, not listed in `ROOT`. |
 | `REQUIREMENTS.md` | Triage of every MUST/SHOULD sentence: how each is handled. |
+| `conformance/PLAN.md` | Plan for checking Elasticsearch/Netty against these theories (implementation model, conformance proofs, test plan). |
 
 ## Theory index
 
