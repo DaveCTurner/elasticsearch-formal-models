@@ -5,6 +5,7 @@ session Elasticsearch_HTTP = HOL +
     "ABNF"
     "RFC"
     "Requirements"
+    "Impl"
   theories
     "ABNF/ABNF"
     "RFC/RFC5234_Core"
@@ -17,6 +18,7 @@ session Elasticsearch_HTTP = HOL +
     "Requirements/Request_Unique"
     "Requirements/Predicates"
     "Requirements/Framing"
+    "Impl/Netty_Decoder_Utilities"
     "Requirements/Chunked_Prefix_Freeness"
     "Requirements/Bare_LF_Stream"
     "Requirements/Connection_Trace"
