@@ -7,6 +7,8 @@ a server must do with a bad request (status code, closing the connection), or (c
 (a leniency option). Sentences that bind only clients, responses, proxies, caches or TLS are listed too, but marked
 `NOT-APPLICABLE` or `SENDER-ONLY` so that coverage is auditable.
 
+See also `conformance/REQUIREMENTS_SERVER.md` (ids `S9112-…`/`S9110-…`): re-triage of server-side, response and connection obligations marked out of scope here.
+
 Sources (pinned plain-text copies): `rfc9112.txt`, `rfc9110.txt`, `rfc3986.txt`, `rfc5234.txt`, `rfc7405.txt`.
 Quotes are verbatim, line breaks unwrapped; `[…]` marks an omission inside a sentence. Section numbers are those of the RFC.
 
