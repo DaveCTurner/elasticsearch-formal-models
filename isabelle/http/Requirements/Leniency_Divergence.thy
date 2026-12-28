@@ -377,9 +377,10 @@ proof -
   have first_header: \<open>tl ls \<noteq> [] \<Longrightarrow> \<not> starts_ws (hd (tl ls))\<close> using ws by (cases \<open>tl ls\<close>) auto
   have clean_lines: \<open>\<not> (\<exists>l \<in> set ls. cr_octet \<in> set l)\<close> using clean by blast
   have no_fold: \<open>\<not> (\<exists>l \<in> set (tl ls). starts_ws l)\<close> using ws by blast
+  have value_text: \<open>\<And>l. l \<in> set (tl ls) \<Longrightarrow> field_value_text l = after_colon l\<close> using ws by (simp add: field_value_text_def)
   from assms(1) show ?thesis
     unfolding requirement_table_def
-    using clean_lines no_fold first_header clean_after_colon header_lines_inert[OF assms(2)]
+    using value_text clean_lines no_fold first_header clean_after_colon header_lines_inert[OF assms(2)]
     by (auto simp: pred_R9112_2_2_04_def pred_R9112_2_2_09_def pred_R9112_5_1_01_def pred_R9112_5_2_02_def
         pred_R9110_5_5_04_def pred_R9112_C_1_01_def pred_R9110_5_4_02_def)
 qed

@@ -269,14 +269,19 @@ text \<open>
   ``Field values containing CR, LF, or NUL characters are invalid and dangerous, due to the varying ways that implementations might parse and interpret those characters; a recipient of CR, LF,
   or NUL within a field value MUST either reject the message or replace each of those characters with SP before further processing or forwarding of that message.''
 
-  Violated when the value part of a header line contains a CR (and @{text bare_CR_to_SP} is off), an LF, or a NUL (and @{text NUL_to_SP} is off).
+  Violated when the value part of a header line contains a CR (and @{text bare_CR_to_SP} is off), an LF, or a NUL (and @{text NUL_to_SP} is off). The value of a line that starts with SP or HTAB (an
+  obs-fold continuation, RFC 9112 \<section>5.2: the fold is replaced by SP and the rest belongs to the field value of the preceding field) is the whole line, as it has no colon; every other line has the
+  text after its first colon as its value.
 \<close>
+
+definition field_value_text :: \<open>octet list \<Rightarrow> octet list\<close> where
+  \<open>field_value_text l = (if starts_ws l then l else after_colon l)\<close>
 
 definition pred_R9110_5_5_04 :: \<open>server_config \<Rightarrow> octet list list \<Rightarrow> bool\<close> where
   \<open>pred_R9110_5_5_04 cfg ls \<longleftrightarrow>
     (\<exists>l \<in> set (tl ls).
-      (cr_octet \<in> set (after_colon l) \<and> \<not> bare_CR_to_SP (lenient cfg)) \<or> lf_octet \<in> set (after_colon l) \<or>
-      (nul_octet \<in> set (after_colon l) \<and> \<not> NUL_to_SP (lenient cfg)))\<close>
+      (cr_octet \<in> set (field_value_text l) \<and> \<not> bare_CR_to_SP (lenient cfg)) \<or> lf_octet \<in> set (field_value_text l) \<or>
+      (nul_octet \<in> set (field_value_text l) \<and> \<not> NUL_to_SP (lenient cfg)))\<close>
 
 definition rq_R9110_5_5_04 :: requirement where
   \<open>rq_R9110_5_5_04 = mkreq ''R9110-5.5-04'' ''RFC 9110'' ''5.5'' MUST
@@ -888,6 +893,7 @@ lemma lexical_examples:
   \<open>\<not> pred_R9110_5_5_04 (default_config\<lparr>lenient := no_leniency\<lparr>NUL_to_SP := True\<rparr>\<rparr>) [''GET / HTTP/1.1'', ''A: b'' @ [nul_octet]]\<close>
   \<open>pred_R9110_5_5_04 default_config [''GET / HTTP/1.1'', ''A: b'' @ [lf_octet] @ ''C: d'']\<close>
   \<open>\<not> pred_R9110_5_5_04 default_config [''GET / HTTP/1.1'', ''A: b'']\<close>
+  \<open>pred_R9110_5_5_04 default_config [''GET / HTTP/1.1'', ''A: b'', '' c'' @ [nul_octet]]\<close>
   by eval+
 
 text \<open>Membership in a grammar language is made executable through the matcher @{const rm}, so that predicates mentioning @{text \<open>\<in> lang\<close>} can be evaluated.\<close>

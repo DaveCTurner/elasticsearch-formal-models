@@ -36,6 +36,14 @@ text \<open>
     R9112-2.2-09, at the level of the header lines (@{const netty_read_headers_loop}); R9112-5.1-01 is proved from the stream for clean heads in @{text Elasticsearch_Http_Conformance_C1_Bridge}; every other row is an explicit exception
     (@{text es_c1_row_exceptions}, each with its reason).
   \<^enum> Section 6, \<^emph>\<open>examples\<close>: executable cases (the AF-01 and AF-02 examples are in @{text Elasticsearch_Http_Connection_Machine}), and the FIN finding.
+
+  \<^bold>\<open>One global leniency record.\<close> The requirement table has a single @{type leniency} record per recipient, but Netty treats a bare CR differently in two contexts: in the request line it
+  is replaced by SP (@{text splitInitialLine} treats CR as a separator, see @{text netty_is_sp_lenient}), in header lines, names and values it is rejected
+  (@{text netty_validate_header_value} and the name validator). RFC 9112 \<section>2.2 allows both: ``a recipient of such a bare CR MUST consider that element to be invalid or replace
+  each bare CR with SP before processing the element''. Both choices are legal, so Netty conforms to the rule in each context, but the table cannot say ``replace here, reject there''.
+  The model therefore uses @{text es_leniency} (@{text bare_CR_to_SP} true) for the request-line context, where it is needed to make row R9112-2.2-04 inert, and the instance
+  @{text es_leniency_strict_cr} of the Segmentation theory (the flag off) for the rows about header values, where the row must fire for the decoder to be required to reject.
+  This is a deliberate approximation, not a claim that Netty has one setting; the two instances are never mixed within one theorem.
 \<close>
 
 section \<open>1. Pipeline: a failed request head is answered with 400 and a close\<close>
@@ -1010,14 +1018,26 @@ definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times
      (''R9112-2.2-09'', Es_row_proved_at_loop_level,
       ''first-line case of es_header_line_with_whitespace_name_rejected; the bytes-to-lines bridge is not proved''),
      (''R9110-5.5-04'', Es_row_proved_for_clean_head,
-      ''es_c1_trace_of_control_in_value_row_for_all_segmentations (Segmentation theory): a control character (NUL, CR, ...) in the value of a non-continuation header line of a clean head; continuation lines are outside the scope because Netty trims them with String.trim (AF-19)''),
+      ''es_c1_trace_of_control_in_value_row_for_all_segmentations (Segmentation theory): a control character (NUL, CR, ...) in the value of a non-continuation header line of a clean head; continuation lines are outside the scope because Netty trims them with String.trim (AF-19); the predicate now sees continuation lines, so a NUL or CR there is a genuine unproved counterexample to C1 (AF-19), not a predicate gap''),
      (''R9112-5.2-02'', Es_row_excepted,
-      ''inert under es_leniency (es_obs_fold_row_inert): Netty replaces the fold (obs_fold_to_SP), so the row never fires; see AF-19 for the trim of continuation lines, which the row predicate does not see''),
+      ''inert under es_leniency (es_obs_fold_row_inert): Netty replaces the fold (obs_fold_to_SP), so the row never fires; see AF-19 for the trim of continuation lines, which the 5.5-04 predicate does see''),
      (''R9112-2.2-04'', Es_row_proved_for_clean_head,
       ''inert under es_leniency (es_bare_cr_row_inert); a bare CR in a header value with es_leniency_strict_cr is the 5.5-04 theorem (cr_in_value corollary); the request line accepts it (replacement); a CR in a header name is not attempted; the flag is global (per-context leniency is a model limitation)''),
      (''body-phase rows, e.g. AF-02 invalid chunk'', Es_row_excepted,
       ''out of scope: K-EARLY lets the REST layer answer before the body is parsed, so no 4xx is guaranteed first''),
-     (''rows needing AF-03, AF-04, AF-06 ...'', Es_row_excepted, ''not attempted in this cut'')]\<close>
+     (''R9112-C.1-01'', Es_row_excepted,
+      ''HTTP/0.9 request line (no version): with AF-06 create_message rejects the empty version word, so the row should be provable; blocked only by the head invariants of the Segmentation theory (es_initial_phase, es_head_phase), which carry the bad header line as the only kind of defect and would have to be generalised to a bad request line''),
+     (''R9112-2.2-10 (request line: method token)'', Es_row_excepted,
+      ''Grammar row; needs a characterisation of when lenient_start_line leaves the line outside request_line against netty_split_initial_line and netty_http_method_value_of; not attempted''),
+     (''R9112-2.2-10 (request line: request-target)'', Es_row_excepted,
+      ''counterexample, not a proof gap: the decoder validates the target only for chars <= 32 and 127 (netty_validate_request_line_tokens), so it accepts targets such as /a|b or a lone %, which the grammar rejects; netty_fix_request_target (AF-03) exists in the variant record but no decoder function uses it, so the switch has no effect yet''),
+     (''R9112-2.2-10 (request line: HTTP-version)'', Es_row_excepted,
+      ''needs the version word of netty_split_initial_line against netty_http_version_value_of_assumed_fix_af_06; not attempted''),
+     (''R9112-2.2-10 (request line: SP separators)'', Es_row_excepted,
+      ''absorbed by es_leniency (lenient_request_line_ws): Netty accepts several SP/HTAB and rejects other whitespace, a legal choice for the recipient''),
+     (''R9112-3-02, R9112-3-03'', Es_row_excepted,
+      ''limits rows with status 501 and 414, not 400; limits are outside the C1 scope (es_limits_hypothesis)''),
+     (''rows needing AF-04 ...'', Es_row_excepted, ''not attempted in this cut'')]\<close>
 
 text \<open>
   Unproved hypotheses that the layered statement @{text es_c1_of_covered_streams} still relies on (through its cover premise):

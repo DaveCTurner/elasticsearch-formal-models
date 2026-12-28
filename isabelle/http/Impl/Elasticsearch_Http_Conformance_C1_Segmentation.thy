@@ -900,19 +900,32 @@ proof -
   then show ?thesis using es_head_lines_of_clean_head[OF assms] by simp
 qed
 
+lemma es_not_continuation_value_text:
+  assumes \<open>c \<in> set (after_colon header_line)\<close> \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
+  shows \<open>field_value_text header_line = after_colon header_line\<close>
+proof (cases header_line)
+  case Nil
+  with assms(1) show ?thesis by (simp add: after_colon_def)
+next
+  case (Cons h t)
+  with assms show ?thesis by (simp add: field_value_text_def starts_ws_def ows_octet_def)
+qed
+
 lemma es_fires_nul_in_value_row:
   assumes \<open>lenient cfg = es_leniency\<close> \<open>es_clean_head raw first_line header_block tail\<close>
     \<open>header_line \<in> set header_block\<close> \<open>nul_octet \<in> set (after_colon header_line)\<close>
+    \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
   shows \<open>fires cfg raw (Lexical pred_R9110_5_5_04)\<close>
-  using assms(3,4) es_head_lines_of_clean_head[OF assms(2)]
-  by (auto simp: assms(1) pred_R9110_5_5_04_def es_leniency_def)
+  using assms(3,4) es_head_lines_of_clean_head[OF assms(2)] es_not_continuation_value_text[OF assms(4,5,6)]
+  by (auto simp: assms(1) pred_R9110_5_5_04_def es_leniency_def intro!: bexI[of _ header_line])
 
 lemma es_fires_cr_in_value_row:
   assumes \<open>lenient cfg = es_leniency_strict_cr\<close> \<open>es_clean_head raw first_line header_block tail\<close>
     \<open>header_line \<in> set header_block\<close> \<open>cr_octet \<in> set (after_colon header_line)\<close>
+    \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
   shows \<open>fires cfg raw (Lexical pred_R9110_5_5_04)\<close>
-  using assms(3,4) es_head_lines_of_clean_head_strict_cr[OF assms(2)]
-  by (auto simp: assms(1) pred_R9110_5_5_04_def es_leniency_strict_cr_def es_leniency_def)
+  using assms(3,4) es_head_lines_of_clean_head_strict_cr[OF assms(2)] es_not_continuation_value_text[OF assms(4,5,6)]
+  by (auto simp: assms(1) pred_R9110_5_5_04_def es_leniency_strict_cr_def es_leniency_def intro!: bexI[of _ header_line])
 
 lemma es_control_after_colon_is_bad_header_line:
   assumes \<open>c \<in> set (after_colon header_line)\<close> \<open>es_control_octet c\<close> \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
@@ -975,7 +988,7 @@ corollary es_c1_trace_of_nul_in_value_row_for_all_segmentations:
 proof -
   have control: \<open>es_control_octet nul_octet\<close> by (simp add: es_control_octet_def octet_code_def)
   show ?thesis
-    using assms(1,2,3,5,6) es_fires_nul_in_value_row[OF assms(4,7,8,9)] assms(7,8,9) control assms(10,11)
+    using assms(1,2,3,5,6) es_fires_nul_in_value_row[OF assms(4,7,8,9,10,11)] assms(7,8,9) control assms(10,11)
     by (rule es_c1_trace_of_control_in_value_row_for_all_segmentations[where sel = sel and closing_origins = closing_origins and cfg = cfg and c = nul_octet])
 qed
 
@@ -988,7 +1001,7 @@ corollary es_c1_trace_of_cr_in_value_row_for_all_segmentations:
 proof -
   have control: \<open>es_control_octet cr_octet\<close> by (simp add: es_control_octet_def octet_code_def)
   show ?thesis
-    using assms(1,2,3,5,6) es_fires_cr_in_value_row[OF assms(4,7,8,9)] assms(7,8,9) control assms(10,11)
+    using assms(1,2,3,5,6) es_fires_cr_in_value_row[OF assms(4,7,8,9,10,11)] assms(7,8,9) control assms(10,11)
     by (rule es_c1_trace_of_control_in_value_row_for_all_segmentations[where sel = sel and closing_origins = closing_origins and cfg = cfg and c = cr_octet])
 qed
 
@@ -1006,7 +1019,8 @@ text \<open>
 
   \<^emph>\<open>Finding (AF-19).\<close> The continuation branch trims the line with Java's @{verbatim \<open>String.trim()\<close>}, which deletes every character up to U+0020 at both ends. A NUL or a CR at the start (after the folding
   whitespace) or at the end of a continuation line is therefore neither rejected nor replaced by SP but silently dropped, which violates R9110-5.5-04 (rows' MUST). The predicate
-  @{const pred_R9110_5_5_04} does not see it either (it looks for the characters after the first colon of a line, and a continuation line has no colon), so the finding is not a counterexample to the proved theorems.
+  @{const pred_R9110_5_5_04} covers continuation lines (@{const field_value_text}: the whole line), so the dropped character is a violation of the row that the decoder does not reject: the continuation-line case of the row
+  is a (not yet mechanised) counterexample to C1, and it is why the theorems of Section 9 exclude it.
 \<close>
 
 lemma es_obs_fold_row_inert:
