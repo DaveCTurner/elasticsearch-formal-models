@@ -312,24 +312,39 @@ definition head_only :: \<open>(server_config \<Rightarrow> http_request \<Right
 lemma head_only_pred_R9112_6_3_02: \<open>head_only pred_R9112_6_3_02\<close>
   unfolding head_only_def pred_R9112_6_3_02_def field_values_def by simp
 
+lemma field_values_body_update: \<open>field_values (req\<lparr>req_body := body\<rparr>) n = field_values req n\<close>
+  by (simp add: field_values_def)
+
+lemma te_codings_body_update: \<open>te_codings (req\<lparr>req_body := body\<rparr>) = te_codings req\<close>
+  by (simp add: te_codings_def field_values_body_update)
+
 lemma body_framing_body_update: \<open>body_framing cfg (req\<lparr>req_body := body\<rparr>) = body_framing cfg req\<close>
-  by (simp add: body_framing_def chunked_is_final_def http11_semantics_def content_length_valid_def content_length_value_def field_values_def te_codings_def)
+  by (simp add: body_framing_def chunked_is_final_def http11_semantics_def content_length_valid_def content_length_value_def
+      field_values_body_update te_codings_body_update)
+
+lemma complete_request_obtain:
+  assumes \<open>complete_request cfg sel msg\<close>
+  obtains ls a req where \<open>head_lines (lenient cfg) msg = Some (ls, a)\<close> \<open>parses_request (normalise (lenient cfg) msg) req\<close>
+    \<open>body_complete (body_framing cfg req) (req_body req)\<close> \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req e\<close>
+  proof -
+  from assms[unfolded complete_request_def] show thesis
+    by (elim exE conjE) (erule that; assumption)
+qed
 
 lemma complete_request_prefix:
   assumes \<open>\<not> skip_leading_CRLF (lenient cfg)\<close> \<open>head_lines (lenient cfg) raw = Some (ls, after)\<close> \<open>parses_request (normalise (lenient cfg) raw) req\<close>
     \<open>raw = msg @ rest\<close> \<open>complete_request cfg sel msg\<close>
   obtains req' where \<open>parses_request (normalise (lenient cfg) msg) req'\<close> \<open>req = req'\<lparr>req_body := req_body req' @ rest\<rparr>\<close>
     \<open>body_complete (body_framing cfg req') (req_body req')\<close> \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close>
-proof -
-  from assms(5) obtain ls' after' req' where h: \<open>head_lines (lenient cfg) msg = Some (ls', after')\<close>
-    \<open>parses_request (normalise (lenient cfg) msg) req'\<close> \<open>body_complete (body_framing cfg req') (req_body req')\<close>
-    \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close>
-    unfolding complete_request_def by blast
-  from normalise_append[OF assms(1) h(1), of rest] assms(4)
-  have \<open>normalise (lenient cfg) raw = normalise (lenient cfg) msg @ rest\<close> by simp
-  with assms(3) have \<open>parses_request (normalise (lenient cfg) msg @ rest) req\<close> by simp
-  have eq: \<open>req = req'\<lparr>req_body := req_body req' @ rest\<rparr>\<close> by (rule parses_request_unique[OF this parses_request_append[OF h(2)]])
-  show ?thesis using h(2) eq h(3,4) by (rule that)
+proof (rule complete_request_obtain[OF assms(5)])
+  fix ls' after' req'
+  assume h1: \<open>head_lines (lenient cfg) msg = Some (ls', after')\<close> and h2: \<open>parses_request (normalise (lenient cfg) msg) req'\<close>
+    and h3: \<open>body_complete (body_framing cfg req') (req_body req')\<close>
+    and h4: \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close>
+  have ne: \<open>normalise (lenient cfg) raw = normalise (lenient cfg) msg @ rest\<close> by (rule trans[OF arg_cong[of raw \<open>msg @ rest\<close> \<open>normalise (lenient cfg)\<close>, OF assms(4)] normalise_append[OF assms(1) h1]])
+  have pr: \<open>parses_request (normalise (lenient cfg) msg @ rest) req\<close> by (subst ne[symmetric], rule assms(3))
+  have eq: \<open>req = req'\<lparr>req_body := req_body req' @ rest\<rparr>\<close> by (rule parses_request_unique[OF pr parses_request_append[OF h2]])
+  show ?thesis by (rule that[OF h2 eq h3 h4])
 qed
 
 lemma complete_request_extension:
@@ -337,15 +352,25 @@ lemma complete_request_extension:
     \<open>msg = raw @ ext\<close> \<open>complete_request cfg sel msg\<close>
   obtains req' where \<open>parses_request (normalise (lenient cfg) msg) req'\<close> \<open>req' = req\<lparr>req_body := req_body req @ ext\<rparr>\<close>
     \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close>
+proof (rule complete_request_obtain[OF assms(5)])
+  fix ls' after' req'
+  assume h1: \<open>head_lines (lenient cfg) msg = Some (ls', after')\<close> and h2: \<open>parses_request (normalise (lenient cfg) msg) req'\<close>
+    and h3: \<open>body_complete (body_framing cfg req') (req_body req')\<close>
+    and h4: \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close>
+  have ne: \<open>normalise (lenient cfg) msg = normalise (lenient cfg) raw @ ext\<close>
+    by (rule trans[OF arg_cong[of msg \<open>raw @ ext\<close> \<open>normalise (lenient cfg)\<close>, OF assms(4)] normalise_append[OF assms(1,2)]])
+  have pr: \<open>parses_request (normalise (lenient cfg) raw @ ext) req'\<close> by (subst ne[symmetric], rule h2)
+  have eq: \<open>req' = req\<lparr>req_body := req_body req @ ext\<rparr>\<close> by (rule parses_request_extend_unique[OF assms(3) pr])
+  show ?thesis by (rule that[OF h2 eq h4])
+qed
+
+lemma entry_ok_semantic:
+  assumes \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req e\<close> \<open>(r, Semantic p) \<in> set requirement_table\<close> \<open>sel r\<close>
+  shows \<open>\<not> p cfg req\<close>
 proof -
-  from assms(5) obtain req' where h: \<open>parses_request (normalise (lenient cfg) msg) req'\<close>
-    \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close>
-    unfolding complete_request_def by blast
-  from normalise_append[OF assms(1,2), of ext] assms(4)
-  have \<open>normalise (lenient cfg) msg = normalise (lenient cfg) raw @ ext\<close> by simp
-  with h(1) have \<open>parses_request (normalise (lenient cfg) raw @ ext) req'\<close> by simp
-  from parses_request_extend_unique[OF assms(3) this] h(2) that
-  show ?thesis by blast
+  have s: \<open>sel (fst (r, Semantic p))\<close> unfolding fst_conv by (rule assms(3))
+  have \<open>entry_ok cfg msg req (r, Semantic p)\<close> by (rule mp[OF bspec[OF assms(1) assms(2)] s])
+  then show ?thesis by (simp only: entry_ok_def snd_conv rq_check.case)
 qed
 
 text \<open>
@@ -368,18 +393,18 @@ proof -
       from complete_request_prefix[OF assms(1,5,6) this cr]
       obtain req' where
         eq: \<open>req = req'\<lparr>req_body := req_body req' @ rest\<rparr>\<close> and ent: \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close> by blast
-      from ent assms(2,3) have \<open>\<not> p cfg req'\<close> by (auto simp: entry_ok_def)
+      from ent assms(2,3) have \<open>\<not> p cfg req'\<close> by (rule entry_ok_semantic)
       moreover from assms(4,7) eq have \<open>p cfg req'\<close> by (simp add: head_only_def)
-      ultimately show False by blast
+      ultimately show False by (rule notE)
     next
       assume \<open>\<exists>ext. msg = raw @ ext\<close>
       then obtain ext where \<open>msg = raw @ ext\<close> by blast
       from complete_request_extension[OF assms(1,5,6) this cr]
       obtain req' where
         eq: \<open>req' = req\<lparr>req_body := req_body req @ ext\<rparr>\<close> and ent: \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close> by blast
-      from ent assms(2,3) have \<open>\<not> p cfg req'\<close> by (auto simp: entry_ok_def)
+      from ent assms(2,3) have \<open>\<not> p cfg req'\<close> by (rule entry_ok_semantic)
       moreover from assms(4,7) eq have \<open>p cfg req'\<close> by (simp add: head_only_def)
-      ultimately show False by blast
+      ultimately show False by (rule notE)
     qed
   qed
   show ?thesis
@@ -397,15 +422,33 @@ lemma body_cut_short_not_well_formed:
   assumes \<open>\<not> skip_leading_CRLF (lenient cfg)\<close> \<open>head_lines (lenient cfg) raw = Some (ls, after)\<close> \<open>parses_request (normalise (lenient cfg) raw) req\<close>
     \<open>body_framing cfg req = Content_length n\<close> \<open>length (req_body req) < n\<close>
   shows \<open>\<not> stream_well_formed cfg sel raw\<close>
-proof
-  assume \<open>stream_well_formed cfg sel raw\<close>
-  then obtain msg rest where \<open>raw = msg @ rest\<close> \<open>complete_request cfg sel msg\<close> unfolding stream_well_formed_def by blast
-  from complete_request_prefix[OF assms(1-3) this]
-  obtain req' where
-    r: \<open>req = req'\<lparr>req_body := req_body req' @ rest\<rparr>\<close> \<open>body_complete (body_framing cfg req') (req_body req')\<close> by blast
-  from assms(4) have \<open>body_framing cfg req' = Content_length n\<close> by (simp add: r body_framing_body_update)
-  with r(2) have \<open>length (req_body req') = n\<close> by (simp add: body_complete_def)
-  with assms(5) r(1) show False by simp
+proof (rule notI)
+  assume sw: \<open>stream_well_formed cfg sel raw\<close>
+  have ex: \<open>\<exists>msg rest. raw = msg @ rest \<and> complete_request cfg sel msg\<close> by (rule iffD1[OF stream_well_formed_def sw])
+  show False
+  proof (rule exE[OF ex])
+    fix msg assume ex2: \<open>\<exists>rest. raw = msg @ rest \<and> complete_request cfg sel msg\<close>
+    show False
+    proof (rule exE[OF ex2])
+      fix rest assume pr: \<open>raw = msg @ rest \<and> complete_request cfg sel msg\<close>
+      have rm: \<open>raw = msg @ rest\<close> by (rule conjunct1[OF pr])
+      have cm: \<open>complete_request cfg sel msg\<close> by (rule conjunct2[OF pr])
+      show False
+      proof (rule complete_request_prefix[OF assms(1-3) rm cm])
+    fix req'
+    assume r0: \<open>parses_request (normalise (lenient cfg) msg) req'\<close> and r1: \<open>req = req'\<lparr>req_body := req_body req' @ rest\<rparr>\<close>
+      and r2: \<open>body_complete (body_framing cfg req') (req_body req')\<close>
+      and r3: \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close>
+    have bfe: \<open>body_framing cfg req = body_framing cfg req'\<close> by (subst r1, rule body_framing_body_update)
+    have bf': \<open>body_framing cfg req' = Content_length n\<close> by (rule trans[OF bfe[symmetric] assms(4)])
+    have l: \<open>length (req_body req') = n\<close>
+      using r2 unfolding bf' body_complete_def by (simp only: body_length.case)
+    have b: \<open>req_body req = req_body req' @ rest\<close> by (subst r1, rule http_request.select_convs(5))
+    have ln: \<open>length (req_body req) = n + length rest\<close> by (subst b, subst length_append, subst l, rule refl)
+    from ln assms(5) show False by omega
+      qed
+    qed
+  qed
 qed
 
 subsection \<open>Examples: request smuggling vectors with a lexical violation\<close>
@@ -455,8 +498,9 @@ lemma lang_OWS_sp: \<open>[sp_octet] \<in> lang OWS\<close> \<open>[] \<in> lang
 lemma parses_field_line_sp:
   assumes \<open>n \<in> lang field_name\<close> \<open>v \<in> lang field_value\<close>
   shows \<open>parses_field_line (n @ [colon_octet, sp_octet] @ v) (n, v)\<close>
-  unfolding parses_field_line_def using assms
-  by (intro exI[of _ \<open>[sp_octet]\<close>] exI[of _ \<open>[]\<close>]) (simp add: lang_OWS_sp)
+  unfolding parses_field_line_def fst_conv snd_conv
+  by (rule exI[of _ \<open>[sp_octet]\<close>], rule exI[of _ \<open>[]\<close>], intro conjI, rule assms(1), rule lang_OWS_sp(1), rule assms(2),
+      rule lang_OWS_sp(2), simp)
 
 lemma example_entries_ok_UNUSED: \<open>True\<close> by simp
 
@@ -479,13 +523,26 @@ lemma render_parses:
   assumes \<open>m \<in> lang method\<close> \<open>t \<in> lang request_target\<close> \<open>v \<in> lang HTTP_version\<close> \<open>\<forall>(n, x) \<in> set fs. n \<in> lang field_name \<and> x \<in> lang field_value\<close>
   shows \<open>parses_request (render m t v fs b) (mk_req m t v fs b)\<close>
 proof -
-  have \<open>list_all2 parses_field_line (map (\<lambda>(n, x). n @ [colon_octet, sp_octet] @ x) fs) fs\<close>
-    unfolding list_all2_map1 list_all2_same using assms(4) parses_field_line_sp by fastforce
-  moreover have \<open>concat (map (\<lambda>line. line @ crlf_octets) (map (\<lambda>(n, x). n @ [colon_octet, sp_octet] @ x) fs)) =
-    concat (map (\<lambda>(n, x). n @ [colon_octet, sp_octet] @ x @ crlf_s) fs)\<close>
-    by (induction fs) auto
-  ultimately show ?thesis
-    unfolding parses_request_def mk_req_def render_def using assms(1-3) by (auto intro!: exI[of _ \<open>map (\<lambda>(n, x). n @ [colon_octet, sp_octet] @ x) fs\<close>])
+  define L where \<open>L = map (\<lambda>(n, x). n @ [colon_octet, sp_octet] @ x) fs\<close>
+  have pf: \<open>\<forall>p \<in> set fs. parses_field_line ((\<lambda>(n, x). n @ [colon_octet, sp_octet] @ x) p) p\<close>
+  proof (rule ballI)
+    fix p assume pm: \<open>p \<in> set fs\<close>
+    obtain n x where pe: \<open>p = (n, x)\<close> by (cases p, rule exI, rule exI, rule refl)
+    have nv: \<open>n \<in> lang field_name \<and> x \<in> lang field_value\<close>
+      using bspec[OF assms(4) pm] unfolding pe by (simp only: split_conv)
+    show \<open>parses_field_line ((\<lambda>(n, x). n @ [colon_octet, sp_octet] @ x) p) p\<close>
+      unfolding pe split_conv by (rule parses_field_line_sp, rule conjunct1[OF nv], rule conjunct2[OF nv])
+  qed
+  have h1: \<open>list_all2 parses_field_line L fs\<close> unfolding L_def list_all2_map1 list_all2_same by (rule pf)
+  have h2: \<open>concat (map (\<lambda>line. line @ crlf_octets) L) = concat (map (\<lambda>(n, x). n @ [colon_octet, sp_octet] @ x @ crlf_s) fs)\<close>
+    unfolding L_def by (induction fs) simp_all
+  have s1: \<open>req_method (mk_req m t v fs b) = m\<close> and s2: \<open>req_target (mk_req m t v fs b) = t\<close>
+    and s3: \<open>req_version (mk_req m t v fs b) = v\<close> and s4: \<open>req_fields (mk_req m t v fs b) = fs\<close>
+    and s5: \<open>req_body (mk_req m t v fs b) = b\<close>
+    unfolding mk_req_def by (simp_all only: http_request.select_convs)
+  show ?thesis
+    unfolding parses_request_def s1 s2 s3 s4 s5 render_def
+    by (rule exI[of _ L]) (intro conjI, rule assms(1), rule assms(2), rule assms(3), rule h1, subst h2, rule refl)
 qed
 
 lemma complete_request_render:
@@ -495,11 +552,36 @@ lemma complete_request_render:
     \<open>body_complete_ex (body_framing cfg (mk_req m t v fs b)) b\<close>
     \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg (render m t v fs b) (mk_req m t v fs b) e\<close>
   shows \<open>complete_request cfg sel (render m t v fs b)\<close>
-  unfolding complete_request_def
-  using render_parses[OF assms(1-4), of b] assms(5-8) body_complete_eq_ex
-  by (cases \<open>head_lines (lenient cfg) (render m t v fs b)\<close>) (auto simp: mk_req_def)
+proof -
+  have ex: \<open>\<exists>pr. head_lines (lenient cfg) (render m t v fs b) = Some pr\<close> by (rule iffD1[OF not_None_eq assms(6)])
+  from ex obtain pr where hp: \<open>head_lines (lenient cfg) (render m t v fs b) = Some pr\<close> by (rule exE)
+  have h: \<open>head_lines (lenient cfg) (render m t v fs b) = Some (fst pr, snd pr)\<close> by (subst prod.collapse, rule hp)
+  have rb: \<open>req_body (mk_req m t v fs b) = b\<close> by (simp add: mk_req_def)
+  have p: \<open>parses_request (normalise (lenient cfg) (render m t v fs b)) (mk_req m t v fs b)\<close>
+    unfolding assms(5) by (rule render_parses[OF assms(1-4)])
+  have bc: \<open>body_complete (body_framing cfg (mk_req m t v fs b)) (req_body (mk_req m t v fs b))\<close>
+    unfolding rb body_complete_eq_ex by (rule assms(7))
+  show ?thesis
+    unfolding complete_request_def
+    by (rule exI[of _ \<open>fst pr\<close>], rule exI[of _ \<open>snd pr\<close>], rule exI[of _ \<open>mk_req m t v fs b\<close>])
+      (intro conjI, rule h, rule p, rule bc, rule assms(8))
+qed
 
 lemma wf_examples:
+  \<open>stream_well_formed default_config enabled_default (render ''GET'' ''/'' ''HTTP/1.1'' [(''Host'', ''a'')] [] @ smuggled)\<close>
+  apply (rule complete_request_well_formed)
+  apply (rule complete_request_render)
+  apply eval
+  apply eval
+  apply eval
+  apply eval
+  apply eval
+  apply eval
+  apply eval
+  apply eval
+  oops
+
+lemma wf_examples_OLD:
   \<open>stream_well_formed default_config enabled_default (render ''GET'' ''/'' ''HTTP/1.1'' [(''Host'', ''a'')] [] @ smuggled)\<close>
   \<open>stream_well_formed default_config enabled_default
     (render ''POST'' ''/p'' ''HTTP/1.1'' [(''Host'', ''a''), (''Content-Length'', ''3'')] ''abc'' @ ''xyz'')\<close>
@@ -507,14 +589,17 @@ lemma wf_examples:
     (render ''POST'' ''/p'' ''HTTP/1.1'' [(''Host'', ''a''), (''Transfer-Encoding'', ''chunked'')] (''0'' @ crlf_s @ crlf_s) @ smuggled)\<close>
   by ((rule complete_request_well_formed, rule complete_request_render, (eval+)[8])+)
 
+lemma complete_request_head: \<open>complete_request cfg sel msg \<Longrightarrow> \<exists>ls a. head_lines (lenient cfg) msg = Some (ls, a)\<close>
+  unfolding complete_request_def by (erule exE)+ (erule conjE, rule exI, rule exI, assumption)
+
 lemma stream_not_well_formed_unterminated:
   assumes \<open>\<not> skip_leading_CRLF (lenient cfg)\<close> \<open>head_lines (lenient cfg) raw = None\<close>
   shows \<open>\<not> stream_well_formed cfg sel raw\<close>
 proof
   assume \<open>stream_well_formed cfg sel raw\<close>
-  then obtain msg rest ls a where \<open>raw = msg @ rest\<close> \<open>head_lines (lenient cfg) msg = Some (ls, a)\<close>
-    unfolding stream_well_formed_def complete_request_def by blast
-  with head_lines_append[OF assms(1)] assms(2) show False by fastforce
+  then obtain msg rest where r: \<open>raw = msg @ rest\<close> and c: \<open>complete_request cfg sel msg\<close> unfolding stream_well_formed_def by blast
+  from complete_request_head[OF c] obtain ls a where h: \<open>head_lines (lenient cfg) msg = Some (ls, a)\<close> by blast
+  from head_lines_append[OF assms(1) h, of rest] r assms(2) show False by simp
 qed
 
 text \<open>
