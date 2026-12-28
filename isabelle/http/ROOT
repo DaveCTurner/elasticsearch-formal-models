@@ -25,4 +25,5 @@ session Elasticsearch_HTTP = HOL +
     "Requirements/Chunked_Prefix_Freeness"
     "Requirements/Bare_LF_Stream"
     "Requirements/Connection_Trace"
+    "Requirements/Leniency_Divergence"
     "Impl/Elasticsearch_Http_Connection_Machine"
