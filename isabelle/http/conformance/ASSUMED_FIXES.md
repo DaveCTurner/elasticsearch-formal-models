@@ -115,6 +115,7 @@ Items that are only leniencies or deliberate strictness are in the last section.
   `HTTP/1.0 GET /bad-request` (`HttpRequestDecoder.java:377-381`) and `R/RestController.java:459` answers `BAD_REQUEST` for every cause. No path produces 414 or 501. (The close is performed, by the HTTP/1.0 rule.)
 - **Assumed fix (model):** exceeding the request-line limit while reading a request line is answered 414 (the target is the only element that can exceed it in practice; method-too-long 501 is not modelled),
   then close. Header-section overflow stays 400 (`R9110-5.4-02`).
+- **Model representation:** the decoder model has no switch for AF-05: an over-long request line is represented by the failed message whose decoder result carries the exception kind `Too_long_http_line_exception` (as shipped, the same failure also happens, the Netty exception being `TooLongHttpLineException`). The status (400 as shipped, 414 as fixed) is decided by the layer above the decoder, from this exception kind; likewise an over-long header section is `Too_long_http_header_exception` and stays 400.
 - **Severity:** **C1** (status prescribed by a MUST).
 
 ## AF-06 HTTP-version leniencies

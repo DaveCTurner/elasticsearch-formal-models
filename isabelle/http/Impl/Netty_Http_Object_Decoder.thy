@@ -569,7 +569,12 @@ subsection \<open>After the empty line: Host (AF-04), Content-Length and Transfe
 text \<open>
   AF-04 (assumed fix, no Java): after the headers are parsed, an HTTP/1.1 request must have exactly one @{verbatim \<open>Host\<close>} field line, and
   every @{verbatim \<open>Host\<close>} value must match the grammar @{term Host} (RFC 9112 section 3.2, RFC 9110 section 7.2).
-  "HTTP/1.1 request" is read as protocol version 1.x with x at least 1.
+  Exact reading of RFC 9112 section 3.2: a @{verbatim \<open>Host\<close>} field line is \<^emph>\<open>required\<close> (exactly one) only for an "HTTP/1.1 request", which is
+  read as major version 1 and minor version at least 1 (RFC 9110 section 6.2: a higher minor version is processed as the highest
+  minor version of that major version; this agrees with AF-06). For any other version (HTTP/1.0 and earlier, other major
+  versions) a missing @{verbatim \<open>Host\<close>} is accepted. For every version, more than one @{verbatim \<open>Host\<close>} field line, or a @{verbatim \<open>Host\<close>} value that
+  does not match the grammar, is a failure. The failure is reported as an @{verbatim \<open>IllegalArgumentException\<close>} in @{verbatim \<open>readHeaders\<close>}, so the message
+  is the partly parsed request with a failed decoder result.
 \<close>
 
 definition netty_check_host_header_assumed_fix_af_04 ::
