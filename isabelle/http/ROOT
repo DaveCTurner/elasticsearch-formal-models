@@ -48,3 +48,6 @@ session Elasticsearch_HTTP = HOL +
     "Impl/Elasticsearch_Http_Body_Phase_Rejection"
     "Impl/Elasticsearch_Http_Head_Acceptance"
     "Impl/Elasticsearch_Http_Head_Completeness"
+    "Impl/Elasticsearch_Http_Head_From_Spec"
+    "Impl/Elasticsearch_Http_Conformance_C2_Head"
+    "Impl/Elasticsearch_Http_Conformance_T2"

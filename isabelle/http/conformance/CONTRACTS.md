@@ -52,7 +52,7 @@ the single place to change.
   still does not say: that an early response is *appropriate* to a request whose body is not yet known to be well-formed (e.g. a 200 for a request whose
   chunked body later turns out malformed); C3 only concerns well-formed requests, so this does not matter for it, but C1 for body-phase failures does.
 
-### K-EARLY in detail: what it allows, what ES does, and two candidate tightenings (for decision; the contract is unchanged)
+### K-EARLY in detail: what it allows, what ES does, and two candidate tightenings (decided: T2, because streaming APIs such as streaming bulk must answer before the body ends; the contract is unchanged)
 
 **What K-EARLY allows (model).** `Es_machine_rest_response_ready n r` is enabled for any dispatched request `n` that has not yet been answered, even
 while its body is incomplete (`es_pp_current_request_stream = Some n`), and further body content of an answered request is still received and
@@ -73,7 +73,7 @@ relative to the body, nor whether a later body failure is still reported.
   `AbstractOTLPRestAction` (`AbstractOTLPRestAction.java:61`). These can answer (e.g. a per-item or auth error) mid-body, and a later body defect is
   then seen only by the transport.
 
-**Provisional decision (awaiting the user's review): T2 is adopted**, as the distinct weaker predicate `es_body_defect_closed` (`Impl/Elasticsearch_Http_Body_Phase_Rejection`: closed and some response sent); the strong C1 for head defects is unchanged and K-EARLY is not tightened in the contract. At pipeline level the machine gives the 400 + close when no response was sent for the request and only the close otherwise (`es_pipelining_receive_failed_content_writes_400_and_closes`, `es_pipelining_failed_content_closes_after_response`).
+**Decision (confirmed by the user): T2 is adopted**, because streaming APIs such as streaming bulk must answer before the body ends, as the distinct weaker predicate `es_body_defect_closed` (`Impl/Elasticsearch_Http_Body_Phase_Rejection`: closed and some response sent); the strong C1 for head defects is unchanged and K-EARLY is not tightened in the contract. At machine level `es_t2_machine_step` (`Impl/Elasticsearch_Http_Conformance_T2`) is the primary statement and `es_body_defect_closed` its corollary (still PROVISIONAL). At pipeline level the machine gives the 400 + close when no response was sent for the request and only the close otherwise (`es_pipelining_receive_failed_content_writes_400_and_closes`, `es_pipelining_failed_content_closes_after_response`).
 
 **Candidate tightening T1 (no response before the last content, except head-determined responses).** Require: a response to request `n` is ready only
 if the request's content has been completely received, or the response is determined by the head alone (the 400/404/405 cases above, modelled as a

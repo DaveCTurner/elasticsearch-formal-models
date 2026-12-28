@@ -87,7 +87,7 @@ recipient read different requests. Such leniencies are therefore entered as assu
   - The failed chunk therefore terminates the body as an ordinary last chunk: the request is dispatched with a silently truncated body and gets whatever the REST handler answers; the connection then becomes a zombie as in AF-01.
 - **Assumed fix (model):** a failed `HttpContent` is treated as a failed request: the request's response slot is the 400 (any REST response for that request is discarded), then the connection is closed.
   If that request's response has already been written the model only closes.
-  Proved at pipeline level in `Impl/Elasticsearch_Http_Body_Phase_Rejection` (`es_pipelining_receive_failed_content_writes_400_and_closes`, `es_pipelining_failed_content_closes_after_response`). Trace level: provisional T2 only (`es_body_defect_closed`), awaiting the user's review, because of K-EARLY.
+  Proved at pipeline level in `Impl/Elasticsearch_Http_Body_Phase_Rejection` (`es_pipelining_receive_failed_content_writes_400_and_closes`, `es_pipelining_failed_content_closes_after_response`). Trace level: T2 only (`es_body_defect_closed`), awaiting the user's review, because of K-EARLY.
 - **Severity:** **C1** (malformed chunked body is answered with a normal status and the connection stays open).
 
 ## AF-03 Request-target syntax is not validated by the decoder
@@ -180,7 +180,7 @@ recipient read different requests. Such leniencies are therefore entered as assu
 - **RFC:** RFC 9112 §7.1.2: > trailer-section = *( field-line CRLF )
 - **Implementation:** in `readTrailingHeaders` a field named `Content-Length`, `Transfer-Encoding` or `Trailer` is not added (`HOD:1034`, `1048`, `1063-1067`), so the name and value validators (which fire on `add`) never run;
   only `splitHeader` (colon search) and the line parser apply. A trailer line `Content-Length: <NUL>` or with control characters is accepted.
-- **T2 note (provisional):** a trailer defect is a body-phase defect, so under K-EARLY it gets the weaker guarantee `es_body_defect_closed` (400 + close if no response was sent), not the strong C1.
+- **T2 note:** a trailer defect is a body-phase defect, so under K-EARLY it gets the weaker guarantee `es_body_defect_closed` (400 + close if no response was sent), not the strong C1.
 - **Assumed fix (model):** trailer lines are validated against `field-line` before any dropping; dropping those three names (a permitted discard) stays.
 - **Severity:** C1 (minor).
 

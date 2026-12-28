@@ -5,9 +5,9 @@ begin
 section \<open>Overview\<close>
 
 text \<open>
-  \<^bold>\<open>PROVISIONAL DECISION (awaiting the user's review).\<close> A defect in the body of a request (invalid chunk size, chunk extension, chunk terminator or trailer) is noticed
+  \<^bold>\<open>DECISION (confirmed by the user).\<close> A defect in the body of a request (invalid chunk size, chunk extension, chunk terminator or trailer) is noticed
   after the request has been handed to the REST layer, which may already have answered it (contract K-EARLY, @{verbatim \<open>conformance/CONTRACTS.md\<close>}). The strong C1
-  (@{const malformed_input_rejected}: \<^emph>\<open>the first response\<close> has the prescribed 4xx status) cannot then hold. The candidate T2 of CONTRACTS.md is adopted provisionally
+  (@{const malformed_input_rejected}: \<^emph>\<open>the first response\<close> has the prescribed 4xx status) cannot then hold. The candidate T2 of CONTRACTS.md is adopted, because streaming APIs (streaming bulk) must answer before the body ends,
   and stated as a distinct, weaker property, @{text es_body_defect_closed}:
 
   \<^item> the connection is closed by the server (the close obligation of C1 is kept in full), and
@@ -147,10 +147,10 @@ proof -
         es_pipelining_write_close_response_when_nothing_is_held es_bad_request_close_netty4_response_def split_def)
 qed
 
-section \<open>4. The weaker trace property under T2 (provisional)\<close>
+section \<open>4. The weaker trace property under T2\<close>
 
 text \<open>
-  \<^bold>\<open>T2 (provisional).\<close> In Connection_Trace terms: the server closed the connection and sent a response before closing. The first response having a 4xx status is
+  \<^bold>\<open>T2.\<close> In Connection_Trace terms: the server closed the connection and sent a response before closing. The first response having a 4xx status is
   deliberately not required, because the REST layer may have sent a final response before the body defect was found. What the machine adds beyond the trace property is
   stated in Section 3: if no response was sent, the response is the 400.
 \<close>
