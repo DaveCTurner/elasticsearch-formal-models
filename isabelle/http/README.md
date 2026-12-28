@@ -36,6 +36,100 @@ RFC 3986 (URI). Plain text copies are used for quotation and line references.
 | `wip/`          | Unfinished theories, not listed in `ROOT`. |
 | `REQUIREMENTS.md` | Triage of every MUST/SHOULD sentence: how each is handled. |
 
+## Theory index
+
+| Theory | Role |
+|---|---|
+| `ABNF/ABNF` | `abnf` datatype, `lang` semantics, executable matcher proved correct (examples by `eval`). |
+| `RFC/RFC5234_Core`, `RFC3986`, `RFC9110`, `RFC9112` | Grammar rules transcribed verbatim, one constant per rule; `HTTP_message_request` is the request language. |
+| `Requirements/Requirement` | `requirement` record (id, RFC, section, level, quoted text, status, close origin) and selections `enabled_default`, `enabled_all`, `enabled_levels`, `enabled_ids`, `enabled_except`, `enabled_plus`. |
+| `Requirements/Request_Model` | `http_request` record (method, target, version, fields, body), `parses_request` (grammar-derived decomposition), `leniency` record, `normalise`, `head_lines`. |
+| `Requirements/Request_Unique` | `parses_request_unique`: a raw request has at most one decomposition (OWS trimming of field values is canonical). |
+| `Requirements/Predicates` | `server_config`, one `pred_R...` / `rq_R...` pair per prose requirement, `requirement_table`, `malformed_request`. |
+| `Requirements/Framing` | Message body length (Content-Length / chunked), `complete_request`, stream-level `stream_malformed` / `stream_incomplete` / `stream_well_formed`, smuggling examples. |
+
+## Architecture
+
+1. **Grammar** (`RFC/`): the language of `HTTP_message_request`.
+2. **Leniency and decomposition** (`Request_Model`): `normalise (lenient cfg)` applies the enabled robustness exceptions
+   (RFC 9112 §2.2, §3, §5.2) to the raw octets; `parses_request` then decomposes the result into an `http_request`.
+   The decomposition is config-free and unique.
+3. **Requirements** (`Predicates`): `requirement_table` pairs each `requirement` with a check: `Grammar` (the language itself),
+   `Lexical pred` (on the raw head lines) or `Semantic pred` (on the parsed `http_request`). `malformed_request cfg sel raw` holds
+   iff the normalised input is outside the language or an enabled requirement fires.
+4. **Framing** (`Framing`): the body length is a function of the fields; `complete_request cfg sel raw` is "exactly one complete,
+   conforming request"; streams are classified as malformed, incomplete (a proper prefix of a well-formed request) or well-formed.
+
+### Selecting requirements and leniency
+
+- Requirements: pass a selection, e.g. `enabled_default` (MUST/SHOULD that bind a server), `enabled_all`, `enabled_ids {''R9112-6.3-02''}`,
+  `enabled_except enabled_default {...}`, `enabled_plus enabled_default {...}`, `enabled_levels {MUST}`.
+- Leniency: set fields of `lenient` in the `server_config`, e.g.
+  `default_config\<lparr>lenient := no_leniency\<lparr>bare_LF_terminator := True\<rparr>\<rparr>`. Fields: `bare_LF_terminator`, `skip_leading_CRLF`,
+  `bare_CR_to_SP`, `NUL_to_SP`, `ignore_ws_lines_after_start_line`, `lenient_request_line_ws`, `obs_fold_to_SP`.
+  Other `server_config` fields: `CL_list_of_equal_values`, and optional limits/knowledge (`max_*_length`, `known_codings`, `known_methods`; `None` = never fires).
+
+## Coverage: RFC rule to Isabelle constants
+
+Each row has `rq_<id>` (metadata) and `pred_<id>` (check), ids with `.`/`-` written as `_`, in `Requirements/Predicates.thy`.
+Check kinds: G = grammar, L = lexical (raw lines), S = semantic (parsed request).
+
+| Requirement | Level | Kind | Subject |
+|---|---|---|---|
+| R9112-2.2-04 | MUST | L | bare CR (unless `bare_CR_to_SP`) |
+| R9112-2.2-09 | MUST | L | whitespace-preceded line after start-line |
+| R9112-2.2-10 | SHOULD | G | input outside `HTTP_message_request` |
+| R9112-3-02 | SHOULD | S | method longer than implemented (501) |
+| R9112-3-03 | MUST | S | request-target too long (414) |
+| R9112-3.2-06 | MUST | S | HTTP/1.1 Host missing, duplicated or invalid |
+| R9112-5.1-01 | MUST | L | whitespace between field name and colon |
+| R9112-5.2-02 | MUST | L | obs-fold (unless `obs_fold_to_SP`) |
+| R9110-5.5-04 | MUST | L | CR, LF or NUL in field values |
+| R9112-6.1-09 | SHOULD | S | unknown transfer coding (501) |
+| R9112-6.3-02 | OUGHT | S | Transfer-Encoding together with Content-Length |
+| R9112-6.3-04 | MUST | S | request Transfer-Encoding not ending in chunked |
+| R9112-6.3-05, -06 | MUST | S | invalid or conflicting Content-Length (`CL_list_of_equal_values` exception) |
+| R9112-7.1-02 | MUST | S | chunked body must decode |
+| R9112-7.1-04 | SHOULD | S | parameters on chunked |
+| R9112-7.2-01 | SHOULD | S | parameters on compression codings |
+| R9110-6.2-06 | MAY | S | version rejected with 505 (off by default) |
+| R9110-7.1-01 | MUST NOT | S | authority/asterisk form with wrong method |
+| R9110-9.3.6-02 | MUST | S | CONNECT with empty/invalid port |
+| R9112-3.3-01 | MAY | S | empty authority where scheme requires one |
+| R9112-6.1-12 | MAY | S | TE and CL together |
+| R9112-6.3-11 | MAY | S | body without Content-Length (411) |
+| R9112-7.1.1-02 | OUGHT | S | chunk extensions too long |
+| R9112-C.1-01 | OUGHT | L | HTTP/0.9 request line |
+| R9110-4.2.1-02, 4.2.2-02, 4.2.4-02 | MUST/SHOULD | S | http(s) URI: empty host, userinfo etc. |
+| R9110-5.4-02 | MUST | L | field line/value/section limits |
+| R9110-6.2-07 | SHOULD | S | higher minor version (leniency) |
+| R9110-9.1-02 | SHOULD | S | unknown method (501) |
+| R9110-9.3.1-01, 9.3.2-03, 9.3.5-01 | various | S | method-specific rejections |
+| R9110-10.1.1-04a | MAY | S | unsupported Expect (417) |
+
+Authoritative id list: `requirement_table` in `Predicates.thy`; the triage of all MUST/SHOULD sentences is `REQUIREMENTS.md`.
+
+### Proved results
+
+- `parses_request_sound` / `parses_request_complete` (grammar vs decomposition) and `parses_request_unique` (decomposition is unique).
+- `complete_request_not_malformed`: a complete request is never `malformed_request`, unconditionally.
+- `semantic_violation_stream_malformed`: a head-only semantic violation makes every stream with that head malformed, including
+  extensions and truncations (e.g. CL.TE smuggling under `enabled_all`).
+- `body_cut_short_not_well_formed` (Content-Length framing).
+
+## Known gaps
+
+- Chunked bodies cut short are not proved "not well-formed" (only Content-Length; see comment in `Framing.thy`).
+- With a lenient `bare_LF_terminator` the stream classification is shown for examples; the proof that the same input is *malformed* (not merely incomplete) under the default config needs an LF-avoidance lemma for token / request-target / version, not yet proved.
+- Predicates that read `req_body` are not covered by the head-only stream lemma.
+- R9110-10.1.1-05 (Expect in HTTP/1.0) is not modelled; the Expect check applies to every version.
+- R9110-6.2-06 (505) is a permission and is off in the default selection; default server configuration (limits, known methods/codings) is not modelled.
+- Not covered (see `REQUIREMENTS.md`): sender-only requirements, responses, caching, TLS, HTTP/2+, connection management (§9), trailers
+  content, and semantic requirements outside request acceptance (RFC 9110 §12-§14 etc.).
+- "400 and close" for prose requirements is an extension of RFC 9112 §2.2 unless the RFC says close (`REQUIREMENTS.md` A-12).
+- Status: the stream-level lemmas added in `Framing.thy` after `parses_request_unique` (from `normalise_append` to `body_cut_short_not_well_formed`) were
+  written without a final jEdit check in this pass; re-verify the session.
+
 ## Design decisions
 
 1. **Rules are Isabelle constants, not a name→rule environment.** Everything in scope is non-recursive

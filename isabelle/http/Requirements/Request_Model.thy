@@ -10,7 +10,7 @@ text \<open>
 
   The decomposition is a relation between a string of octets and a record, derived from @{term HTTP_message_request} rule by rule, not an independent parser.
   Only strings of the language have a decomposition (@{text parses_request_sound}) and every string of the language has one (@{text parses_request_complete}).
-  Uniqueness of the decomposition is not proved; predicates therefore quantify existentially over decompositions.
+  Uniqueness of the decomposition is proved in Request_Unique (@{text parses_request_unique}).
 \<close>
 
 subsection \<open>Octets used by the grammar\<close>

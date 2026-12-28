@@ -47,6 +47,11 @@ The alternative cluster consensus Isabelle model consists of the following theor
 A more detailed Isabelle/HOL model of cluster coordination, covering the abstract protocol, a model of the Java implementation and
 a linearizable client service, is in [isabelle/cluster-coordination](isabelle/cluster-coordination/README.md).
 
+### HTTP/1.1 malformed-request model
+
+An Isabelle/HOL formalisation of RFC 9112 request syntax and the prose requirements that make a request malformed
+(grammar, leniency options, framing and stream classification) is in [isabelle/http](isabelle/http/README.md).
+
 ## How to edit/run TLA+:
 
 - Install the [TLA Toolbox](http://research.microsoft.com/en-us/um/people/lamport/tla/toolbox.html)

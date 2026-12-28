@@ -1,5 +1,5 @@
 theory Framing
-  imports Predicates
+  imports Predicates Request_Unique
 begin
 
 section \<open>Message framing and the classification of a request stream\<close>
@@ -86,8 +86,7 @@ text \<open>
   \<^item> no selected requirement of @{const requirement_table} is violated.
 
   The last item is @{text entry_ok}. It is the negation of the corresponding clause of @{const fires}, except that the semantic checks are applied to the witness @{text req}
-  (in @{const fires} they are applied to every parse). The two agree when the parse is unique (@{text parse_unique}, see @{text complete_request_not_malformed});
-  the grammar is unambiguous on the head, but this is not proved here.
+  (in @{const fires} they are applied to every parse). The two agree because the parse is unique (@{text parses_request_unique}, see @{text complete_request_not_malformed}).
 \<close>
 
 definition entry_ok :: \<open>server_config \<Rightarrow> octet list \<Rightarrow> http_request \<Rightarrow> requirement \<times> rq_check \<Rightarrow> bool\<close> where
@@ -142,14 +141,12 @@ lemma complete_request_well_formed:
   unfolding stream_well_formed_def by blast
 
 text \<open>
-  Relation to @{const malformed_request}: a complete request is not malformed in the sense of @{const malformed_request}, provided the parse is unique.
+  Relation to @{const malformed_request}: a complete request is not malformed in the sense of @{const malformed_request}. This uses the uniqueness of the decomposition
+  (theory @{text Request_Unique}): the semantic checks of @{const fires} range over every parse of the normalised message, and there is only one.
 \<close>
 
-definition parse_unique :: \<open>octet list \<Rightarrow> bool\<close> where
-  \<open>parse_unique w \<longleftrightarrow> (\<forall>r r'. parses_request w r \<longrightarrow> parses_request w r' \<longrightarrow> r = r')\<close>
-
 lemma complete_request_not_malformed:
-  assumes \<open>complete_request cfg sel msg\<close> \<open>parse_unique (normalise (lenient cfg) msg)\<close>
+  assumes \<open>complete_request cfg sel msg\<close>
   shows \<open>\<not> malformed_request cfg sel msg\<close>
 proof
   assume \<open>malformed_request cfg sel msg\<close>
@@ -162,11 +159,10 @@ proof
   show False
   proof (cases \<open>snd e\<close>)
     case (Semantic p)
-    with e(3) obtain r' where \<open>parses_request (normalise (lenient cfg) msg) r'\<close> \<open>p cfg r'\<close>
+    with e(3) obtain r' where r1: \<open>parses_request (normalise (lenient cfg) msg) r'\<close> and r2: \<open>p cfg r'\<close>
       by auto
-    moreover from assms(2) req(1) this have \<open>r' = req\<close>
-      unfolding parse_unique_def by blast
-    ultimately show False using ok Semantic unfolding entry_ok_def by simp
+    from parses_request_unique[OF req(1) r1] have \<open>req = r'\<close> .
+    then show False using ok Semantic r2 unfolding entry_ok_def by simp
   qed (use ok e(3) in \<open>simp_all add: entry_ok_def\<close>)
 qed
 
@@ -275,6 +271,141 @@ proof -
   show ?thesis
     unfolding stream_malformed_def stream_incomplete_def stream_well_formed_def
     using key by blast
+qed
+
+subsection \<open>Semantic violations in the head are conclusive, and truncated bodies\<close>
+
+text \<open>
+  A decomposition of a message extends to the message followed by further octets by appending them to the body (@{text parses_request_append}); because the decomposition is unique
+  (@{text parses_request_unique}) every decomposition of a longer or shorter stream is of this form. So the fields and the version, which is all that the head-only requirements
+  and @{const body_framing} look at, are the same for a stream, its prefixes and its extensions that still have the same header section.
+  This gives stream-level proofs for semantic violations (@{text semantic_violation_stream_malformed}) and shows that a body cut short is not well-formed
+  (@{text body_cut_short_not_well_formed}).
+\<close>
+
+lemma normalise_append:
+  assumes \<open>\<not> skip_leading_CRLF cfg\<close> \<open>head_lines cfg w = Some (ls, a)\<close>
+  shows \<open>normalise cfg (w @ e) = normalise cfg w @ e\<close>
+  using head_lines_append[OF assms] assms(2) by (simp add: normalise_def)
+
+lemma parses_request_append:
+  assumes \<open>parses_request w req\<close>
+  shows \<open>parses_request (w @ e) (req\<lparr>req_body := req_body req @ e\<rparr>)\<close>
+proof -
+  from assms obtain lines where \<open>req_method req \<in> lang method\<close> \<open>req_target req \<in> lang request_target\<close> \<open>req_version req \<in> lang HTTP_version\<close>
+    \<open>list_all2 parses_field_line lines (req_fields req)\<close>
+    \<open>w = req_method req @ [sp_octet] @ req_target req @ [sp_octet] @ req_version req @ crlf_octets @
+      concat (map (\<lambda>line. line @ crlf_octets) lines) @ crlf_octets @ req_body req\<close>
+    unfolding parses_request_def by blast
+  then show ?thesis
+    unfolding parses_request_def by (intro exI[of _ lines]) simp
+qed
+
+lemma parses_request_extend_unique:
+  assumes \<open>parses_request w req\<close> \<open>parses_request (w @ e) req'\<close>
+  shows \<open>req' = req\<lparr>req_body := req_body req @ e\<rparr>\<close>
+  by (rule parses_request_unique[OF assms(2) parses_request_append[OF assms(1)]])
+
+definition head_only :: \<open>(server_config \<Rightarrow> http_request \<Rightarrow> bool) \<Rightarrow> bool\<close> where
+  \<open>head_only p \<longleftrightarrow> (\<forall>cfg req body. p cfg (req\<lparr>req_body := body\<rparr>) = p cfg req)\<close>
+
+lemma head_only_pred_R9112_6_3_02: \<open>head_only pred_R9112_6_3_02\<close>
+  unfolding head_only_def pred_R9112_6_3_02_def field_values_def by simp
+
+lemma body_framing_body_update: \<open>body_framing cfg (req\<lparr>req_body := body\<rparr>) = body_framing cfg req\<close>
+  by (simp add: body_framing_def chunked_is_final_def http11_semantics_def content_length_valid_def content_length_value_def field_values_def te_codings_def)
+
+lemma complete_request_prefix:
+  assumes \<open>\<not> skip_leading_CRLF (lenient cfg)\<close> \<open>head_lines (lenient cfg) raw = Some (ls, after)\<close> \<open>parses_request (normalise (lenient cfg) raw) req\<close>
+    \<open>raw = msg @ rest\<close> \<open>complete_request cfg sel msg\<close>
+  obtains req' where \<open>parses_request (normalise (lenient cfg) msg) req'\<close> \<open>req = req'\<lparr>req_body := req_body req' @ rest\<rparr>\<close>
+    \<open>body_complete (body_framing cfg req') (req_body req')\<close> \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close>
+proof -
+  from assms(5) obtain ls' after' req' where h: \<open>head_lines (lenient cfg) msg = Some (ls', after')\<close>
+    \<open>parses_request (normalise (lenient cfg) msg) req'\<close> \<open>body_complete (body_framing cfg req') (req_body req')\<close>
+    \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close>
+    unfolding complete_request_def by blast
+  from normalise_append[OF assms(1) h(1), of rest] assms(4)
+  have \<open>normalise (lenient cfg) raw = normalise (lenient cfg) msg @ rest\<close> by simp
+  with assms(3) have \<open>parses_request (normalise (lenient cfg) msg @ rest) req\<close> by simp
+  have eq: \<open>req = req'\<lparr>req_body := req_body req' @ rest\<rparr>\<close> by (rule parses_request_unique[OF this parses_request_append[OF h(2)]])
+  show ?thesis using h(2) eq h(3,4) by (rule that)
+qed
+
+lemma complete_request_extension:
+  assumes \<open>\<not> skip_leading_CRLF (lenient cfg)\<close> \<open>head_lines (lenient cfg) raw = Some (ls, after)\<close> \<open>parses_request (normalise (lenient cfg) raw) req\<close>
+    \<open>msg = raw @ ext\<close> \<open>complete_request cfg sel msg\<close>
+  obtains req' where \<open>parses_request (normalise (lenient cfg) msg) req'\<close> \<open>req' = req\<lparr>req_body := req_body req @ ext\<rparr>\<close>
+    \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close>
+proof -
+  from assms(5) obtain req' where h: \<open>parses_request (normalise (lenient cfg) msg) req'\<close>
+    \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close>
+    unfolding complete_request_def by blast
+  from normalise_append[OF assms(1,2), of ext] assms(4)
+  have \<open>normalise (lenient cfg) msg = normalise (lenient cfg) raw @ ext\<close> by simp
+  with h(1) have \<open>parses_request (normalise (lenient cfg) raw @ ext) req'\<close> by simp
+  from parses_request_extend_unique[OF assms(3) this] h(2) that
+  show ?thesis by blast
+qed
+
+text \<open>
+  If the header section of the stream is terminated and a head-only semantic requirement is violated by the request that it decomposes into (with whatever follows as its
+  body), then no prefix of the stream and no extension of it is a complete request: the stream is malformed rather than incomplete.
+\<close>
+
+lemma semantic_violation_stream_malformed:
+  assumes \<open>\<not> skip_leading_CRLF (lenient cfg)\<close> \<open>(r, Semantic p) \<in> set requirement_table\<close> \<open>sel r\<close> \<open>head_only p\<close>
+    \<open>head_lines (lenient cfg) raw = Some (ls, after)\<close> \<open>parses_request (normalise (lenient cfg) raw) req\<close> \<open>p cfg req\<close>
+  shows \<open>stream_malformed cfg sel raw\<close>
+proof -
+  have key: \<open>\<not> complete_request cfg sel msg\<close> if rel: \<open>(\<exists>rest. raw = msg @ rest) \<or> (\<exists>ext. msg = raw @ ext)\<close> for msg
+  proof
+    assume cr: \<open>complete_request cfg sel msg\<close>
+    from rel show False
+    proof
+      assume \<open>\<exists>rest. raw = msg @ rest\<close>
+      then obtain rest where \<open>raw = msg @ rest\<close> by blast
+      from complete_request_prefix[OF assms(1,5,6) this cr]
+      obtain req' where
+        eq: \<open>req = req'\<lparr>req_body := req_body req' @ rest\<rparr>\<close> and ent: \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close> by blast
+      from ent assms(2,3) have \<open>\<not> p cfg req'\<close> by (auto simp: entry_ok_def)
+      moreover from assms(4,7) eq have \<open>p cfg req'\<close> by (simp add: head_only_def)
+      ultimately show False by blast
+    next
+      assume \<open>\<exists>ext. msg = raw @ ext\<close>
+      then obtain ext where \<open>msg = raw @ ext\<close> by blast
+      from complete_request_extension[OF assms(1,5,6) this cr]
+      obtain req' where
+        eq: \<open>req' = req\<lparr>req_body := req_body req @ ext\<rparr>\<close> and ent: \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close> by blast
+      from ent assms(2,3) have \<open>\<not> p cfg req'\<close> by (auto simp: entry_ok_def)
+      moreover from assms(4,7) eq have \<open>p cfg req'\<close> by (simp add: head_only_def)
+      ultimately show False by blast
+    qed
+  qed
+  show ?thesis
+    unfolding stream_malformed_def stream_incomplete_def stream_well_formed_def
+    using key by blast
+qed
+
+text \<open>
+  A body that is shorter than its Content-Length is not complete, so a stream that ends there is not well-formed (it is incomplete: more octets can still arrive). The decomposition
+  of the stream puts all octets after the header section into the body, and by uniqueness a complete prefix would have to decompose the same way with a shorter body.
+  Chunked framing is not covered: a chunked body that is cut short is not well-formed either, but this is not proved here.
+\<close>
+
+lemma body_cut_short_not_well_formed:
+  assumes \<open>\<not> skip_leading_CRLF (lenient cfg)\<close> \<open>head_lines (lenient cfg) raw = Some (ls, after)\<close> \<open>parses_request (normalise (lenient cfg) raw) req\<close>
+    \<open>body_framing cfg req = Content_length n\<close> \<open>length (req_body req) < n\<close>
+  shows \<open>\<not> stream_well_formed cfg sel raw\<close>
+proof
+  assume \<open>stream_well_formed cfg sel raw\<close>
+  then obtain msg rest where \<open>raw = msg @ rest\<close> \<open>complete_request cfg sel msg\<close> unfolding stream_well_formed_def by blast
+  from complete_request_prefix[OF assms(1-3) this]
+  obtain req' where
+    r: \<open>req = req'\<lparr>req_body := req_body req' @ rest\<rparr>\<close> \<open>body_complete (body_framing cfg req') (req_body req')\<close> by blast
+  from assms(4) have \<open>body_framing cfg req' = Content_length n\<close> by (simp add: r body_framing_body_update)
+  with r(2) have \<open>length (req_body req') = n\<close> by (simp add: body_complete_def)
+  with assms(5) r(1) show False by simp
 qed
 
 subsection \<open>Examples: request smuggling vectors with a lexical violation\<close>
@@ -388,8 +519,8 @@ qed
 
 text \<open>
   A request cut off inside its header section is incomplete: it has no terminated head, so it is not well-formed, and the remaining octets complete it.
-  A request whose body is cut short is extendable in the same way; that it is also not well-formed would need the uniqueness of the parse (the body is the suffix after
-  the first empty line), which is not proved here.
+  A request whose body is cut short is extendable in the same way; that it is also not well-formed follows from the uniqueness of the parse
+  (@{text body_cut_short_not_well_formed}, Content-Length framing only).
 \<close>
 
 lemma stream_incomplete_example_head:
