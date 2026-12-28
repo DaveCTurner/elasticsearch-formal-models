@@ -389,12 +389,14 @@ record netty_decoder_variant =
   netty_fix_leading_crlf :: bool
   netty_fix_request_line_separators :: bool
   netty_fix_obs_fold :: bool
+  netty_fix_quoted_transfer_coding :: bool
 
 text \<open>
   The switches from @{text netty_fix_request_target} on are used only by the whole-buffer decoder (theory @{text Netty_Http_Object_Decoder}):
   AF-03 (request-target syntax), AF-04 (@{verbatim \<open>Host\<close>} header), AF-09 (trailer fields that are dropped are validated first) and the three
   strictness fixes of the policy "strict parser, no leniency": AF-20 (no skipping of leading CR/LF), AF-21 (a request line is exactly three words separated by single SP)
-  and AF-22 (no obs-fold: a header or trailer line starting with SP or HTAB is an error).
+  and AF-22 (no obs-fold: a header or trailer line starting with SP or HTAB is an error). AF-24 (@{text netty_fix_quoted_transfer_coding}): a
+  @{verbatim \<open>Transfer-Encoding\<close>} value containing a double quote is an error, because Netty splits the list at every comma while RFC 9110 section 5.6.1.2 does not split inside a quoted string.
 \<close>
 
 definition netty_variant_as_shipped :: netty_decoder_variant where
@@ -402,14 +404,16 @@ definition netty_variant_as_shipped :: netty_decoder_variant where
     \<lparr> netty_fix_http_version = False, netty_fix_websocket_content_length = False,
       netty_fix_chunk_extension = False, netty_fix_unknown_transfer_coding = False,
       netty_fix_request_target = False, netty_fix_host_header = False, netty_fix_trailer_validation = False,
-      netty_fix_leading_crlf = False, netty_fix_request_line_separators = False, netty_fix_obs_fold = False \<rparr>\<close>
+      netty_fix_leading_crlf = False, netty_fix_request_line_separators = False, netty_fix_obs_fold = False,
+      netty_fix_quoted_transfer_coding = False \<rparr>\<close>
 
 definition netty_variant_assumed_fixes :: netty_decoder_variant where
   \<open>netty_variant_assumed_fixes =
     \<lparr> netty_fix_http_version = True, netty_fix_websocket_content_length = True,
       netty_fix_chunk_extension = True, netty_fix_unknown_transfer_coding = True,
       netty_fix_request_target = True, netty_fix_host_header = True, netty_fix_trailer_validation = True,
-      netty_fix_leading_crlf = True, netty_fix_request_line_separators = True, netty_fix_obs_fold = True \<rparr>\<close>
+      netty_fix_leading_crlf = True, netty_fix_request_line_separators = True, netty_fix_obs_fold = True,
+      netty_fix_quoted_transfer_coding = True \<rparr>\<close>
 
 section \<open>Line and header parsers\<close>
 
@@ -1257,7 +1261,7 @@ text \<open>
   name validator, then the value validator, before inserting. Name lookups are case-insensitive
   (@{verbatim \<open>AsciiString.CASE_INSENSITIVE_HASHER\<close>}).
 
-  [DefaultHeaders.java:326-335]
+  [DefaultHeaders.java:327-335]
   @{verbatim \<open>    public T add(K name, V value) {
         validateName(nameValidator, true, name);
         validateValue(valueValidator, name, value);
@@ -1473,6 +1477,16 @@ definition netty_is_last_transfer_encoding_chunked_assumed_fix_af_16 :: \<open>s
       if last_chunked \<and> netty_te_has_unknown_coding te_fields
       then Netty_throws Transfer_coding_not_implemented_exception
       else Netty_returns last_chunked)\<close>
+
+text \<open>
+  AF-24 (assumed fix, no Java): the Java splits a @{verbatim \<open>Transfer-Encoding\<close>} value at every comma (@{verbatim \<open>isLastTransferEncodingChunked\<close>}
+  above, @{verbatim \<open>containsCommaSeparatedTrimmed\<close>} for @{verbatim \<open>isTransferEncodingChunked\<close>}), whereas the list syntax of RFC 9110 section 5.6.1.2 does not
+  split inside a quoted-string. A value whose parameter opens a quoted-string, such as @{verbatim \<open>x;p=\<close>}, a double quote, then @{verbatim \<open>a,chunked\<close>}, is one list member for the RFC (a coding @{verbatim \<open>x\<close>}, not chunked) and
+  two pieces for Netty, the last of which is @{verbatim \<open>chunked\<close>}. The strict fix rejects any Transfer-Encoding value that contains a double quote.
+\<close>
+
+definition netty_te_has_quoted_string :: \<open>string list \<Rightarrow> bool\<close> where
+  \<open>netty_te_has_quoted_string te_fields = (\<exists>field \<in> set te_fields. CHR 0x22 \<in> set field)\<close>
 
 definition netty_is_last_transfer_encoding_chunked_in ::
   \<open>netty_decoder_variant \<Rightarrow> string list \<Rightarrow> bool netty_result\<close> where

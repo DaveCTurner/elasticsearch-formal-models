@@ -67,6 +67,7 @@ RFC 3986 (URI). Plain text copies are used for quotation and line references.
 | `Impl/Elasticsearch_Http_Line_Terminator_Agreement`, `_Request_Line_Agreement`, `_Field_Line_Agreement`, `_Header_Block_End`, `_Head_Phases` | Component lemmas of the head characterisation: line terminators (AF-20), request line vs grammar (AF-03/06/21), field lines vs grammar (AF-22), the header-block loop, and the head-phase invariants for all segmentations. |
 | `Impl/Elasticsearch_Http_Head_Characterisation` | C1 for DELIMITED head defects on arbitrary bytes (`es_c1_headline_for_delimited_head_defects`), spec side defined from the grammar under `no_leniency`, one hypotheses predicate, and by-eval examples of the timeliness exceptions (a)-(c). |
 | `Impl/Elasticsearch_Http_Conformance_C1_Rows` | The per-row C1 theorems (ws before colon, control/NUL/CR in values, obs-fold, bare CR, bad method/target/version, HTTP/0.9) as corollaries of the characterisation, for all segmentations, with spec-side lemmas "construct implies outside the grammar"; assumed-fixes specialisations. |
+| `Impl/Elasticsearch_Http_Framing_Agreement` | Framing at the decoder-step level: Content-Length syntax (`es_content_length_defect_decoder_fails`), Transfer-Encoding final coding (`es_transfer_encoding_defect_decoder_fails`, `es_te_last_chunked_implies_chunked_final`) and the two steps in sequence (`es_framing_defect_fails_content_length_then_transfer_encoding`) under one hypotheses predicate `es_framing_hypotheses`; AF-24 (quoted comma in Transfer-Encoding) and by-eval examples. No all-segmentation lift yet. |
 
 ## Architecture
 
@@ -197,3 +198,4 @@ The row-by-row state of the conformance claims is in `conformance/COVERAGE_MATRI
 - Use Isabelle2025-2 and the Isabelle/jEdit MCP tooling (see the tooling worktree's `CLAUDE.md`).
 - `isabelle build -d isabelle/http Elasticsearch_HTTP` must succeed with no `sorry`.
 - Quote RFC text verbatim (copy, do not retype). Section numbers must be exact.
+- Framing (Content-Length, Transfer-Encoding) is proved at the decoder-step level only (`Impl/Elasticsearch_Http_Framing_Agreement`); the all-segmentation/trace lift needs a framing doom invariant (a framing defect is visible only at the header-block finish). HTTP/1.0 + Transfer-Encoding, R9112-6.3-02 and chunk syntax (chunk-size, extensions, trailers) are not attempted. AF-24 is a new finding (quoted comma in Transfer-Encoding).

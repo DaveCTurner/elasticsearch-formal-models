@@ -711,6 +711,9 @@ definition netty_read_headers_transfer_encoding ::
          has_transfer_encoding = netty_headers_contains headers netty_header_name_transfer_encoding
      in if has_transfer_encoding \<and> \<not> is_http_1_1 \<and> netty_config_use_rfc9112_transfer_encoding config
         then Netty_st_fails st Transfer_encoding_not_allowed_exception
+        else if netty_fix_quoted_transfer_coding variant \<and> netty_te_has_quoted_string
+                  (netty_headers_get_all headers netty_header_name_transfer_encoding)
+        then Netty_st_fails st (Illegal_argument_exception ''AF-24: quoted string in Transfer-Encoding'')
         else
           (let is_transfer_encoding_chunked = netty_is_transfer_encoding_chunked headers
            in if has_transfer_encoding \<and> \<not> is_transfer_encoding_chunked \<and> netty_is_decoding_request
@@ -2028,6 +2031,21 @@ lemma \<open>map netty_ex_failure (netty_ex_run_shipped netty_ex_gzip_chunked Fa
   by eval
 
 lemma \<open>map netty_ex_failure (netty_ex_run_fixed netty_ex_gzip_chunked False) = [Some Transfer_coding_not_implemented_exception]\<close>
+  by eval
+
+text \<open>
+  AF-24: a quoted-string parameter that contains a comma. RFC 9110 section 5.6.1.2 gives one member (coding @{verbatim \<open>x\<close>}, not chunked); Netty splits at the comma and
+  sees @{verbatim \<open>chunked\<close>} as the last coding. The request is accepted as shipped and rejected with the fix.
+\<close>
+
+abbreviation netty_ex_quoted_comma_te :: string where
+  \<open>netty_ex_quoted_comma_te \<equiv> ''POST / HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ ''Transfer-Encoding: x;p="a,chunked'' @ netty_ex_crlf @ netty_ex_crlf
+    @ ''0'' @ netty_ex_crlf @ netty_ex_crlf\<close>
+
+lemma \<open>map netty_ex_failure (netty_ex_run_shipped netty_ex_quoted_comma_te False) = [None, None]\<close>
+  by eval
+
+lemma \<open>map netty_ex_failure (netty_ex_run_fixed netty_ex_quoted_comma_te False) = [Some (Illegal_argument_exception ''AF-24: quoted string in Transfer-Encoding'')]\<close>
   by eval
 
 text \<open>AF-08: an empty chunk extension name.\<close>

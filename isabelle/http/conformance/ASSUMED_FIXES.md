@@ -41,8 +41,9 @@ Conventions:
 | AF-20 | Leading CR/LF before the request line is skipped (strict policy) | R9112-2.2-07, R9112-2.2-10 | strict-parser (C1 against `no_leniency`) |
 | AF-21 | Request line is not exactly `method SP target SP version`: bare CR, runs of white space, leading white space accepted (strict policy) | R9112-2.2-04, R9112-2.2-10 | strict-parser (C1 against `no_leniency`) |
 | AF-22 | obs-fold accepted and replaced by SP in headers and trailers (strict policy) | R9112-5.2-02, R9110-5.5-04 | strict-parser (C1 against `no_leniency`) |
+| AF-24 | Transfer-Encoding is split at every comma, ignoring quoted strings: `x;p="a,chunked` is accepted as chunked | R9112-6.3-04 | **C1** (smuggling-relevant) |
 
-22 entries, all SUSPECTED. Touching C1: AF-01 to AF-10, AF-18 and AF-19 (12); strict-parser deviations (C1 against `no_leniency`): AF-20 to AF-22 (3); C2: AF-06, AF-07, AF-08 (3); C3: AF-07 (1);
+23 entries (AF-01 to AF-22 and AF-24; AF-23 is reserved), all SUSPECTED. Touching C1: AF-01 to AF-10, AF-18 and AF-19 (12); strict-parser deviations (C1 against `no_leniency`): AF-20 to AF-22 (3); C2: AF-06, AF-07, AF-08 (3); C3: AF-07 (1);
 other only (response trace, status choice, connection management): AF-11 to AF-17 (7).
 
 **Policy (PLAN.md section 2): the target is a strict parser, with no leniency.** A leniency that the RFC allows (a MAY, or one of "reject or replace") is still a deviation from the target, because a lenient and a strict
@@ -350,3 +351,13 @@ Items in which the implementation is stricter than, or equal to, what the RFC al
 | 400 body gzip-compressed when `Accept-Encoding` was already parsed; decompression errors close | ES S9, ES section 1.2 #11, #14 | outside P0 (compression off in the model) | P0 |
 
 Not entered as AF because they depend on out-of-scope pieces: the security header validator (`Netty4HttpHeaderValidator`), TLS, CORS, `http.read_timeout > 0` and graceful shutdown.
+
+## AF-24 Transfer-Encoding is split at every comma, ignoring quoted strings
+
+- **Status:** SUSPECTED, shown by a by-eval example of the decoder model (`Impl/Netty_Http_Object_Decoder.thy`, `netty_ex_quoted_comma_te`). Not run against Netty. (AF-23 is reserved for eager validation of undelimited defects, see the timeliness note.)
+- **Rows:** R9112-6.3-04 (and R9112-6.1-09).
+- **RFC:** RFC 9110 §5.6.1.2: list members are separated by commas outside quoted strings (`transfer-parameter` values may be `quoted-string`s); RFC 9112 §6.3: > If a Transfer-Encoding header field is present in a request and the chunked transfer coding is not the final encoding, [...] the server MUST respond with the 400 (Bad Request) status code and then close the connection.
+- **Implementation:** `isLastTransferEncodingChunked` splits with `value.indexOf(',', start)` (`HttpObjectDecoder.java:897-931`) and `HttpUtil.isTransferEncodingChunked` uses `containsValue` which splits at commas as well (`HttpUtil.java:359-361`); neither looks at quotes.
+  `Transfer-Encoding: x;p="a,chunked` is one member `x;p="a,chunked` for the RFC (chunked is not final: 400 + close) but the pieces `x;p="a` and `chunked` for Netty (accepted as chunked): a framing disagreement with any RFC-conforming intermediary.
+- **Assumed fix (model):** a `Transfer-Encoding` field value containing a double quote is rejected (400 + close), `netty_fix_quoted_transfer_coding` (`netty_te_has_quoted_string`). This over-rejects the legal but unused quoted parameter values (a C2 matter).
+- **Severity:** C1.
