@@ -11,3 +11,6 @@ session Elasticsearch_HTTP = HOL +
     "RFC/RFC3986"
     "RFC/RFC9110"
     "RFC/RFC9112"
+    "Requirements/Requirement"
+    "Requirements/Request_Model"
+    "Requirements/Predicates"
