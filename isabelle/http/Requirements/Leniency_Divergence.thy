@@ -1292,6 +1292,453 @@ lemma trigger_without_divergence:
   \<open>accepted_exactly_when (\<lambda>_. False) bare_LF_in_invalid_line\<close>
   by (eval+)[2]
 
+section \<open>Framing axes: where a request ends\<close>
+
+text \<open>
+  The seven flags above change how the head is read. The axes of this section change how the length of the body is determined, which is what separates one request from the next and
+  so what a smuggling attack plays on. In the model the choices are parameters of @{typ server_config} (and the selection of rows), and the framing is
+  determined by @{const body_framing} and by the semantic rows of @{const requirement_table}. This lets the same style of theorem be proved as for the flags: a trigger predicate on
+  the parsed request, and soundness (no trigger in any message of the stream implies that the axis cannot change the outcome). The axes are
+
+  \<^item> Content-Length syntax (RFC 9112 Section 6.2 and 6.3 item 5): one value, a list of equal values, repeated field lines, signs, whitespace, leading zeros. Parameter
+    @{const CL_list_of_equal_values}. RFC 9112 Section 6.3: ``the field value can be successfully parsed as a comma-separated list (Section 5.6.1 of [HTTP]), all values in the list are valid, and
+    all values in the list are the same (in which case, the message is processed with that single value used as the Content-Length field value).''
+  \<^item> Transfer-Encoding together with Content-Length (Section 6.3 item 3): ``If a message is received with both a Transfer-Encoding and a Content-Length header field, the Transfer-Encoding overrides
+    the Content-Length. Such a message might indicate an attempt to perform request smuggling (Section 11.2) or response splitting (Section 11.1) and ought to be handled as an error.'' The
+    override is fixed in @{const body_framing}; the only choice in the model is whether the OUGHT row R9112-6.3-02 rejects the request, an axis of the row selection. Section 6.2: ``A sender MUST NOT
+    send a Content-Length header field in any message that contains a Transfer-Encoding header field.''
+  \<^item> Unknown and obsolete transfer codings (Section 6.1): ``A recipient MUST be able to parse the chunked transfer coding''; a server that receives ``a transfer coding it does not
+    understand SHOULD respond with 501 (Not Implemented)''; and (item 4 of Section 6.3) if chunked is not the final coding the request is rejected with 400 and closed. Parameter
+    @{const known_codings}.
+  \<^item> Chunk-size and chunk-extension syntax (Section 7.1, 7.1.1): ``A recipient MUST ignore unrecognized chunk extensions. A server ought to limit the total length of chunk extensions received in a
+    request to an amount reasonable for the services provided''. Parameter @{const max_chunk_ext_length}. The syntax of the chunked body (@{const chunked_body_decodes}) is fixed in the model.
+
+  The theorems are again about the head-independent part of the story: they are exact statements about @{const framing_outcome} (not the head-level proxy of the taxonomy), but each
+  covers one axis, with all the other parameters of the configuration and the selection held fixed (arbitrary but equal in the two configurations compared).
+\<close>
+
+subsection \<open>Splitting acceptance into a part that sees the request and a part that does not\<close>
+
+definition semantic_accepts :: \<open>server_config \<Rightarrow> selection \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>semantic_accepts cfg sel req \<longleftrightarrow>
+    (\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> (case snd e of Semantic p \<Rightarrow> \<not> p cfg req | _ \<Rightarrow> True))\<close>
+
+definition static_accepts :: \<open>server_config \<Rightarrow> selection \<Rightarrow> octet list \<Rightarrow> bool\<close> where
+  \<open>static_accepts cfg sel msg \<longleftrightarrow>
+    (\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow>
+      (case snd e of
+         Semantic _ \<Rightarrow> True
+       | Lexical p \<Rightarrow> \<not> (case head_lines (lenient cfg) msg of Some (ls, _) \<Rightarrow> ls \<noteq> [] \<and> p cfg ls | None \<Rightarrow> False)
+       | Grammar \<Rightarrow> normalise (lenient cfg) msg \<in> lang HTTP_message_request))\<close>
+
+lemma complete_request_split:
+  \<open>complete_request cfg sel msg \<longleftrightarrow>
+    static_accepts cfg sel msg \<and>
+    (\<exists>ls after req. head_lines (lenient cfg) msg = Some (ls, after) \<and> parses_request (normalise (lenient cfg) msg) req \<and>
+      body_complete (body_framing cfg req) (req_body req) \<and> semantic_accepts cfg sel req)\<close>
+proof
+  assume \<open>complete_request cfg sel msg\<close>
+  then obtain ls after req where hd: \<open>head_lines (lenient cfg) msg = Some (ls, after)\<close> and p: \<open>parses_request (normalise (lenient cfg) msg) req\<close>
+    and b: \<open>body_complete (body_framing cfg req) (req_body req)\<close> and ent: \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req e\<close>
+    unfolding complete_request_def by blast
+  have \<open>static_accepts cfg sel msg\<close> \<open>semantic_accepts cfg sel req\<close>
+    using ent unfolding static_accepts_def semantic_accepts_def entry_ok_def by (auto split: rq_check.splits)
+  with hd p b show \<open>static_accepts cfg sel msg \<and> (\<exists>ls after req. head_lines (lenient cfg) msg = Some (ls, after) \<and> parses_request (normalise (lenient cfg) msg) req \<and>
+      body_complete (body_framing cfg req) (req_body req) \<and> semantic_accepts cfg sel req)\<close> by blast
+next
+  assume \<open>static_accepts cfg sel msg \<and> (\<exists>ls after req. head_lines (lenient cfg) msg = Some (ls, after) \<and> parses_request (normalise (lenient cfg) msg) req \<and>
+      body_complete (body_framing cfg req) (req_body req) \<and> semantic_accepts cfg sel req)\<close>
+  then show \<open>complete_request cfg sel msg\<close>
+    unfolding complete_request_def static_accepts_def semantic_accepts_def entry_ok_def by (auto split: rq_check.splits)
+qed
+
+text \<open>
+  @{text \<open>parse_has trig flags msg\<close>}: the (unique) parse of the message after the repairs of @{text flags} has the trigger. A stream has the trigger when one of the messages
+  that decide its outcome does: a prefix of the stream (is it a complete request?) or an extension of it (can it still become one?).
+\<close>
+
+definition parse_has :: \<open>(http_request \<Rightarrow> bool) \<Rightarrow> leniency \<Rightarrow> octet list \<Rightarrow> bool\<close> where
+  \<open>parse_has trig flags msg \<longleftrightarrow> (\<exists>req. parses_request (normalise flags msg) req \<and> trig req)\<close>
+
+definition stream_axis_trigger :: \<open>(http_request \<Rightarrow> bool) \<Rightarrow> leniency \<Rightarrow> octet list \<Rightarrow> bool\<close> where
+  \<open>stream_axis_trigger trig flags raw \<longleftrightarrow> (\<exists>n. parse_has trig flags (take n raw)) \<or> (\<exists>ext. parse_has trig flags (raw @ ext))\<close>
+
+lemma complete_request_axis_invariant:
+  assumes \<open>lenient cfg' = lenient cfg\<close> \<open>static_accepts cfg' sel' msg = static_accepts cfg sel msg\<close> \<open>\<not> parse_has trig (lenient cfg) msg\<close>
+    and \<open>\<And>req. \<not> trig req \<Longrightarrow> body_framing cfg' req = body_framing cfg req \<and> semantic_accepts cfg' sel' req = semantic_accepts cfg sel req\<close>
+  shows \<open>complete_request cfg' sel' msg = complete_request cfg sel msg\<close>
+proof -
+  have \<open>(\<exists>ls after req. head_lines (lenient cfg') msg = Some (ls, after) \<and> parses_request (normalise (lenient cfg') msg) req \<and>
+      body_complete (body_framing cfg' req) (req_body req) \<and> semantic_accepts cfg' sel' req) =
+    (\<exists>ls after req. head_lines (lenient cfg) msg = Some (ls, after) \<and> parses_request (normalise (lenient cfg) msg) req \<and>
+      body_complete (body_framing cfg req) (req_body req) \<and> semantic_accepts cfg sel req)\<close>
+    using assms(1,3,4) unfolding parse_has_def by metis
+  then show ?thesis unfolding complete_request_split using assms(2) by simp
+qed
+
+theorem framing_outcome_axis_invariant:
+  assumes lenient: \<open>lenient cfg' = lenient cfg\<close> and static: \<open>\<And>msg. static_accepts cfg' sel' msg = static_accepts cfg sel msg\<close>
+    and untriggered: \<open>\<not> stream_axis_trigger trig (lenient cfg) raw\<close>
+    and per_request: \<open>\<And>req. \<not> trig req \<Longrightarrow> body_framing cfg' req = body_framing cfg req \<and> semantic_accepts cfg' sel' req = semantic_accepts cfg sel req\<close>
+  shows \<open>framing_outcome cfg' sel' raw = framing_outcome cfg sel raw\<close>
+proof -
+  have prefix: \<open>complete_request cfg' sel' (take n raw) = complete_request cfg sel (take n raw)\<close> for n
+    by (rule complete_request_axis_invariant[OF lenient static _ per_request]) (use untriggered in \<open>auto simp: stream_axis_trigger_def\<close>)
+  have extended: \<open>complete_request cfg' sel' (raw @ ext) = complete_request cfg sel (raw @ ext)\<close> for ext
+    by (rule complete_request_axis_invariant[OF lenient static _ per_request]) (use untriggered in \<open>auto simp: stream_axis_trigger_def\<close>)
+  have well_formed: \<open>stream_well_formed cfg' sel' raw = stream_well_formed cfg sel raw\<close>
+    by (simp add: stream_well_formed_take_iff prefix)
+  have incomplete: \<open>stream_incomplete cfg' sel' raw = stream_incomplete cfg sel raw\<close>
+    by (simp add: stream_incomplete_def well_formed extended)
+  have same_length: \<open>first_complete_length cfg' sel' raw = first_complete_length cfg sel raw\<close>
+    by (simp add: first_complete_length_def prefix)
+  show ?thesis by (simp add: framing_outcome_def well_formed incomplete same_length lenient)
+qed
+
+subsection \<open>Content-Length syntax\<close>
+
+text \<open>
+  Trigger: there is a Content-Length field and it is not a single field line whose value is a plain @{term Content_Length} (@{verbatim \<open>1*DIGIT\<close>}, RFC 9110 Section 8.6). A list, a repeated
+  field line, a sign, an inner space or any other non-digit is a trigger; so is a value that is the empty string. Absent the trigger, @{const content_length_valid} does not depend on the parameter,
+  because both readings accept the one valid value and reject the absent field. Leading zeros are not a trigger: @{verbatim \<open>007\<close>} is a valid single value in both readings (value 7). What the model
+  does not have is a reading that compares list members as numbers, so that @{verbatim \<open>05, 5\<close>} is a list of equal values; that would be another parameter of the same axis.
+\<close>
+
+definition content_length_trigger :: \<open>http_request \<Rightarrow> bool\<close> where
+  \<open>content_length_trigger req \<longleftrightarrow>
+    field_values req ''Content-Length'' \<noteq> [] \<and> \<not> (\<exists>v. field_values req ''Content-Length'' = [v] \<and> v \<in> lang Content_Length)\<close>
+
+lemma content_length_valid_untriggered:
+  assumes \<open>\<not> content_length_trigger req\<close>
+  shows \<open>content_length_valid cfg' req = content_length_valid cfg req\<close>
+proof (cases \<open>field_values req ''Content-Length''\<close>)
+  case Nil
+  then show ?thesis by (simp add: content_length_valid_def)
+next
+  case (Cons v vs)
+  with assms have \<open>vs = []\<close> \<open>v \<in> lang Content_Length\<close> unfolding content_length_trigger_def by auto
+  with Cons show ?thesis by (simp add: content_length_valid_def)
+qed
+
+lemma lexical_check_ignores_framing_axes:
+  assumes \<open>(rq, Lexical p) \<in> set requirement_table\<close>
+  shows \<open>p (cfg\<lparr>CL_list_of_equal_values := a\<rparr>) ls = p cfg ls\<close> \<open>p (cfg\<lparr>known_codings := k\<rparr>) ls = p cfg ls\<close>
+    \<open>p (cfg\<lparr>max_chunk_ext_length := m\<rparr>) ls = p cfg ls\<close>
+  using assms unfolding requirement_table_def
+  by (auto simp: pred_R9112_2_2_04_def pred_R9112_2_2_09_def pred_R9112_5_1_01_def pred_R9112_5_2_02_def pred_R9110_5_5_04_def
+      pred_R9112_C_1_01_def pred_R9110_5_4_02_def header_lines_def)
+
+lemma static_accepts_cong:
+  assumes \<open>lenient cfg' = lenient cfg\<close> \<open>\<And>rq p ls. (rq, Lexical p) \<in> set requirement_table \<Longrightarrow> p cfg' ls = p cfg ls\<close>
+  shows \<open>static_accepts cfg' sel msg = static_accepts cfg sel msg\<close>
+  unfolding static_accepts_def
+  apply (intro ball_cong[OF refl])
+  subgoal for e
+    by (cases e; cases \<open>snd e\<close>; use assms in \<open>auto split: option.splits prod.splits\<close>)
+  done
+
+lemma static_accepts_ignores_framing_axes:
+  \<open>static_accepts (cfg\<lparr>CL_list_of_equal_values := a\<rparr>) sel msg = static_accepts cfg sel msg\<close>
+  \<open>static_accepts (cfg\<lparr>known_codings := k\<rparr>) sel msg = static_accepts cfg sel msg\<close>
+  \<open>static_accepts (cfg\<lparr>max_chunk_ext_length := m\<rparr>) sel msg = static_accepts cfg sel msg\<close>
+  by (rule static_accepts_cong; simp add: lexical_check_ignores_framing_axes)+
+
+lemma semantic_check_content_length_axis:
+  assumes \<open>(rq, Semantic p) \<in> set requirement_table\<close> and valid: \<open>content_length_valid (cfg\<lparr>CL_list_of_equal_values := a\<rparr>) req = content_length_valid cfg req\<close>
+  shows \<open>p (cfg\<lparr>CL_list_of_equal_values := a\<rparr>) req = p cfg req\<close>
+  using assms(1) unfolding requirement_table_def
+  by (auto simp: valid pred_R9112_3_02_def pred_R9112_3_03_def pred_R9112_3_2_06_def pred_R9112_6_1_09_def
+      pred_R9112_6_3_02_def pred_R9112_6_3_04_def pred_R9112_6_3_05_def pred_R9112_7_1_02_def
+      pred_R9112_7_1_04_def pred_R9112_7_2_01_def pred_R9110_6_2_06_def pred_R9110_7_1_01_def
+      pred_R9110_9_3_6_02_def pred_R9112_3_3_01_def pred_R9112_6_1_12_def pred_R9112_6_3_11_def
+      pred_R9112_7_1_1_02_def pred_R9110_4_2_1_02_def pred_R9110_4_2_2_02_def pred_R9110_4_2_4_02_def
+      pred_R9110_6_2_07_def pred_R9110_9_1_02_def pred_R9110_9_3_1_01_def pred_R9110_9_3_2_03_def
+      pred_R9110_9_3_5_01_def pred_R9110_10_1_1_04a_def declares_content_def chunk_framing_ok_def)
+
+theorem content_length_axis_invariant:
+  assumes \<open>\<not> stream_axis_trigger content_length_trigger (lenient cfg) raw\<close>
+  shows \<open>framing_outcome (cfg\<lparr>CL_list_of_equal_values := a\<rparr>) sel raw = framing_outcome (cfg\<lparr>CL_list_of_equal_values := b\<rparr>) sel raw\<close>
+proof (rule framing_outcome_axis_invariant[where trig = content_length_trigger])
+  show \<open>lenient (cfg\<lparr>CL_list_of_equal_values := a\<rparr>) = lenient (cfg\<lparr>CL_list_of_equal_values := b\<rparr>)\<close> by simp
+  show \<open>static_accepts (cfg\<lparr>CL_list_of_equal_values := a\<rparr>) sel msg = static_accepts (cfg\<lparr>CL_list_of_equal_values := b\<rparr>) sel msg\<close> for msg
+    by (simp add: static_accepts_ignores_framing_axes)
+  show \<open>\<not> stream_axis_trigger content_length_trigger (lenient (cfg\<lparr>CL_list_of_equal_values := b\<rparr>)) raw\<close> using assms by simp
+  fix req
+  assume \<open>\<not> content_length_trigger req\<close>
+  then have valid: \<open>content_length_valid (cfg\<lparr>CL_list_of_equal_values := b\<rparr>\<lparr>CL_list_of_equal_values := a\<rparr>) req = content_length_valid (cfg\<lparr>CL_list_of_equal_values := b\<rparr>) req\<close>
+    by (rule content_length_valid_untriggered)
+  show \<open>body_framing (cfg\<lparr>CL_list_of_equal_values := a\<rparr>) req = body_framing (cfg\<lparr>CL_list_of_equal_values := b\<rparr>) req \<and>
+      semantic_accepts (cfg\<lparr>CL_list_of_equal_values := a\<rparr>) sel req = semantic_accepts (cfg\<lparr>CL_list_of_equal_values := b\<rparr>) sel req\<close>
+  proof (intro conjI)
+    show \<open>body_framing (cfg\<lparr>CL_list_of_equal_values := a\<rparr>) req = body_framing (cfg\<lparr>CL_list_of_equal_values := b\<rparr>) req\<close>
+      using valid by (simp add: body_framing_def)
+    show \<open>semantic_accepts (cfg\<lparr>CL_list_of_equal_values := a\<rparr>) sel req = semantic_accepts (cfg\<lparr>CL_list_of_equal_values := b\<rparr>) sel req\<close>
+    proof -
+      have key: \<open>(case snd e of Semantic p \<Rightarrow> \<not> p (cfg\<lparr>CL_list_of_equal_values := a\<rparr>) req | _ \<Rightarrow> True) =
+          (case snd e of Semantic p \<Rightarrow> \<not> p (cfg\<lparr>CL_list_of_equal_values := b\<rparr>) req | _ \<Rightarrow> True)\<close> if \<open>e \<in> set requirement_table\<close> for e
+      proof (cases \<open>snd e\<close>)
+        case (Semantic p)
+        then have \<open>(fst e, Semantic p) \<in> set requirement_table\<close> using that by (metis prod.collapse)
+        from semantic_check_content_length_axis[OF this valid] Semantic
+        show ?thesis by simp
+      qed simp_all
+      show ?thesis unfolding semantic_accepts_def by (rule ball_cong[OF refl]) (use key in auto)
+    qed
+  qed
+qed
+
+subsection \<open>Unknown transfer codings\<close>
+
+text \<open>
+  RFC 9112 Section 6.1: a server that ``receives a request message with a transfer coding it does not understand SHOULD respond with 501''. The model's parameter is the set of codings the server
+  knows (@{const known_codings}, @{const None} for all); R9112-6.1-09 fires on a coding outside it. Every configuration of the family understands @{verbatim \<open>chunked\<close>}, because Section 6.1 says a
+  recipient MUST be able to parse it. The trigger is then a coding other than @{verbatim \<open>chunked\<close>} in the Transfer-Encoding of the request (Section 6.3 item 4 already rejects it when it is
+  the final one, whatever the parameter). Note that the parameter does not change @{const body_framing}: the model fixes that the framing is chunked when chunked is final, so a server that
+  ignores the codings before @{verbatim \<open>chunked\<close>} and one that rejects them differ only by this row.
+\<close>
+
+definition coding_trigger :: \<open>http_request \<Rightarrow> bool\<close> where
+  \<open>coding_trigger req \<longleftrightarrow> (\<exists>m \<in> set (te_codings req). \<not> ci_equal (coding_name m) ''chunked'')\<close>
+
+definition knows_chunked :: \<open>octet list list option \<Rightarrow> bool\<close> where
+  \<open>knows_chunked k \<longleftrightarrow> (case k of None \<Rightarrow> True | Some ks \<Rightarrow> ''chunked'' \<in> set ks)\<close>
+
+lemma unknown_coding_row_untriggered:
+  assumes \<open>knows_chunked k\<close> \<open>\<not> coding_trigger req\<close>
+  shows \<open>\<not> pred_R9112_6_1_09 (cfg\<lparr>known_codings := k\<rparr>) req\<close>
+proof (cases k)
+  case None
+  then show ?thesis by (simp add: pred_R9112_6_1_09_def)
+next
+  case (Some ks)
+  with assms(1) have \<open>''chunked'' \<in> set ks\<close> by (simp add: knows_chunked_def)
+  with assms(2) show ?thesis by (auto simp: Some pred_R9112_6_1_09_def coding_trigger_def)
+qed
+
+lemma semantic_check_known_codings_axis:
+  assumes \<open>(rq, Semantic p) \<in> set requirement_table\<close> and row: \<open>pred_R9112_6_1_09 (cfg\<lparr>known_codings := k\<rparr>) req = pred_R9112_6_1_09 cfg req\<close>
+  shows \<open>p (cfg\<lparr>known_codings := k\<rparr>) req = p cfg req\<close>
+  using assms(1) unfolding requirement_table_def
+  by (auto simp: row pred_R9112_3_02_def pred_R9112_3_03_def pred_R9112_3_2_06_def
+      pred_R9112_6_3_02_def pred_R9112_6_3_04_def pred_R9112_6_3_05_def pred_R9112_7_1_02_def
+      pred_R9112_7_1_04_def pred_R9112_7_2_01_def pred_R9110_6_2_06_def pred_R9110_7_1_01_def
+      pred_R9110_9_3_6_02_def pred_R9112_3_3_01_def pred_R9112_6_1_12_def pred_R9112_6_3_11_def
+      pred_R9112_7_1_1_02_def pred_R9110_4_2_1_02_def pred_R9110_4_2_2_02_def pred_R9110_4_2_4_02_def
+      pred_R9110_6_2_07_def pred_R9110_9_1_02_def pred_R9110_9_3_1_01_def pred_R9110_9_3_2_03_def
+      pred_R9110_9_3_5_01_def pred_R9110_10_1_1_04a_def content_length_valid_def declares_content_def chunk_framing_ok_def)
+
+theorem known_codings_axis_invariant:
+  assumes \<open>knows_chunked k1\<close> \<open>knows_chunked k2\<close> \<open>\<not> stream_axis_trigger coding_trigger (lenient cfg) raw\<close>
+  shows \<open>framing_outcome (cfg\<lparr>known_codings := k1\<rparr>) sel raw = framing_outcome (cfg\<lparr>known_codings := k2\<rparr>) sel raw\<close>
+proof (rule framing_outcome_axis_invariant[where trig = coding_trigger])
+  show \<open>lenient (cfg\<lparr>known_codings := k1\<rparr>) = lenient (cfg\<lparr>known_codings := k2\<rparr>)\<close> by simp
+  show \<open>static_accepts (cfg\<lparr>known_codings := k1\<rparr>) sel msg = static_accepts (cfg\<lparr>known_codings := k2\<rparr>) sel msg\<close> for msg
+    by (simp add: static_accepts_ignores_framing_axes)
+  show \<open>\<not> stream_axis_trigger coding_trigger (lenient (cfg\<lparr>known_codings := k2\<rparr>)) raw\<close> using assms(3) by simp
+  fix req
+  assume \<open>\<not> coding_trigger req\<close>
+  then have rows: \<open>pred_R9112_6_1_09 (cfg\<lparr>known_codings := k2\<rparr>\<lparr>known_codings := k1\<rparr>) req = pred_R9112_6_1_09 (cfg\<lparr>known_codings := k2\<rparr>) req\<close>
+    using unknown_coding_row_untriggered[OF assms(1)] unknown_coding_row_untriggered[OF assms(2)] by simp
+  show \<open>body_framing (cfg\<lparr>known_codings := k1\<rparr>) req = body_framing (cfg\<lparr>known_codings := k2\<rparr>) req \<and>
+      semantic_accepts (cfg\<lparr>known_codings := k1\<rparr>) sel req = semantic_accepts (cfg\<lparr>known_codings := k2\<rparr>) sel req\<close>
+  proof (intro conjI)
+    show \<open>body_framing (cfg\<lparr>known_codings := k1\<rparr>) req = body_framing (cfg\<lparr>known_codings := k2\<rparr>) req\<close>
+      by (simp add: body_framing_def content_length_valid_def)
+    show \<open>semantic_accepts (cfg\<lparr>known_codings := k1\<rparr>) sel req = semantic_accepts (cfg\<lparr>known_codings := k2\<rparr>) sel req\<close>
+    proof -
+      have key: \<open>(case snd e of Semantic p \<Rightarrow> \<not> p (cfg\<lparr>known_codings := k1\<rparr>) req | _ \<Rightarrow> True) =
+          (case snd e of Semantic p \<Rightarrow> \<not> p (cfg\<lparr>known_codings := k2\<rparr>) req | _ \<Rightarrow> True)\<close> if \<open>e \<in> set requirement_table\<close> for e
+      proof (cases \<open>snd e\<close>)
+        case (Semantic p)
+        then have \<open>(fst e, Semantic p) \<in> set requirement_table\<close> using that by (metis prod.collapse)
+        from semantic_check_known_codings_axis[OF this rows] Semantic
+        show ?thesis by simp
+      qed simp_all
+      show ?thesis unfolding semantic_accepts_def by (rule ball_cong[OF refl]) (use key in auto)
+    qed
+  qed
+qed
+
+subsection \<open>Chunk extensions\<close>
+
+text \<open>
+  RFC 9112 Section 7.1.1: ``A recipient MUST ignore unrecognized chunk extensions. A server ought to limit the total length of chunk extensions received in a request''. The model's parameter is
+  the limit on the total extension length (@{const max_chunk_ext_length}; R9112-7.1.1-02). Trigger: some chunked prefix of the body has a non-empty extension. Without one the row cannot fire
+  for any limit, because it needs an extension longer than the limit. The syntax of the chunk-size and of the extension (RFC 9112 Section 7.1: @{verbatim \<open>chunk-size = 1*HEXDIG\<close>}) is not a parameter of
+  the model, so that axis (AF-08: an implementation checker that accepts or rejects differently) is not characterised here.
+\<close>
+
+definition chunk_ext_trigger :: \<open>http_request \<Rightarrow> bool\<close> where
+  \<open>chunk_ext_trigger req \<longleftrightarrow> (\<exists>pre post n. req_body req = pre @ post \<and> chunked_ext_total pre n \<and> 0 < n)\<close>
+
+lemma chunk_ext_row_untriggered:
+  assumes \<open>\<not> chunk_ext_trigger req\<close>
+  shows \<open>\<not> pred_R9112_7_1_1_02 cfg req\<close>
+proof
+  assume \<open>pred_R9112_7_1_1_02 cfg req\<close>
+  then obtain limit pre post n where \<open>req_body req = pre @ post\<close> \<open>chunked_ext_total pre n\<close> \<open>limit < n\<close>
+    unfolding pred_R9112_7_1_1_02_def by (auto split: option.splits)
+  with assms show False unfolding chunk_ext_trigger_def by auto
+qed
+
+lemma semantic_check_chunk_ext_axis:
+  assumes \<open>(rq, Semantic p) \<in> set requirement_table\<close> and row: \<open>pred_R9112_7_1_1_02 (cfg\<lparr>max_chunk_ext_length := m\<rparr>) req = pred_R9112_7_1_1_02 cfg req\<close>
+  shows \<open>p (cfg\<lparr>max_chunk_ext_length := m\<rparr>) req = p cfg req\<close>
+  using assms(1) unfolding requirement_table_def
+  by (auto simp: row pred_R9112_3_02_def pred_R9112_3_03_def pred_R9112_3_2_06_def pred_R9112_6_1_09_def
+      pred_R9112_6_3_02_def pred_R9112_6_3_04_def pred_R9112_6_3_05_def pred_R9112_7_1_02_def
+      pred_R9112_7_1_04_def pred_R9112_7_2_01_def pred_R9110_6_2_06_def pred_R9110_7_1_01_def
+      pred_R9110_9_3_6_02_def pred_R9112_3_3_01_def pred_R9112_6_1_12_def pred_R9112_6_3_11_def
+      pred_R9110_4_2_1_02_def pred_R9110_4_2_2_02_def pred_R9110_4_2_4_02_def
+      pred_R9110_6_2_07_def pred_R9110_9_1_02_def pred_R9110_9_3_1_01_def pred_R9110_9_3_2_03_def
+      pred_R9110_9_3_5_01_def pred_R9110_10_1_1_04a_def content_length_valid_def declares_content_def chunk_framing_ok_def)
+
+theorem chunk_ext_limit_axis_invariant:
+  assumes \<open>\<not> stream_axis_trigger chunk_ext_trigger (lenient cfg) raw\<close>
+  shows \<open>framing_outcome (cfg\<lparr>max_chunk_ext_length := m1\<rparr>) sel raw = framing_outcome (cfg\<lparr>max_chunk_ext_length := m2\<rparr>) sel raw\<close>
+proof (rule framing_outcome_axis_invariant[where trig = chunk_ext_trigger])
+  show \<open>lenient (cfg\<lparr>max_chunk_ext_length := m1\<rparr>) = lenient (cfg\<lparr>max_chunk_ext_length := m2\<rparr>)\<close> by simp
+  show \<open>static_accepts (cfg\<lparr>max_chunk_ext_length := m1\<rparr>) sel msg = static_accepts (cfg\<lparr>max_chunk_ext_length := m2\<rparr>) sel msg\<close> for msg
+    by (simp add: static_accepts_ignores_framing_axes)
+  show \<open>\<not> stream_axis_trigger chunk_ext_trigger (lenient (cfg\<lparr>max_chunk_ext_length := m2\<rparr>)) raw\<close> using assms by simp
+  fix req
+  assume \<open>\<not> chunk_ext_trigger req\<close>
+  then have rows: \<open>pred_R9112_7_1_1_02 (cfg\<lparr>max_chunk_ext_length := m2\<rparr>\<lparr>max_chunk_ext_length := m1\<rparr>) req = pred_R9112_7_1_1_02 (cfg\<lparr>max_chunk_ext_length := m2\<rparr>) req\<close>
+    using chunk_ext_row_untriggered by simp
+  show \<open>body_framing (cfg\<lparr>max_chunk_ext_length := m1\<rparr>) req = body_framing (cfg\<lparr>max_chunk_ext_length := m2\<rparr>) req \<and>
+      semantic_accepts (cfg\<lparr>max_chunk_ext_length := m1\<rparr>) sel req = semantic_accepts (cfg\<lparr>max_chunk_ext_length := m2\<rparr>) sel req\<close>
+  proof (intro conjI)
+    show \<open>body_framing (cfg\<lparr>max_chunk_ext_length := m1\<rparr>) req = body_framing (cfg\<lparr>max_chunk_ext_length := m2\<rparr>) req\<close>
+      by (simp add: body_framing_def content_length_valid_def)
+    show \<open>semantic_accepts (cfg\<lparr>max_chunk_ext_length := m1\<rparr>) sel req = semantic_accepts (cfg\<lparr>max_chunk_ext_length := m2\<rparr>) sel req\<close>
+    proof -
+      have key: \<open>(case snd e of Semantic p \<Rightarrow> \<not> p (cfg\<lparr>max_chunk_ext_length := m1\<rparr>) req | _ \<Rightarrow> True) =
+          (case snd e of Semantic p \<Rightarrow> \<not> p (cfg\<lparr>max_chunk_ext_length := m2\<rparr>) req | _ \<Rightarrow> True)\<close> if \<open>e \<in> set requirement_table\<close> for e
+      proof (cases \<open>snd e\<close>)
+        case (Semantic p)
+        then have \<open>(fst e, Semantic p) \<in> set requirement_table\<close> using that by (metis prod.collapse)
+        from semantic_check_chunk_ext_axis[OF this rows] Semantic
+        show ?thesis by simp
+      qed simp_all
+      show ?thesis unfolding semantic_accepts_def by (rule ball_cong[OF refl]) (use key in auto)
+    qed
+  qed
+qed
+
+subsection \<open>Transfer-Encoding together with Content-Length\<close>
+
+text \<open>
+  RFC 9112 Section 6.3 item 3 fixes which field wins: the Transfer-Encoding. A server that instead lets the Content-Length win frames the same octets differently, which is the classic CL.TE and TE.CL
+  desynchronisation: the front end and the back end disagree on where the request ends. The model has no switch for it; @{text body_framing_cl_first} is the definition of the other reading, so that the
+  axis is stated and its trigger (both fields present) is exact. The one switch the model does have is the row-selection axis: whether R9112-6.3-02 (the OUGHT of item 3) rejects such a request.
+\<close>
+
+definition te_cl_trigger :: \<open>http_request \<Rightarrow> bool\<close> where
+  \<open>te_cl_trigger req \<longleftrightarrow> field_values req ''Transfer-Encoding'' \<noteq> [] \<and> field_values req ''Content-Length'' \<noteq> []\<close>
+
+definition body_framing_cl_first :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> body_length\<close> where
+  \<open>body_framing_cl_first cfg req =
+    (if field_values req ''Content-Length'' \<noteq> []
+     then (if content_length_valid cfg req then Content_length (content_length_value req) else Unframed)
+     else if field_values req ''Transfer-Encoding'' \<noteq> []
+     then (if chunked_is_final req \<and> http11_semantics req then Chunked_framing else Unframed)
+     else No_body)\<close>
+
+lemma body_framing_precedence_untriggered:
+  assumes \<open>\<not> te_cl_trigger req\<close>
+  shows \<open>body_framing_cl_first cfg req = body_framing cfg req\<close>
+  using assms unfolding te_cl_trigger_def body_framing_cl_first_def body_framing_def by auto
+
+lemma row_6_3_02_only_semantic:
+  assumes \<open>e \<in> set requirement_table\<close> \<open>fst e = rq_R9112_6_3_02\<close>
+  shows \<open>snd e = Semantic pred_R9112_6_3_02\<close>
+  using assms
+  by (auto simp: requirement_table_def rq_R9112_6_3_02_def rq_R9112_2_2_04_def rq_R9112_2_2_09_def rq_R9112_2_2_10_def rq_R9112_3_02_def
+      rq_R9112_3_03_def rq_R9112_3_2_06_def rq_R9112_5_1_01_def rq_R9112_5_2_02_def rq_R9110_5_5_04_def rq_R9112_6_1_09_def rq_R9112_6_3_04_def
+      rq_R9112_6_3_05_def rq_R9112_6_3_06_def rq_R9112_7_1_02_def rq_R9112_7_1_04_def rq_R9112_7_2_01_def rq_R9110_6_2_06_def rq_R9110_7_1_01_def
+      rq_R9110_9_3_6_02_def rq_R9112_3_3_01_def rq_R9112_6_1_12_def rq_R9112_6_3_11_def rq_R9112_7_1_1_02_def rq_R9112_C_1_01_def
+      rq_R9110_4_2_1_02_def rq_R9110_4_2_2_02_def rq_R9110_4_2_4_02_def rq_R9110_5_4_02_def rq_R9110_6_2_07_def rq_R9110_9_1_02_def
+      rq_R9110_9_3_1_01_def rq_R9110_9_3_2_03_def rq_R9110_9_3_5_01_def rq_R9110_10_1_1_04a_def mkreq_def mkreq_content_on_def requirement_template_def)
+
+theorem te_cl_row_axis_invariant:
+  assumes sel: \<open>\<And>r. r \<noteq> rq_R9112_6_3_02 \<Longrightarrow> sel' r = sel r\<close> and untriggered: \<open>\<not> stream_axis_trigger te_cl_trigger (lenient cfg) raw\<close>
+  shows \<open>framing_outcome cfg sel' raw = framing_outcome cfg sel raw\<close>
+proof (rule framing_outcome_axis_invariant[where trig = te_cl_trigger])
+  show \<open>lenient cfg = lenient cfg\<close> by simp
+  show \<open>static_accepts cfg sel' msg = static_accepts cfg sel msg\<close> for msg
+    unfolding static_accepts_def
+  proof (rule ball_cong[OF refl])
+    fix e
+    assume e: \<open>e \<in> set requirement_table\<close>
+    show \<open>(sel' (fst e) \<longrightarrow> (case snd e of Semantic _ \<Rightarrow> True | Lexical p \<Rightarrow> \<not> (case head_lines (lenient cfg) msg of Some (ls, _) \<Rightarrow> ls \<noteq> [] \<and> p cfg ls | None \<Rightarrow> False)
+        | Grammar \<Rightarrow> normalise (lenient cfg) msg \<in> lang HTTP_message_request)) =
+      (sel (fst e) \<longrightarrow> (case snd e of Semantic _ \<Rightarrow> True | Lexical p \<Rightarrow> \<not> (case head_lines (lenient cfg) msg of Some (ls, _) \<Rightarrow> ls \<noteq> [] \<and> p cfg ls | None \<Rightarrow> False)
+        | Grammar \<Rightarrow> normalise (lenient cfg) msg \<in> lang HTTP_message_request))\<close>
+    proof (cases \<open>fst e = rq_R9112_6_3_02\<close>)
+      case True
+      with row_6_3_02_only_semantic[OF e] show ?thesis by simp
+    next
+      case False
+      with sel show ?thesis by simp
+    qed
+  qed
+  show \<open>\<not> stream_axis_trigger te_cl_trigger (lenient cfg) raw\<close> by (rule untriggered)
+  fix req
+  assume \<open>\<not> te_cl_trigger req\<close>
+  then have none: \<open>\<not> pred_R9112_6_3_02 cfg req\<close> by (simp add: pred_R9112_6_3_02_def te_cl_trigger_def)
+  have \<open>semantic_accepts cfg sel' req = semantic_accepts cfg sel req\<close>
+    unfolding semantic_accepts_def
+  proof (rule ball_cong[OF refl])
+    fix e
+    assume e: \<open>e \<in> set requirement_table\<close>
+    show \<open>(sel' (fst e) \<longrightarrow> (case snd e of Semantic p \<Rightarrow> \<not> p cfg req | _ \<Rightarrow> True)) = (sel (fst e) \<longrightarrow> (case snd e of Semantic p \<Rightarrow> \<not> p cfg req | _ \<Rightarrow> True))\<close>
+    proof (cases \<open>fst e = rq_R9112_6_3_02\<close>)
+      case True
+      with row_6_3_02_only_semantic[OF e] none show ?thesis by simp
+    next
+      case False
+      with sel show ?thesis by simp
+    qed
+  qed
+  then show \<open>body_framing cfg req = body_framing cfg req \<and> semantic_accepts cfg sel' req = semantic_accepts cfg sel req\<close> by simp
+qed
+
+subsection \<open>Examples of the framing axes\<close>
+
+text \<open>
+  Each example evaluates the axis predicate on a request that differs only in the axis. Content-Length: a list or a repeated value is accepted when the equal-value setting is on and rejected
+  when it is off; a differing list, a sign and a list whose members differ as strings are invalid either way; leading zeros are a valid single value either way. Codings: an unknown coding
+  before chunked is acceptable only to a server that does not list it as known. TE with CL: the Transfer-Encoding wins in the model, the Content-Length in the other reading.
+\<close>
+
+lemma example_content_length_syntax_axis:
+  shows \<open>content_length_valid (default_config\<lparr>CL_list_of_equal_values := True\<rparr>) (get11 [(''Content-Length'', ''5, 5'')] [])\<close>
+    and \<open>\<not> content_length_valid (default_config\<lparr>CL_list_of_equal_values := False\<rparr>) (get11 [(''Content-Length'', ''5, 5'')] [])\<close>
+    and \<open>content_length_valid (default_config\<lparr>CL_list_of_equal_values := True\<rparr>) (get11 [(''Content-Length'', ''5''), (''Content-Length'', ''5'')] [])\<close>
+    and \<open>\<not> content_length_valid (default_config\<lparr>CL_list_of_equal_values := False\<rparr>) (get11 [(''Content-Length'', ''5''), (''Content-Length'', ''5'')] [])\<close>
+    and \<open>\<not> content_length_valid (default_config\<lparr>CL_list_of_equal_values := True\<rparr>) (get11 [(''Content-Length'', ''5, 6'')] [])\<close>
+    and \<open>\<not> content_length_valid (default_config\<lparr>CL_list_of_equal_values := True\<rparr>) (get11 [(''Content-Length'', ''+5'')] [])\<close>
+    and \<open>\<not> content_length_valid (default_config\<lparr>CL_list_of_equal_values := True\<rparr>) (get11 [(''Content-Length'', ''05, 5'')] [])\<close>
+    and \<open>content_length_valid (default_config\<lparr>CL_list_of_equal_values := True\<rparr>) (get11 [(''Content-Length'', ''007'')] [])\<close>
+    and \<open>content_length_valid (default_config\<lparr>CL_list_of_equal_values := False\<rparr>) (get11 [(''Content-Length'', ''007'')] [])\<close>
+  by eval+
+
+lemma example_known_codings_axis:
+  shows \<open>pred_R9112_6_1_09 (default_config\<lparr>known_codings := Some [''chunked'']\<rparr>) (get11 [(''Transfer-Encoding'', ''gzip, chunked'')] [])\<close>
+    and \<open>\<not> pred_R9112_6_1_09 (default_config\<lparr>known_codings := None\<rparr>) (get11 [(''Transfer-Encoding'', ''gzip, chunked'')] [])\<close>
+  by eval+
+
+lemma example_te_cl_precedence_axis:
+  shows \<open>body_framing default_config (get11 [(''Content-Length'', ''4''), (''Transfer-Encoding'', ''chunked'')] []) = Chunked_framing\<close>
+    and \<open>body_framing_cl_first default_config (get11 [(''Content-Length'', ''4''), (''Transfer-Encoding'', ''chunked'')] []) = Content_length 4\<close>
+    and \<open>te_cl_trigger (get11 [(''Content-Length'', ''4''), (''Transfer-Encoding'', ''chunked'')] [])\<close>
+    and \<open>pred_R9112_6_3_02 default_config (get11 [(''Content-Length'', ''4''), (''Transfer-Encoding'', ''chunked'')] [])\<close>
+  by eval+
+
+text \<open>
+  The chunk-extension limit example is @{text example_chunk_extension_limit} in the Predicates theory: the same chunked body satisfies the row under a limit of 3 and violates it with no limit.
+\<close>
+
 section \<open>Other axes: segmentation and limits\<close>
 
 text \<open>
@@ -1326,7 +1773,7 @@ definition target_limit_divergent :: \<open>server_config \<Rightarrow> nat opti
 section \<open>Inventory of leniency and choice axes\<close>
 
 text \<open>
-  Modelled here. The theorems above cover exactly one axis: the seven @{text normalise} flags of the leniency record, enumerated by @{const all_leniencies}, with the base configuration, the row
+  Modelled here. The leniency theorems cover one axis: the seven @{text normalise} flags of the leniency record, enumerated by @{const all_leniencies}, with the base configuration, the row
   selection, the segmentation and the limits held fixed, and only the first request of the stream classified. Everything else below is listed but not characterised; the structure
   (@{const outcome_varies}, @{const divergent_across}, @{const segmentation_divergent}, @{const target_limit_divergent}) is open to it.
 
@@ -1339,9 +1786,15 @@ text \<open>
   \<^descr>[Segmentation and limits (defined, not characterised)] The definitions above; the declarative model is independent of segmentation, the Netty decoder is not (finding in
   Netty_Segmentation_Independence). Limit parameters: @{text max_method_length}, @{text max_target_length}, @{text max_field_line_length}, @{text max_field_value_length},
   @{text max_field_section_length}; Netty's initial-line (4096), header (8192, Elasticsearch 16384) and chunk size limits.
-  \<^descr>[Framing parameters (listed)] Content-Length parsing (@{text CL_list_of_equal_values}); Transfer-Encoding together with Content-Length, which RFC 9112 Section 6.3 item 3 says ``might
-  indicate an attempt to perform request smuggling ... and ought to be handled as an error''; chunk-size and chunk-extension handling (@{text max_chunk_ext_length}; AF-08); trailer
-  validation (AF-09); unknown transfer codings (@{text known_codings}; AF-16).
+  \<^descr>[Framing parameters (characterised per axis)] Section "Framing axes" above. Each theorem varies one axis with all others fixed and states that a request without the axis's trigger
+  has the same @{const framing_outcome}: Content-Length syntax (RFC 9112 Section 6.3 item 5; @{text CL_list_of_equal_values}; @{thm content_length_axis_invariant}), unknown transfer
+  codings (Sections 6.1, 6.3 item 3; @{text known_codings}, AF-16; @{thm known_codings_axis_invariant}), the chunk-extension limit (Section 7.1.1; @{text max_chunk_ext_length};
+  @{thm chunk_ext_limit_axis_invariant}) and the row that rejects Transfer-Encoding together with Content-Length (Section 6.3 item 3, ``might indicate an attempt to perform request
+  smuggling ... and ought to be handled as an error''; @{thm te_cl_row_axis_invariant}). The triggers are over-approximations on the parsed request, so the converse is false.
+  The head-level taxonomy proxy of the leniency flags does not see body framing; these theorems are at the level of @{const framing_outcome}, which does, but only for the first request.
+  Defined but not characterised: the other reading of Transfer-Encoding versus Content-Length precedence (@{const body_framing_cl_first}; the model hard-codes Transfer-Encoding winning, so
+  this is not a model switch); comparing list members of Content-Length numerically rather than as strings (so that ``05, 5'' would be valid); chunk-size and chunk-extension syntax
+  (@{text chunked_body_decodes} is fixed; AF-08); trailer validation (AF-09).
   \<^descr>[Charsets (listed)] Which octets are accepted in field names and field values (RFC 9110 Section 5.5).
   \<^descr>[Request target and Host (listed)] Request-target forms and validation (AF-03), Host handling (AF-04; RFC 9112 Section 3.2).
   \<^descr>[Implementation switches (listed)] The @{text netty_decoder_variant} fields (@{text netty_fix_http_version} AF-06, @{text netty_fix_websocket_content_length} AF-07,
@@ -1350,7 +1803,8 @@ text \<open>
   @{text use_rfc9112_transfer_encoding}, @{text chunked_supported}, @{text allow_partial_chunks}). AF-05 (an over-long line gives 400 rather than 414) and AF-01 (no close after a
   header-phase 400) concern the response, not the framing outcome. See conformance/ASSUMED_FIXES.md.
 
-  Consequently ``not divergent'' for this theory means only: not divergent along the seven flags. Other axes can make the same stream ambiguous.
+  Consequently ``not divergent'' for the leniency theorems means only: not divergent along the seven flags. The framing theorems add four further axes, each separately, with the rest fixed;
+  combinations across axes, and everything marked listed, are not covered. Segmentation and limits findings are recorded as AF-18 in conformance/ASSUMED_FIXES.md.
 \<close>
 
 end
