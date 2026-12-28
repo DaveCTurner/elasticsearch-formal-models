@@ -9,7 +9,7 @@ Conventions:
   Abbreviations: **HOD** `HttpObjectDecoder.java`, **HU** `HttpUtil.java`, **N4** `modules/transport-netty4/src/main/java/org/elasticsearch/http/netty4/`,
   **H** `server/src/main/java/org/elasticsearch/http/`, **R** `server/src/main/java/org/elasticsearch/rest/`.
 - Every cited line was re-read for this file; where the notes' line numbers were off, the corrected ones are used
-  (e.g. `Netty4HttpPipeliningHandler.channelRead` is L120-155 and the content branch is L145-149).
+  (e.g. `Netty4HttpPipeliningHandler.channelRead` is L120-160 and the content branch is L145-150).
 - Requirement ids exist in `REQUIREMENTS.md` (checked mechanically). RFC quotes are verbatim from the pinned texts (checked mechanically).
 - Severity: **C1** = breaks "malformed implies 4xx and close", **C2** = rejects a well-formed request at the syntax layer, **C3** = premature answer,
   **other** = outside C1-C3 (response ordering, status choice for well-formed requests, connection management).
@@ -222,6 +222,9 @@ Items that are only leniencies or deliberate strictness are in the last section.
 - **Implementation:** `Netty4HttpContentSizeHandler` writes `100`, `413`, `417` with `ctx.writeAndFlush` (`L113`, `L121`, `L127`, `L142`) from its own position in the pipeline, below `HttpResponseEncoder` and
   never through `Netty4HttpPipeliningHandler` (so no sequence number). With R1 still in flight and R2 `Expect: foo`, the 417 is written first, then `CLOSE`, so R1's response is lost.
 - **Assumed fix (model):** these responses take a sequence slot and are released in request order; the close follows the last queued response.
+  Model (`Impl/Elasticsearch_Http_Pipeline_Handlers.thy`, `es_fix_early_responses_ordered`): `413` and `417` reach `Netty4HttpPipeliningHandler` as a rejection that takes the next sequence number and is written with a close after it
+  (`es_pipelining_read_rejection`). Interpretation: once such a rejection has been given its slot the connection is going to close after it, so the pipelining handler discards every later inbound message
+  (`es_pp_close_decided`), because no response could be written for it. `100 Continue` is still written directly, so its position relative to earlier pending responses is unchanged (open question).
 - **Severity:** other (response ordering; also truncates earlier responses).
 
 ## AF-15 `100 Continue` for HTTP/1.0 and for body-less requests; `Expect` not ignored for HTTP/1.0

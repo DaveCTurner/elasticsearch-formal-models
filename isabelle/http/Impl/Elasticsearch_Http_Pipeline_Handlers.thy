@@ -1199,12 +1199,14 @@ definition es_rest_controller_dispatch_bad_request :: \<open>es_pipeline_variant
     es_default_rest_channel_send_response variant channel \<lparr> es_rest_status = 400, es_rest_body = Es_body_error_json \<rparr>\<close>
 
 text \<open>
-  The REST layer's contract, a stub to be fixed in step D3: the status of a response is a final status (the transport layer assumes that the response adds
-  no @{verbatim \<open>Connection\<close>} header and that the connection is only closed through @{text es_http_utils_should_close_connection}; that is how the model builds the response).
+  The REST layer's contract on the content of a response (@{verbatim \<open>conformance/CONTRACTS.md\<close>}, contract K-STATUS): the status is a status code that
+  @{verbatim \<open>RestStatus\<close>} can produce, 100 to 599. The transport layer builds the rest of the response itself (the REST layer adds no @{verbatim \<open>Connection\<close>} header, and the
+  connection is only closed through @{text es_http_utils_should_close_connection}, contract K-NO-CONNECTION). Deferred: how a 1xx status from the REST layer is handled
+  (@{verbatim \<open>DefaultRestChannel\<close>} would send it as a final response); the model treats it like any other.
 \<close>
 
 definition es_rest_response_contract :: \<open>es_rest_response \<Rightarrow> bool\<close> where
-  \<open>es_rest_response_contract response = (200 \<le> es_rest_status response \<and> es_rest_status response < 600)\<close>
+  \<open>es_rest_response_contract response = (100 \<le> es_rest_status response \<and> es_rest_status response < 600)\<close>
 
 subsection \<open>AbstractHttpServerTransport\<close>
 
