@@ -49,6 +49,7 @@ RFC 3986 (URI). Plain text copies are used for quotation and line references.
 | `Requirements/Predicates` | `server_config`, one `pred_R...` / `rq_R...` pair per prose requirement, `requirement_table`, `malformed_request`. |
 | `Requirements/Framing` | Message body length (Content-Length / chunked), `complete_request`, stream-level `stream_malformed` / `stream_incomplete` / `stream_well_formed`, smuggling examples. |
 | `Requirements/Chunked_Prefix_Freeness` | `chunked_body_decodes_prefix_free`: a complete chunked body ends exactly where the grammar says (no complete chunked body is a proper prefix of another, and the decoding is unique), argued from the chunk-size, chunk-ext and trailer-section grammar facts. |
+| `Requirements/Bare_LF_Stream` | `bare_lf_stream_malformed`: with no leniency, a stream whose first LF is not preceded by CR is malformed (not incomplete) whatever follows, even before the head is terminated; uses LF-freeness of token, request-target and HTTP-version. |
 | `Requirements/Connection_Trace` | Connection traces (bytes in, bytes out, close), complete (finite, quiescent) traces, `first_response_has_status`, and the first-target predicates C1 `malformed_input_rejected`, C2 `well_formed_input_not_rejected_by_syntax`, C3 `incomplete_input_not_answered`. |
 
 ## Architecture
@@ -123,7 +124,7 @@ Authoritative id list: `requirement_table` in `Predicates.thy`; the triage of al
 ## Known gaps
 
 - Chunked cut-short is proved per concrete stream (`chunked_cut_short_example`, by evaluating `chunked_decode_exec` on every prefix). Prefix-freeness of `chunked_body_decodes` itself is now general (`Chunked_Prefix_Freeness`: `chunked_body_decodes_prefix_free`, `chunked_body_complete_no_proper_prefix_complete`); a general stream-level cut-short theorem built on it is not yet stated.
-- With a lenient `bare_LF_terminator` the stream classification is shown for examples; the proof that the same input is *malformed* (not merely incomplete) under the default config needs an LF-avoidance lemma for token / request-target / version, not yet proved.
+- A bare LF in the request line is conclusively malformed without leniency (`Bare_LF_Stream`: `bare_lf_stream_malformed`, from LF-freeness of method / request-target / HTTP-version; `bare_lf_example_malformed`). Under a lenient `bare_LF_terminator` the classification is still shown for examples only.
 - Predicates that read `req_body` are not covered by the head-only stream lemma.
 - R9110-10.1.1-05 (Expect in HTTP/1.0 must be ignored) is a leniency, not a requirement a request can violate; the Expect check (10.1.1-04a, a MAY) applies to every version.
 - R9110-9.3.8-04 (TRACE content) is sender-only and R9112-6.1-13 (close after responding) is a response obligation; both are triaged in `REQUIREMENTS.md` as outside request acceptance and are deliberately not predicates.
