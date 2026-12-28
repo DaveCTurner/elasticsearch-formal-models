@@ -273,3 +273,22 @@ Row ids refer to `isabelle/http/REQUIREMENTS.md`. "Stricter"/"more lenient" are 
 26. After a decoder failure the decoder swallows all further input (BAD_MESSAGE, HOD:553-557) and never closes the channel itself, so R9112-6.3-06 / R9112-6.1-13 (close after the 400) are entirely ES-layer questions (plan §4 open question).
 27. Truncated message at EOF: half-received request line silently dropped; truncated headers ⇒ failed request object (`PrematureChannelClosureException`); truncated body ⇒ **no** `LastHttpContent` (HOD:585-620). R9112-8-01 (MAY discard/handle incomplete request) and R9112-6.3-09 depend on ES.
 28. Pipelining: after each complete request `resetNow()` returns the decoder to start-state so any following bytes are parsed as the next request (HOD:424, 477-478, 547); the RFC-mandated "MUST NOT preface with extra CRLF" (R9112-2.2-05, sender-only) is therefore tolerated (see item 2) also **between** pipelined requests.
+
+## Approximations in the model
+
+Where the Isabelle transcription (`Impl/Netty_Decoder_Utilities.thy`, step C1, and `Impl/Netty_Http_Object_Decoder.thy`, step C2) deliberately differs from the Java of Netty 4.1.142.Final:
+
+1. Exception messages are shortened; only the exception kind (a constructor of `netty_exception`) is modelled.
+2. `Character.isWhitespace` is restricted to code points <= 255 (the input is octets), and `toUpperCase` is ASCII-only.
+3. The non-strict `HttpVersion` constructor branch is not transcribed (the request decoder always uses strict version checking).
+4. The `validateRequestLineTokens` branch for `HttpMethod` subclasses is skipped.
+5. `containsValue` is modelled through the comma-separated pieces of the field values.
+6. The sizes of `HttpMessageDecoderResult` are omitted.
+7. `contentConsumed`, `reset()`/`resetRequested` and the `UPGRADED` state are omitted; `isContentAlwaysEmpty` is constantly false for requests.
+8. The `DecoderException` of `callDecode` ("decode() did not read anything but decoded a message") is treated as "stop decoding".
+9. Header validation is always on (as in Netty's default and in ES).
+10. ByteBuf slices are modelled as copies; `LastHttpContent.EMPTY_LAST_CONTENT` and an empty `DefaultLastHttpContent` are the same object.
+11. Loops (header lines, trailer lines, `callDecode`) are fuel-based `primrec`s with fuel `length buffer + 1`; every iteration that continues consumes at least one byte, so the fuel is never exhausted (argued in the theory text, not proved).
+12. AF-05 (414 versus 400) is only an exception-kind distinction (`Too_long_http_line_exception`), not a decoder switch.
+13. AF-04 reads "HTTP/1.1" as major 1 with minor >= 1; it needs exactly one `Host` whose value matches the `Host` grammar of RFC 9110.
+14. The model's segmentation independence (C4) holds only up to coalescing adjacent content objects: partial chunks are emitted as soon as they arrive.

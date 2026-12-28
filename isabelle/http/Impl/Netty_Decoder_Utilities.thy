@@ -296,7 +296,10 @@ subsection \<open>Exceptions and results\<close>
 text \<open>
   The Java exceptions that the utilities can throw. @{text Http_version_not_supported_exception} and
   @{text Transfer_coding_not_implemented_exception} do not exist in Netty: they are the failures required by AF-06 (505) and
-  AF-16 (501), and are only produced by the @{verbatim \<open>assumed_fix\<close>} definitions.
+  AF-16 (501), and are only produced by the @{verbatim \<open>assumed_fix\<close>} definitions. The last four constructors
+  (@{verbatim \<open>TransferEncodingNotAllowedException\<close>}, @{verbatim \<open>ContentLengthNotAllowedException\<close>},
+  @{verbatim \<open>InvalidChunkTerminationException\<close>}, @{verbatim \<open>PrematureChannelClosureException\<close>}) are Netty exceptions that only
+  the state machine of the whole-buffer decoder (theory @{text Netty_Http_Object_Decoder}) throws.
 \<close>
 
 datatype netty_exception =
@@ -309,6 +312,10 @@ datatype netty_exception =
   | Index_out_of_bounds_exception
   | Http_version_not_supported_exception
   | Transfer_coding_not_implemented_exception
+  | Transfer_encoding_not_allowed_exception
+  | Content_length_not_allowed_exception
+  | Invalid_chunk_termination_exception
+  | Premature_channel_closure_exception
 
 datatype 'a netty_result = Netty_returns 'a | Netty_throws netty_exception
 
@@ -349,12 +356,15 @@ record netty_decoder_config =
   netty_config_allow_duplicate_content_lengths :: bool
   netty_config_strict_line_parsing :: bool
   netty_config_use_rfc9112_transfer_encoding :: bool
+  netty_config_chunked_supported :: bool
+  netty_config_allow_partial_chunks :: bool
 
 definition netty_default_decoder_config :: netty_decoder_config where
   \<open>netty_default_decoder_config =
     \<lparr> netty_config_max_initial_line_length = 4096, netty_config_max_header_size = 8192,
       netty_config_max_chunk_size = 8192, netty_config_allow_duplicate_content_lengths = False,
-      netty_config_strict_line_parsing = True, netty_config_use_rfc9112_transfer_encoding = True \<rparr>\<close>
+      netty_config_strict_line_parsing = True, netty_config_use_rfc9112_transfer_encoding = True,
+      netty_config_chunked_supported = True, netty_config_allow_partial_chunks = True \<rparr>\<close>
 
 definition netty_elasticsearch_decoder_config :: netty_decoder_config where
   \<open>netty_elasticsearch_decoder_config = netty_default_decoder_config\<lparr> netty_config_max_header_size := 16384 \<rparr>\<close>
@@ -373,16 +383,26 @@ record netty_decoder_variant =
   netty_fix_websocket_content_length :: bool
   netty_fix_chunk_extension :: bool
   netty_fix_unknown_transfer_coding :: bool
+  netty_fix_request_target :: bool
+  netty_fix_host_header :: bool
+  netty_fix_trailer_validation :: bool
+
+text \<open>
+  The last three switches are used only by the whole-buffer decoder (theory @{text Netty_Http_Object_Decoder}):
+  AF-03 (request-target syntax), AF-04 (@{verbatim \<open>Host\<close>} header) and AF-09 (trailer fields that are dropped are validated first).
+\<close>
 
 definition netty_variant_as_shipped :: netty_decoder_variant where
   \<open>netty_variant_as_shipped =
     \<lparr> netty_fix_http_version = False, netty_fix_websocket_content_length = False,
-      netty_fix_chunk_extension = False, netty_fix_unknown_transfer_coding = False \<rparr>\<close>
+      netty_fix_chunk_extension = False, netty_fix_unknown_transfer_coding = False,
+      netty_fix_request_target = False, netty_fix_host_header = False, netty_fix_trailer_validation = False \<rparr>\<close>
 
 definition netty_variant_assumed_fixes :: netty_decoder_variant where
   \<open>netty_variant_assumed_fixes =
     \<lparr> netty_fix_http_version = True, netty_fix_websocket_content_length = True,
-      netty_fix_chunk_extension = True, netty_fix_unknown_transfer_coding = True \<rparr>\<close>
+      netty_fix_chunk_extension = True, netty_fix_unknown_transfer_coding = True,
+      netty_fix_request_target = True, netty_fix_host_header = True, netty_fix_trailer_validation = True \<rparr>\<close>
 
 section \<open>Line and header parsers\<close>
 

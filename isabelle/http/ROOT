@@ -19,6 +19,7 @@ session Elasticsearch_HTTP = HOL +
     "Requirements/Predicates"
     "Requirements/Framing"
     "Impl/Netty_Decoder_Utilities"
+    "Impl/Netty_Http_Object_Decoder"
     "Requirements/Chunked_Prefix_Freeness"
     "Requirements/Bare_LF_Stream"
     "Requirements/Connection_Trace"
