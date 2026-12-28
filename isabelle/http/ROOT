@@ -33,3 +33,4 @@ session Elasticsearch_HTTP = HOL +
     "Impl/Elasticsearch_Http_Conformance_C1_Request_Line"
     "Impl/Elasticsearch_Http_Line_Terminator_Agreement"
     "Impl/Elasticsearch_Http_Request_Line_Agreement"
+    "Impl/Elasticsearch_Http_Field_Line_Agreement"
