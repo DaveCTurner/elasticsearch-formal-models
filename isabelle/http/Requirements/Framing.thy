@@ -462,7 +462,7 @@ qed
 text \<open>
   A body that is shorter than its Content-Length is not complete, so a stream that ends there is not well-formed (it is incomplete: more octets can still arrive). The decomposition
   of the stream puts all octets after the header section into the body, and by uniqueness a complete prefix would have to decompose the same way with a shorter body.
-  Chunked framing is not covered: a chunked body that is cut short is not well-formed either, but this is not proved here.
+  Chunked framing is covered by @{text body_no_complete_prefix_not_well_formed} below.
 \<close>
 
 lemma body_cut_short_not_well_formed:
@@ -493,6 +493,44 @@ proof (rule notI)
     have b: \<open>req_body req = req_body req' @ rest\<close> by (simp add: r1)
     have ln: \<open>length (req_body req) = n + length rest\<close> by (subst b, subst length_append, subst l, rule refl)
     from ln assms(5) show False by arith
+      qed
+    qed
+  qed
+qed
+
+text \<open>
+  The general form, which also covers chunked framing: if no prefix of the body that the stream decomposes into is a complete body for the framing, then the stream is not
+  well-formed. For a chunked body this is checked on a concrete stream by evaluating @{const chunked_decode_exec} on each prefix (see @{text chunked_cut_short_example}).
+\<close>
+
+lemma body_no_complete_prefix_not_well_formed:
+  assumes \<open>\<not> skip_leading_CRLF (lenient cfg)\<close> \<open>head_lines (lenient cfg) raw \<noteq> None\<close> \<open>parses_request (normalise (lenient cfg) raw) req\<close>
+    \<open>\<And>pre rest. req_body req = pre @ rest \<Longrightarrow> \<not> body_complete (body_framing cfg req) pre\<close>
+  shows \<open>\<not> stream_well_formed cfg sel raw\<close>
+proof (rule notI)
+  assume sw: \<open>stream_well_formed cfg sel raw\<close>
+  have hex: \<open>\<exists>pr. head_lines (lenient cfg) raw = Some pr\<close> by (rule iffD1[OF not_None_eq assms(2)])
+  from hex obtain pr where hp: \<open>head_lines (lenient cfg) raw = Some pr\<close> by (rule exE)
+  have h: \<open>head_lines (lenient cfg) raw = Some (fst pr, snd pr)\<close> by (subst surjective_pairing[symmetric], rule hp)
+  have ex: \<open>\<exists>msg rest. raw = msg @ rest \<and> complete_request cfg sel msg\<close> by (rule iffD1[OF stream_well_formed_def sw])
+  show False
+  proof (rule exE[OF ex])
+    fix msg assume ex2: \<open>\<exists>rest. raw = msg @ rest \<and> complete_request cfg sel msg\<close>
+    show False
+    proof (rule exE[OF ex2])
+      fix rest assume pr: \<open>raw = msg @ rest \<and> complete_request cfg sel msg\<close>
+      have rm: \<open>raw = msg @ rest\<close> by (rule conjunct1[OF pr])
+      have cm: \<open>complete_request cfg sel msg\<close> by (rule conjunct2[OF pr])
+      show False
+      proof (rule complete_request_prefix[OF assms(1) h assms(3) rm cm])
+        fix req'
+        assume r0: \<open>parses_request (normalise (lenient cfg) msg) req'\<close> and r1: \<open>req = req'\<lparr>req_body := req_body req' @ rest\<rparr>\<close>
+          and r2: \<open>body_complete (body_framing cfg req') (req_body req')\<close>
+          and r3: \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg msg req' e\<close>
+        have bfe: \<open>body_framing cfg req = body_framing cfg req'\<close> by (subst r1, rule body_framing_body_update)
+        have b: \<open>req_body req = req_body req' @ rest\<close> by (simp add: r1)
+        have nc: \<open>\<not> body_complete (body_framing cfg req) (req_body req')\<close> by (rule assms(4)[OF b])
+        show False by (rule notE[OF nc], subst bfe, rule r2)
       qed
     qed
   qed
@@ -727,5 +765,52 @@ proof -
   show \<open>malformed_default te_cl_msg\<close>
     by (rule malformed_default_I[OF e]) (simp only: fires.simps n, rule exI[of _ \<open>mk_req ''POST'' ''/'' ''HTTP/1.1'' [(''Host'', ''a''), (''Transfer-Encoding'', ''xchunked''), (''Content-Length'', ''4'')] ''0123''\<close>], rule conjI[OF p], eval)
 qed
+
+subsection \<open>Examples: chunked body cut short\<close>
+
+lemma chunked_no_prefix_complete:
+  assumes \<open>\<forall>n \<in> set [0..<Suc (length B)]. chunked_decode_exec n (take n B) = []\<close> \<open>B = pre @ rest\<close>
+  shows \<open>\<not> body_complete Chunked_framing pre\<close>
+proof -
+  have n: \<open>length pre \<in> set [0..<Suc (length B)]\<close> using assms(2) by simp
+  have t: \<open>take (length pre) B = pre\<close> using assms(2) by simp
+  have e: \<open>chunked_decode_exec (length pre) pre = []\<close> using bspec[OF assms(1) n] unfolding t .
+  show ?thesis unfolding body_complete_exec by (simp add: e)
+qed
+
+text \<open>
+  A chunked body that is cut short: the stream ends in the middle of the first chunk, so it is not well-formed (it is a prefix of a well-formed request).
+\<close>
+
+abbreviation cut_chunk_body :: \<open>octet list\<close> where \<open>cut_chunk_body \<equiv> ''5'' @ crlf_s @ ''hel''\<close>
+
+abbreviation cut_chunk_fields :: \<open>(octet list \<times> octet list) list\<close> where
+  \<open>cut_chunk_fields \<equiv> [(''Host'', ''a''), (''Transfer-Encoding'', ''chunked'')]\<close>
+
+lemma chunked_cut_short_example:
+  \<open>\<not> stream_well_formed default_config enabled_default (render ''POST'' ''/'' ''HTTP/1.1'' cut_chunk_fields cut_chunk_body)\<close>
+proof -
+  have h: \<open>head_lines (lenient default_config) (render ''POST'' ''/'' ''HTTP/1.1'' cut_chunk_fields cut_chunk_body) \<noteq> None\<close> by eval
+  have n: \<open>normalise (lenient default_config) (render ''POST'' ''/'' ''HTTP/1.1'' cut_chunk_fields cut_chunk_body) = render ''POST'' ''/'' ''HTTP/1.1'' cut_chunk_fields cut_chunk_body\<close> by eval
+  have m1: \<open>''POST'' \<in> lang method\<close> by (subst lang_iff_rm, eval)
+  have m2: \<open>''/'' \<in> lang request_target\<close> by (subst lang_iff_rm, eval)
+  have m3: \<open>''HTTP/1.1'' \<in> lang HTTP_version\<close> by (subst lang_iff_rm, eval)
+  have m4: \<open>\<forall>(n, x) \<in> set cut_chunk_fields. n \<in> lang field_name \<and> x \<in> lang field_value\<close> by (subst lang_iff_rm, eval)
+  have p: \<open>parses_request (normalise (lenient default_config) (render ''POST'' ''/'' ''HTTP/1.1'' cut_chunk_fields cut_chunk_body)) (mk_req ''POST'' ''/'' ''HTTP/1.1'' cut_chunk_fields cut_chunk_body)\<close>
+    by (subst n, rule render_parses[OF m1 m2 m3 m4])
+  have bf: \<open>body_framing default_config (mk_req ''POST'' ''/'' ''HTTP/1.1'' cut_chunk_fields cut_chunk_body) = Chunked_framing\<close> by eval
+  have al: \<open>\<forall>n \<in> set [0..<Suc (length cut_chunk_body)]. chunked_decode_exec n (take n cut_chunk_body) = []\<close> by eval
+  have last: \<open>\<And>pre rest. req_body (mk_req ''POST'' ''/'' ''HTTP/1.1'' cut_chunk_fields cut_chunk_body) = pre @ rest \<Longrightarrow>
+      \<not> body_complete (body_framing default_config (mk_req ''POST'' ''/'' ''HTTP/1.1'' cut_chunk_fields cut_chunk_body)) pre\<close>
+  proof -
+    fix pre rest
+    assume eq: \<open>req_body (mk_req ''POST'' ''/'' ''HTTP/1.1'' cut_chunk_fields cut_chunk_body) = pre @ rest\<close>
+    have eq': \<open>cut_chunk_body = pre @ rest\<close> using eq unfolding mk_req_def by simp
+    show \<open>\<not> body_complete (body_framing default_config (mk_req ''POST'' ''/'' ''HTTP/1.1'' cut_chunk_fields cut_chunk_body)) pre\<close>
+      unfolding bf by (rule chunked_no_prefix_complete[OF al eq'])
+  qed
+  show ?thesis by (rule body_no_complete_prefix_not_well_formed[OF no_skip_default h p last])
+qed
+
 
 end

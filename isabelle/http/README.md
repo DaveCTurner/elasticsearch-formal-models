@@ -115,14 +115,15 @@ Authoritative id list: `requirement_table` in `Predicates.thy`; the triage of al
 - `complete_request_not_malformed`: a complete request is never `malformed_request`, unconditionally.
 - `semantic_violation_stream_malformed`: a head-only semantic violation makes every stream with that head malformed, including
   extensions and truncations (e.g. CL.TE smuggling under `enabled_all`).
-- `body_cut_short_not_well_formed` (Content-Length framing).
+- `body_cut_short_not_well_formed` (Content-Length framing) and `body_no_complete_prefix_not_well_formed` (any framing; used for the chunked cut-short example `chunked_cut_short_example`).
 
 ## Known gaps
 
-- Chunked bodies cut short are not proved "not well-formed" (only Content-Length; see comment in `Framing.thy`).
+- Chunked cut-short is proved per concrete stream (`chunked_cut_short_example`, by evaluating `chunked_decode_exec` on every prefix), not as a general theorem; that would need prefix-freeness of `chunked_body_decodes`.
 - With a lenient `bare_LF_terminator` the stream classification is shown for examples; the proof that the same input is *malformed* (not merely incomplete) under the default config needs an LF-avoidance lemma for token / request-target / version, not yet proved.
 - Predicates that read `req_body` are not covered by the head-only stream lemma.
-- R9110-10.1.1-05 (Expect in HTTP/1.0) is not modelled; the Expect check applies to every version.
+- R9110-10.1.1-05 (Expect in HTTP/1.0 must be ignored) is a leniency, not a requirement a request can violate; the Expect check (10.1.1-04a, a MAY) applies to every version.
+- R9110-9.3.8-04 (TRACE content) is sender-only and R9112-6.1-13 (close after responding) is a response obligation; both are triaged in `REQUIREMENTS.md` as outside request acceptance and are deliberately not predicates.
 - R9110-6.2-06 (505) is a permission and is off in the default selection; default server configuration (limits, known methods/codings) is not modelled.
 - Not covered (see `REQUIREMENTS.md`): sender-only requirements, responses, caching, TLS, HTTP/2+, connection management (§9), trailers
   content, and semantic requirements outside request acceptance (RFC 9110 §12-§14 etc.).
