@@ -48,6 +48,7 @@ RFC 3986 (URI). Plain text copies are used for quotation and line references.
 | `Requirements/Request_Unique` | `parses_request_unique`: a raw request has at most one decomposition (OWS trimming of field values is canonical). |
 | `Requirements/Predicates` | `server_config`, one `pred_R...` / `rq_R...` pair per prose requirement, `requirement_table`, `malformed_request`. |
 | `Requirements/Framing` | Message body length (Content-Length / chunked), `complete_request`, stream-level `stream_malformed` / `stream_incomplete` / `stream_well_formed`, smuggling examples. |
+| `Requirements/Connection_Trace` | Connection traces (bytes in, bytes out, close), complete (finite, quiescent) traces, `first_response_has_status`, and the first-target predicates C1 `malformed_input_rejected`, C2 `well_formed_input_not_rejected_by_syntax`, C3 `incomplete_input_not_answered`. |
 
 ## Architecture
 
