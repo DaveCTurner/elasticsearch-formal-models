@@ -33,7 +33,7 @@ text \<open>
     requirement row and the decoder-level premise, the machine conforms to C1.
   \<^enum> Section 4, \<^emph>\<open>segmentation\<close>: from the whole-buffer decoder to every segmentation (the premise for all reads), under hypothesis (c).
   \<^enum> Section 5, \<^emph>\<open>decoder, rows\<close>: ``the stream is malformed in the row's sense implies that the decoder rejects the head'', row by row. Proved so far: R9112-5.1-01 and
-    R9112-2.2-09, at the level of the header lines (@{const netty_read_headers_loop}); the bridge from bytes to lines is an explicit exception, as is every other row
+    R9112-2.2-09, at the level of the header lines (@{const netty_read_headers_loop}); R9112-5.1-01 is proved from the stream for clean heads in @{text Elasticsearch_Http_Conformance_C1_Bridge}; every other row is an explicit exception
     (@{text es_c1_row_exceptions}, each with its reason).
   \<^enum> Section 6, \<^emph>\<open>examples\<close>: executable cases (the AF-01 and AF-02 examples are in @{text Elasticsearch_Http_Connection_Machine}), and the FIN finding.
 \<close>
@@ -818,12 +818,12 @@ text \<open>
   ("stream malformed in this row's sense @{text \<Longrightarrow>} the decoder emits a failed head").
 \<close>
 
-datatype es_row_status = Es_row_proved_at_loop_level | Es_row_excepted
+datatype es_row_status = Es_row_proved_for_clean_head | Es_row_proved_at_loop_level | Es_row_excepted
 
 definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times> string) list\<close> where
   \<open>es_c1_row_exceptions =
-    [(''R9112-5.1-01'', Es_row_proved_at_loop_level,
-      ''es_header_line_with_whitespace_name_rejected, es_read_headers_loop_rejected_name_never_next; the bytes-to-lines bridge is not proved''),
+    [(''R9112-5.1-01'', Es_row_proved_for_clean_head,
+      ''es_c1_trace_of_ws_before_colon_row (Bridge theory): from the stream to 400 + close, for a clean head (no leading CR/LF, no bare LF, no empty header line); open: es_limits_hypothesis, es_no_leading_empty_content, and streams outside the clean-head scope''),
      (''R9112-2.2-09'', Es_row_proved_at_loop_level,
       ''first-line case of es_header_line_with_whitespace_name_rejected; the bytes-to-lines bridge is not proved''),
      (''R9112-2.2-04'', Es_row_excepted, ''the row fires under default leniency but Netty has bare_CR_to_SP in the request line; needs the stricter reading of the row for header lines and a loop-level lemma''),
@@ -835,7 +835,7 @@ definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times
 
 text \<open>
   Unproved hypotheses that the layered statement @{text es_c1_of_covered_streams} still relies on (through its cover premise):
-  the bytes-to-lines bridge from @{const head_lines} to the lines the loop sees, @{text es_limits_hypothesis} (its @{const netty_resumable}
+  the bytes-to-lines bridge for streams outside the clean-head scope (proved for clean heads in @{text Elasticsearch_Http_Conformance_C1_Bridge}), @{text es_limits_hypothesis} (its @{const netty_resumable}
   conjunct), @{text es_no_leading_empty_content}, and that the version text of a failed head is HTTP/1.0 or HTTP/1.1
   (@{text es_object_answerable_failed_head}).
 \<close>
