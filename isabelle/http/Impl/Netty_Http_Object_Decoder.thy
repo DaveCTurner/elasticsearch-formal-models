@@ -49,7 +49,7 @@ text \<open>
   \<^bold>\<open>Variants.\<close> Every function takes a @{text netty_decoder_variant}: @{text netty_variant_as_shipped} is Netty as it behaves, and
   @{text netty_variant_assumed_fixes} adds the assumed fixes of @{verbatim \<open>conformance/ASSUMED_FIXES.md\<close>} used by the plan: AF-03
   (request-target syntax), AF-04 (@{verbatim \<open>Host\<close>}), AF-06 (HTTP version), AF-07 (WebSocket length), AF-08 (chunk extensions),
-  AF-09 (trailer validation) and AF-16 (unknown transfer coding). The definitions of the fixes are tagged with their ids.
+  AF-09 (trailer validation), AF-16 (unknown transfer coding) and, for the policy "strict parser, no leniency", AF-20 (leading CR/LF), AF-21 (request-line separators) and AF-22 (obs-fold). The definitions of the fixes are tagged with their ids.
 
   \<^bold>\<open>Omissions\<close> (see the section "Approximations in the model" of @{verbatim \<open>conformance/IMPLEMENTATION_NOTES_DECODER.md\<close>}):
   the state @{verbatim \<open>UPGRADED\<close>} and @{verbatim \<open>isSwitchingToNonHttp1Protocol\<close>} (responses only), @{verbatim \<open>resetRequested\<close>} and
@@ -771,6 +771,42 @@ definition netty_read_headers_finish ::
         netty_st_bind (netty_read_headers_content_length variant config st2) (\<lambda>st3.
           netty_read_headers_transfer_encoding variant config st3)))\<close>
 
+text \<open>
+  AF-22 (assumed fix, no Java; policy "strict parser, no leniency"): obs-fold, a header line that starts with SP or HTAB while a header is pending, is
+  an error instead of being appended to the pending value (RFC 9112 section 5.2: a server that is not willing to replace it with SP MUST reject the message
+  with 400; the strict parser never replaces). The check is made before the Java body of the loop iteration, so
+  @{const netty_read_headers_handle_line} stays exactly the Java. The failure is an @{verbatim \<open>IllegalArgumentException\<close>} raised in @{verbatim \<open>readHeaders\<close>}.
+\<close>
+
+definition netty_read_headers_handle_line_checked :: \<open>netty_decoder_variant \<Rightarrow> netty_decoder_state \<Rightarrow> int list \<Rightarrow> netty_st_result\<close> where
+  \<open>netty_read_headers_handle_line_checked variant st line =
+    (if netty_fix_obs_fold variant \<and> netty_is_continuation_line (netty_ds_name st \<noteq> None) (hd line)
+     then Netty_st_fails st (Illegal_argument_exception ''AF-22: obs-fold line'')
+     else netty_read_headers_handle_line st line)\<close>
+
+lemma netty_read_headers_handle_line_checked_cases:
+  obtains (fails) st1 e where \<open>netty_read_headers_handle_line_checked variant st line = Netty_st_fails st1 e\<close>
+    \<open>st1 = st \<or> netty_read_headers_handle_line st line = Netty_st_fails st1 e\<close>
+  | (ok) st1 where \<open>netty_read_headers_handle_line_checked variant st line = Netty_st_ok st1\<close> \<open>netty_read_headers_handle_line st line = Netty_st_ok st1\<close>
+proof (cases \<open>netty_fix_obs_fold variant \<and> netty_is_continuation_line (netty_ds_name st \<noteq> None) (hd line)\<close>)
+  case True
+  then have c: \<open>netty_read_headers_handle_line_checked variant st line = Netty_st_fails st (Illegal_argument_exception ''AF-22: obs-fold line'')\<close>
+    by (simp add: netty_read_headers_handle_line_checked_def)
+  show ?thesis by (rule fails[OF c]) simp
+next
+  case False
+  then have same: \<open>netty_read_headers_handle_line_checked variant st line = netty_read_headers_handle_line st line\<close>
+    unfolding netty_read_headers_handle_line_checked_def by (rule if_not_P)
+  show ?thesis
+  proof (cases \<open>netty_read_headers_handle_line st line\<close>)
+    case (Netty_st_ok st1)
+    show ?thesis by (rule ok[of st1]) (simp_all add: same Netty_st_ok)
+  next
+    case (Netty_st_fails st1 e)
+    show ?thesis by (rule fails[of st1 e]) (simp_all add: same Netty_st_fails)
+  qed
+qed
+
 primrec netty_read_headers_loop ::
   \<open>netty_decoder_variant \<Rightarrow> netty_decoder_config \<Rightarrow> nat \<Rightarrow> netty_decoder_state \<Rightarrow> int list \<Rightarrow>
     netty_decoder_state \<times> netty_headers_outcome\<close> where
@@ -781,7 +817,7 @@ primrec netty_read_headers_loop ::
              Netty_st_ok st1 \<Rightarrow> (st1, Netty_headers_next (netty_ds_state st1))
            | Netty_st_fails st1 e \<Rightarrow> (st1, Netty_headers_throws e))
      else
-       (case netty_read_headers_handle_line st line of
+       (case netty_read_headers_handle_line_checked variant st line of
           Netty_st_fails st1 e \<Rightarrow> (st1, Netty_headers_throws e)
         | Netty_st_ok st1 \<Rightarrow>
             (case netty_header_parser_step config st1 of
@@ -903,7 +939,9 @@ text \<open>
 definition netty_read_trailing_headers_handle_line ::
   \<open>netty_decoder_variant \<Rightarrow> netty_decoder_state \<Rightarrow> int list \<Rightarrow> netty_st_result\<close> where
   \<open>netty_read_trailing_headers_handle_line variant st line =
-    (if netty_is_continuation_line (netty_ds_name st \<noteq> None) (hd line)
+    (if netty_fix_obs_fold variant \<and> netty_is_continuation_line (netty_ds_name st \<noteq> None) (hd line)
+     then Netty_st_fails st (Illegal_argument_exception ''AF-22: obs-fold line'')
+     else if netty_is_continuation_line (netty_ds_name st \<noteq> None) (hd line)
      then Netty_st_ok (st\<lparr> netty_ds_value := netty_append_continuation_line (netty_ds_value st) line \<rparr>)
      else
        (case netty_add_pending_trailer variant st (netty_trailer_so_far st) of
@@ -1050,9 +1088,40 @@ definition netty_new_request :: \<open>netty_request_line \<Rightarrow> netty_ht
   \<open>netty_new_request req_line =
     \<lparr> netty_req_line = req_line, netty_req_headers = [], netty_req_result = Netty_decoder_success, netty_req_full = False \<rparr>\<close>
 
+text \<open>
+  AF-20 (assumed fix, no Java; policy "strict parser, no leniency"): a request does not start with CR or LF. The Java skips any number of leading CR and LF
+  (@{verbatim \<open>LineParser.skipLineChars\<close>}, state @{verbatim \<open>SKIP_INITIAL_LINE_CHARS\<close>}), a robustness rule that RFC 9112 section 2.2 allows for at least one empty line but which
+  makes a lenient and a strict recipient disagree about where a request begins. The fix fails the decode when the first unread byte in that state is CR or LF.
+\<close>
+
+definition netty_leading_crlf_rejected_assumed_fix_af_20 :: \<open>netty_decoder_variant \<Rightarrow> netty_decoder_state \<Rightarrow> bool\<close> where
+  \<open>netty_leading_crlf_rejected_assumed_fix_af_20 variant st =
+    (netty_fix_leading_crlf variant \<and> netty_ds_state st = Netty_skip_initial_line_chars \<and>
+     (case netty_ds_buffer st of [] \<Rightarrow> False | first_byte # _ \<Rightarrow> first_byte = 13 \<or> first_byte = 10))\<close>
+
+text \<open>
+  AF-21 (assumed fix, no Java; policy "strict parser, no leniency"): the request line is exactly @{text \<open>method SP request-target SP HTTP-version\<close>} (RFC 9112
+  section 3: @{verbatim \<open>request-line = method SP request-target SP HTTP-version\<close>}), three non-empty words separated by single SP octets. The Java splits on any run of
+  SP, HTAB, VT, FF and CR (@{verbatim \<open>isSPLenient\<close>}, RFC 9112 section 3 permits this as a MAY, and a bare CR as "replace with SP" under section 2.2) and ignores leading
+  white space; a lenient and a strict recipient then read different requests. The shape is a computable test: the first word ends at the first SP, the second at the next SP, the third
+  is the rest; none is empty, the third has no SP, and no octet of the line other than SP is a lenient separator.
+\<close>
+
+definition netty_strict_request_line_shape_assumed_fix_af_21 :: \<open>int list \<Rightarrow> bool\<close> where
+  \<open>netty_strict_request_line_shape_assumed_fix_af_21 line =
+    (let a = takeWhile (\<lambda>b. b \<noteq> 32) line;
+         r1 = drop (length a) line;
+         b = takeWhile (\<lambda>x. x \<noteq> 32) (drop 1 r1);
+         r2 = drop (1 + length b) r1;
+         c = drop 1 r2
+     in a \<noteq> [] \<and> r1 \<noteq> [] \<and> b \<noteq> [] \<and> r2 \<noteq> [] \<and> c \<noteq> [] \<and> 32 \<notin> set c \<and> (\<forall>x \<in> set line. x = 32 \<or> \<not> netty_is_sp_lenient x))\<close>
+
 definition netty_decode_read_initial ::
   \<open>netty_decoder_variant \<Rightarrow> netty_decoder_config \<Rightarrow> netty_decoder_state \<Rightarrow> netty_decode_outcome\<close> where
   \<open>netty_decode_read_initial variant config st =
+    (if netty_leading_crlf_rejected_assumed_fix_af_20 variant st
+     then netty_decode_failed (netty_invalid_message st (Illegal_argument_exception ''AF-20: leading CR or LF''))
+     else
     (let skipping = (netty_ds_state st = Netty_skip_initial_line_chars);
          r = netty_line_parser_parse (netty_ds_line_parser st) skipping (netty_ds_buffer st) (netty_default_strict_crlf_check config);
          p = netty_lpr_parse r;
@@ -1062,6 +1131,9 @@ definition netty_decode_read_initial ::
            Netty_parse_incomplete \<Rightarrow> Netty_decode_done st1 []
          | Netty_parse_throws e \<Rightarrow> netty_decode_failed (netty_invalid_message st1 e)
          | Netty_parse_line line \<Rightarrow>
+             if netty_fix_request_line_separators variant \<and> \<not> netty_strict_request_line_shape_assumed_fix_af_21 line
+             then netty_decode_failed (netty_invalid_message st1 (Illegal_argument_exception ''AF-21: request line is not three words separated by single SP''))
+             else
              (case netty_split_initial_line netty_is_decoding_request line of
                 Netty_throws e \<Rightarrow> netty_decode_failed (netty_invalid_message st1 e)
               | Netty_returns initial_line \<Rightarrow>
@@ -1070,7 +1142,7 @@ definition netty_decode_read_initial ::
                    | Netty_returns req_line \<Rightarrow>
                        Netty_decode_falls_through
                          (st1\<lparr> netty_ds_message := Some (netty_new_request req_line),
-                                netty_ds_state := Netty_read_header \<rparr>) []))))\<close>
+                                netty_ds_state := Netty_read_header \<rparr>) [])))))\<close>
 
 subsection \<open>READ_HEADER\<close>
 
@@ -1984,6 +2056,42 @@ lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_ru
   by eval
 
 lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_fixed (''GET /a|b HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ netty_ex_crlf) False) = [True]\<close>
+  by eval
+
+text \<open>AF-20: a CRLF before the request line is skipped as shipped and rejected by the strict parser.\<close>
+
+lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_shipped (netty_ex_crlf @ ''GET / HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ netty_ex_crlf) False) = [False, False]\<close>
+  by eval
+
+lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_fixed (netty_ex_crlf @ ''GET / HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ netty_ex_crlf) False) = [True]\<close>
+  by eval
+
+text \<open>AF-21: a bare CR, a second SP, or a HTAB between the words of the request line is accepted as shipped (@{verbatim \<open>isSPLenient\<close>}) and rejected by the strict parser.\<close>
+
+lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_shipped (''GET'' @ [CHR 0x0D] @ ''/ HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ netty_ex_crlf) False) = [False, False]\<close>
+  by eval
+
+lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_fixed (''GET'' @ [CHR 0x0D] @ ''/ HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ netty_ex_crlf) False) = [True]\<close>
+  by eval
+
+lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_shipped (''GET  / HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ netty_ex_crlf) False) = [False, False]\<close>
+  by eval
+
+lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_fixed (''GET  / HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ netty_ex_crlf) False) = [True]\<close>
+  by eval
+
+lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_shipped (''GET'' @ [CHR 0x09] @ ''/ HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ netty_ex_crlf) False) = [False, False]\<close>
+  by eval
+
+lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_fixed (''GET'' @ [CHR 0x09] @ ''/ HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ netty_ex_crlf) False) = [True]\<close>
+  by eval
+
+text \<open>AF-22: an obs-fold continuation line is joined to the previous value as shipped and rejected by the strict parser.\<close>
+
+lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_shipped (''GET / HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ '' b'' @ netty_ex_crlf @ netty_ex_crlf) False) = [False, False]\<close>
+  by eval
+
+lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_fixed (''GET / HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ '' b'' @ netty_ex_crlf @ netty_ex_crlf) False) = [True]\<close>
   by eval
 
 text \<open>AF-04: a missing @{verbatim \<open>Host\<close>} header on HTTP/1.1.\<close>

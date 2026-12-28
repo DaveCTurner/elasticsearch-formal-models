@@ -386,23 +386,30 @@ record netty_decoder_variant =
   netty_fix_request_target :: bool
   netty_fix_host_header :: bool
   netty_fix_trailer_validation :: bool
+  netty_fix_leading_crlf :: bool
+  netty_fix_request_line_separators :: bool
+  netty_fix_obs_fold :: bool
 
 text \<open>
-  The last three switches are used only by the whole-buffer decoder (theory @{text Netty_Http_Object_Decoder}):
-  AF-03 (request-target syntax), AF-04 (@{verbatim \<open>Host\<close>} header) and AF-09 (trailer fields that are dropped are validated first).
+  The switches from @{text netty_fix_request_target} on are used only by the whole-buffer decoder (theory @{text Netty_Http_Object_Decoder}):
+  AF-03 (request-target syntax), AF-04 (@{verbatim \<open>Host\<close>} header), AF-09 (trailer fields that are dropped are validated first) and the three
+  strictness fixes of the policy "strict parser, no leniency": AF-20 (no skipping of leading CR/LF), AF-21 (a request line is exactly three words separated by single SP)
+  and AF-22 (no obs-fold: a header or trailer line starting with SP or HTAB is an error).
 \<close>
 
 definition netty_variant_as_shipped :: netty_decoder_variant where
   \<open>netty_variant_as_shipped =
     \<lparr> netty_fix_http_version = False, netty_fix_websocket_content_length = False,
       netty_fix_chunk_extension = False, netty_fix_unknown_transfer_coding = False,
-      netty_fix_request_target = False, netty_fix_host_header = False, netty_fix_trailer_validation = False \<rparr>\<close>
+      netty_fix_request_target = False, netty_fix_host_header = False, netty_fix_trailer_validation = False,
+      netty_fix_leading_crlf = False, netty_fix_request_line_separators = False, netty_fix_obs_fold = False \<rparr>\<close>
 
 definition netty_variant_assumed_fixes :: netty_decoder_variant where
   \<open>netty_variant_assumed_fixes =
     \<lparr> netty_fix_http_version = True, netty_fix_websocket_content_length = True,
       netty_fix_chunk_extension = True, netty_fix_unknown_transfer_coding = True,
-      netty_fix_request_target = True, netty_fix_host_header = True, netty_fix_trailer_validation = True \<rparr>\<close>
+      netty_fix_request_target = True, netty_fix_host_header = True, netty_fix_trailer_validation = True,
+      netty_fix_leading_crlf = True, netty_fix_request_line_separators = True, netty_fix_obs_fold = True \<rparr>\<close>
 
 section \<open>Line and header parsers\<close>
 

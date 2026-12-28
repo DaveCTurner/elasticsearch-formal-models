@@ -123,12 +123,14 @@ proof (induction ls arbitrary: line st fuel)
   then obtain fuel_left where fuel: \<open>fuel = Suc fuel_left\<close> by (cases fuel) auto
   have line_ne: \<open>line \<noteq> []\<close> using Nil.prems(1) by simp
   show ?case
-  proof (cases \<open>netty_read_headers_handle_line st line\<close>)
-    case (Netty_st_fails st1 exception)
-    with Nil fuel line_ne es_handle_line_message_line[of st line st1 exception]
+  proof (cases rule: netty_read_headers_handle_line_checked_cases[of variant st line])
+    case (fails st1 exception)
+    with Nil fuel line_ne es_handle_line_checked_message_line[of variant st line st1 exception]
     show ?thesis by simp
   next
-    case (Netty_st_ok st1)
+    case (ok st1)
+    then have Netty_st_ok: \<open>netty_read_headers_handle_line st line = Netty_st_ok st1\<close> by simp
+    note ok_checked = ok(1)
     note kept = es_handle_line_keeps_buffer[OF Netty_st_ok] es_handle_line_keeps_state[OF Netty_st_ok]
     have rejected: \<open>es_pending_header_rejected st1\<close>
       using es_handle_line_keeps_or_gets_rejected[OF Netty_st_ok Nil.prems(4)] by simp
@@ -144,7 +146,7 @@ proof (induction ls arbitrary: line st fuel)
       case False
       from es_header_parser_step_no_line_feed[OF False step]
       show ?thesis
-        using fuel Netty_st_ok step False kept same_message rejected buffer line_ne step_facts
+        using fuel ok_checked Netty_st_ok step False kept same_message rejected buffer line_ne step_facts
         by (elim disjE exE conjE) (auto intro!: exI[of _ \<open>[]\<close>] simp: es_header_phase_inv_def es_encode_header_lines_def)
     next
       case True
@@ -154,7 +156,7 @@ proof (induction ls arbitrary: line st fuel)
       then show ?thesis
       proof (elim disjE conjE exE)
         fix exception assume \<open>outcome = Netty_parse_throws exception\<close>
-        then show ?thesis using fuel Netty_st_ok step line_ne same_message step_facts by (intro disjI1) auto
+        then show ?thesis using fuel ok_checked Netty_st_ok step line_ne same_message step_facts by (intro disjI1) auto
       next
         assume outcome: \<open>outcome = Netty_parse_line []\<close>
         have rejected2: \<open>es_pending_header_rejected st2\<close> using rejected step_facts(3) by (simp add: es_pending_header_rejected_def)
@@ -163,7 +165,7 @@ proof (induction ls arbitrary: line st fuel)
         have \<open>st3 = st2\<close> using es_add_pending_header_message_line(2)[OF finish_fails] .
         from Nil.prems(3) fuel st1_buffer kept obtain fuel_rest where \<open>fuel_left = Suc fuel_rest\<close> by (cases fuel_left) auto
         then show ?thesis
-          using fuel Netty_st_ok step outcome finish_fails \<open>st3 = st2\<close> line_ne same_message step_facts
+          using fuel ok_checked Netty_st_ok step outcome finish_fails \<open>st3 = st2\<close> line_ne same_message step_facts
           by (intro disjI1) (auto simp: netty_read_headers_finish_def netty_st_bind_def)
       qed
     qed
@@ -173,12 +175,14 @@ next
   then obtain fuel_left where fuel: \<open>fuel = Suc fuel_left\<close> by (cases fuel) auto
   have line_ne: \<open>line \<noteq> []\<close> using Cons.prems(1) by simp
   show ?case
-  proof (cases \<open>netty_read_headers_handle_line st line\<close>)
-    case (Netty_st_fails st1 exception)
-    with Cons fuel line_ne es_handle_line_message_line[of st line st1 exception]
+  proof (cases rule: netty_read_headers_handle_line_checked_cases[of variant st line])
+    case (fails st1 exception)
+    with Cons fuel line_ne es_handle_line_checked_message_line[of variant st line st1 exception]
     show ?thesis by simp
   next
-    case (Netty_st_ok st1)
+    case (ok st1)
+    then have Netty_st_ok: \<open>netty_read_headers_handle_line st line = Netty_st_ok st1\<close> by simp
+    note ok_checked = ok(1)
     note kept = es_handle_line_keeps_buffer[OF Netty_st_ok] es_handle_line_keeps_state[OF Netty_st_ok]
     have same_message: \<open>es_message_line st1 = es_message_line st\<close> using es_handle_line_message_line[of st line st1] Netty_st_ok by simp
     have remaining_bad: \<open>es_pending_header_rejected st1 \<or> (\<exists>header_line \<in> set (next_line # rest). es_bad_header_line header_line)\<close>
@@ -196,7 +200,7 @@ next
       case False
       from es_header_parser_step_no_line_feed[OF False step]
       show ?thesis
-        using fuel Netty_st_ok step False kept same_message remaining_bad buffer next_ok line_ne step_facts
+        using fuel ok_checked Netty_st_ok step False kept same_message remaining_bad buffer next_ok line_ne step_facts
         by (elim disjE exE conjE)
           (auto intro!: exI[of _ \<open>next_line # rest\<close>] simp: es_header_phase_inv_def es_encode_header_lines_def)
     next
@@ -208,7 +212,7 @@ next
       then show ?thesis
       proof (elim disjE conjE exE)
         fix exception assume \<open>outcome = Netty_parse_throws exception\<close>
-        then show ?thesis using fuel Netty_st_ok step line_ne same_message step_facts by (intro disjI1) auto
+        then show ?thesis using fuel ok_checked Netty_st_ok step line_ne same_message step_facts by (intro disjI1) auto
       next
         assume outcome: \<open>outcome = Netty_parse_line next_line\<close> \<open>netty_ds_buffer st2 = prefix_rest\<close>
         have lengths: \<open>length (netty_ds_buffer st1) = length next_line + 2 + length prefix_rest\<close> using st1_buffer by simp
@@ -222,7 +226,7 @@ next
           using Cons.prems(1,3) fuel next_ok future lengths kept outcome(2) bad2 by auto
         have shrink: \<open>length (netty_ds_buffer st2) \<le> length (netty_ds_buffer st)\<close> using lengths outcome(2) kept(1) by simp
         then show ?thesis
-          using fuel Netty_st_ok step outcome(1) same_message kept line_ne step_facts shrink IH by (auto elim: order_trans)
+          using fuel ok_checked Netty_st_ok step outcome(1) same_message kept line_ne step_facts shrink IH by (auto elim: order_trans)
       qed
     qed
   qed
@@ -486,13 +490,15 @@ proof -
   proof (cases \<open>netty_ds_buffer st = []\<close>)
     case True
     have \<open>netty_decode_read_initial variant config st = Netty_decode_done (st\<lparr> netty_ds_line_parser := netty_header_parser_reset (netty_ds_line_parser st) \<rparr>) []\<close>
-      using True by (simp add: netty_decode_read_initial_def netty_line_parser_parse_def Let_def)
+      using True by (simp add: netty_decode_read_initial_def netty_leading_crlf_rejected_assumed_fix_af_20_def netty_line_parser_parse_def Let_def)
     then show ?thesis
       using assms(1) True by (intro disjI2 disjI1 exI[of _ \<open>st\<lparr> netty_ds_line_parser := netty_header_parser_reset (netty_ds_line_parser st) \<rparr>\<close>])
         (simp add: es_initial_phase_def netty_header_parser_reset_def)
   next
     case False
     note summary = es_initial_parse_summary[OF stream False line limit, of \<open>netty_ds_state st = Netty_skip_initial_line_chars\<close> strict_exception]
+    have not_af20: \<open>\<not> netty_leading_crlf_rejected_assumed_fix_af_20 variant st\<close>
+      using stream False line state by (cases \<open>netty_ds_buffer st\<close>; cases line) (auto simp: netty_leading_crlf_rejected_assumed_fix_af_20_def)
     from state consider (skipping) \<open>netty_ds_state st = Netty_skip_initial_line_chars\<close> | (reading) \<open>netty_ds_state st = Netty_read_initial\<close> by blast
     then show ?thesis
     proof cases
@@ -508,7 +514,7 @@ proof -
           apply (intro disjI1)
           apply (unfold es_initial_stage_failed_def)
           apply (rule exI, rule exI, rule conjI)
-          apply (simp add: netty_decode_read_initial_def Let_def state_eq assms(2) message throws)
+          apply (simp add: netty_decode_read_initial_def not_af20 Let_def state_eq assms(2) message throws)
           apply (simp add: message)
           done
       next
@@ -518,7 +524,7 @@ proof -
         show ?thesis
           apply (rule disjI2, rule disjI1)
           apply (rule exI, rule conjI)
-           apply (simp add: netty_decode_read_initial_def Let_def state_eq assms(2) waits)
+           apply (simp add: netty_decode_read_initial_def not_af20 Let_def state_eq assms(2) waits)
           apply (rule conjI)
            apply (simp add: es_initial_phase_def state_eq message waits assms(1)[unfolded es_initial_phase_def])
           apply (simp add: waits)
@@ -529,13 +535,27 @@ proof -
           and complete: \<open>netty_pr_outcome (netty_lpr_parse ?parsed) = Netty_parse_line line\<close> \<open>netty_pr_remaining (netty_lpr_parse ?parsed) = buffer_rest\<close>
           \<open>\<not> netty_lpr_skipping ?parsed\<close>
         show ?thesis
+        proof (cases \<open>netty_fix_request_line_separators variant \<and> \<not> netty_strict_request_line_shape_assumed_fix_af_21 line\<close>)
+          case True
+          show ?thesis
+            apply (intro disjI1)
+            apply (unfold es_initial_stage_failed_def)
+            apply (rule exI, rule exI, rule conjI)
+            apply (simp add: netty_decode_read_initial_def not_af20 Let_def state_eq assms(2) message complete True)
+            apply (simp add: message)
+            done
+        next
+          case shape: False
+          have shape_if: \<open>\<And>A B :: netty_decode_outcome. (if netty_fix_request_line_separators variant \<and> \<not> netty_strict_request_line_shape_assumed_fix_af_21 line then A else B) = B\<close>
+            by (rule if_not_P) (rule shape)
+          show ?thesis
         proof (cases \<open>netty_split_initial_line netty_is_decoding_request line\<close>)
           case (Netty_throws exception)
           show ?thesis
             apply (intro disjI1)
             apply (unfold es_initial_stage_failed_def)
             apply (rule exI, rule exI, rule conjI)
-            apply (simp add: netty_decode_read_initial_def Let_def state_eq assms(2) message complete Netty_throws)
+            apply (simp add: netty_decode_read_initial_def not_af20 shape_if Let_def state_eq assms(2) message complete Netty_throws)
             apply (simp add: message)
             done
         next
@@ -547,7 +567,7 @@ proof -
               apply (intro disjI1)
               apply (unfold es_initial_stage_failed_def)
               apply (rule exI, rule exI, rule conjI)
-              apply (simp add: netty_decode_read_initial_def Let_def state_eq assms(2) message complete Netty_returns Netty_throws)
+              apply (simp add: netty_decode_read_initial_def not_af20 shape_if Let_def state_eq assms(2) message complete Netty_returns Netty_throws)
               apply (simp add: message)
               done
           next
@@ -560,11 +580,12 @@ proof -
               using split_returns Netty_returns by (auto simp: es_head_defect_def es_bad_request_line_def)
             show ?thesis
               apply (rule disjI2, rule disjI2)
-              apply (simp add: netty_decode_read_initial_def Let_def state_eq assms(2) message complete rest_eq split_returns Netty_returns answerable len)
+              apply (simp add: netty_decode_read_initial_def not_af20 shape_if Let_def state_eq assms(2) message complete rest_eq split_returns Netty_returns answerable len)
               apply (rule exI[of _ created_line])
               apply (simp add: answerable bad)
               done
           qed
+        qed
         qed
       qed
     next
@@ -580,7 +601,7 @@ proof -
           apply (intro disjI1)
           apply (unfold es_initial_stage_failed_def)
           apply (rule exI, rule exI, rule conjI)
-          apply (simp add: netty_decode_read_initial_def Let_def state_eq assms(2) message throws)
+          apply (simp add: netty_decode_read_initial_def not_af20 Let_def state_eq assms(2) message throws)
           apply (simp add: message)
           done
       next
@@ -590,7 +611,7 @@ proof -
         show ?thesis
           apply (rule disjI2, rule disjI1)
           apply (rule exI, rule conjI)
-           apply (simp add: netty_decode_read_initial_def Let_def state_eq assms(2) waits)
+           apply (simp add: netty_decode_read_initial_def not_af20 Let_def state_eq assms(2) waits)
           apply (rule conjI)
            apply (simp add: es_initial_phase_def state_eq message waits assms(1)[unfolded es_initial_phase_def])
           apply (simp add: waits)
@@ -601,13 +622,27 @@ proof -
           and complete: \<open>netty_pr_outcome (netty_lpr_parse ?parsed) = Netty_parse_line line\<close> \<open>netty_pr_remaining (netty_lpr_parse ?parsed) = buffer_rest\<close>
           \<open>\<not> netty_lpr_skipping ?parsed\<close>
         show ?thesis
+        proof (cases \<open>netty_fix_request_line_separators variant \<and> \<not> netty_strict_request_line_shape_assumed_fix_af_21 line\<close>)
+          case True
+          show ?thesis
+            apply (intro disjI1)
+            apply (unfold es_initial_stage_failed_def)
+            apply (rule exI, rule exI, rule conjI)
+            apply (simp add: netty_decode_read_initial_def not_af20 Let_def state_eq assms(2) message complete True)
+            apply (simp add: message)
+            done
+        next
+          case shape: False
+          have shape_if: \<open>\<And>A B :: netty_decode_outcome. (if netty_fix_request_line_separators variant \<and> \<not> netty_strict_request_line_shape_assumed_fix_af_21 line then A else B) = B\<close>
+            by (rule if_not_P) (rule shape)
+          show ?thesis
         proof (cases \<open>netty_split_initial_line netty_is_decoding_request line\<close>)
           case (Netty_throws exception)
           show ?thesis
             apply (intro disjI1)
             apply (unfold es_initial_stage_failed_def)
             apply (rule exI, rule exI, rule conjI)
-            apply (simp add: netty_decode_read_initial_def Let_def state_eq assms(2) message complete Netty_throws)
+            apply (simp add: netty_decode_read_initial_def not_af20 shape_if Let_def state_eq assms(2) message complete Netty_throws)
             apply (simp add: message)
             done
         next
@@ -619,7 +654,7 @@ proof -
               apply (intro disjI1)
               apply (unfold es_initial_stage_failed_def)
               apply (rule exI, rule exI, rule conjI)
-              apply (simp add: netty_decode_read_initial_def Let_def state_eq assms(2) message complete Netty_returns Netty_throws)
+              apply (simp add: netty_decode_read_initial_def not_af20 shape_if Let_def state_eq assms(2) message complete Netty_returns Netty_throws)
               apply (simp add: message)
               done
           next
@@ -632,11 +667,12 @@ proof -
               using split_returns Netty_returns by (auto simp: es_head_defect_def es_bad_request_line_def)
             show ?thesis
               apply (rule disjI2, rule disjI2)
-              apply (simp add: netty_decode_read_initial_def Let_def state_eq assms(2) message complete rest_eq split_returns Netty_returns answerable len)
+              apply (simp add: netty_decode_read_initial_def not_af20 shape_if Let_def state_eq assms(2) message complete rest_eq split_returns Netty_returns answerable len)
               apply (rule exI[of _ created_line])
               apply (simp add: answerable bad)
               done
           qed
+        qed
         qed
       qed
     qed
@@ -861,12 +897,12 @@ section \<open>8. Row R9112-5.1-01 without the transfer hypotheses\<close>
 
 text \<open>
   @{text es_c1_trace_of_ws_before_colon_row} of the Bridge theory with @{const es_limits_hypothesis} and @{const es_no_leading_empty_content} removed. What remains is the scope:
-  the configuration (@{const es_bridge_scope}), the requirement table read with Netty's leniency, the closing origin of the row, and the stream being a clean head with a line that has whitespace before the colon.
+  the configuration (@{const es_bridge_scope}), the requirement table read without leniency (@{const no_leniency}: the strict-parser policy), the closing origin of the row, and the stream being a clean head with a line that has whitespace before the colon.
 \<close>
 
 theorem es_c1_trace_of_ws_before_colon_row_for_all_segmentations:
   assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>lenient cfg = es_leniency\<close> \<open>sel rq_R9112_5_1_01\<close> \<open>rq_close rq_R9112_5_1_01 \<in> closing_origins\<close>
+    \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_5_1_01\<close> \<open>rq_close rq_R9112_5_1_01 \<in> closing_origins\<close>
     \<open>es_clean_head (received_bytes trace) first_line header_block tail\<close> \<open>\<exists>header_line \<in> set header_block. ws_before_colon header_line\<close>
   shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
 proof (rule es_c1_trace_of_violated_row[OF assms(1,2)])
@@ -887,17 +923,11 @@ text \<open>
   Row R9110-5.5-04 (@{const pred_R9110_5_5_04}) is violated by a CR, an LF or a NUL in the value part of a header line. In the scope of a clean head (Section 7) there is no LF. The decoder rejects a header
   line with any control character other than HTAB after the colon: @{const netty_split_header} either throws (a leading control character other than SP and HTAB makes @{const netty_find_non_whitespace} throw) or
   puts the character inside the value, and the value validator refuses it (@{thm es_header_line_with_control_value_rejected}). The theorem below is therefore stated once for any such character; the two
-  instances differ only in which leniency setting makes the row fire:
-  \<^item> a \<^emph>\<open>NUL\<close>: Netty does not replace it by SP, so the row fires under @{const es_leniency} (@{text NUL_to_SP} is off);
-  \<^item> a \<^emph>\<open>CR\<close>: Netty does not replace a CR in a header line by SP either (the request line is the only place where a bare CR acts as a separator, see the exception entries and AF-19), so the row fires
-    under @{text es_leniency_strict_cr}, which is @{const es_leniency} with @{text bare_CR_to_SP} off. (@{const es_leniency} has the flag on for the sake of the request line; it must not be used for header values.)
+  instances (NUL, CR) differ only in the witness. Under the policy ``strict parser'' (@{const no_leniency}) both fire, because no replacement option is taken.
 
-  Scope: the line is not a continuation line, i.e. it does not start with SP or HTAB. A continuation line is trimmed with Java's @{verbatim \<open>String.trim()\<close>}, which strips control characters at its ends, so
-  such a character can escape the validator; that case is left out.
+  Scope: the line is not a continuation line, i.e. it does not start with SP or HTAB. A continuation line is trimmed with Java's @{verbatim \<open>String.trim()\<close>} (AF-19), which strips control characters at its ends, so
+  such a character can escape the validator; under the assumed fixes AF-22 rejects every continuation line before the trim, but this theory does not yet use that (see Section 10).
 \<close>
-
-definition es_leniency_strict_cr :: leniency where
-  \<open>es_leniency_strict_cr = es_leniency\<lparr>bare_CR_to_SP := False\<rparr>\<close>
 
 definition es_control_octet :: \<open>octet \<Rightarrow> bool\<close> where
   \<open>es_control_octet c = ((octet_code c < 32 \<and> octet_code c \<noteq> 9) \<or> octet_code c = 127)\<close>
@@ -905,15 +935,6 @@ definition es_control_octet :: \<open>octet \<Rightarrow> bool\<close> where
 lemma nul_in_value_row_in_table:
   \<open>(rq_R9110_5_5_04, Lexical pred_R9110_5_5_04) \<in> set requirement_table\<close>
   by (simp add: requirement_table_def)
-
-lemma es_head_lines_of_clean_head_strict_cr:
-  assumes \<open>es_clean_head raw first_line header_block tail\<close>
-  shows \<open>head_lines es_leniency_strict_cr raw = Some (first_line # header_block, tail)\<close>
-proof -
-  have \<open>head_lines es_leniency_strict_cr raw = head_lines es_leniency raw\<close>
-    unfolding head_lines_def es_leniency_strict_cr_def by simp
-  then show ?thesis using es_head_lines_of_clean_head[OF assms] by simp
-qed
 
 lemma es_not_continuation_value_text:
   assumes \<open>c \<in> set (after_colon header_line)\<close> \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
@@ -927,20 +948,20 @@ next
 qed
 
 lemma es_fires_nul_in_value_row:
-  assumes \<open>lenient cfg = es_leniency\<close> \<open>es_clean_head raw first_line header_block tail\<close>
+  assumes \<open>lenient cfg = no_leniency\<close> \<open>es_clean_head raw first_line header_block tail\<close>
     \<open>header_line \<in> set header_block\<close> \<open>nul_octet \<in> set (after_colon header_line)\<close>
     \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
   shows \<open>fires cfg raw (Lexical pred_R9110_5_5_04)\<close>
   using assms(3,4) es_head_lines_of_clean_head[OF assms(2)] es_not_continuation_value_text[OF assms(4,5,6)]
-  by (auto simp: assms(1) pred_R9110_5_5_04_def es_leniency_def intro!: bexI[of _ header_line])
+  by (auto simp: assms(1) pred_R9110_5_5_04_def no_leniency_def intro!: bexI[of _ header_line])
 
 lemma es_fires_cr_in_value_row:
-  assumes \<open>lenient cfg = es_leniency_strict_cr\<close> \<open>es_clean_head raw first_line header_block tail\<close>
+  assumes \<open>lenient cfg = no_leniency\<close> \<open>es_clean_head raw first_line header_block tail\<close>
     \<open>header_line \<in> set header_block\<close> \<open>cr_octet \<in> set (after_colon header_line)\<close>
     \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
   shows \<open>fires cfg raw (Lexical pred_R9110_5_5_04)\<close>
-  using assms(3,4) es_head_lines_of_clean_head_strict_cr[OF assms(2)] es_not_continuation_value_text[OF assms(4,5,6)]
-  by (auto simp: assms(1) pred_R9110_5_5_04_def es_leniency_strict_cr_def es_leniency_def intro!: bexI[of _ header_line])
+  using assms(3,4) es_head_lines_of_clean_head[OF assms(2)] es_not_continuation_value_text[OF assms(4,5,6)]
+  by (auto simp: assms(1) pred_R9110_5_5_04_def no_leniency_def intro!: bexI[of _ header_line])
 
 lemma es_control_after_colon_is_bad_header_line:
   assumes \<open>c \<in> set (after_colon header_line)\<close> \<open>es_control_octet c\<close> \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
@@ -996,7 +1017,7 @@ qed
 
 corollary es_c1_trace_of_nul_in_value_row_for_all_segmentations:
   assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>lenient cfg = es_leniency\<close> \<open>sel rq_R9110_5_5_04\<close> \<open>rq_close rq_R9110_5_5_04 \<in> closing_origins\<close>
+    \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9110_5_5_04\<close> \<open>rq_close rq_R9110_5_5_04 \<in> closing_origins\<close>
     \<open>es_clean_head (received_bytes trace) first_line header_block tail\<close>
     \<open>header_line \<in> set header_block\<close> \<open>nul_octet \<in> set (after_colon header_line)\<close> \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
   shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
@@ -1009,7 +1030,7 @@ qed
 
 corollary es_c1_trace_of_cr_in_value_row_for_all_segmentations:
   assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>lenient cfg = es_leniency_strict_cr\<close> \<open>sel rq_R9110_5_5_04\<close> \<open>rq_close rq_R9110_5_5_04 \<in> closing_origins\<close>
+    \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9110_5_5_04\<close> \<open>rq_close rq_R9110_5_5_04 \<in> closing_origins\<close>
     \<open>es_clean_head (received_bytes trace) first_line header_block tail\<close>
     \<open>header_line \<in> set header_block\<close> \<open>cr_octet \<in> set (after_colon header_line)\<close> \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
   shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
@@ -1020,33 +1041,20 @@ proof -
     by (rule es_c1_trace_of_control_in_value_row_for_all_segmentations[where sel = sel and closing_origins = closing_origins and cfg = cfg and c = cr_octet])
 qed
 
-section \<open>10. Rows that depend on leniency: bare CR (R9112-2.2-04) and obs-fold (R9112-5.2-02)\<close>
+section \<open>10. Rows that Netty satisfies only by leniency: bare CR (R9112-2.2-04) and obs-fold (R9112-5.2-02)\<close>
 
 text \<open>
-  Both rows offer the server a choice (reject, or replace by SP), and @{type leniency} has a flag for the second option (@{text bare_CR_to_SP}, @{text obs_fold_to_SP}). A row fires only when its flag is off. So
-  the precise statement is: \<^emph>\<open>the row fires iff Netty does not take the replacement option\<close>. For the stream classes of this theory the situation is:
-  \<^item> \<^emph>\<open>obs-fold\<close>: Netty takes the replacement option for every header line (the continuation branch of @{const netty_append_continuation_line}); under @{const es_leniency} the row never fires, so there is
-    nothing to prove for it (@{text es_obs_fold_row_inert}).
-  \<^item> \<^emph>\<open>bare CR\<close>: Netty \<^emph>\<open>rejects\<close> a CR in a header line (Section 9, via the field-name validator or the value validator) and takes the replacement option only in the request line (where it is
-    a separator). The flag is global, so no single setting describes Netty. The rows are covered by two instances: with the flag on, @{const es_leniency}, the row is inert (@{text es_bare_cr_row_inert}), and for a CR in the
-    value of a header line the row is proved with the flag off (Section 9, @{text es_c1_trace_of_cr_in_value_row_for_all_segmentations}). A CR in the request line is accepted (replacement) and no row demands
-    otherwise. A CR in a header \<^emph>\<open>name\<close> is not proved (the name validator rejects it; the row is not attempted).
+  Both rows offer the server a choice (reject, or replace by SP). The target is a \<^emph>\<open>strict\<close> parser, so the choice taken is ``reject'' and the rows are read with @{const no_leniency}, where they fire. As shipped, Netty takes the
+  replacement option in the request line (a bare CR separates the words, @{verbatim \<open>isSPLenient\<close>}) and for every continuation line (the continuation branch of @{const netty_append_continuation_line}), so for these
+  constructs C1 fails for the as-shipped decoder; the assumed fixes AF-21 (request line: exactly two single SP) and AF-22 (no obs-fold) make the decoder reject them
+  (@{const netty_strict_request_line_shape_assumed_fix_af_21}, @{const netty_read_headers_handle_line_checked}; the examples at the end of @{text Netty_Http_Object_Decoder} show the as-shipped and the fixed outcome).
 
-  \<^emph>\<open>Finding (AF-19).\<close> The continuation branch trims the line with Java's @{verbatim \<open>String.trim()\<close>}, which deletes every character up to U+0020 at both ends. A NUL or a CR at the start (after the folding
-  whitespace) or at the end of a continuation line is therefore neither rejected nor replaced by SP but silently dropped, which violates R9110-5.5-04 (rows' MUST). The predicate
-  @{const pred_R9110_5_5_04} covers continuation lines (@{const field_value_text}: the whole line), so the dropped character is a violation of the row that the decoder does not reject: the continuation-line case of the row
-  is a (not yet mechanised) counterexample to C1, and it is why the theorems of Section 9 exclude it.
+  \<^emph>\<open>Status.\<close> The \<^emph>\<open>trace\<close> theorems for these two rows are not proved yet: a bare CR in a header value is covered by Section 9 (the value validator); a bare CR in the request line and an obs-fold need the head-phase
+  invariants of Section 3 to carry the AF-21 shape and the ``a header is pending'' state, which is part of the planned characterisation of the accepted heads (see @{text es_c1_row_exceptions}).
+
+  \<^emph>\<open>Finding (AF-19).\<close> As shipped, the continuation branch trims the line with Java's @{verbatim \<open>String.trim()\<close>}, which deletes every character up to U+0020 at both ends. A NUL or a CR at the start (after the folding
+  whitespace) or at the end of a continuation line is therefore neither rejected nor replaced by SP but silently dropped, which violates R9110-5.5-04. AF-22 removes the branch, which makes the finding moot under the fixes.
 \<close>
-
-lemma es_obs_fold_row_inert:
-  assumes \<open>lenient cfg = es_leniency\<close>
-  shows \<open>\<not> fires cfg raw (Lexical pred_R9112_5_2_02)\<close>
-  by (auto simp: fires.simps pred_R9112_5_2_02_def assms es_leniency_def split: option.splits)
-
-lemma es_bare_cr_row_inert:
-  assumes \<open>lenient cfg = es_leniency\<close>
-  shows \<open>\<not> fires cfg raw (Lexical pred_R9112_2_2_04)\<close>
-  by (auto simp: fires.simps pred_R9112_2_2_04_def assms es_leniency_def split: option.splits)
 
 lemma es_continuation_line_drops_nul:
   \<open>netty_append_continuation_line ''a'' [32, 0, 98, 0] = ''a b''\<close>

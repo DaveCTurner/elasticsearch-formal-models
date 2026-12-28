@@ -33,9 +33,13 @@ RFC 3986 (URI). Plain text copies are used for quotation and line references.
 | `ABNF/`         | Deep embedding of ABNF, its language semantics, an executable matcher proved correct against it. |
 | `RFC/`          | Hand transcription of the grammar rules, one theory per RFC, in the order of the RFC. |
 | `Requirements/` | Prose (non-ABNF) requirements as individually tagged predicates; the framing/stream model. |
+| `Impl/`         | Models of Netty's HTTP decoder, Elasticsearch's pipeline handlers and the connection machine, and the conformance (C1) proofs. |
 | `wip/`          | Unfinished theories, not listed in `ROOT`. |
 | `REQUIREMENTS.md` | Triage of every MUST/SHOULD sentence: how each is handled. |
-| `conformance/PLAN.md` | Plan for checking Elasticsearch/Netty against these theories (implementation model, conformance proofs, test plan). |
+| `conformance/PLAN.md` | Plan for checking Elasticsearch/Netty against these theories (implementation model, conformance proofs, test plan); its "Status" section says what is done. |
+| `conformance/COVERAGE_MATRIX.md` | Requirement-indexed coverage matrix: for every Part A requirement and every `requirement_table` row, the spec predicate, implementation model, proof (or exception / contract / out of scope), assumed fix and status. Generated and name-checked by `conformance/coverage_matrix.py`. |
+| `conformance/ASSUMED_FIXES.md`, `CONTRACTS.md` | The assumed fixes AF-01..AF-22 (strict-parser policy: leniencies are deviations; as-shipped vs assumed-fixes variant switches) and the REST-layer contract K-STATUS .. K-PARSE. |
+| `conformance/IMPLEMENTATION_NOTES_DECODER.md`, `IMPLEMENTATION_NOTES_ES.md`, `REQUIREMENTS_SERVER.md`, `TEST_PLAN.md` | Survey of the Java, the server-side requirement list (Part A request-side), and the differential test plan. |
 
 ## Theory index
 
@@ -51,6 +55,15 @@ RFC 3986 (URI). Plain text copies are used for quotation and line references.
 | `Requirements/Chunked_Prefix_Freeness` | `chunked_body_decodes_prefix_free`: a complete chunked body ends exactly where the grammar says (no complete chunked body is a proper prefix of another, and the decoding is unique), argued from the chunk-size, chunk-ext and trailer-section grammar facts. |
 | `Requirements/Bare_LF_Stream` | `bare_lf_stream_malformed`: with no leniency, a stream whose first LF is not preceded by CR is malformed (not incomplete) whatever follows, even before the head is terminated; uses LF-freeness of token, request-target and HTTP-version. |
 | `Requirements/Connection_Trace` | Connection traces (bytes in, bytes out, close), complete (finite, quiescent) traces, `first_response_has_status`, and the first-target predicates C1 `malformed_input_rejected`, C2 `well_formed_input_not_rejected_by_syntax`, C3 `incomplete_input_not_answered`. |
+| `Requirements/Leniency_Divergence` | Where Netty's header and request-line leniency differs from the spec's single `leniency` record (`es_leniency` describes as-shipped Netty; the C1 target is `no_leniency`). |
+| `RFC/RFC9112_Response` | Response-side grammar needed to render the status line and `Connection: close` header. |
+| `Impl/Netty_Decoder_Utilities` | Netty's string/byte helpers and `netty_config` limits, transcribed with Java quotes. |
+| `Impl/Netty_Http_Object_Decoder` | `HttpObjectDecoder`/`HttpRequestDecoder` state machine, one definition per Java method, with variant switches (`netty_fix_*`) for the assumed fixes and as-shipped vs fixed examples. |
+| `Impl/Netty_Segmentation_Independence` | `netty_limits_ok` and the result that, under it, decoding does not depend on how the bytes are cut (`netty_decode_segments_whole_buffer`). |
+| `Impl/Elasticsearch_Http_Pipeline_Handlers` | `Netty4HttpContentSizeHandler`, `Netty4EmptyChunkHandler`, `Netty4HttpPipeliningHandler`, `AbstractHttpServerTransport.handleIncomingRequest`, `DefaultRestChannel` as event handlers (definitions and examples; variant switches `es_fix_*`). |
+| `Impl/Elasticsearch_Http_Connection_Machine` | Decoder plus handlers as a reactive machine whose traces are `Connection_Trace` traces (`es_machine_behaviour`, `es_machine_behaviour_well_formed`), with the REST layer as an environment under `es_rest_response_contract`. |
+| `Impl/Elasticsearch_Http_Conformance_C1` | C1 for the machine: pipeline-level lemma (failure object gives 4xx and close), row framework `es_c1_of_covered_streams`, and `es_c1_row_exceptions` (rows not proved, with reasons). |
+| `Impl/Elasticsearch_Http_Conformance_C1_Bridge`, `_Segmentation`, `_Request_Line` | Stream-level proofs for the rows within the clean-head scope: header whitespace-before-colon, control characters in values, HTTP/0.9, bad method/target/version, each for all segmentations; also the assumed-fixes corollaries. |
 
 ## Architecture
 
@@ -122,6 +135,13 @@ Authoritative id list: `requirement_table` in `Predicates.thy`; the triage of al
 - `body_cut_short_not_well_formed` (Content-Length framing) and `body_no_complete_prefix_not_well_formed` (any framing; used for the chunked cut-short example `chunked_cut_short_example`).
 
 ## Known gaps
+
+The row-by-row state of the conformance claims is in `conformance/COVERAGE_MATRIX.md`.
+
+- C1 is proved only for the rows listed there as proved/partial, within the scope *clean head* (a head with no leading CR/LF, no bare LF, visible words) and under `netty_limits_ok`; every other row is in `es_c1_row_exceptions` with its reason.
+- Not yet proved: body-phase failures (chunk size, trailers; blocked on contract K-EARLY and AF-02/AF-08), Host (AF-04), Transfer-Encoding / Content-Length framing rows (AF-01, AF-07, AF-16), limit rows with status 414/501 (AF-05, AF-18), C2 and C3 for the machine (phase E3; only generic lemmas exist).
+- Findings recorded as assumed fixes: AF-20..AF-22 (strict-parser deviations: leading CRLF, request-line separators/bare CR, obs-fold; trace theorems pending) and AF-19 (obs-fold continuation lines and `trim` in Netty vs RFC 9110 §5.5) and the others in `conformance/ASSUMED_FIXES.md`; all fixed behaviour is under variant switches and the as-shipped behaviour stays reproducible.
+- The REST layer is a black box; what is assumed of it is in `conformance/CONTRACTS.md`. 1xx handling is deferred (the 100-continue write is outside the contract).
 
 - Chunked cut-short is proved per concrete stream (`chunked_cut_short_example`, by evaluating `chunked_decode_exec` on every prefix). Prefix-freeness of `chunked_body_decodes` itself is now general (`Chunked_Prefix_Freeness`: `chunked_body_decodes_prefix_free`, `chunked_body_complete_no_proper_prefix_complete`); a general stream-level cut-short theorem built on it is not yet stated.
 - A bare LF in the request line is conclusively malformed without leniency (`Bare_LF_Stream`: `bare_lf_stream_malformed`, from LF-freeness of method / request-target / HTTP-version; `bare_lf_example_malformed`). Under a lenient `bare_LF_terminator` the classification is still shown for examples only.

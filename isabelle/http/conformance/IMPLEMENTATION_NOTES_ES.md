@@ -1,6 +1,8 @@
 # Implementation notes: the Elasticsearch layer (plan steps A3, A4)
 
 Pinned: Elasticsearch `3087140d6f7a`, Netty `4.1.142.Final` (`173ddd58ba`). Read-only recon; nothing was run.
+
+Checkout note: the local Elasticsearch checkout is `2d53cc055c65`, not the pinned `3087140d6f7a`; `modules/transport-netty4` and `server/src/main/java/org/elasticsearch/http` are identical between the two (checked with `git diff`), and the line numbers below were re-read in the checkout.
 Paths are abbreviated:
 
 - `N4` = `modules/transport-netty4/src/main/java/org/elasticsearch/http/netty4/`
@@ -207,7 +209,7 @@ decoder-originated response at all (section 0, point 2). Content-Type is JSON (o
   unknown/invalid version, invalid method, and EOF in `READ_INITIAL`... caveat in Open question 3).
   Also whenever the partial message has `Connection: close` or is HTTP/1.0 (non-keep-alive).
 - *Close does NOT happen* when `message != null`, version `HTTP/1.1`, and no `Connection: close` was among the headers parsed before the failure (e.g. `GET / HTTP/1.1\r\nHost: a\r\nBad Header\r\n\r\n`). Also for HTTP/1.0 with `Connection: keep-alive`.
-  Plus, subsequently, **the connection is dead**: every later byte is discarded by the decoder in `BAD_MESSAGE`. ES never re-synchronises. A client sees a `400` and then silence; the only closers are the client, `http.read_timeout` (default off), TCP keep-alive/peer reset, or node shutdown (`closeWhenIdle`).
+  Plus, subsequently, **the connection stays open but unusable**: every later byte is discarded by the decoder in `BAD_MESSAGE` (the channel is not dead: it is open, and later requests get no answer). ES never re-synchronises. A client sees a `400` and then silence; the only closers are the client, `http.read_timeout` (default off), TCP keep-alive/peer reset, or node shutdown (`closeWhenIdle`).
 - *Other conditions where the close may not occur even when decided:* the close is attached to the write promise, so it is skipped only if the response is never written. Possible when: the channel closed already (fine), the `ClosedChannelException` path (fine), or the response could not be created: `Releasables.close(toClose)`
   runs in `finally` if `success == false` (L204-210) and *does* close, which is good. If `dispatchBadRequest` itself throws (not `IOException`), `AbstractHttpServerTransport.dispatchRequest` does not catch it on the `badRequestCause != null` path (L525-527); it propagates through `incomingRequest` to
   `Netty4HttpPipeliningHandler.channelRead`'s caller (`exceptionCaught` L506-517, close). Hence close, without response.

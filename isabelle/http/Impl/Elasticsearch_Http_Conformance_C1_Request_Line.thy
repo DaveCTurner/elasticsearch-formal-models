@@ -437,39 +437,29 @@ next
   then show ?case by (cases z) auto
 qed
 
+text \<open>
+  Without leniency the normalisation is the identity (@{thm normalise_no_leniency}), so the stream is already the request line, CRLF and the rest.
+\<close>
+
 lemma es_normalise_of_visible_request_line:
   assumes \<open>es_clean_head raw (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close>
-  shows \<open>\<exists>rest. normalise es_leniency raw = (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) @ crlf_octets @ rest\<close>
-proof -
-  from assms(2) have v: \<open>es_visible_word w0\<close> \<open>es_visible_word w1\<close> \<open>es_visible_word w2\<close> by (simp_all add: es_visible_request_line_def)
-  have lsl: \<open>lenient_start_line (w0 @ sp_octet # w1 @ sp_octet # w2) = w0 @ sp_octet # w1 @ sp_octet # w2\<close>
-    using v by (simp add: lenient_start_line_def es_words_aux_word_then_sp es_words_aux_last_word es_visible_word_not_ws_sep es_visible_word_def)
-  have mw: \<open>es_visible_word w \<Longrightarrow> map (\<lambda>c. if c = cr_octet then sp_octet else c) w = w\<close> for w
-    using es_visible_word_not_repaired by (intro map_idI) auto
-  note fix_id = mw[OF v(1)] mw[OF v(2)] mw[OF v(3)]
-  have rep: \<open>repair_lines es_leniency ((w0 @ sp_octet # w1 @ sp_octet # w2) # header_block) =
-      (w0 @ sp_octet # w1 @ sp_octet # w2) # map (map (\<lambda>c. if c = cr_octet then sp_octet else c)) (fold_obs header_block)\<close>
-    by (simp add: repair_lines_def es_leniency_def Let_def lsl fix_id)
-  show ?thesis
-    using es_head_lines_of_clean_head[OF assms(1)]
-    by (intro exI[of _ \<open>concat (map (\<lambda>l. l @ crlf_octets) (map (map (\<lambda>c. if c = cr_octet then sp_octet else c)) (fold_obs header_block))) @ crlf_octets @ tail\<close>])
-       (simp add: normalise_def rep o_def)
-qed
+  shows \<open>\<exists>rest. normalise no_leniency raw = (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) @ crlf_octets @ rest\<close>
+  using assms(1) by (auto simp: normalise_no_leniency es_clean_head_def)
 
 theorem es_fires_grammar_row_of_bad_visible_line:
-  assumes \<open>lenient cfg = es_leniency\<close> \<open>es_clean_head raw (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close>
+  assumes \<open>lenient cfg = no_leniency\<close> \<open>es_clean_head raw (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close>
     \<open>\<not> es_words_in_grammar w0 w1 w2\<close>
   shows \<open>fires cfg raw Grammar\<close>
 proof -
   from es_normalise_of_visible_request_line[OF assms(2,3)]
-  obtain rest where norm: \<open>normalise es_leniency raw = (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) @ crlf_octets @ rest\<close> ..
+  obtain rest where norm: \<open>normalise no_leniency raw = (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) @ crlf_octets @ rest\<close> ..
   from assms(3) have v: \<open>es_visible_word w0\<close> \<open>es_visible_word w1\<close> \<open>es_visible_word w2\<close> by (simp_all add: es_visible_request_line_def)
-  have \<open>normalise es_leniency raw \<in> lang HTTP_message_request \<Longrightarrow> False\<close>
+  have \<open>normalise no_leniency raw \<in> lang HTTP_message_request \<Longrightarrow> False\<close>
   proof -
-    assume \<open>normalise es_leniency raw \<in> lang HTTP_message_request\<close>
-    from parses_request_complete[OF this] obtain req where \<open>parses_request (normalise es_leniency raw) req\<close> ..
+    assume \<open>normalise no_leniency raw \<in> lang HTTP_message_request\<close>
+    from parses_request_complete[OF this] obtain req where \<open>parses_request (normalise no_leniency raw) req\<close> ..
     then obtain lines where m: \<open>req_method req \<in> lang method\<close> and t: \<open>req_target req \<in> lang request_target\<close> and ver: \<open>req_version req \<in> lang HTTP_version\<close>
-      and eq: \<open>normalise es_leniency raw = req_method req @ [sp_octet] @ req_target req @ [sp_octet] @ req_version req @ crlf_octets @
+      and eq: \<open>normalise no_leniency raw = req_method req @ [sp_octet] @ req_target req @ [sp_octet] @ req_version req @ crlf_octets @
         concat (map (\<lambda>line. line @ crlf_octets) lines) @ crlf_octets @ req_body req\<close>
       unfolding parses_request_def by blast
     have nolf_req: \<open>lf_octet \<notin> set (req_method req @ [sp_octet] @ req_target req @ [sp_octet] @ req_version req @ [cr_octet])\<close>
@@ -499,7 +489,7 @@ text \<open>
 \<close>
 
 lemma es_fires_http_09_row:
-  assumes \<open>lenient cfg = es_leniency\<close> \<open>es_clean_head raw first_line header_block tail\<close> \<open>first_line \<in> lang request_line_09\<close>
+  assumes \<open>lenient cfg = no_leniency\<close> \<open>es_clean_head raw first_line header_block tail\<close> \<open>first_line \<in> lang request_line_09\<close>
   shows \<open>fires cfg raw (Lexical pred_R9112_C_1_01)\<close>
   using es_head_lines_of_clean_head[OF assms(2)] assms(1,3) by (simp add: fires.simps pred_R9112_C_1_01_def)
 
@@ -550,7 +540,7 @@ lemma http_09_row_in_table: \<open>(rq_R9112_C_1_01, Lexical pred_R9112_C_1_01) 
 
 theorem es_c1_trace_of_bad_visible_request_line_for_all_segmentations:
   assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>netty_fix_request_target (es_mc_decoder_variant config)\<close> \<open>lenient cfg = es_leniency\<close> \<open>sel rq_R9112_2_2_10\<close> \<open>rq_close rq_R9112_2_2_10 \<in> closing_origins\<close>
+    \<open>netty_fix_request_target (es_mc_decoder_variant config)\<close> \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_2_2_10\<close> \<open>rq_close rq_R9112_2_2_10 \<in> closing_origins\<close>
     \<open>es_clean_head (received_bytes trace) (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close>
     \<open>\<not> es_words_in_grammar w0 w1 w2\<close>
   shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
@@ -570,28 +560,28 @@ qed
 
 corollary es_c1_trace_of_bad_method_row_for_all_segmentations:
   assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>netty_fix_request_target (es_mc_decoder_variant config)\<close> \<open>lenient cfg = es_leniency\<close> \<open>sel rq_R9112_2_2_10\<close> \<open>rq_close rq_R9112_2_2_10 \<in> closing_origins\<close>
+    \<open>netty_fix_request_target (es_mc_decoder_variant config)\<close> \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_2_2_10\<close> \<open>rq_close rq_R9112_2_2_10 \<in> closing_origins\<close>
     \<open>es_clean_head (received_bytes trace) (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close> \<open>w0 \<notin> lang method\<close>
   shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
   using assms by (intro es_c1_trace_of_bad_visible_request_line_for_all_segmentations) (auto simp: es_words_in_grammar_def)
 
 corollary es_c1_trace_of_bad_request_target_row_for_all_segmentations:
   assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>netty_fix_request_target (es_mc_decoder_variant config)\<close> \<open>lenient cfg = es_leniency\<close> \<open>sel rq_R9112_2_2_10\<close> \<open>rq_close rq_R9112_2_2_10 \<in> closing_origins\<close>
+    \<open>netty_fix_request_target (es_mc_decoder_variant config)\<close> \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_2_2_10\<close> \<open>rq_close rq_R9112_2_2_10 \<in> closing_origins\<close>
     \<open>es_clean_head (received_bytes trace) (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close> \<open>w1 \<notin> lang request_target\<close>
   shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
   using assms by (intro es_c1_trace_of_bad_visible_request_line_for_all_segmentations) (auto simp: es_words_in_grammar_def)
 
 corollary es_c1_trace_of_bad_http_version_row_for_all_segmentations:
   assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>netty_fix_request_target (es_mc_decoder_variant config)\<close> \<open>lenient cfg = es_leniency\<close> \<open>sel rq_R9112_2_2_10\<close> \<open>rq_close rq_R9112_2_2_10 \<in> closing_origins\<close>
+    \<open>netty_fix_request_target (es_mc_decoder_variant config)\<close> \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_2_2_10\<close> \<open>rq_close rq_R9112_2_2_10 \<in> closing_origins\<close>
     \<open>es_clean_head (received_bytes trace) (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close> \<open>w2 \<notin> lang HTTP_version\<close>
   shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
   using assms by (intro es_c1_trace_of_bad_visible_request_line_for_all_segmentations) (auto simp: es_words_in_grammar_def)
 
 theorem es_c1_trace_of_http_09_row_for_all_segmentations:
   assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>lenient cfg = es_leniency\<close> \<open>sel rq_R9112_C_1_01\<close> \<open>rq_close rq_R9112_C_1_01 \<in> closing_origins\<close>
+    \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_C_1_01\<close> \<open>rq_close rq_R9112_C_1_01 \<in> closing_origins\<close>
     \<open>es_clean_head (received_bytes trace) first_line header_block tail\<close> \<open>first_line \<in> lang request_line_09\<close> \<open>first_line \<noteq> []\<close>
   shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
 proof -
@@ -615,5 +605,31 @@ proof -
       by (rule es_decoder_fails_first_head_of_clean_defective_head[OF assms(3,7)])
   qed
 qed
+
+section \<open>5. The assumed-fixes machine\<close>
+
+text \<open>
+  The scope hypotheses of Section 4 that concern the configuration all hold for @{const es_machine_assumed_fixes}, so the theorems specialise to it without them.
+\<close>
+
+lemma es_machine_assumed_fixes_fixes_request_target: \<open>netty_fix_request_target (es_mc_decoder_variant es_machine_assumed_fixes)\<close>
+  by (simp add: es_machine_assumed_fixes_def netty_variant_assumed_fixes_def)
+
+theorem es_c1_trace_of_bad_visible_request_line_assumed_fixes:
+  assumes \<open>es_machine_execution es_machine_assumed_fixes state trace\<close> \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_2_2_10\<close> \<open>rq_close rq_R9112_2_2_10 \<in> closing_origins\<close>
+    \<open>es_clean_head (received_bytes trace) (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close>
+    \<open>\<not> es_words_in_grammar w0 w1 w2\<close>
+  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
+  using assms es_machine_assumed_fixes_fixes_request_target
+  by (intro es_c1_trace_of_bad_visible_request_line_for_all_segmentations[where config = es_machine_assumed_fixes])
+    (simp_all add: es_machine_assumed_fixes_def es_bridge_scope_assumed_fixes[unfolded es_machine_assumed_fixes_def])
+
+theorem es_c1_trace_of_http_09_row_assumed_fixes:
+  assumes \<open>es_machine_execution es_machine_assumed_fixes state trace\<close> \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_C_1_01\<close> \<open>rq_close rq_R9112_C_1_01 \<in> closing_origins\<close>
+    \<open>es_clean_head (received_bytes trace) first_line header_block tail\<close> \<open>first_line \<in> lang request_line_09\<close> \<open>first_line \<noteq> []\<close>
+  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
+  using assms
+  by (intro es_c1_trace_of_http_09_row_for_all_segmentations[where config = es_machine_assumed_fixes])
+    (simp_all add: es_machine_assumed_fixes_def es_bridge_scope_assumed_fixes[unfolded es_machine_assumed_fixes_def])
 
 end

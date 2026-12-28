@@ -37,10 +37,16 @@ Conventions:
 | AF-16 | Transfer coding not understood before final `chunked` is accepted (no 501) | R9112-6.1-09, R9112-6.3-04 | other (SHOULD) |
 | AF-17 | Unknown method gives 405 instead of 501 | R9110-9.1-02, R9112-NK-04 | other (SHOULD) |
 | AF-18 | Size limits make the verdict depend on how the bytes are segmented | R9112-2.2-10, R9112-3-03, R9110-17.5-01 | **C1** (over-limit inputs) |
+| AF-19 | Control characters in obs-fold continuation lines are silently dropped | R9110-5.5-04, R9112-5.2-02 | **C1** |
+| AF-20 | Leading CR/LF before the request line is skipped (strict policy) | R9112-2.2-07, R9112-2.2-10 | strict-parser (C1 against `no_leniency`) |
+| AF-21 | Request line is not exactly `method SP target SP version`: bare CR, runs of white space, leading white space accepted (strict policy) | R9112-2.2-04, R9112-2.2-10 | strict-parser (C1 against `no_leniency`) |
+| AF-22 | obs-fold accepted and replaced by SP in headers and trailers (strict policy) | R9112-5.2-02, R9110-5.5-04 | strict-parser (C1 against `no_leniency`) |
 
-18 entries, all SUSPECTED. Touching C1: AF-01 to AF-10 and AF-18 (11); C2: AF-06, AF-07, AF-08 (3); C3: AF-07 (1);
+22 entries, all SUSPECTED. Touching C1: AF-01 to AF-10, AF-18 and AF-19 (12); strict-parser deviations (C1 against `no_leniency`): AF-20 to AF-22 (3); C2: AF-06, AF-07, AF-08 (3); C3: AF-07 (1);
 other only (response trace, status choice, connection management): AF-11 to AF-17 (7).
-Items that are only leniencies or deliberate strictness are in the last section.
+
+**Policy (PLAN.md section 2): the target is a strict parser, with no leniency.** A leniency that the RFC allows (a MAY, or one of "reject or replace") is still a deviation from the target, because a lenient and a strict
+recipient read different requests. Such leniencies are therefore entered as assumed fixes (AF-20 to AF-22, and AF-19) with a decoder variant flag each; the former "deliberate leniency" rows are cross-referenced in the last section.
 
 ---
 
@@ -278,9 +284,37 @@ Items that are only leniencies or deliberate strictness are in the last section.
 - **Rows:** R9110-5.5-04 (a recipient of a NUL, CR or bare LF in a field value MUST either reject the message or replace it with SP), R9112-5.2-02 (obs-fold).
 - **RFC:** RFC 9110 §5.5: > Field values containing CR, LF, or NUL characters are invalid and dangerous, due to the varying ways that implementations might parse and interpret those characters; a recipient of CR, LF, or NUL within a field value MUST either reject the message or replace each of those characters with SP before further processing or forwarding of that message.
 - **Implementation:** the continuation branch of `HttpObjectDecoder.splitHeader` caller appends the line with `.trim()` (`codec-http/.../HttpObjectDecoder.java:795-800`; the trailer analogue is at `1027-1032`). `String.trim()` deletes every character up to U+0020 at both ends, so a NUL or CR at the start (after the folding whitespace) or the end of a continuation line is dropped, and the value validator is not applied to the continuation text. Compare the first line of a header, where the value validator rejects such characters (proved: `es_c1_trace_of_control_in_value_row_for_all_segmentations`).
-- **Assumed fix (model):** reject (or replace by SP) any control character other than HTAB in a continuation line before trimming, or trim only SP/HTAB. Not added to `netty_decoder_variant`.
+- **Assumed fix (model):** under the strict policy every continuation line is rejected (AF-22), so the trim is never reached; the flag is `netty_fix_obs_fold`. (A fix that kept obs-fold would have to reject control characters before the trim, or trim only SP/HTAB.)
 - **Model:** `pred_R9110_5_5_04` covers continuation lines (`field_value_text`: the whole line when it starts with SP/HTAB, otherwise the text after the colon), so the dropped NUL/CR *is* a violation of the row under the predicate. The proved C1 theorems for 5.5-04 are restricted to non-continuation lines; the continuation-line case is **excepted because the decoder does not reject it** (a counterexample to C1 for that row, not yet proved as a theorem).
 - **Severity:** C1 (R9110-5.5-04), smuggling-adjacent only if an upstream treats the dropped character differently.
+
+## AF-20 Leading CR/LF before the request line is skipped
+
+- **Status:** SUSPECTED (strict-parser policy: a deviation from the target, not an RFC violation). Executable examples in `Impl/Netty_Http_Object_Decoder.thy` (as-shipped accepts, fixed rejects).
+- **Rows:** R9112-2.2-07 (SHOULD ignore at least one empty line), R9112-2.2-10 (Grammar: `normalise no_leniency raw` is in the request language; a request does not start with CR or LF).
+- **RFC:** RFC 9112 section 2.2: > In the interest of robustness, a server that is expecting to receive and parse a request-line SHOULD ignore at least one empty line (CRLF) received prior to the request-line.
+- **Implementation:** `HttpObjectDecoder.java:1398-1409` (`LineParser.skipLineChars`, state `SKIP_INITIAL_LINE_CHARS`) skips any number of CR and LF bytes before the request line (up to the initial-line limit).
+- **Assumed fix (model):** the decode fails with `Illegal_argument_exception 'AF-20...'` when the first unread byte in `SKIP_INITIAL_LINE_CHARS` is CR or LF (`netty_leading_crlf_rejected_assumed_fix_af_20`, flag `netty_fix_leading_crlf`).
+- **Severity:** strict-parser (a lenient and a strict recipient disagree where a request begins).
+
+## AF-21 The request line is not exactly `method SP request-target SP HTTP-version`
+
+- **Status:** SUSPECTED (strict-parser policy). Examples in `Impl/Netty_Http_Object_Decoder.thy` (bare CR, double SP, HTAB).
+- **Rows:** R9112-2.2-04 (bare CR), R9112-2.2-10 (Grammar), the request-line SP-separator row.
+- **RFC:** RFC 9112 section 3: > Although the request-line grammar rule requires that each of the component elements be separated by a single SP octet, recipients MAY instead parse on whitespace-delimited word boundaries and, aside from the CRLF terminator, treat any form of whitespace as the SP separator while ignoring preceding or trailing whitespace; RFC 9112 section 2.2 allows replacing a bare CR by SP.
+- **Implementation:** `HttpObjectDecoder.splitInitialLine` (`HOD:1133-1140`, `1255-1265`, `1342-1350`) splits at any run of SP, HTAB, VT, FF and CR (`isSPLenient`) and ignores leading white space.
+- **Assumed fix (model):** the line must be three non-empty words with exactly one SP between them and no other lenient separator anywhere (`netty_strict_request_line_shape_assumed_fix_af_21`, flag `netty_fix_request_line_separators`); otherwise the decode fails with `Illegal_argument_exception 'AF-21...'`.
+- **Severity:** strict-parser.
+
+## AF-22 obs-fold is accepted and replaced by SP (headers and trailers)
+
+- **Status:** SUSPECTED (strict-parser policy). Examples in `Impl/Netty_Http_Object_Decoder.thy`.
+- **Rows:** R9112-5.2-02, and R9110-5.5-04 through the AF-19 trim.
+- **RFC:** RFC 9112 section 5.2: > A server that receives an obs-fold in a request message that is not within a "message/http" container MUST either reject the message by sending a 400 (Bad Request), preferably with a representation explaining that obsolete line folding is unacceptable, or replace each received obs-fold with one or more SP octets prior to interpreting the field value or forwarding the message downstream.
+- **Implementation:** `HOD:795-800` (headers) and `1027-1032` (trailers) append a continuation line to the pending value after `trim()`.
+- **Assumed fix (model):** reject a continuation line (`netty_is_continuation_line`) with `Illegal_argument_exception 'AF-22...'` in `netty_read_headers_handle_line_checked` (the unchanged Java is `netty_read_headers_handle_line`) and in the trailer handler; flag `netty_fix_obs_fold`. Makes AF-19 moot.
+- **Severity:** strict-parser.
+
 
 ---
 
@@ -291,12 +325,12 @@ Items in which the implementation is stricter than, or equal to, what the RFC al
 | Behaviour | Where | Why not a divergence | Flag / row |
 |---|---|---|---|
 | Bare LF rejected in start-line, fields, trailers, chunk-size lines; chunk terminator needs exact CRLF | `HOD:1342-1350`, `HOD:528-537` | acceptance is a MAY | `bare_LF_terminator` off, R9112-2.2-02 |
-| Leading CR/LF (any mix, up to 4096 bytes) before the request line skipped | `HOD:1398-1409` | SHOULD ignore at least one CRLF; more is tolerated | R9112-2.2-07 |
-| Bare CR in the request line acts as a separator; elsewhere it is rejected | `HOD:1263-1265`, `HOD:1342-1350` | "replace each bare CR with SP" is one allowed outcome | R9112-2.2-04 (`bare_CR_to_SP`) |
+| Leading CR/LF (any mix, up to 4096 bytes) before the request line skipped | `HOD:1398-1409` | SHOULD ignore at least one CRLF; more is tolerated; **but a deviation under the strict policy: AF-20** | R9112-2.2-07 |
+| Bare CR in the request line acts as a separator; elsewhere it is rejected | `HOD:1263-1265`, `HOD:1342-1350` | "replace each bare CR with SP" is one allowed outcome; **deviation under the strict policy: AF-21** | R9112-2.2-04 (`bare_CR_to_SP`) |
 | Request-line elements separated by any run of SP/HT/VT/FF/CR, leading whitespace ignored | `HOD:1133-1140`, `1255-1265` | RFC 9112 §3: "recipients MAY instead parse on whitespace-delimited word boundaries and ... treat any form of whitespace as the SP separator while ignoring preceding or trailing whitespace" | R9112-3-01 |
 | First byte after leading CR/LF is an ISO control char: rejected | `HOD:1410-1415` | stricter than the RFC; such a line is not a request-line anyway | R9112-2.2-10 |
 | Whitespace before the colon, or between start-line and first field: rejected | `HOD:1182-1201`, name validator | required (400) or one allowed outcome | R9112-5.1-01, R9112-2.2-09 |
-| obs-fold accepted and replaced by SP (headers and trailers) | `HOD:795-800`, `1027-1032` | "replace" is an allowed outcome | R9112-5.2-02 |
+| obs-fold accepted and replaced by SP (headers and trailers) | `HOD:795-800`, `1027-1032` | "replace" is an allowed outcome; **deviation under the strict policy: AF-22** | R9112-5.2-02 |
 | CR/LF/NUL/other CTLs in values rejected; obs-text accepted | `HttpHeaderValidationUtil.java:104-163` | required for CR/LF/NUL; other CTLs are a MAY-retain | R9110-5.5-04/05 (but see AF-19 for continuation lines) |
 | Duplicate or list `Content-Length` rejected even when identical; sign, empty, non-digit rejected | `HU:656-698` | identical-list acceptance is a MAY | R9112-6.3-05, R9112-NK-10 |
 | `Content-Length` > 2^63-1 or chunk size > 2^31-1 rejected | `HU:692-698`, `HOD:1104-1106` | resource limits (error response is permitted) | R9112-7.1-03 |

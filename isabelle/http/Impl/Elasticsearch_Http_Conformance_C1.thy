@@ -12,7 +12,7 @@ text \<open>
 
   \<^bold>\<open>Hypotheses of the claim.\<close>
   \<^enum> (a) @{text es_variant_assumed_fixes}, in the pipeline (@{text es_mc_pipeline_variant}) and in the decoder (@{text es_mc_decoder_variant} is
-    @{text netty_variant_assumed_fixes}): the fixes AF-01 to AF-16 of @{verbatim \<open>conformance/ASSUMED_FIXES.md\<close>}. Without them the claim is false, for the reasons of
+    @{text netty_variant_assumed_fixes}): the fixes AF-01 to AF-22 of @{verbatim \<open>conformance/ASSUMED_FIXES.md\<close>}. Without them the claim is false, for the reasons of
     AF-01 and AF-02 (see the examples of @{text Elasticsearch_Http_Connection_Machine} and Section 6 below).
   \<^enum> (b) The contract of the REST layer: not an assumption of this theory but a part of the machine, whose environment event @{text Es_machine_rest_response_ready}
     is only enabled for a request that is pending and with a response that satisfies @{text es_rest_response_contract} (@{verbatim \<open>conformance/CONTRACTS.md\<close>}).
@@ -37,13 +37,18 @@ text \<open>
     (@{text es_c1_row_exceptions}, each with its reason).
   \<^enum> Section 6, \<^emph>\<open>examples\<close>: executable cases (the AF-01 and AF-02 examples are in @{text Elasticsearch_Http_Connection_Machine}), and the FIN finding.
 
-  \<^bold>\<open>One global leniency record.\<close> The requirement table has a single @{type leniency} record per recipient, but Netty treats a bare CR differently in two contexts: in the request line it
-  is replaced by SP (@{text splitInitialLine} treats CR as a separator, see @{text netty_is_sp_lenient}), in header lines, names and values it is rejected
-  (@{text netty_validate_header_value} and the name validator). RFC 9112 \<section>2.2 allows both: ``a recipient of such a bare CR MUST consider that element to be invalid or replace
-  each bare CR with SP before processing the element''. Both choices are legal, so Netty conforms to the rule in each context, but the table cannot say ``replace here, reject there''.
-  The model therefore uses @{text es_leniency} (@{text bare_CR_to_SP} true) for the request-line context, where it is needed to make row R9112-2.2-04 inert, and the instance
-  @{text es_leniency_strict_cr} of the Segmentation theory (the flag off) for the rows about header values, where the row must fire for the decoder to be required to reject.
-  This is a deliberate approximation, not a claim that Netty has one setting; the two instances are never mixed within one theorem.
+  \<^bold>\<open>Strict parser: the spec side is @{const no_leniency}.\<close> The policy of the project (@{verbatim \<open>conformance/PLAN.md\<close>}, Section 2) is a strict parser: lenient parsers admit divergence between
+  recipients. C1 is therefore stated against @{const no_leniency} (the leniency of @{const default_config}: no bare LF, no skipped CRLF, no bare CR replaced, no NUL replaced, no obs-fold replaced, no
+  request-line whitespace tolerance); the row theorems take @{text \<open>lenient cfg = no_leniency\<close>}. Every place where Netty is more lenient is a \<^emph>\<open>deviation\<close> with an assumed fix (AF-20 leading CR/LF,
+  AF-21 request-line separators, AF-22 obs-fold, AF-19 the trim in continuation lines) and a decoder variant flag, so that the as-shipped behaviour stays reproducible and the fixed behaviour is the one that
+  C1 is proved for. The record @{text es_leniency} below describes \<^emph>\<open>as-shipped Netty\<close> in the requirement table's terms; it is no longer the target and no theorem uses it.
+
+  \<^bold>\<open>The headline statement\<close> uses the default claim: @{text es_c1_default_of_covered_streams} is @{const conforms_C1} for @{const closing_default} (the close obligation of the RFC rows and of the extension rows),
+  @{const default_config} and @{const enabled_default}.
+
+  \<^bold>\<open>Unmodelled: TCP RST.\<close> The machine closes the connection with a FIN (a graceful close) after the response. If the client has sent more data than the server read before closing, the TCP stack may reset the
+  connection (RST), which can discard the 400 response before the client reads it; RFC 9112 \<section>9.6 mentions this risk for servers that close without reading the rest of the input. The trace model has no RST event,
+  so C1 states that the server wrote the response and closed, not that the client received the response.
 \<close>
 
 section \<open>1. Pipeline: a failed request head is answered with 400 and a close\<close>
@@ -565,6 +570,15 @@ proof (intro allI impI)
   qed
 qed
 
+text \<open>The headline statement: the default claim (closing obligations of @{const closing_default}, the strict @{const default_config}, all rows enabled).\<close>
+
+corollary es_c1_default_of_covered_streams:
+  assumes \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close>
+    \<open>\<And>raw. stream_malformed default_config enabled_default raw \<Longrightarrow>
+      es_row_prescribes_rejection closing_default default_config enabled_default raw \<and> es_decoder_fails_first_head config raw\<close>
+  shows \<open>conforms_C1 (es_machine_behaviour config) closing_default default_config enabled_default\<close>
+  using es_c1_of_covered_streams[OF assms] .
+
 
 section \<open>4. Segmentation: from the whole buffer to every cutting into reads\<close>
 
@@ -642,8 +656,9 @@ text \<open>
   line whose name contains SP or HTAB never lets the loop finish with @{const Netty_headers_next}. The bridge from the raw bytes to the lines
   seen by the loop is not proved (see @{text es_c1_row_exceptions}).
 
-  [Netty leniency] Netty's behaviour as a @{type leniency} setting of the requirement table, used by every row theorem as the premise
-  @{text \<open>lenient cfg = es_leniency\<close>} (under the default configuration row R9112-2.2-04 would fire while Netty accepts the bare CR in the request line; Netty rejects a CR in header lines, see es_leniency_strict_cr in the Segmentation theory).
+  [Netty leniency] As-shipped Netty as a @{type leniency} setting of the requirement table: it skips leading CR/LF (AF-20), takes a bare CR as a request-line separator and tolerates runs of
+  separators (AF-21), and replaces obs-fold by SP (AF-22). This is a description of the deviations, not the target: the row theorems use @{const no_leniency} (strict parser). A bare CR in a header
+  line is rejected by Netty (value and name validators), so the single record only approximates Netty, which is another reason it is not used as the target.
 \<close>
 
 definition es_leniency :: leniency where
@@ -805,21 +820,22 @@ next
   next
     case False
     show ?thesis
-    proof (cases \<open>netty_read_headers_handle_line st line\<close>)
-      case (Netty_st_fails st2 exception)
+    proof (cases rule: netty_read_headers_handle_line_checked_cases[of variant st line])
+      case (fails st2 exception)
       with False Suc.prems(2) show ?thesis by auto
     next
-      case (Netty_st_ok st2)
+      case (ok st2)
+      then have Netty_st_ok: \<open>netty_read_headers_handle_line st line = Netty_st_ok st2\<close> by simp
       have rejected2: \<open>es_pending_header_rejected (fst (netty_header_parser_step config st2))\<close>
         using es_handle_line_keeps_rejected_header[OF Suc.prems(1) Netty_st_ok]
           es_header_parser_step_keeps_name_and_value[of config st2 \<open>fst (netty_header_parser_step config st2)\<close> \<open>snd (netty_header_parser_step config st2)\<close>]
         by (simp add: es_pending_header_rejected_def)
       show ?thesis
-        using Suc.prems(2) False Netty_st_ok
+        using Suc.prems(2) False ok
       proof (cases \<open>netty_header_parser_step config st2\<close>)
         case (Pair st3 parse_outcome)
         with rejected2 show ?thesis
-          using Suc.prems(2) False Netty_st_ok Suc.IH
+          using Suc.prems(2) False ok Suc.IH
           by (cases parse_outcome) auto
       qed
     qed
@@ -1018,11 +1034,13 @@ definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times
      (''R9112-2.2-09'', Es_row_proved_at_loop_level,
       ''first-line case of es_header_line_with_whitespace_name_rejected; the bytes-to-lines bridge is not proved''),
      (''R9110-5.5-04'', Es_row_proved_for_clean_head,
-      ''es_c1_trace_of_control_in_value_row_for_all_segmentations (Segmentation theory): a control character (NUL, CR, ...) in the value of a non-continuation header line of a clean head; continuation lines are outside the scope because Netty trims them with String.trim (AF-19); the predicate now sees continuation lines, so a NUL or CR there is a genuine unproved counterexample to C1 (AF-19), not a predicate gap''),
+      ''es_c1_trace_of_control_in_value_row_for_all_segmentations (Segmentation theory): a control character (NUL, CR, ...) in the value of a non-continuation header line of a clean head; continuation lines are outside the scope; as shipped Netty trims them with String.trim (AF-19), a counterexample to C1 that AF-22 removes by rejecting continuation lines''),
      (''R9112-5.2-02'', Es_row_excepted,
-      ''inert under es_leniency (es_obs_fold_row_inert): Netty replaces the fold (obs_fold_to_SP), so the row never fires; see AF-19 for the trim of continuation lines, which the 5.5-04 predicate does see''),
-     (''R9112-2.2-04'', Es_row_proved_for_clean_head,
-      ''inert under es_leniency (es_bare_cr_row_inert); a bare CR in a header value with es_leniency_strict_cr is the 5.5-04 theorem (cr_in_value corollary); the request line accepts it (replacement); a CR in a header name is not attempted; the flag is global (per-context leniency is a model limitation)''),
+      ''strict policy: obs-fold must be rejected; as shipped Netty replaces it (AF-22 fix: netty_fix_obs_fold, netty_read_headers_handle_line_checked and the trailer handler; examples in the decoder theory); trace theorem pending: the head-phase invariants need the pending-header state (an obs-fold is bad only after a header), part of the planned characterisation of accepted heads''),
+     (''R9112-2.2-04'', Es_row_excepted,
+      ''strict policy: a bare CR must be rejected; in a header value it is covered by the 5.5-04 theorem (cr_in_value corollary, no_leniency); in the request line AF-21 (netty_fix_request_line_separators) rejects it (examples in the decoder theory), trace theorem pending (the visible-words scope excludes CR); a CR in a header name is not attempted''),
+     (''leading CR/LF before the request line'', Es_row_excepted,
+      ''strict policy: AF-20 (netty_fix_leading_crlf) rejects it; it is a Grammar-row (R9112-2.2-10) case under no_leniency, trace theorem pending (the clean-head scope excludes it); es_read_initial_of_clean_line shows the fix does not fire for clean heads''),
      (''body-phase rows, e.g. AF-02 invalid chunk'', Es_row_excepted,
       ''out of scope: K-EARLY lets the REST layer answer before the body is parsed, so no 4xx is guaranteed first''),
      (''R9112-C.1-01'', Es_row_proved_for_clean_head,
@@ -1034,7 +1052,7 @@ definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times
      (''R9112-2.2-10 (request line: HTTP-version)'', Es_row_proved_for_clean_head,
       ''es_c1_trace_of_bad_http_version_row_for_all_segmentations (Request_Line theory): the version word is not HTTP-version; AF-06 (netty_http_version_value_of_assumed_fix_af_06) accepts exactly HTTP/d.d and es_version_accepted_is_http_version shows it; HTTP/d.d with a major version other than 1 is in the grammar and answered 505, not 400, so it is outside C1; same scope as the method row''),
      (''R9112-2.2-10 (request line: SP separators)'', Es_row_excepted,
-      ''absorbed by es_leniency (lenient_request_line_ws): Netty accepts several SP/HTAB and rejects other whitespace, a legal choice for the recipient''),
+      ''strict policy: exactly one SP between the words; AF-21 rejects runs, HTAB, VT, FF, CR and leading white space (netty_strict_request_line_shape_assumed_fix_af_21); trace theorem pending, same scope issue as the bare-CR row''),
      (''R9112-3-02, R9112-3-03'', Es_row_excepted,
       ''limits rows with status 501 and 414, not 400; limits are outside the C1 scope (es_limits_hypothesis)''),
      (''rows needing AF-04 ...'', Es_row_excepted, ''not attempted in this cut'')]\<close>
