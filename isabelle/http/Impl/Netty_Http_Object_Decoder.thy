@@ -1978,6 +1978,14 @@ lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_ru
 lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_fixed (''GET foo HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ netty_ex_crlf) False) = [True]\<close>
   by eval
 
+text \<open>AF-03: a target with a character that the Java validator allows but the grammar does not (@{verbatim \<open>|\<close>}).\<close>
+
+lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_shipped (''GET /a|b HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ netty_ex_crlf) False) = [False, False]\<close>
+  by eval
+
+lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_fixed (''GET /a|b HTTP/1.1'' @ netty_ex_crlf @ ''Host: a'' @ netty_ex_crlf @ netty_ex_crlf) False) = [True]\<close>
+  by eval
+
 text \<open>AF-04: a missing @{verbatim \<open>Host\<close>} header on HTTP/1.1.\<close>
 
 lemma \<open>map (\<lambda>obj. netty_ex_failure obj \<noteq> None) (netty_ex_run_shipped (''GET / HTTP/1.1'' @ netty_ex_crlf @ netty_ex_crlf) False) = [False, False]\<close>

@@ -98,6 +98,21 @@ definition es_bad_header_line :: \<open>int list \<Rightarrow> bool\<close> wher
        \<not> netty_is_continuation_line True (hd header_line))\<close>
 
 text \<open>
+  A request line is \<^emph>\<open>bad\<close> (@{text es_bad_request_line}) for a decoder variant when the decoder refuses it, at one of the two steps of @{const netty_decode_read_initial}: the split into three
+  words (@{const netty_split_initial_line}) throws, or the words do not make a message (@{const netty_request_decoder_create_message}: method, request-target and HTTP-version checks, with
+  AF-03 and AF-06 under the assumed fixes). It is the request-line counterpart of @{const es_bad_header_line}; a clean head is defective (@{text es_head_defect}) when its request line or one of its header lines is bad.
+\<close>
+
+definition es_bad_request_line :: \<open>netty_decoder_variant \<Rightarrow> int list \<Rightarrow> bool\<close> where
+  \<open>es_bad_request_line variant line =
+    ((\<exists>exception. netty_split_initial_line netty_is_decoding_request line = Netty_throws exception) \<or>
+     (\<exists>initial_line exception. netty_split_initial_line netty_is_decoding_request line = Netty_returns initial_line \<and>
+        netty_request_decoder_create_message variant initial_line = Netty_throws exception))\<close>
+
+definition es_head_defect :: \<open>netty_decoder_variant \<Rightarrow> int list \<Rightarrow> int list list \<Rightarrow> bool\<close> where
+  \<open>es_head_defect variant line block = (es_bad_request_line variant line \<or> (\<exists>header_line \<in> set block. es_bad_header_line header_line))\<close>
+
+text \<open>
   One step of the header parser on a buffer that starts with a CRLF-terminated line: it throws, or returns that line and leaves the rest.
 \<close>
 

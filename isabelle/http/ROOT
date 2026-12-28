@@ -30,3 +30,4 @@ session Elasticsearch_HTTP = HOL +
     "Impl/Elasticsearch_Http_Conformance_C1"
     "Impl/Elasticsearch_Http_Conformance_C1_Bridge"
     "Impl/Elasticsearch_Http_Conformance_C1_Segmentation"
+    "Impl/Elasticsearch_Http_Conformance_C1_Request_Line"

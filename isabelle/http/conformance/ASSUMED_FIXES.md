@@ -95,6 +95,8 @@ Items that are only leniencies or deliberate strictness are in the last section.
   ES then parses the target leniently (`N4/Netty4HttpRequest.java:74` lazy `QueryStringDecoder`; REST layer, see AF-10).
 - **Assumed fix (model):** the decoder model checks the request-target against the ABNF `request-target` (RFC 9112 §3.2 with RFC 3986 `pct-encoded`, `absolute-URI`, `authority`, `"*"`, `origin-form`), and a non-matching target
   is a decoder failure (400 + close as in AF-01). Absolute-form stays accepted.
+- **How encoded:** switch `netty_fix_request_target` of `netty_decoder_variant`; `netty_request_decoder_create_message` runs `netty_create_message` and then, under the switch, `netty_check_request_target_assumed_fix_af_03`, which requires the octets of the target to match `request_target`; a mismatch is an `Illegal_argument_exception`.
+  As shipped, `/a|b` is accepted; with the fix it is a decoder failure (examples in `Netty_Http_Object_Decoder.thy`). C1 theorem for the request-target row: `es_c1_trace_of_bad_request_target_row_for_all_segmentations`, which assumes the switch.
 - **Severity:** **C1**.
 
 ## AF-04 Missing, duplicate or invalid `Host` is never rejected
