@@ -54,3 +54,5 @@ session Elasticsearch_HTTP = HOL +
     "Impl/Elasticsearch_Http_Conformance_T2"
     "Impl/Elasticsearch_Http_Body_Acceptance"
     "Impl/Elasticsearch_Http_Chunked_Acceptance"
+    "Impl/Elasticsearch_Http_Chunked_Machine"
+    "Impl/Elasticsearch_Http_Conformance_C2_Trace"
