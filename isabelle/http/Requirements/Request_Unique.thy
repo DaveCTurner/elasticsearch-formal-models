@@ -51,10 +51,26 @@ subsection \<open>Whitespace around a field value\<close>
 lemma lang_OWS_ows: \<open>w \<in> lang OWS \<Longrightarrow> \<forall>c \<in> set w. ows_octet c\<close>
 proof -
   assume \<open>w \<in> lang OWS\<close>
-  then obtain ws where \<open>w = concat ws\<close> \<open>\<forall>x \<in> set ws. x \<in> lang SP \<or> x \<in> lang HTAB\<close>
+  then obtain ws where wc: \<open>w = concat ws\<close> and ok: \<open>\<forall>x \<in> set ws. x \<in> lang SP \<or> x \<in> lang HTAB\<close>
     unfolding OWS_def Star_def by auto
-  then show ?thesis
-    by (auto simp: SP_def HTAB_def lang_Octet ows_octet_def)
+  show ?thesis
+  proof (rule ballI)
+    fix c assume cin: \<open>c \<in> set w\<close>
+    have \<open>\<exists>x \<in> set ws. c \<in> set x\<close> using cin wc by (simp only: set_concat Union_iff image_iff, blast)
+    then obtain x where xin: \<open>x \<in> set ws\<close> and cx: \<open>c \<in> set x\<close> by (rule bexE)
+    from bspec[OF ok xin] show \<open>ows_octet c\<close>
+    proof (rule disjE)
+      assume \<open>x \<in> lang SP\<close>
+      then have xe: \<open>x = [CHR 0x20]\<close> unfolding SP_def lang_Octet by (rule singletonD)
+      have \<open>c \<in> {CHR 0x20}\<close> using cx unfolding xe by (simp only: list.set)
+      then show ?thesis unfolding ows_octet_def by (rule disjI1[OF singletonD])
+    next
+      assume \<open>x \<in> lang HTAB\<close>
+      then have xe: \<open>x = [CHR 0x09]\<close> unfolding HTAB_def lang_Octet by (rule singletonD)
+      have \<open>c \<in> {CHR 0x09}\<close> using cx unfolding xe by (simp only: list.set)
+      then show ?thesis unfolding ows_octet_def by (rule disjI2[OF singletonD])
+    qed
+  qed
 qed
 
 lemma lang_field_vchar_E: \<open>w \<in> lang field_vchar \<Longrightarrow> \<exists>c. w = [c] \<and> \<not> ows_octet c\<close>

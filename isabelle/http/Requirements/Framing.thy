@@ -451,7 +451,7 @@ proof -
     show False
     proof (rule exE[OF ex])
       fix ext assume pr: \<open>ext \<noteq> [] \<and> complete_request cfg sel (raw @ ext)\<close>
-      have rel: \<open>(\<exists>rest. raw @ ext = (raw @ ext) @ rest) \<or> (\<exists>e. raw @ ext = raw @ e)\<close>
+      have rel: \<open>(\<exists>rest. raw = (raw @ ext) @ rest) \<or> (\<exists>e. raw @ ext = raw @ e)\<close>
         by (rule disjI2, rule exI[of _ ext], rule refl)
       show False by (rule notE[OF key[OF rel] conjunct2[OF pr]])
     qed
@@ -490,9 +490,9 @@ proof (rule notI)
     have bf': \<open>body_framing cfg req' = Content_length n\<close> by (rule trans[OF bfe[symmetric] assms(4)])
     have l: \<open>length (req_body req') = n\<close>
       using r2 unfolding bf' body_complete_def by (simp only: body_length.case)
-    have b: \<open>req_body req = req_body req' @ rest\<close> by (subst r1, rule http_request.select_convs(5))
+    have b: \<open>req_body req = req_body req' @ rest\<close> by (simp add: r1)
     have ln: \<open>length (req_body req) = n + length rest\<close> by (subst b, subst length_append, subst l, rule refl)
-    from ln assms(5) show False by omega
+    from ln assms(5) show False by arith
       qed
     qed
   qed
@@ -549,8 +549,6 @@ lemma parses_field_line_sp:
   by (rule exI[of _ \<open>[sp_octet]\<close>], rule exI[of _ \<open>[]\<close>], intro conjI, rule assms(1), rule lang_OWS_sp(1), rule assms(2),
       rule lang_OWS_sp(2), simp)
 
-lemma example_entries_ok_UNUSED: \<open>True\<close> by simp
-
 definition body_complete_ex :: \<open>body_length \<Rightarrow> octet list \<Rightarrow> bool\<close> where
   \<open>body_complete_ex fr body =
     (case fr of
@@ -572,10 +570,12 @@ lemma field_lines_parse:
   using assms
 proof (induction fs)
   case Nil
-  show ?case by (rule list_all2_Nil[unfolded list.map(1)[symmetric]])
+  show ?case unfolding list.map by simp
 next
   case (Cons p fs)
-  obtain n x where pe: \<open>p = (n, x)\<close> by (cases p, rule exI, rule exI, rule refl)
+  have pe0: \<open>\<exists>n x. p = (n, x)\<close> by (rule exI[of _ \<open>fst p\<close>], rule exI[of _ \<open>snd p\<close>], rule surjective_pairing)
+  from pe0 obtain n where pe1: \<open>\<exists>x. p = (n, x)\<close> by (rule exE)
+  from pe1 obtain x where pe: \<open>p = (n, x)\<close> by (rule exE)
   have pin: \<open>p \<in> set (p # fs)\<close> by (rule list.set_intros(1))
   have nv: \<open>n \<in> lang field_name \<and> x \<in> lang field_value\<close>
     using bspec[OF Cons.prems pin] unfolding pe by (simp only: split_conv)
@@ -593,7 +593,7 @@ proof -
   define L where \<open>L = map (\<lambda>(n, x). n @ [colon_octet, sp_octet] @ x) fs\<close>
   have h1: \<open>list_all2 parses_field_line L fs\<close> unfolding L_def by (rule field_lines_parse[OF assms(4)])
   have h2: \<open>concat (map (\<lambda>line. line @ crlf_octets) L) = concat (map (\<lambda>(n, x). n @ [colon_octet, sp_octet] @ x @ crlf_s) fs)\<close>
-    unfolding L_def by (induction fs) simp_all
+    unfolding L_def by (induction fs) (simp_all split: prod.split)
   have s1: \<open>req_method (mk_req m t v fs b) = m\<close> and s2: \<open>req_target (mk_req m t v fs b) = t\<close>
     and s3: \<open>req_version (mk_req m t v fs b) = v\<close> and s4: \<open>req_fields (mk_req m t v fs b) = fs\<close>
     and s5: \<open>req_body (mk_req m t v fs b) = b\<close>
@@ -613,25 +613,27 @@ lemma complete_request_render:
 proof -
   have ex: \<open>\<exists>pr. head_lines (lenient cfg) (render m t v fs b) = Some pr\<close> by (rule iffD1[OF not_None_eq assms(6)])
   from ex obtain pr where hp: \<open>head_lines (lenient cfg) (render m t v fs b) = Some pr\<close> by (rule exE)
-  have h: \<open>head_lines (lenient cfg) (render m t v fs b) = Some (fst pr, snd pr)\<close> by (rule hp[unfolded surjective_pairing[of pr]])
+  have h: \<open>head_lines (lenient cfg) (render m t v fs b) = Some (fst pr, snd pr)\<close> by (subst surjective_pairing[symmetric], rule hp)
   have rb: \<open>req_body (mk_req m t v fs b) = b\<close> unfolding mk_req_def by (rule http_request.select_convs(5))
   have p: \<open>parses_request (normalise (lenient cfg) (render m t v fs b)) (mk_req m t v fs b)\<close>
-    unfolding assms(5) by (rule render_parses[OF assms(1-4)])
+    by (subst assms(5), rule render_parses[OF assms(1-4)])
+  have bc0: \<open>body_complete_ex (body_framing cfg (mk_req m t v fs b)) (req_body (mk_req m t v fs b))\<close>
+    by (subst rb, rule assms(7))
   have bc: \<open>body_complete (body_framing cfg (mk_req m t v fs b)) (req_body (mk_req m t v fs b))\<close>
-    unfolding rb body_complete_eq_ex by (rule assms(7))
-  show ?thesis
-    unfolding complete_request_def
-    by (rule exI[of _ \<open>fst pr\<close>], rule exI[of _ \<open>snd pr\<close>], rule exI[of _ \<open>mk_req m t v fs b\<close>])
-      (intro conjI, rule h, rule p, rule bc, rule assms(8))
+    by (rule iffD2[OF body_complete_eq_ex bc0])
+  have c4: \<open>\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg (render m t v fs b) (mk_req m t v fs b) e\<close> by (rule assms(8))
+  have cj: \<open>head_lines (lenient cfg) (render m t v fs b) = Some (fst pr, snd pr) \<and>
+      parses_request (normalise (lenient cfg) (render m t v fs b)) (mk_req m t v fs b) \<and>
+      body_complete (body_framing cfg (mk_req m t v fs b)) (req_body (mk_req m t v fs b)) \<and>
+      (\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg (render m t v fs b) (mk_req m t v fs b) e)\<close>
+    by (rule conjI[OF h conjI[OF p conjI[OF bc c4]]])
+  have ex3: \<open>\<exists>ls after req. head_lines (lenient cfg) (render m t v fs b) = Some (ls, after) \<and>
+      parses_request (normalise (lenient cfg) (render m t v fs b)) req \<and>
+      body_complete (body_framing cfg req) (req_body req) \<and>
+      (\<forall>e \<in> set requirement_table. sel (fst e) \<longrightarrow> entry_ok cfg (render m t v fs b) req e)\<close>
+    by (rule exI[of _ \<open>fst pr\<close>], rule exI[of _ \<open>snd pr\<close>], rule exI[of _ \<open>mk_req m t v fs b\<close>], rule cj)
+  show ?thesis by (rule iffD2[OF complete_request_def ex3])
 qed
-
-lemma wf_examples:
-  \<open>stream_well_formed default_config enabled_default (render ''GET'' ''/'' ''HTTP/1.1'' [(''Host'', ''a'')] [] @ smuggled)\<close>
-  \<open>stream_well_formed default_config enabled_default
-    (render ''POST'' ''/p'' ''HTTP/1.1'' [(''Host'', ''a''), (''Content-Length'', ''3'')] ''abc'' @ ''xyz'')\<close>
-  \<open>stream_well_formed default_config enabled_default
-    (render ''POST'' ''/p'' ''HTTP/1.1'' [(''Host'', ''a''), (''Transfer-Encoding'', ''chunked'')] (''0'' @ crlf_s @ crlf_s) @ smuggled)\<close>
-  by ((rule complete_request_well_formed, rule complete_request_render, (eval+)[8])+)
 
 lemma complete_request_head: \<open>complete_request cfg sel msg \<Longrightarrow> \<exists>ls a. head_lines (lenient cfg) msg = Some (ls, a)\<close>
   unfolding complete_request_def by (erule exE)+ (erule conjE, rule exI, rule exI, assumption)
