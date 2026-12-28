@@ -1,89 +1,106 @@
-# Plan (phase 2): Checking Elasticsearch's HTTP stack against the Isabelle HTTP spec
+# Plan: checking Elasticsearch's HTTP stack against the Isabelle HTTP specification
 
-## Status of phase 1 (done, committed on `2026/12/28/http-conformance`)
-`isabelle/http` (session `Elasticsearch_HTTP`) defines: ABNF deep embedding + matcher; RFC 5234/3986/9110/9112 grammars;
-tagged requirements (`requirement_table`, MUST/SHOULD, 7 leniency flags); `malformed_request cfg sel raw`;
-stream classes `stream_well_formed` / `stream_incomplete` / `stream_malformed` (`Framing.thy`).
+Pinned versions: Elasticsearch `3087140d6f7a` (`~/src/elasticsearch-main`), Netty `4.1.142.Final` (`173ddd58ba`, `~/src/netty`).
 
-## Problem (first target; see 'Long-term scope' below for the general claim)
-Establish, with evidence from "found bugs" up to "proved", that for every byte stream on an ES HTTP port:
-- **C1** if the stream is `stream_malformed` (under a chosen requirement selection + leniency config), ES answers 400 (or the status the
-  requirement row prescribes) **and closes the connection** (RFC 9112 §2.2 ¶9; per-row close origin A-12);
-- **C2** if it is `stream_well_formed`, ES does not reject it at the HTTP-syntax layer (no false 400s; REST-level 404 etc. is fine);
-- **C3** if it is `stream_incomplete`, ES does not answer prematurely (it waits, subject to read timeout).
-C1 is the headline; C2/C3 prevent a vacuous "reject everything" and expose interoperability bugs.
+## 1. Goal
 
-## Long-term scope: beyond malformed requests (user feedback)
-The headline target (C1) is only the first instance of a general claim: **ES, as a server on a TCP connection, satisfies the server-side requirements of RFC 9110/9112 (and 7405/5234/3986 where relevant)**.
-The plan is therefore built around a general, requirement-indexed conformance framework, not a one-off malformed-request proof:
-- **Connection-level specification, not just a request grammar.** Extend the spec to a *trace* model: a connection is a pair (input byte stream, output byte stream) plus close events, and each
-  requirement row becomes a predicate over such a trace (`conforms cfg sel trace`). `malformed_request` becomes one family inside it ("input malformed => output starts with 4xx and connection closed").
-  Other families (all already triaged in `REQUIREMENTS.md`, currently marked server-response/out-of-scope, to be re-opened as in-scope in a new phase 1b):
-  response grammar (status-line, field-line, chunked/Content-Length framing of responses, RFC 9112 §4, §6, §7), response framing correctness (6.2/6.3: no body for HEAD/1xx/204/304, Content-Length consistency,
-  no CL+TE), Connection management (§9: `Connection: close` handling in both directions, persistence, closing after response to bad requests, keep-alive/HTTP/1.0), pipelining (§9.3: responses in request order, no response reordering),
-  `Expect: 100-continue` (RFC 9110 §10.1.1), `Host`/missing Host => 400 (RFC 9112 §3.2), 505, 501/411/413/414/431 status requirements, method semantics that are protocol-level (HEAD mirrors GET headers, OPTIONS *, `Allow` with 405, 
-  `Content-Length`/`Content-Type` header rules, `Date` header (RFC 9110 §6.6.1), `Server`, `Vary`, conditional requests / ranges only if ES implements them (decide per row).
-- **Responsibility split via explicit contracts.** ES = Netty codec + ES transport + REST layer. The proofs treat the REST layer (handlers producing status/headers/body) as an *environment* with a stated contract
-  (e.g. "yields a response object whose headers satisfy P"); each requirement is then proved of the transport layer given the contract, or recorded as an obligation on the REST layer (`CONTRACTS.md`). This lets us claim conformance of layers incrementally and see exactly which rows depend on REST-layer behaviour (e.g. `Allow` on 405 is REST-layer; framing and close are transport-layer).
-- **Requirement-row-indexed coverage**: one coverage matrix (row x {spec predicate, impl model, proof status, contract used, assumed fix}) in `README.md`; adding a new requirement later means adding a row, a predicate and a lemma, without restructuring.
-- **Reusable model structure**: the implementation model is a deterministic reactive machine `step : state -> event -> state x outputs` (events: bytes in, timer, write completed, REST response ready; outputs: bytes out, close), with a generic
-  refinement statement "every reachable trace satisfies `conforms`". C1/C2/C3 and the response-side families are all instances (invariants / trace properties), and the same machine supports later liveness-ish claims under stated fairness assumptions.
+Show, with machine-checked proofs where possible, that Elasticsearch's HTTP/1.1 server behaves as the HTTP standards (RFC 9112, RFC 9110, and the RFCs they rely on) require.
 
-## What the implementation looks like (survey)
-Netty 4.1.142.Final (`~/src/netty`, tag `netty-4.1.142.Final`, `173ddd58ba`) + ES `modules/transport-netty4` (`~/src/elasticsearch-main`, `3087140d6f7a`).
-Pipeline in `Netty4HttpServerTransport.java` (~L381-470):
-1. `HttpRequestDecoder(maxInitialLineLength, maxHeaderSize, maxChunkSize)` (Netty `HttpObjectDecoder`, 1447 lines). ES uses the 3-arg constructor, so the
-   `HttpDecoderConfig` defaults (validateHeaders, strictLineParsing, allowDuplicateContentLengths, allowPartialChunks, ...) must be read exactly.
-   Bad input yields an `HttpRequest` with `decoderResult().isFailure()`, then the decoder sits in `BAD_MESSAGE` discarding input. **Netty itself does not close or respond.**
-2. optional `header_validator` (security plugin) -> `Netty4HttpFlowControlHandler` -> `HttpContentDecompressor` -> `HttpResponseEncoder` ->
-   `Netty4HttpContentSizeHandler` (Expect: non-100-continue => 417+close; oversize => 413+close; passes decoder failures on) -> `Netty4EmptyChunkHandler` ->
-   `Netty4HttpPipeliningHandler` (turns a decoder failure into a `Netty4HttpRequest` carrying the exception) ->
-   `AbstractHttpServerTransport.handleIncomingRequest` (`RestRequest.request`, `dispatchBadRequest`, `DefaultRestChannel`; `Connection: close` ~L729).
-3. Open question central to C1: **where/whether ES closes the connection after a decoder failure** (trace `dispatchBadRequest` -> `RestController` -> `DefaultRestChannel` close/keep-alive -> pipelining handler close-after-write).
-Likely divergences to probe: bare LF / leading CRLF skipping, obs-fold, non-token method characters, request-target validation (Netty validates little), whitespace before colon,
-Content-Length list/sign parsing, chunk-size/extension parsing, Host requirements, unknown TE, HTTP/1.0 + TE, REST-layer 400s (bad URI/params) that may not close.
+- **First target.** For every byte stream arriving on an Elasticsearch HTTP port:
+  - **C1** if it is `stream_malformed` (under a chosen requirement selection and leniency configuration) Elasticsearch answers with the prescribed 4xx status (400 unless the requirement row says otherwise) **and closes the connection** (RFC 9112 §2.2 ¶9);
+  - **C2** if it is `stream_well_formed` it is not rejected at the HTTP-syntax layer (REST-level answers such as 404 are fine);
+  - **C3** if it is `stream_incomplete` Elasticsearch does not answer prematurely.
+- **General goal.** C1-C3 are the first instances of a general claim: Elasticsearch, as a server on a TCP connection, satisfies the server-side requirements of the HTTP RFCs. The framework must make it routine to add further requirements later (response framing, connection management, pipelining order, `Expect`, `Host`, status codes, protocol-level method and header semantics).
 
-## Decisions (from user)
-- **Focus on the Isabelle model and proofs** (the long-term artefacts). Layer A below is demoted to a *written test plan*; **no Java tests or harness code are written**.
-- **Bugs found are documented, then we proceed as if fixed**: the Isabelle implementation model represents the *intended/fixed* behaviour, with every assumed fix recorded
-  (`isabelle/http/conformance/ASSUMED_FIXES.md`: id, requirement row(s), Netty/ES `file:line`, observed behaviour, assumed fix, and the model definition that encodes the fix,
-  marked in the theory with a tag so a "as-shipped" variant could be recovered). Proofs are then about the fixed implementation.
+## 2. Decisions and constraints
 
-## Approach (revised)
-### Layer B (primary) - Formal model of the implementation in Isabelle, and conformance proofs
-1. New theories `isabelle/http/Impl/`, hand-transcribed with the same traceability as the RFC theories (quote Java `file:line` + Netty tag/commit):
-   - `Netty_HttpObjectDecoder.thy`: state machine (`SKIP_INITIAL_LINE_CHARS`, `READ_INITIAL`, `READ_HEADER`, `READ_FIXED_LENGTH_CONTENT`, `READ_CHUNK_SIZE`, `READ_CHUNKED_CONTENT`, `READ_CHUNK_DELIMITER`, `READ_CHUNK_FOOTER`, `BAD_MESSAGE`),
-     `LineParser`/`HeaderParser` with length limits, `splitInitialLine`, `splitHeader`, `HttpUtil.getContentLength`/`isTransferEncodingChunked`, header name/value validators, `HttpMethod`/`HttpVersion` parsing.
-     Input is a list of arbitrary byte chunks (segmentation); result is the emitted HttpObject sequence with decoderResult.
-   - `ES_Pipeline.thy`: ES handlers reduced to decoder output -> {dispatched | (status, close?)}; REST layer is a stated black-box assumption.
-2. **Conformance theorems** against `malformed_request` / `stream_*`:
-   - `decoder_rejects_malformed` (C1, decoder level): modular, **one lemma per requirement row**, so unproved rows form an explicit exception list;
-   - `decoder_accepts_wellformed` (C2) and `decoder_waits_on_incomplete` (C3), up to documented leniencies;
-   - `pipeline_400_and_close`: decoder failure => 400 + close.
-   Hard parts: universal quantification over TCP segmentation (first prove the decoder equals a whole-buffer function, then reduce); byte-class checks vs. ABNF (`token`, `field-value`, `request-target` need character-class lemmas);
-   chunked prefix-freeness (also closes the phase-1 gap).
-3. A failed proof for a row means either a model-transcription error or a real bug: re-read the Java, and if real, add an `ASSUMED_FIXES.md` entry, encode the fix, continue.
-4. Model fidelity without running code: every definition carries the Java quote + `file:line`; a second reviewer pass (separate subagent) re-checks each definition against the Java source line by line ("hand-check" log in the README); examples in the model reproduce Netty's own `HttpRequestDecoderTest` expectations (transcribed with test names cited).
+- Scope: HTTP/1.1 on the plain-text REST port. Out of scope: TLS, the security header-validator plugin, response compression, HTTP/2+.
+- The Isabelle model and proofs are the long-term artefacts and come first.
+- **No Java tests or harness code are written.** Dynamic checking is described only in `TEST_PLAN.md`.
+- **Bugs are documented, then we proceed as if fixed.** The implementation model encodes the intended (fixed) behaviour; every assumed fix is recorded in `ASSUMED_FIXES.md` and marked in the theories so the as-shipped variant could be recovered.
+- MUST and SHOULD requirements are individually selectable (`requirement_table`, selection predicate), leniencies are explicit flags.
+- Traceability is mandatory: every model definition quotes the Java source with `file:line` (and Netty tag); every spec definition quotes the RFC with section.
+- Isabelle checking is done through the jEdit MCP tools only (command-line builds are too slow); watch for looping proof steps and cancel them promptly; avoid bare `auto`/`blast`/`eval+` on big terms.
+- Work is done by subagents in bulk; the coordinating session reviews, checks Isabelle, and commits at milestones (small commits are fine).
 
-### Layer A (secondary, document only) - `TEST_PLAN.md`
-A written plan (no code) for how the model's fidelity and the conformance claims could later be checked dynamically:
-executable oracle from `export_code`; grammar/mutation input generation tagged by requirement row; Tier 1 `EmbeddedChannel` with Netty `HttpRequestDecoder` configured as ES; Tier 2 real transport over a socket for "400 + close";
-comparator and discrepancy log format; randomised TCP segmentation; model-vs-real agreement criteria; the list of seeds per requirement row; regression conversion to JUnit. Stored at `isabelle/http/conformance/TEST_PLAN.md`.
+## 3. What exists (phase 1, committed)
 
-## Work packages (subagents do bulk work; main session coordinates; small commits at milestones; Isabelle checking via jEdit MCP in the main session)
-0. **Phase 1b spec extension** (precedes/overlaps 3-6, driven by priority order): add `Trace.thy` (connection traces, `conforms`), response grammar theory (`RFC9112` responses: status-line, response framing), and re-triage the server-side rows in `REQUIREMENTS.md`
-   into in-scope (with predicates over traces) vs. REST-layer contract vs. out of scope. Priority order: (i) malformed => 4xx+close [first target]; (ii) response framing + connection close/keep-alive + pipelining order; (iii) Expect/Host/status-code requirements; (iv) method/header semantics ES implements; (v) the rest.
-1. Recon (read-only): exact `HttpDecoderConfig` for ES's 3-arg constructor; trace decoder-failure -> response -> close; every handler that can emit a status; settings affecting behaviour (`http.max_*`, read timeout, compression, TLS, validator). Output `conformance/IMPLEMENTATION_NOTES.md` with `file:line`.
-2. Candidate-divergence review (read-only): walk `HttpObjectDecoder` against the requirement table; draft `ASSUMED_FIXES.md` with each suspected non-conformance.
-3. `Netty_HttpObjectDecoder.thy`: whole-buffer (non-streaming) model + examples from `HttpRequestDecoderTest`.
-4. Streaming/segmentation model and the equivalence-to-whole-buffer theorem.
-5. `ES_Pipeline.thy` as a reactive machine (input bytes, REST responses, timers) with outputs (bytes out, close) incl. `HttpResponseEncoder`/`DefaultRestChannel`/pipelining handler; the 400 + close theorem; then response-side families per the priority order in WP0.
-6. Row-by-row conformance theorems (C1, then C2, C3, then response-side families) with the exception list; `CONTRACTS.md` for REST-layer obligations; coverage matrix in README.
-7. Independent line-by-line re-check of the model against the Java; fix discrepancies.
-8. `TEST_PLAN.md`; final report (bug list = `ASSUMED_FIXES.md`, proof status, remaining gaps).
+Session `Elasticsearch_HTTP` in `isabelle/http`: ABNF deep embedding and matcher; transcriptions of RFC 5234, 3986, 9110, 9112; tagged requirement table (`REQUIREMENTS.md`, `Predicates.thy`) with leniency flags; `malformed_request`; stream classes `stream_well_formed` / `stream_incomplete` / `stream_malformed` and framing (`Framing.thy`). Known gaps are listed in `README.md`.
 
-## Risks
-- Hand-built model of Java can diverge from the Java; mitigated by differential validation and line-cited transcription.
-- Streaming decoder: TCP segmentation must be universally quantified or shown irrelevant.
-- Oracle performance and `code abort` rows.
-- ES may answer 4xx for syntax issues after the decoder (e.g. URI decoding), complicating the C2 boundary.
+## 4. The implementation, as surveyed
+
+Pipeline built in `modules/transport-netty4/.../Netty4HttpServerTransport.java` (about L381-470), in order:
+
+1. `HttpRequestDecoder(maxInitialLineLength, maxHeaderSize, maxChunkSize)` (Netty `HttpObjectDecoder`, 1447 lines). ES uses the 3-argument constructor, so `HttpDecoderConfig` defaults apply. A bad message yields an `HttpRequest` with `decoderResult().isFailure()`, after which the decoder is in `BAD_MESSAGE` and discards input. **Netty itself neither responds nor closes.**
+2. Optional `header_validator`, `Netty4HttpFlowControlHandler`, `HttpContentDecompressor`, `HttpResponseEncoder`.
+3. `Netty4HttpContentSizeHandler` (Expect other than `100-continue` gives 417 and close; oversize gives 413 and close; decoder failures are passed on).
+4. `Netty4EmptyChunkHandler`, `Netty4HttpPipeliningHandler` (turns a decoder failure into a `Netty4HttpRequest` carrying the exception).
+5. `AbstractHttpServerTransport.handleIncomingRequest` (`RestRequest.request`, `dispatchBadRequest`, `DefaultRestChannel`, `Connection: close` around L729).
+
+Open question central to C1: where, and whether, the connection is closed after a decoder failure. Likely divergences to probe: bare LF and leading CRLF, obs-fold, non-token method characters, request-target validation, whitespace before the colon, Content-Length list/sign parsing, chunk-size and chunk-extension parsing, Host requirements, unknown Transfer-Encoding, HTTP/1.0 with Transfer-Encoding, and REST-layer 400s that may not close.
+
+## 5. Architecture
+
+- **Connection traces.** The spec is extended from "request grammar" to connection behaviour: a connection is an input byte stream, an output byte stream and close events. Each requirement row becomes a predicate over such traces (`conforms cfg sel trace`). `malformed_request` is one family (malformed input implies 4xx and close).
+- **Reactive implementation model.** Netty plus ES transport is modelled as a deterministic machine `step : state -> event -> state x outputs`. Events: bytes in (arbitrary segmentation), timer, write completed, REST response ready. Outputs: bytes out, close. Conformance is "every reachable trace satisfies `conforms`".
+- **Contracts for the REST layer.** The REST layer (handlers producing status, headers, body) is the environment, with a stated contract per requirement. Requirements are proved of the transport layer given the contract, or recorded in `CONTRACTS.md` as obligations on the REST layer.
+- **Requirement-indexed coverage.** A matrix in the README: requirement row, spec predicate, implementation model, proof status, contract used, assumed fix. A new requirement is a new row, predicate and lemma.
+
+## 6. Detailed steps
+
+Steps are grouped into phases; each ends in a commit. Subagents do the bulk of each step; Isabelle checking is done in the main session.
+
+### Phase A - reconnaissance (read-only)
+
+- **A1. Decoder configuration.** Read `HttpDecoderConfig` and `HttpRequestDecoder` at 4.1.142 and ES's construction of the decoder; record the effective value of every option (validateHeaders, strict line parsing, duplicate Content-Length handling, partial chunks, limits and their ES defaults and settings). Output `conformance/IMPLEMENTATION_NOTES.md`, section "Decoder".
+- **A2. Decoder walk-through.** For each `HttpObjectDecoder` state, document inputs, checks, transitions and failure exceptions with `file:line` (`SKIP_INITIAL_LINE_CHARS`, `READ_INITIAL`, `READ_HEADER`, fixed-length, chunked states, `BAD_MESSAGE`), plus `splitInitialLine`, `splitHeader`, `HttpUtil` helpers, header name/value validators, `HttpMethod` / `HttpVersion` parsing.
+- **A3. ES handler chain.** For each handler in the pipeline, document what it can emit (status, headers, close) and when; trace precisely how a decoder failure becomes a response and whether the connection is closed (`dispatchBadRequest`, `RestController`, `DefaultRestChannel`, pipelining handler close-after-write).
+- **A4. Environment settings.** List ES settings that change behaviour (`http.max_*`, read timeout, compression, pipelining depth, TLS, validator) and fix the configuration profile the proofs assume.
+- **A5. Candidate divergences.** Walk the decoder and handlers against `REQUIREMENTS.md` rows; draft `ASSUMED_FIXES.md` entries (id, rows, `file:line`, behaviour, assumed fix) for each suspected non-conformance. Mark each as suspected until the proof step settles it.
+
+### Phase B - specification extension (phase 1b)
+
+- **B1. Re-triage server-side rows.** In `REQUIREMENTS.md`, reclassify response and connection obligations (previously out of scope) into: in scope as a trace predicate / REST-layer contract / out of scope with reason. Priority order: (i) malformed input implies 4xx and close; (ii) response framing, connection close and keep-alive, pipelining order; (iii) `Expect`, `Host`, status-code requirements; (iv) protocol-level method and header semantics that ES implements; (v) the rest.
+- **B2. Response grammar.** Transcribe the response-side rules of RFC 9112 (status-line, response framing and chunked encoding as emitted by a server) in the same quote-and-define style.
+- **B3. `Trace.thy`.** Define connection traces, the `conforms` predicate, selection/leniency parameterisation, and embed the existing request-side classification (stream classes) as the input-side view of a trace.
+- **B4. Priority-(i) family.** Define the "malformed input implies 4xx and close" predicate per requirement row (status from the row, close origin per A-12 in `REQUIREMENTS.md`), plus the C2 and C3 predicates.
+- **B5. Phase-1 gaps.** Prove chunked prefix-freeness (`chunked_body_decodes`) and the bare-LF stream lemma listed in `README.md`, since the implementation proofs need them.
+
+### Phase C - decoder model
+
+- **C1. Byte-level utilities.** Model Netty's line parsers (`LineParser`, `HeaderParser`, length limits, CR/LF handling), header-name and header-value validation, and `HttpUtil` content-length / transfer-encoding helpers, with Java quotes.
+- **C2. Whole-buffer decoder.** Model `HttpObjectDecoder` on a complete input as a function to the sequence of emitted objects with `decoderResult`, encoding the assumed fixes (tagged).
+- **C3. Model examples.** Reproduce Netty's `HttpRequestDecoderTest` expectations as Isabelle examples (cite the test names); add examples for each requirement row.
+- **C4. Streaming and segmentation.** Model input as a list of arbitrary chunks with the decoder's cumulation behaviour; prove equivalence to the whole-buffer function (segmentation independence).
+
+### Phase D - Elasticsearch pipeline model
+
+- **D1. Handler models.** Model `Netty4HttpContentSizeHandler`, `Netty4EmptyChunkHandler`, `Netty4HttpPipeliningHandler` and the relevant parts of `AbstractHttpServerTransport` / `DefaultRestChannel` as event handlers producing outputs.
+- **D2. Reactive machine.** Compose decoder and handlers into the `step` machine of section 5, including `HttpResponseEncoder`'s output bytes and close handling.
+- **D3. REST-layer contract.** State the environment contract (what a REST response object may contain, when it is delivered) and list the assumptions in `CONTRACTS.md`.
+
+### Phase E - conformance proofs
+
+- **E1. C1, decoder level.** One lemma per requirement row: `stream_malformed` because of that row implies the decoder emits a failure. Unproved rows form an explicit exception list. A failed proof means a transcription error or a real bug: re-read the Java; if real, add or confirm the `ASSUMED_FIXES.md` entry, encode the fix and continue.
+- **E2. C1, pipeline level.** Decoder failure implies a 4xx response with the row's status and the connection is closed (`pipeline_400_and_close`).
+- **E3. C2 and C3.** Well-formed requests are not rejected at the syntax layer; incomplete input produces no premature response, up to documented leniencies.
+- **E4. Priority-(ii) to (iv) families.** For each family in the B1 order: define the trace predicate, prove it of the machine given the contracts, record exceptions and contract obligations.
+- **E5. Coverage matrix.** Fill in the README matrix (row, spec predicate, model, proof, contract, assumed fix; proved / exception / contract / out of scope).
+
+### Phase F - review and documentation
+
+- **F1. Independent line-by-line check.** A separate agent re-checks every model definition against the Java source and every spec definition against the RFC text; discrepancies are fixed and logged in a hand-check section of the README.
+- **F2. `TEST_PLAN.md`.** A written plan only, no code, for dynamic checking: an executable oracle from `export_code`; grammar-directed and mutation-based input generation tagged by requirement row; Tier 1 in-process `EmbeddedChannel` with the decoder configured as ES does; Tier 2 real transport over a socket checking "4xx and close"; randomised TCP segmentation; comparator and discrepancy-log format; model-versus-real agreement criteria; seed inputs per requirement row; conversion of confirmed bugs to JUnit tests.
+- **F3. Final report.** `ASSUMED_FIXES.md` as the bug list, proof status, remaining gaps, and the upstreaming decision for the user (nothing is sent upstream without approval).
+
+## 7. Deliverables (all under `isabelle/http/`)
+
+`conformance/PLAN.md` (this file), `conformance/IMPLEMENTATION_NOTES.md`, `conformance/ASSUMED_FIXES.md`, `conformance/CONTRACTS.md`, `conformance/TEST_PLAN.md`; theories under `Impl/` (decoder, pipeline, proofs) and the spec extension (`Trace.thy`, response grammar); updated `ROOT`, `README.md`, `REQUIREMENTS.md`.
+
+## 8. Risks
+
+- A hand-built model of Java can diverge from the Java; mitigated by line-cited transcription, the Netty-test examples and the independent review (F1).
+- The streaming decoder: TCP segmentation must be universally quantified or shown irrelevant (C4).
+- Netty checks bytes with ad-hoc code while the spec is grammar-based; character-class lemmas will be needed.
+- ES may answer 4xx for syntax problems after the decoder (for example URI decoding); the C2 boundary must be stated against the REST-layer contract.
+- Proof-engine performance: keep proofs explicit and modular, check often, cancel looping steps.
