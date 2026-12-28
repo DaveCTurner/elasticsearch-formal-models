@@ -36,7 +36,7 @@ Conventions:
 | AF-15 | `100 Continue` for HTTP/1.0 and for requests without body; `Expect` not ignored for 1.0 | R9110-10.1.1-05, R9110-10.1.1-08 | other |
 | AF-16 | Transfer coding not understood before final `chunked` is accepted (no 501) | R9112-6.1-09, R9112-6.3-04 | other (SHOULD) |
 | AF-17 | Unknown method gives 405 instead of 501 | R9110-9.1-02, R9112-NK-04 | other (SHOULD) |
-| AF-18 | Size limits make the verdict depend on how the bytes are segmented | R9112-2.2-10, R9112-3-03, R9110-17.5-01 | **C1** (over-limit inputs) |
+| AF-18 | Size limits make the verdict depend on how the bytes are segmented (netty/netty#19194 fixes the CR-at-limit part; the skipLineChars part is moot under AF-20) | R9112-2.2-10, R9112-3-03, R9110-17.5-01 | **C1** (over-limit inputs) |
 | AF-19 | Control characters in obs-fold continuation lines are silently dropped | R9110-5.5-04, R9112-5.2-02 | **C1** |
 | AF-20 | Leading CR/LF before the request line is skipped (strict policy) | R9112-2.2-07, R9112-2.2-10 | strict-parser (C1 against `no_leniency`) |
 | AF-21 | Request line is not exactly `method SP target SP version`: bare CR, runs of white space, leading white space accepted (strict policy) | R9112-2.2-04, R9112-2.2-10 | strict-parser (C1 against `no_leniency`) |

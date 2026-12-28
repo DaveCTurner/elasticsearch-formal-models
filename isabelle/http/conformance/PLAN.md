@@ -116,7 +116,7 @@ Done (30 theories, `ROOT` checks with no errors):
 Remaining:
 
 - E1: widen the scope beyond delimited defects (bare LF, undelimited defects); body-phase rows (chunk size, trailers; need a K-EARLY strengthening and AF-02/AF-08); Host (AF-04); framing rows (AF-01, AF-07, AF-16); limits with 414/501 statuses (AF-05, AF-18).
-- E3: C2 and C3 for the machine (only generic lemmas now).
+- E3: C2 for the head is proved on the decoder for all segmentations (`Head_Completeness`, `es_head_accepted_for_all_segmentations`; premise `es_ok_stage_block`). Open: deriving that premise from RFC 9112 field syntax, the machine/trace-level C2 head theorem, C2 for the body, C3, T2 at machine level.
 - E4: request-side families beyond malformed input (Expect/100-continue, 413, 405 contract).
 - F1 (independent line-by-line review) and F3 (final report; nothing is sent upstream without approval).
 

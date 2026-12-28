@@ -15,8 +15,8 @@ text \<open>
   \<^item> Part 3 (loop): @{text es_header_loop_accepts_complete_head}: if every line is handled and the end of the block succeeds, the loop of @{verbatim \<open>readHeaders\<close>}
     consumes the head and hands over to the next state with the rest of the stream in the buffer.
 
-  Still open: the same for every cutting of the head (prefix invariant), the request-line stage on a prefix, the call loop of the decoder, deriving
-  @{text es_handles_ok} (Host, Content-Length, Transfer-Encoding at the end of the block) from the specification, and the single named hypotheses predicate.
+  Done in @{text Elasticsearch_Http_Head_Completeness}: the same for every cutting of the head (prefix invariant), the request-line stage on a prefix, the call loop of the decoder and the single
+  theorem @{text es_head_accepted_for_all_segmentations}. Still open: deriving @{text es_handles_ok} (Host, Content-Length, Transfer-Encoding at the end of the block) from the specification.
 \<close>
 
 section \<open>Part 1. The header parser on a head within its length budget\<close>
@@ -80,7 +80,7 @@ text \<open>
   @{text es_handles_ok}: the lines of the block, in order, are handled without failure by the line handler of @{verbatim \<open>readHeaders\<close>}
   (@{const netty_read_headers_handle_line_checked}) and the end of the block (@{const netty_read_headers_finish}: pending header, Host, Content-Length, Transfer-Encoding) succeeds.
   This is the one place where the framing rules of the specification (RFC 9112 \<section>6.3) and the Host rule (RFC 9112 \<section>3.2) enter the acceptance of a head;
-  @{text es_handles_ok_of_spec_lines} derives it from the specification's field lines for the line handler, and takes the end of the block as a premise.
+  deriving it from the specification's field lines is not yet done (the premise is carried by @{text es_ok_stage_block} in @{text Elasticsearch_Http_Head_Completeness}).
 \<close>
 
 primrec es_handles_ok :: \<open>netty_decoder_variant \<Rightarrow> netty_decoder_config \<Rightarrow> netty_decoder_state \<Rightarrow> int list list \<Rightarrow> bool\<close> where

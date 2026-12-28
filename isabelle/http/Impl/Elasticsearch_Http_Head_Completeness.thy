@@ -2,6 +2,22 @@ theory Elasticsearch_Http_Head_Completeness
   imports Elasticsearch_Http_Head_Acceptance Elasticsearch_Http_Head_Doom
 begin
 
+text \<open>
+  \<^bold>\<open>Overview.\<close> The head half of claim C2 on the decoder: a request head that the decoder accepts is accepted for \<^emph>\<open>every\<close> segmentation of the client's bytes, and nothing is emitted before the request.
+  The proof follows the structure of @{text Elasticsearch_Http_Head_Doom} (where the head is doomed) with an "ok" invariant in place of the doom invariant:
+
+  \<^enum> Sections 1\<endash>3: the header phase. The line handler keeps the message; @{text es_ok_header_inv} (the lines still to come are handled, within the header budget); one call of @{const netty_read_headers} on a prefix of
+    the stream waits or hands over the request.
+  \<^enum> Section 4: the handlers do not depend on the line parser (so that the invariant survives the reset of the line parser by the request-line stage).
+  \<^enum> Sections 5\<endash>6: the request-line stage on a prefix (@{text es_request_line_parser_on_prefix}, @{text es_ok_read_initial_on_prefix}): it waits, or falls through to the header phase with the invariant.
+  \<^enum> Section 7: the head phase over @{const netty_decode}, the loop of @{const netty_call_decode_loop} and the reads of @{const netty_channel_read_all}.
+  \<^enum> Section 8: @{text es_head_accepted_for_all_segmentations}, the head theorem.
+
+  \<^bold>\<open>What is assumed rather than derived.\<close> The single premise @{text es_ok_stage_block} says that the header lines are handled without failure and that the end of the block succeeds
+  (Host, Content-Length, Transfer-Encoding) for the message created from the request line, and that the block fits the AF-18 header budget. Deriving it from the field-line syntax of
+  RFC 9112 is not done: the agreement theorems of @{text Elasticsearch_Http_Head_Characterisation} give the direction needed for C1 (spec-violation implies rejection), not this converse.
+\<close>
+
 section \<open>1. The handlers keep a successful message\<close>
 
 text \<open>
@@ -445,6 +461,626 @@ next
   assume \<open>netty_read_headers variant config st = (st1, Netty_headers_incomplete)\<close> \<open>netty_ds_state st1 = netty_ds_state st\<close>
     \<open>10 \<notin> set (netty_ds_buffer st1)\<close> \<open>length (netty_ds_buffer st1) \<le> length (netty_ds_buffer st)\<close> \<open>es_ok_header_inv variant config st1 future remaining_lines tail\<close>
   then show ?thesis using assms(1) by (intro disjI2 exI[of _ st1] exI[of _ remaining_lines]) (simp add: netty_decode_def netty_decode_read_header_def)
+qed
+
+section \<open>4. The line handlers do not depend on the line parser\<close>
+
+text \<open>
+  The request-line stage changes the line parser (its size is reset), the buffer and the state, and nothing that the line handler of @{verbatim \<open>readHeaders\<close>} reads. The next lemmas are the
+  counterpart of @{text es_handles_ok_ignores_input} (which covers the buffer and the header parser) for the line parser; they say that @{const es_handles_ok} is the same for two states
+  that differ only in the line parser.
+\<close>
+
+definition es_with_line_parser :: \<open>netty_header_parser \<Rightarrow> netty_decoder_state \<Rightarrow> netty_decoder_state\<close> where
+  \<open>es_with_line_parser lp st = st\<lparr> netty_ds_line_parser := lp \<rparr>\<close>
+
+lemma es_add_pending_header_ignores_line_parser:
+  \<open>netty_add_pending_header (es_with_line_parser lp st) = es_map_st_result (es_with_line_parser lp) (netty_add_pending_header st)\<close>
+  by (cases \<open>netty_ds_name st\<close>)
+    (auto simp: netty_add_pending_header_def es_map_st_result_def es_with_line_parser_def netty_ds_set_headers_def netty_ds_headers_def split: netty_result.splits)
+
+lemma es_host_check_ignores_line_parser:
+  \<open>netty_check_host_header_assumed_fix_af_04 variant (es_with_line_parser lp st) = es_map_st_result (es_with_line_parser lp) (netty_check_host_header_assumed_fix_af_04 variant st)\<close>
+  by (auto simp: netty_check_host_header_assumed_fix_af_04_def es_map_st_result_def es_with_line_parser_def Let_def split: option.splits)
+
+lemma es_content_length_step_ignores_line_parser:
+  \<open>netty_read_headers_content_length variant config (es_with_line_parser lp st) = es_map_st_result (es_with_line_parser lp) (netty_read_headers_content_length variant config st)\<close>
+  by (auto simp: netty_read_headers_content_length_def es_map_st_result_def es_with_line_parser_def netty_ds_set_headers_def netty_ds_headers_def Let_def
+      split: option.splits netty_result.splits)
+
+lemma es_chunked_with_content_length_ignores_line_parser:
+  \<open>netty_handle_transfer_encoding_chunked_with_content_length config (es_with_line_parser lp st) =
+    es_map_st_result (es_with_line_parser lp) (netty_handle_transfer_encoding_chunked_with_content_length config st)\<close>
+  by (auto simp: netty_handle_transfer_encoding_chunked_with_content_length_def es_map_st_result_def es_with_line_parser_def netty_ds_set_headers_def netty_ds_headers_def
+      netty_clear_content_length_def Let_def split: option.splits)
+
+lemma es_transfer_encoding_step_ignores_line_parser:
+  \<open>netty_read_headers_transfer_encoding variant config (es_with_line_parser lp st) = es_map_st_result (es_with_line_parser lp) (netty_read_headers_transfer_encoding variant config st)\<close>
+proof -
+  have *: \<open>netty_ds_headers (es_with_line_parser lp st) = netty_ds_headers st\<close> \<open>netty_ds_message (es_with_line_parser lp st) = netty_ds_message st\<close>
+    \<open>netty_ds_content_length (es_with_line_parser lp st) = netty_ds_content_length st\<close> by (simp_all add: es_with_line_parser_def netty_ds_headers_def)
+  have upd: \<open>es_with_line_parser lp (st\<lparr> netty_ds_chunked := c \<rparr>) = (es_with_line_parser lp st)\<lparr> netty_ds_chunked := c \<rparr>\<close>
+    \<open>es_with_line_parser lp (st\<lparr> netty_ds_state := d \<rparr>) = (es_with_line_parser lp st)\<lparr> netty_ds_state := d \<rparr>\<close> for c d
+    by (simp_all add: es_with_line_parser_def)
+  show ?thesis
+    unfolding netty_read_headers_transfer_encoding_def Let_def *
+    by (auto simp: es_map_st_result_def netty_st_bind_def upd[symmetric] es_chunked_with_content_length_ignores_line_parser
+        split: if_splits netty_result.splits netty_st_result.splits)
+       (simp_all add: es_with_line_parser_def)
+qed
+
+lemma es_bind_ignores_line_parser:
+  assumes \<open>\<And>s. f (es_with_line_parser lp s) = es_map_st_result (es_with_line_parser lp) (f s)\<close>
+  shows \<open>netty_st_bind (es_map_st_result (es_with_line_parser lp) r) f = es_map_st_result (es_with_line_parser lp) (netty_st_bind r f)\<close>
+  by (cases r) (simp_all add: es_map_st_result_def netty_st_bind_def assms)
+
+lemma es_finish_ignores_line_parser:
+  \<open>netty_read_headers_finish variant config (es_with_line_parser lp st) = es_map_st_result (es_with_line_parser lp) (netty_read_headers_finish variant config st)\<close>
+proof -
+  have clear: \<open>(es_with_line_parser lp s)\<lparr> netty_ds_name := None, netty_ds_value := [] \<rparr> = es_with_line_parser lp (s\<lparr> netty_ds_name := None, netty_ds_value := [] \<rparr>)\<close> for s
+    by (simp add: es_with_line_parser_def)
+  show ?thesis
+    unfolding netty_read_headers_finish_def es_add_pending_header_ignores_line_parser
+    apply (rule es_bind_ignores_line_parser)
+    apply (simp only: clear)
+    apply (subst es_host_check_ignores_line_parser)
+    apply (rule es_bind_ignores_line_parser)
+    apply (subst es_content_length_step_ignores_line_parser)
+    apply (rule es_bind_ignores_line_parser)
+    apply (rule es_transfer_encoding_step_ignores_line_parser)
+    done
+qed
+
+lemma es_handle_line_ignores_line_parser:
+  \<open>netty_read_headers_handle_line (es_with_line_parser lp st) line = es_map_st_result (es_with_line_parser lp) (netty_read_headers_handle_line st line)\<close>
+proof -
+  have name: \<open>netty_ds_name (es_with_line_parser lp st) = netty_ds_name st\<close> \<open>netty_ds_value (es_with_line_parser lp st) = netty_ds_value st\<close>
+    by (simp_all add: es_with_line_parser_def)
+  have upd: \<open>(es_with_line_parser lp s)\<lparr> netty_ds_name := n, netty_ds_value := v \<rparr> = es_with_line_parser lp (s\<lparr> netty_ds_name := n, netty_ds_value := v \<rparr>)\<close>
+    \<open>(es_with_line_parser lp s)\<lparr> netty_ds_value := v \<rparr> = es_with_line_parser lp (s\<lparr> netty_ds_value := v \<rparr>)\<close> for s n v
+    by (simp_all add: es_with_line_parser_def)
+  show ?thesis
+    unfolding netty_read_headers_handle_line_def name es_add_pending_header_ignores_line_parser
+    apply (cases \<open>netty_is_continuation_line (netty_ds_name st \<noteq> None) (hd line)\<close>)
+     apply (simp add: es_map_st_result_def upd)
+    apply (simp only: if_False)
+    apply (rule es_bind_ignores_line_parser)
+    apply (simp add: es_map_st_result_def es_with_line_parser_def split: netty_result.splits prod.splits)
+    done
+qed
+
+lemma es_handle_line_checked_ignores_line_parser:
+  \<open>netty_read_headers_handle_line_checked variant (es_with_line_parser lp st) line = es_map_st_result (es_with_line_parser lp) (netty_read_headers_handle_line_checked variant st line)\<close>
+proof -
+  have nm: \<open>netty_ds_name (es_with_line_parser lp st) = netty_ds_name st\<close> by (simp add: es_with_line_parser_def)
+  show ?thesis
+  proof (cases \<open>netty_fix_obs_fold variant \<and> netty_is_continuation_line (netty_ds_name st \<noteq> None) (hd line)\<close>)
+    case True
+    then show ?thesis by (simp add: netty_read_headers_handle_line_checked_def es_map_st_result_def nm)
+  next
+    case False
+    have False': \<open>\<not> (netty_fix_obs_fold variant \<and> netty_is_continuation_line (netty_ds_name (es_with_line_parser lp st) \<noteq> None) (hd line))\<close>
+      using False nm by simp
+    show ?thesis
+      unfolding netty_read_headers_handle_line_checked_def if_not_P[OF False] if_not_P[OF False']
+      by (rule es_handle_line_ignores_line_parser)
+  qed
+qed
+
+lemma es_handles_ok_ignores_line_parser:
+  \<open>es_handles_ok variant config (es_with_line_parser lp st) lines = es_handles_ok variant config st lines\<close>
+proof (induction lines arbitrary: st)
+  case Nil
+  show ?case by (cases \<open>netty_read_headers_finish variant config st\<close>) (simp_all add: es_finish_ignores_line_parser es_map_st_result_def)
+next
+  case (Cons line lines)
+  show ?case
+  proof (cases \<open>netty_read_headers_handle_line_checked variant st line\<close>)
+    case (Netty_st_ok st1)
+    then show ?thesis using Cons.IH[of st1] by (simp add: es_handle_line_checked_ignores_line_parser es_map_st_result_def)
+  next
+    case (Netty_st_fails st1 e)
+    then show ?thesis by (simp add: es_handle_line_checked_ignores_line_parser es_map_st_result_def)
+  qed
+qed
+
+section \<open>5. The request-line stage on a prefix of a request line that the stage accepts\<close>
+
+text \<open>
+  \<^bold>\<open>The line parser does not throw.\<close> Request line parsing (@{const netty_line_parser_parse}) can fail for three reasons: the first byte is a control character (the strict check of
+  @{verbatim \<open>skipLineChars\<close>}, HttpObjectDecoder.java:1403-1407), a LF is found and the line is longer than @{verbatim \<open>maxLength\<close>} (HttpObjectDecoder.java:1352-1357), or no LF has arrived and more
+  than @{verbatim \<open>maxLength\<close>} bytes are waiting (1332-1338, with the AF-18 exception for a trailing CR). A request line that starts with a token character and fits does none of the three, whatever the
+  cutting. The decoder state in the buffer is a prefix of @{text \<open>line CR LF rest\<close>}: either it has no LF (the parser waits) or it holds the whole line (the parser returns it).
+\<close>
+
+lemma es_line_parser_parse_passes_first_byte:
+  assumes \<open>buffer \<noteq> []\<close> \<open>hd buffer \<noteq> 13\<close> \<open>hd buffer \<noteq> 10\<close> \<open>\<not> netty_character_is_iso_control (hd buffer mod 256)\<close> \<open>0 < netty_hp_max_length parser\<close>
+  shows \<open>netty_lpr_parse (netty_line_parser_parse parser skipping buffer (Some strict_exception)) =
+      netty_header_parser_parse netty_line_parser_new_exception (netty_header_parser_reset parser) buffer (Some strict_exception) \<and>
+    \<not> netty_lpr_skipping (netty_line_parser_parse parser skipping buffer (Some strict_exception))\<close>
+proof -
+  obtain first_byte later where buffer: \<open>buffer = first_byte # later\<close> using assms(1) by (cases buffer) auto
+  show ?thesis
+  proof (cases skipping)
+    case False
+    with buffer show ?thesis by (simp add: netty_line_parser_parse_def Let_def)
+  next
+    case True
+    have first: \<open>netty_for_each_byte netty_find_non_crlf (first_byte # later) (min (netty_hp_max_length parser) (length (first_byte # later))) = Some 0\<close>
+      using assms buffer by (intro es_for_each_byte_first_non_crlf) auto
+    have not_control: \<open>\<not> netty_character_is_iso_control (first_byte mod 256)\<close> using assms(4) buffer by simp
+    with first buffer True show ?thesis by (simp add: netty_line_parser_parse_def netty_line_parser_skip_line_chars_def Let_def netty_header_parser_reset_def)
+  qed
+qed
+
+lemma es_header_parser_parse_keeps_limits:
+  \<open>netty_hp_max_length (netty_pr_parser (netty_header_parser_parse new_exception parser buffer strict_crlf_check)) = netty_hp_max_length parser \<and>
+   netty_hp_cr_at_limit_waits (netty_pr_parser (netty_header_parser_parse new_exception parser buffer strict_crlf_check)) = netty_hp_cr_at_limit_waits parser\<close>
+  by (auto simp: netty_header_parser_parse_def Let_def split: option.splits netty_result.splits if_splits)
+
+lemma es_header_parser_parse_waits:
+  assumes \<open>10 \<notin> set buffer\<close>
+    \<open>length buffer \<le> netty_hp_max_length parser - netty_hp_size parser \<or>
+      (netty_hp_cr_at_limit_waits parser \<and> length buffer = netty_hp_max_length parser - netty_hp_size parser + 1 \<and> last buffer = 13)\<close>
+  shows \<open>netty_pr_outcome (netty_header_parser_parse new_exception parser buffer strict_crlf_check) = Netty_parse_incomplete \<and>
+    netty_pr_remaining (netty_header_parser_parse new_exception parser buffer strict_crlf_check) = buffer \<and>
+    netty_pr_parser (netty_header_parser_parse new_exception parser buffer strict_crlf_check) = parser\<close>
+proof -
+  have none: \<open>netty_buffer_index_of buffer 0 to_index 10 = None\<close> for to_index
+    using assms(1) by (auto simp: netty_buffer_index_of_def netty_first_index_def dest: in_set_takeD)
+  from assms(2) show ?thesis
+  proof
+    assume \<open>length buffer \<le> netty_hp_max_length parser - netty_hp_size parser\<close>
+    then show ?thesis using none by (simp add: netty_header_parser_parse_def Let_def)
+  next
+    assume at_limit: \<open>netty_hp_cr_at_limit_waits parser \<and> length buffer = netty_hp_max_length parser - netty_hp_size parser + 1 \<and> last buffer = 13\<close>
+    then have ne: \<open>buffer \<noteq> []\<close> by (cases buffer) auto
+    have \<open>buffer ! (netty_hp_max_length parser - netty_hp_size parser) = 13\<close> using last_conv_nth[OF ne] at_limit by simp
+    then show ?thesis using none at_limit by (simp add: netty_header_parser_parse_def Let_def)
+  qed
+qed
+
+lemma es_request_line_parser_on_prefix:
+  assumes \<open>buffer @ future = line @ 13 # 10 # rest\<close> \<open>buffer \<noteq> []\<close> \<open>line \<noteq> []\<close> \<open>hd line \<noteq> 13\<close> \<open>hd line \<noteq> 10\<close> \<open>10 \<notin> set line\<close>
+    \<open>\<not> netty_character_is_iso_control (hd line mod 256)\<close> \<open>length line + (if netty_hp_cr_at_limit_waits parser then 0 else 1) \<le> netty_hp_max_length parser\<close>
+    \<open>P = netty_lpr_parse (netty_line_parser_parse parser skipping buffer (Some strict_exception))\<close>
+  shows \<open>(netty_pr_outcome P = Netty_parse_incomplete \<and> netty_pr_remaining P = buffer \<and> 10 \<notin> set buffer) \<or>
+    (\<exists>buffer_rest. buffer = line @ 13 # 10 # buffer_rest \<and> buffer_rest @ future = rest \<and> netty_pr_outcome P = Netty_parse_line line \<and> netty_pr_remaining P = buffer_rest)\<close>
+    \<open>netty_hp_max_length (netty_pr_parser P) = netty_hp_max_length parser\<close> \<open>netty_hp_cr_at_limit_waits (netty_pr_parser P) = netty_hp_cr_at_limit_waits parser\<close>
+    \<open>\<not> netty_lpr_skipping (netty_line_parser_parse parser skipping buffer (Some strict_exception))\<close>
+proof -
+  have first: \<open>hd buffer = hd line\<close> using assms(1,2,3) by (cases buffer; cases line) auto
+  have max_pos: \<open>0 < netty_hp_max_length parser\<close> using assms(3,8) by (cases line) auto
+  note pass = es_line_parser_parse_passes_first_byte[where parser = parser and skipping = skipping and strict_exception = strict_exception and buffer = buffer, OF assms(2) _ _ _ max_pos]
+  have pass': \<open>P = netty_header_parser_parse netty_line_parser_new_exception (netty_header_parser_reset parser) buffer (Some strict_exception)\<close>
+    and not_skipping: \<open>\<not> netty_lpr_skipping (netty_line_parser_parse parser skipping buffer (Some strict_exception))\<close>
+    using pass first assms(4,5,7,9) by simp_all
+  show \<open>\<not> netty_lpr_skipping (netty_line_parser_parse parser skipping buffer (Some strict_exception))\<close> by (rule not_skipping)
+  show \<open>netty_hp_max_length (netty_pr_parser P) = netty_hp_max_length parser\<close> \<open>netty_hp_cr_at_limit_waits (netty_pr_parser P) = netty_hp_cr_at_limit_waits parser\<close>
+    using es_header_parser_parse_keeps_limits[of netty_line_parser_new_exception \<open>netty_header_parser_reset parser\<close> buffer \<open>Some strict_exception\<close>]
+    by (simp_all add: pass' netty_header_parser_reset_def)
+  let ?reset = \<open>netty_header_parser_reset parser\<close>
+  have reset: \<open>netty_hp_size ?reset = 0\<close> \<open>netty_hp_max_length ?reset = netty_hp_max_length parser\<close> \<open>netty_hp_cr_at_limit_waits ?reset = netty_hp_cr_at_limit_waits parser\<close>
+    by (simp_all add: netty_header_parser_reset_def)
+  from es_prefix_of_line[OF assms(6,1)]
+  show \<open>(netty_pr_outcome P = Netty_parse_incomplete \<and> netty_pr_remaining P = buffer \<and> 10 \<notin> set buffer) \<or>
+    (\<exists>buffer_rest. buffer = line @ 13 # 10 # buffer_rest \<and> buffer_rest @ future = rest \<and> netty_pr_outcome P = Netty_parse_line line \<and> netty_pr_remaining P = buffer_rest)\<close>
+  proof (elim disjE)
+    assume no_lf: \<open>10 \<notin> set buffer\<close>
+    have len: \<open>length buffer \<le> length line + 1\<close> by (rule es_lf_free_prefix_length[OF assms(1) no_lf])
+    have cond: \<open>length buffer \<le> netty_hp_max_length ?reset - netty_hp_size ?reset \<or>
+      (netty_hp_cr_at_limit_waits ?reset \<and> length buffer = netty_hp_max_length ?reset - netty_hp_size ?reset + 1 \<and> last buffer = 13)\<close>
+    proof (cases \<open>length buffer \<le> netty_hp_max_length parser\<close>)
+      case True
+      then show ?thesis using reset by simp
+    next
+      case False
+      with len assms(8) have flag: \<open>netty_hp_cr_at_limit_waits parser\<close> by (cases \<open>netty_hp_cr_at_limit_waits parser\<close>) auto
+      with False len assms(8) have lens: \<open>length buffer = length line + 1\<close> \<open>length line = netty_hp_max_length parser\<close> by auto
+      have \<open>buffer = take (length line + 1) (buffer @ future)\<close> using lens(1) by simp
+      also have \<open>\<dots> = line @ [13]\<close> using assms(1) by simp
+      finally have \<open>buffer = line @ [13]\<close> .
+      then show ?thesis using reset flag lens by simp
+    qed
+    from es_header_parser_parse_waits[OF no_lf cond, of netty_line_parser_new_exception \<open>Some strict_exception\<close>]
+    show ?thesis unfolding pass' using no_lf by (intro disjI1) simp
+  next
+    assume \<open>\<exists>prefix_rest. buffer = line @ 13 # 10 # prefix_rest \<and> prefix_rest @ future = rest\<close>
+    then obtain buffer_rest where buffer: \<open>buffer = line @ 13 # 10 # buffer_rest\<close> and rest: \<open>buffer_rest @ future = rest\<close> by blast
+    have fits: \<open>length line \<le> netty_hp_max_length ?reset - netty_hp_size ?reset\<close> using assms(8) reset by simp
+    from es_header_parser_parse_crlf_line_exact[OF assms(6) fits, of netty_line_parser_new_exception buffer_rest \<open>Some strict_exception\<close>]
+      es_header_parser_parse_crlf_line[OF assms(6), of netty_line_parser_new_exception ?reset buffer_rest \<open>Some strict_exception\<close>]
+    show ?thesis unfolding pass' buffer using rest by (intro disjI2 exI[of _ buffer_rest]) auto
+  qed
+qed
+
+section \<open>6. The request-line stage in the head phase\<close>
+
+text \<open>
+  \<^bold>\<open>The phase.\<close> @{text es_ok_initial_phase}: the decoder is reading the request line (state @{const Netty_skip_initial_line_chars} or @{const Netty_read_initial}, no message), the stream that has
+  not been consumed is the request line, CRLF, the header block and its empty line, and the tail; the request line is acceptable to the stage (@{text es_ok_request_line}) and the block
+  is acceptable to the line handler for the message that the stage creates from that line (@{text es_ok_stage_block}). It is the "good head" counterpart of the doomed-head initial phase of @{text Elasticsearch_Http_Head_Doom}.
+
+  \<^bold>\<open>The request line.\<close> @{text es_ok_request_line} is the conjunction of what keeps the line parser from throwing (a first byte that is neither CR, LF nor a control character, no LF in the line, the
+  line fits in @{const netty_hp_max_length} of the line parser, with the AF-18 slack for a CR at the limit) and what makes the stage accept the line (not @{const es_hd_bad_request_line}:
+  the shape of AF-21, @{const netty_split_initial_line} and @{const netty_request_decoder_create_message} succeed).
+\<close>
+
+definition es_ok_request_line :: \<open>netty_decoder_variant \<Rightarrow> netty_header_parser \<Rightarrow> int list \<Rightarrow> bool\<close> where
+  \<open>es_ok_request_line variant lp line =
+    (line \<noteq> [] \<and> hd line \<noteq> 13 \<and> hd line \<noteq> 10 \<and> 10 \<notin> set line \<and> \<not> netty_character_is_iso_control (hd line mod 256) \<and>
+     length line + (if netty_hp_cr_at_limit_waits lp then 0 else 1) \<le> netty_hp_max_length lp \<and> \<not> es_hd_bad_request_line variant line)\<close>
+
+definition es_head_template :: \<open>netty_decoder_state \<Rightarrow> netty_request_line \<Rightarrow> netty_decoder_state\<close> where
+  \<open>es_head_template st parsed_line = st\<lparr> netty_ds_message := Some (netty_new_request parsed_line), netty_ds_state := Netty_read_header \<rparr>\<close>
+
+definition es_ok_stage_block ::
+  \<open>netty_decoder_variant \<Rightarrow> netty_decoder_config \<Rightarrow> netty_decoder_state \<Rightarrow> int list \<Rightarrow> int list list \<Rightarrow> bool\<close> where
+  \<open>es_ok_stage_block variant config st line block =
+    (\<forall>initial_line parsed_line.
+       netty_split_initial_line netty_is_decoding_request line = Netty_returns initial_line \<longrightarrow>
+       netty_request_decoder_create_message variant initial_line = Netty_returns parsed_line \<longrightarrow>
+       es_handles_ok variant config (es_head_template st parsed_line) block \<and> es_header_budget_ok (es_head_template st parsed_line) block)\<close>
+
+definition es_ok_initial_phase ::
+  \<open>netty_decoder_variant \<Rightarrow> netty_decoder_config \<Rightarrow> netty_decoder_state \<Rightarrow> int list \<Rightarrow> int list \<Rightarrow> int list list \<Rightarrow> int list \<Rightarrow> bool\<close> where
+  \<open>es_ok_initial_phase variant config st future line block tail =
+    ((netty_ds_state st = Netty_skip_initial_line_chars \<or> netty_ds_state st = Netty_read_initial) \<and> netty_ds_message st = None \<and>
+     netty_ds_buffer st @ future = line @ 13 # 10 # (es_encode_header_lines block @ 13 # 10 # tail) \<and>
+     es_ok_request_line variant (netty_ds_line_parser st) line \<and>
+     (\<forall>header_line \<in> set block. header_line \<noteq> [] \<and> 10 \<notin> set header_line) \<and> es_ok_stage_block variant config st line block)\<close>
+
+lemma es_ok_stage_block_ignores_buffer_and_line_parser:
+  fixes st :: netty_decoder_state
+  shows \<open>es_ok_stage_block variant config (st\<lparr> netty_ds_buffer := b, netty_ds_line_parser := lp, netty_ds_state := s \<rparr>) line block = es_ok_stage_block variant config st line block\<close>
+proof -
+  have template: \<open>es_head_template (st\<lparr> netty_ds_buffer := b, netty_ds_line_parser := lp, netty_ds_state := s \<rparr>) parsed_line =
+    es_with_input b (netty_ds_header_parser st) (es_with_line_parser lp (es_head_template st parsed_line))\<close> for parsed_line
+    by (simp add: es_head_template_def es_with_input_def es_with_line_parser_def)
+  have budget: \<open>es_header_budget_ok (es_with_input b (netty_ds_header_parser st) (es_with_line_parser lp (es_head_template st parsed_line))) block = es_header_budget_ok (es_head_template st parsed_line) block\<close>
+    for parsed_line by (simp add: es_header_budget_ok_def es_with_input_def es_with_line_parser_def es_head_template_def)
+  show ?thesis
+    unfolding es_ok_stage_block_def template budget es_handles_ok_ignores_input es_handles_ok_ignores_line_parser ..
+qed
+
+lemma es_ok_initial_phase_after_wait:
+  fixes st :: netty_decoder_state
+  assumes \<open>es_ok_initial_phase variant config st future line block tail\<close> \<open>s = Netty_skip_initial_line_chars \<or> s = Netty_read_initial\<close>
+    \<open>netty_hp_max_length lp = netty_hp_max_length (netty_ds_line_parser st)\<close> \<open>netty_hp_cr_at_limit_waits lp = netty_hp_cr_at_limit_waits (netty_ds_line_parser st)\<close>
+  shows \<open>es_ok_initial_phase variant config (st\<lparr> netty_ds_line_parser := lp, netty_ds_state := s \<rparr>) future line block tail\<close>
+proof -
+  have block: \<open>es_ok_stage_block variant config (st\<lparr> netty_ds_line_parser := lp, netty_ds_state := s \<rparr>) line block = es_ok_stage_block variant config st line block\<close>
+    using es_ok_stage_block_ignores_buffer_and_line_parser[where st = st and b = \<open>netty_ds_buffer st\<close> and lp = lp and s = s and variant = variant and config = config and line = line and block = block]
+    by simp
+  show ?thesis
+    using assms block by (simp add: es_ok_initial_phase_def es_ok_request_line_def)
+qed
+
+lemma es_ok_header_inv_of_template:
+  assumes \<open>es_ok_stage_block variant config st line block\<close>
+    \<open>netty_split_initial_line netty_is_decoding_request line = Netty_returns initial_line\<close> \<open>netty_request_decoder_create_message variant initial_line = Netty_returns parsed_line\<close>
+    \<open>b @ future = es_encode_header_lines block @ 13 # 10 # tail\<close> \<open>\<forall>header_line \<in> set block. header_line \<noteq> [] \<and> 10 \<notin> set header_line\<close>
+  shows \<open>es_ok_header_inv variant config ((es_head_template st parsed_line)\<lparr> netty_ds_buffer := b, netty_ds_line_parser := lp \<rparr>) future block tail\<close>
+proof -
+  from assms(1,2,3) have ok: \<open>es_handles_ok variant config (es_head_template st parsed_line) block\<close> \<open>es_header_budget_ok (es_head_template st parsed_line) block\<close>
+    by (auto simp: es_ok_stage_block_def)
+  have same: \<open>(es_head_template st parsed_line)\<lparr> netty_ds_buffer := b, netty_ds_line_parser := lp \<rparr> =
+    es_with_input b (netty_ds_header_parser st) (es_with_line_parser lp (es_head_template st parsed_line))\<close>
+    by (simp add: es_head_template_def es_with_input_def es_with_line_parser_def)
+  have handles: \<open>es_handles_ok variant config ((es_head_template st parsed_line)\<lparr> netty_ds_buffer := b, netty_ds_line_parser := lp \<rparr>) block\<close>
+    by (subst same, subst es_handles_ok_ignores_input, subst es_handles_ok_ignores_line_parser, rule ok(1))
+  have budget: \<open>es_header_budget_ok ((es_head_template st parsed_line)\<lparr> netty_ds_buffer := b, netty_ds_line_parser := lp \<rparr>) block\<close>
+    using ok(2) by (simp add: es_header_budget_ok_def es_head_template_def)
+  have message: \<open>es_message_ok ((es_head_template st parsed_line)\<lparr> netty_ds_buffer := b, netty_ds_line_parser := lp \<rparr>)\<close>
+    by (simp add: es_message_ok_def es_message_head_def es_head_template_def netty_new_request_def)
+  show ?thesis
+    using handles budget message assms(4,5) by (simp add: es_ok_header_inv_def)
+qed
+
+lemma es_ok_request_line_stage_succeeds:
+  assumes \<open>es_ok_request_line variant lp line\<close>
+  obtains initial_line parsed_line where \<open>netty_split_initial_line netty_is_decoding_request line = Netty_returns initial_line\<close>
+    \<open>netty_request_decoder_create_message variant initial_line = Netty_returns parsed_line\<close>
+    \<open>\<not> (netty_fix_request_line_separators variant \<and> \<not> netty_strict_request_line_shape_assumed_fix_af_21 line)\<close>
+proof -
+  have not_bad: \<open>\<not> es_hd_bad_request_line variant line\<close> using assms by (simp add: es_ok_request_line_def)
+  then have shape: \<open>\<not> (netty_fix_request_line_separators variant \<and> \<not> netty_strict_request_line_shape_assumed_fix_af_21 line)\<close> by (simp add: es_hd_bad_request_line_def)
+  show ?thesis
+  proof (cases \<open>netty_split_initial_line netty_is_decoding_request line\<close>)
+    case (Netty_throws exception)
+    with not_bad show ?thesis by (simp add: es_hd_bad_request_line_def es_bad_request_line_def)
+  next
+    case (Netty_returns initial_line)
+    show ?thesis
+    proof (cases \<open>netty_request_decoder_create_message variant initial_line\<close>)
+      case (Netty_throws exception)
+      with not_bad Netty_returns show ?thesis by (simp add: es_hd_bad_request_line_def es_bad_request_line_def)
+    next
+      case (Netty_returns parsed_line)
+      from that[OF \<open>netty_split_initial_line netty_is_decoding_request line = Netty_returns initial_line\<close> Netty_returns shape]
+      show ?thesis .
+    qed
+  qed
+qed
+
+text \<open>
+  \<^bold>\<open>One call of the stage.\<close> For a state in the phase the stage never fails: it waits (the buffer has no LF, the phase is kept), or it falls through to the header phase with the
+  invariant of Section 2 for the block. In the second case the buffer is what follows the request line.
+\<close>
+
+lemma es_ok_read_initial_on_prefix:
+  assumes \<open>es_ok_initial_phase variant config st future line block tail\<close> \<open>netty_default_strict_crlf_check config = Some strict_exception\<close>
+  shows \<open>(\<exists>st1. netty_decode_read_initial variant config st = Netty_decode_done st1 [] \<and> es_ok_initial_phase variant config st1 future line block tail \<and>
+      10 \<notin> set (netty_ds_buffer st1) \<and> length (netty_ds_buffer st1) \<le> length (netty_ds_buffer st)) \<or>
+    (\<exists>st1. netty_decode_read_initial variant config st = Netty_decode_falls_through st1 [] \<and> length (netty_ds_buffer st1) \<le> length (netty_ds_buffer st) \<and>
+      netty_ds_state st1 = Netty_read_header \<and> es_ok_header_inv variant config st1 future block tail)\<close>
+proof -
+  from assms(1) have state: \<open>netty_ds_state st = Netty_skip_initial_line_chars \<or> netty_ds_state st = Netty_read_initial\<close> and message: \<open>netty_ds_message st = None\<close>
+    and stream: \<open>netty_ds_buffer st @ future = line @ 13 # 10 # (es_encode_header_lines block @ 13 # 10 # tail)\<close>
+    and ok_line: \<open>es_ok_request_line variant (netty_ds_line_parser st) line\<close> and block_facts: \<open>\<forall>header_line \<in> set block. header_line \<noteq> [] \<and> 10 \<notin> set header_line\<close>
+    and stage_block: \<open>es_ok_stage_block variant config st line block\<close>
+    by (simp_all add: es_ok_initial_phase_def)
+  from ok_line have line: \<open>line \<noteq> []\<close> \<open>hd line \<noteq> 13\<close> \<open>hd line \<noteq> 10\<close> \<open>10 \<notin> set line\<close> \<open>\<not> netty_character_is_iso_control (hd line mod 256)\<close>
+    and fits: \<open>length line + (if netty_hp_cr_at_limit_waits (netty_ds_line_parser st) then 0 else 1) \<le> netty_hp_max_length (netty_ds_line_parser st)\<close>
+    by (simp_all add: es_ok_request_line_def)
+  show ?thesis
+  proof (cases \<open>netty_ds_buffer st = []\<close>)
+    case True
+    have decoded: \<open>netty_decode_read_initial variant config st = Netty_decode_done (st\<lparr> netty_ds_line_parser := netty_header_parser_reset (netty_ds_line_parser st) \<rparr>) []\<close>
+      using True by (simp add: netty_decode_read_initial_def netty_leading_crlf_rejected_assumed_fix_af_20_def netty_line_parser_parse_def Let_def)
+    have \<open>es_ok_initial_phase variant config (st\<lparr> netty_ds_line_parser := netty_header_parser_reset (netty_ds_line_parser st), netty_ds_state := netty_ds_state st \<rparr>) future line block tail\<close>
+      using es_ok_initial_phase_after_wait[OF assms(1) state, of \<open>netty_header_parser_reset (netty_ds_line_parser st)\<close>] by (simp add: netty_header_parser_reset_def)
+    then show ?thesis using decoded True by (intro disjI1 exI[of _ \<open>st\<lparr> netty_ds_line_parser := netty_header_parser_reset (netty_ds_line_parser st) \<rparr>\<close>]) simp
+  next
+    case False
+    have not_af20: \<open>\<not> netty_leading_crlf_rejected_assumed_fix_af_20 variant st\<close>
+      using stream False line by (cases \<open>netty_ds_buffer st\<close>; cases line) (auto simp: netty_leading_crlf_rejected_assumed_fix_af_20_def)
+    let ?skipping = \<open>netty_ds_state st = Netty_skip_initial_line_chars\<close>
+    let ?P = \<open>netty_lpr_parse (netty_line_parser_parse (netty_ds_line_parser st) ?skipping (netty_ds_buffer st) (Some strict_exception))\<close>
+    note parsed = es_request_line_parser_on_prefix[where parser = \<open>netty_ds_line_parser st\<close> and skipping = \<open>?skipping\<close> and strict_exception = strict_exception and P = \<open>?P\<close>,
+      OF stream False line(1-4) line(5) fits refl]
+    note not_skipping = parsed(4)
+    have new_state: \<open>(if ?skipping \<and> \<not> netty_lpr_skipping (netty_line_parser_parse (netty_ds_line_parser st) ?skipping (netty_ds_buffer st) (Some strict_exception))
+        then Netty_read_initial else netty_ds_state st) = Netty_read_initial\<close>
+      using state not_skipping by auto
+    note keeps = parsed(2,3)
+    from parsed(1)
+    show ?thesis
+    proof (elim disjE exE conjE)
+      assume waits: \<open>netty_pr_outcome ?P = Netty_parse_incomplete\<close> \<open>netty_pr_remaining ?P = netty_ds_buffer st\<close> \<open>10 \<notin> set (netty_ds_buffer st)\<close>
+      have decoded: \<open>netty_decode_read_initial variant config st =
+          Netty_decode_done (st\<lparr> netty_ds_line_parser := netty_pr_parser ?P, netty_ds_state := Netty_read_initial \<rparr>) []\<close>
+        using waits(1,2) not_af20 new_state assms(2) by (simp add: netty_decode_read_initial_def Let_def)
+      have \<open>es_ok_initial_phase variant config (st\<lparr> netty_ds_line_parser := netty_pr_parser ?P, netty_ds_state := Netty_read_initial \<rparr>) future line block tail\<close>
+        using es_ok_initial_phase_after_wait[OF assms(1), of Netty_read_initial \<open>netty_pr_parser ?P\<close>] keeps by simp
+      then show ?thesis using decoded waits(3) by (intro disjI1 exI[of _ \<open>st\<lparr> netty_ds_line_parser := netty_pr_parser ?P, netty_ds_state := Netty_read_initial \<rparr>\<close>]) simp
+    next
+      fix buffer_rest
+      assume buffer_eq: \<open>netty_ds_buffer st = line @ 13 # 10 # buffer_rest\<close> and rest_eq: \<open>buffer_rest @ future = es_encode_header_lines block @ 13 # 10 # tail\<close>
+        and complete: \<open>netty_pr_outcome ?P = Netty_parse_line line\<close> \<open>netty_pr_remaining ?P = buffer_rest\<close>
+      from es_ok_request_line_stage_succeeds[OF ok_line]
+      obtain initial_line parsed_line where split: \<open>netty_split_initial_line netty_is_decoding_request line = Netty_returns initial_line\<close>
+        and created: \<open>netty_request_decoder_create_message variant initial_line = Netty_returns parsed_line\<close>
+        and shape: \<open>\<not> (netty_fix_request_line_separators variant \<and> \<not> netty_strict_request_line_shape_assumed_fix_af_21 line)\<close> .
+      have shape_if: \<open>\<And>A B :: netty_decode_outcome. (if netty_fix_request_line_separators variant \<and> \<not> netty_strict_request_line_shape_assumed_fix_af_21 line then A else B) = B\<close>
+        by (rule if_not_P) (rule shape)
+      have decoded: \<open>netty_decode_read_initial variant config st = Netty_decode_falls_through
+          ((es_head_template st parsed_line)\<lparr> netty_ds_buffer := buffer_rest, netty_ds_line_parser := netty_pr_parser ?P \<rparr>) []\<close>
+        using complete not_af20 new_state assms(2) shape_if split created
+        by (simp add: netty_decode_read_initial_def Let_def es_head_template_def)
+      have inv: \<open>es_ok_header_inv variant config ((es_head_template st parsed_line)\<lparr> netty_ds_buffer := buffer_rest, netty_ds_line_parser := netty_pr_parser ?P \<rparr>) future block tail\<close>
+        by (rule es_ok_header_inv_of_template[OF stage_block split created rest_eq block_facts])
+      show ?thesis
+        using decoded inv buffer_eq by (intro disjI2 exI[of _ \<open>(es_head_template st parsed_line)\<lparr> netty_ds_buffer := buffer_rest, netty_ds_line_parser := netty_pr_parser ?P \<rparr>\<close>])
+          (simp add: es_head_template_def)
+    qed
+  qed
+qed
+
+section \<open>7. The head phase: decode, call loop and reads\<close>
+
+text \<open>
+  \<^bold>\<open>The head phase.\<close> @{text es_ok_head_phase}: the decoder is still within the head of an acceptable request, either at the request line (@{text es_ok_initial_phase}) or in the header block
+  (@{const es_ok_header_inv} for the remaining lines). The three lemmas below say, one level at a time, what the head phase does: a call of @{const netty_decode} emits the request or
+  waits and stays in the phase (the buffer then has no LF and has not grown); so does the loop of @{const netty_call_decode_loop}, which repeats the call until the buffer stops shrinking;
+  so does every sequence of reads, until the stream is exhausted. As the stream contains an LF (the end of the request line) the decoder cannot wait for ever: the first object it emits is the request, accepted.
+\<close>
+
+definition es_ok_head_phase ::
+  \<open>netty_decoder_variant \<Rightarrow> netty_decoder_config \<Rightarrow> netty_decoder_state \<Rightarrow> int list \<Rightarrow> int list \<Rightarrow> int list list \<Rightarrow> int list \<Rightarrow> bool\<close> where
+  \<open>es_ok_head_phase variant config st future line block tail =
+    (es_ok_initial_phase variant config st future line block tail \<or>
+     (\<exists>remaining_lines. netty_ds_state st = Netty_read_header \<and> es_ok_header_inv variant config st future remaining_lines tail))\<close>
+
+lemma es_ok_head_phase_stream_has_line_feed:
+  assumes \<open>es_ok_head_phase variant config st future line block tail\<close>
+  shows \<open>10 \<in> set (netty_ds_buffer st @ future)\<close>
+proof -
+  from assms have \<open>netty_ds_buffer st @ future = line @ 13 # 10 # (es_encode_header_lines block @ 13 # 10 # tail) \<or>
+    (\<exists>ls. netty_ds_buffer st @ future = es_encode_header_lines ls @ 13 # 10 # tail)\<close>
+    by (auto simp: es_ok_head_phase_def es_ok_initial_phase_def es_ok_header_inv_def)
+  then show ?thesis
+  proof (elim disjE exE)
+    assume eq: \<open>netty_ds_buffer st @ future = line @ 13 # 10 # (es_encode_header_lines block @ 13 # 10 # tail)\<close>
+    show ?thesis by (subst eq) simp
+  next
+    fix ls
+    assume eq: \<open>netty_ds_buffer st @ future = es_encode_header_lines ls @ 13 # 10 # tail\<close>
+    show ?thesis by (subst eq) simp
+  qed
+qed
+
+lemma es_ok_head_phase_after_read:
+  assumes \<open>es_ok_head_phase variant config st future line block tail\<close> \<open>future = new_bytes @ future'\<close>
+  shows \<open>es_ok_head_phase variant config (st\<lparr> netty_ds_buffer := netty_ds_buffer st @ new_bytes \<rparr>) future' line block tail\<close>
+  using assms(1)[unfolded es_ok_head_phase_def]
+proof (elim disjE exE)
+  assume phase: \<open>es_ok_initial_phase variant config st future line block tail\<close>
+  have block: \<open>es_ok_stage_block variant config (st\<lparr> netty_ds_buffer := netty_ds_buffer st @ new_bytes \<rparr>) line block = es_ok_stage_block variant config st line block\<close>
+    using es_ok_stage_block_ignores_buffer_and_line_parser[where st = st and b = \<open>netty_ds_buffer st @ new_bytes\<close> and lp = \<open>netty_ds_line_parser st\<close> and s = \<open>netty_ds_state st\<close>
+        and variant = variant and config = config and line = line and block = block]
+    by simp
+  from phase assms(2) block show ?thesis by (auto simp: es_ok_head_phase_def es_ok_initial_phase_def)
+next
+  fix remaining_lines
+  assume \<open>netty_ds_state st = Netty_read_header \<and> es_ok_header_inv variant config st future remaining_lines tail\<close>
+  then have state: \<open>netty_ds_state st = Netty_read_header\<close> and inv: \<open>es_ok_header_inv variant config st future remaining_lines tail\<close> by simp_all
+  have same: \<open>st\<lparr> netty_ds_buffer := netty_ds_buffer st @ new_bytes \<rparr> = es_with_input (netty_ds_buffer st @ new_bytes) (netty_ds_header_parser st) st\<close>
+    by (simp add: es_with_input_def)
+  have \<open>es_ok_header_inv variant config (st\<lparr> netty_ds_buffer := netty_ds_buffer st @ new_bytes \<rparr>) future' remaining_lines tail\<close>
+    using inv assms(2)
+    by (simp add: es_ok_header_inv_def es_header_budget_ok_def es_message_ok_def es_message_head_def)
+      (subst same, subst es_handles_ok_ignores_input, simp)
+  with state show ?thesis by (auto simp: es_ok_head_phase_def)
+qed
+
+lemma es_ok_decode_in_head_phase:
+  assumes \<open>es_ok_head_phase variant config st future line block tail\<close> \<open>netty_default_strict_crlf_check config = Some strict_exception\<close> \<open>netty_config_chunked_supported config\<close>
+  shows \<open>es_emits_ok_request (netty_decode variant config st) \<or>
+    (\<exists>st1. netty_decode variant config st = (st1, []) \<and> es_ok_head_phase variant config st1 future line block tail \<and> 10 \<notin> set (netty_ds_buffer st1) \<and>
+       length (netty_ds_buffer st1) \<le> length (netty_ds_buffer st))\<close>
+proof (cases \<open>es_ok_initial_phase variant config st future line block tail\<close>)
+  case True
+  have source: \<open>netty_ds_state st = Netty_skip_initial_line_chars \<or> netty_ds_state st = Netty_read_initial\<close> using True by (simp add: es_ok_initial_phase_def)
+  from es_ok_read_initial_on_prefix[OF True assms(2)]
+  show ?thesis
+  proof (elim disjE exE conjE)
+    fix st1
+    assume finished: \<open>netty_decode_read_initial variant config st = Netty_decode_done st1 []\<close> \<open>es_ok_initial_phase variant config st1 future line block tail\<close>
+      \<open>10 \<notin> set (netty_ds_buffer st1)\<close> \<open>length (netty_ds_buffer st1) \<le> length (netty_ds_buffer st)\<close>
+    show ?thesis using finished source by (intro disjI2 exI[of _ st1]) (auto simp: netty_decode_def netty_decode_then_def es_ok_head_phase_def)
+  next
+    fix st1
+    assume falls: \<open>netty_decode_read_initial variant config st = Netty_decode_falls_through st1 []\<close> and shrink: \<open>length (netty_ds_buffer st1) \<le> length (netty_ds_buffer st)\<close>
+      and state1: \<open>netty_ds_state st1 = Netty_read_header\<close> and inv: \<open>es_ok_header_inv variant config st1 future block tail\<close>
+    from es_decode_in_header_phase[OF state1 inv assms(3)]
+    show ?thesis
+    proof (elim disjE exE conjE)
+      assume \<open>es_emits_ok_request (netty_decode variant config st1)\<close>
+      then show ?thesis using falls source state1 by (intro disjI1) (auto simp: netty_decode_def netty_decode_then_def netty_decode_read_header_def)
+    next
+      fix st2 remaining_lines
+      assume \<open>netty_decode variant config st1 = (st2, [])\<close> \<open>netty_ds_state st2 = Netty_read_header\<close> \<open>es_ok_header_inv variant config st2 future remaining_lines tail\<close>
+        \<open>10 \<notin> set (netty_ds_buffer st2)\<close> \<open>length (netty_ds_buffer st2) \<le> length (netty_ds_buffer st1)\<close>
+      then show ?thesis
+        using falls source shrink
+        by (intro disjI2 exI[of _ st2])
+          (auto simp: netty_decode_def netty_decode_then_def netty_decode_read_header_def state1 es_ok_head_phase_def elim: order_trans)
+    qed
+  qed
+next
+  case False
+  with assms(1) obtain remaining_lines where state: \<open>netty_ds_state st = Netty_read_header\<close> and inv: \<open>es_ok_header_inv variant config st future remaining_lines tail\<close>
+    by (auto simp: es_ok_head_phase_def)
+  from es_decode_in_header_phase[OF state inv assms(3)]
+  show ?thesis using es_ok_head_phase_def by auto
+qed
+
+lemma es_ok_call_decode_loop_in_head_phase:
+  assumes \<open>es_ok_head_phase variant config st future line block tail\<close> \<open>netty_default_strict_crlf_check config = Some strict_exception\<close> \<open>netty_config_chunked_supported config\<close>
+    \<open>length (netty_ds_buffer st) < fuel\<close>
+  shows \<open>es_emits_ok_request (netty_call_decode_loop variant config fuel st) \<or>
+    (\<exists>st1. netty_call_decode_loop variant config fuel st = (st1, []) \<and> es_ok_head_phase variant config st1 future line block tail \<and> 10 \<notin> set (netty_ds_buffer st1))\<close>
+  using assms
+proof (induction fuel arbitrary: st)
+  case 0
+  then show ?case by simp
+next
+  case (Suc fuel)
+  show ?case
+  proof (cases \<open>netty_ds_buffer st = []\<close>)
+    case True
+    then show ?thesis using Suc.prems(1) by (simp add: es_call_decode_loop_of_empty_buffer)
+  next
+    case False
+    from es_ok_decode_in_head_phase[OF Suc.prems(1,2,3)]
+    show ?thesis
+    proof (elim disjE exE conjE)
+      assume emitted: \<open>es_emits_ok_request (netty_decode variant config st)\<close>
+      then obtain st1 request rest where decoded: \<open>netty_decode variant config st = (st1, Netty_http_request_object request # rest)\<close>
+        and ok: \<open>netty_req_result request = Netty_decoder_success\<close>
+        by (cases \<open>netty_decode variant config st\<close>) (auto simp: es_emits_ok_request_def)
+      show ?thesis
+        using False decoded ok by (intro disjI1) (auto simp: es_emits_ok_request_def split: prod.splits)
+    next
+      fix st1
+      assume decoded: \<open>netty_decode variant config st = (st1, [])\<close> and phase: \<open>es_ok_head_phase variant config st1 future line block tail\<close> and no_lf: \<open>10 \<notin> set (netty_ds_buffer st1)\<close>
+        and shrink: \<open>length (netty_ds_buffer st1) \<le> length (netty_ds_buffer st)\<close>
+      show ?thesis
+      proof (cases \<open>length (netty_ds_buffer st1) = length (netty_ds_buffer st)\<close>)
+        case True
+        then show ?thesis using False decoded phase no_lf by (intro disjI2) simp
+      next
+        case False': False
+        then have \<open>length (netty_ds_buffer st1) < fuel\<close> using shrink Suc.prems(4) by simp
+        from Suc.IH[OF phase Suc.prems(2,3) this] show ?thesis
+          using False decoded False' by (auto split: prod.splits simp: es_emits_ok_request_def)
+      qed
+    qed
+  qed
+qed
+
+lemma es_ok_read_all_in_head_phase:
+  assumes \<open>es_ok_head_phase variant config st (netty_bytes_of_string (concat segments)) line block tail\<close> \<open>10 \<notin> set (netty_ds_buffer st)\<close>
+    \<open>netty_default_strict_crlf_check config = Some strict_exception\<close> \<open>netty_config_chunked_supported config\<close>
+  shows \<open>\<exists>request rest. snd (netty_channel_read_all variant config segments st) = Netty_http_request_object request # rest \<and> netty_req_result request = Netty_decoder_success\<close>
+  using assms
+proof (induction segments arbitrary: st)
+  case Nil
+  from es_ok_head_phase_stream_has_line_feed[OF Nil.prems(1)] Nil.prems(2)
+  show ?case by (simp add: netty_bytes_of_string_def)
+next
+  case (Cons segment segments)
+  let ?st = \<open>st\<lparr> netty_ds_buffer := netty_ds_buffer st @ netty_bytes_of_string segment \<rparr>\<close>
+  have phase: \<open>es_ok_head_phase variant config ?st (netty_bytes_of_string (concat segments)) line block tail\<close>
+    by (rule es_ok_head_phase_after_read[OF Cons.prems(1)]) (simp add: netty_bytes_of_string_def)
+  have fuel: \<open>length (netty_ds_buffer ?st) < length (netty_ds_buffer ?st) + 1\<close> by simp
+  from es_ok_call_decode_loop_in_head_phase[OF phase Cons.prems(3,4) fuel]
+  show ?case
+  proof (elim disjE exE conjE)
+    assume emitted: \<open>es_emits_ok_request (netty_call_decode_loop variant config (length (netty_ds_buffer ?st) + 1) ?st)\<close>
+    obtain st1 out where loop: \<open>netty_call_decode_loop variant config (length (netty_ds_buffer ?st) + 1) ?st = (st1, out)\<close>
+      by (cases \<open>netty_call_decode_loop variant config (length (netty_ds_buffer ?st) + 1) ?st\<close>) blast
+    with emitted obtain request rest where out: \<open>out = Netty_http_request_object request # rest\<close> \<open>netty_req_result request = Netty_decoder_success\<close>
+      by (auto simp: es_emits_ok_request_def)
+    have chan: \<open>netty_channel_read variant config st segment = (st1, out)\<close>
+      using loop by (simp add: netty_channel_read_def netty_call_decode_def)
+    obtain st2 out2 where \<open>netty_channel_read_all variant config segments st1 = (st2, out2)\<close> by (cases \<open>netty_channel_read_all variant config segments st1\<close>) blast
+    then show ?thesis using chan out by simp
+  next
+    fix st1
+    assume loop: \<open>netty_call_decode_loop variant config (length (netty_ds_buffer ?st) + 1) ?st = (st1, [])\<close>
+      and phase1: \<open>es_ok_head_phase variant config st1 (netty_bytes_of_string (concat segments)) line block tail\<close> and no_lf: \<open>10 \<notin> set (netty_ds_buffer st1)\<close>
+    from Cons.IH[OF phase1 no_lf Cons.prems(3,4)] show ?thesis
+      using loop by (auto simp: netty_channel_read_def netty_call_decode_def split: prod.splits)
+  qed
+qed
+
+section \<open>8. C2 for the head: every segmentation of an acceptable head is accepted\<close>
+
+text \<open>
+  \<^bold>\<open>Statement.\<close> Let the client's bytes be an acceptable request line (@{text es_ok_request_line}: it fits the line-length limit and the stage accepts it), CRLF, a header block whose lines
+  the line handler accepts (@{text es_ok_stage_block}, which includes the end-of-block checks and the AF-18 header budget) with its empty line, and anything else. Whatever
+  the segmentation into reads, the first object emitted by the decoder under the assumed fixes is the request with result success: the head is not rejected and nothing is emitted before it.
+
+  \<^bold>\<open>Premises that are not derived from the specification here.\<close> @{text es_ok_stage_block} contains @{const es_handles_ok} for the message created by the request line. For the header lines
+  that is the converse of the agreement theorems of @{text Elasticsearch_Http_Head_Characterisation}; the end of the block (Host, Content-Length, Transfer-Encoding checks) is stated
+  as a premise. The decoder side is complete for all segmentations; the specification side (deriving @{const es_handles_ok} from RFC 9112 field syntax) remains.
+\<close>
+
+theorem es_head_accepted_for_all_segmentations:
+  assumes \<open>netty_bytes_of_string (concat segments) = line @ 13 # 10 # (es_encode_header_lines block @ 13 # 10 # tail)\<close>
+    \<open>es_ok_request_line variant (netty_ds_line_parser (netty_initial_decoder_state variant config)) line\<close>
+    \<open>\<forall>header_line \<in> set block. header_line \<noteq> [] \<and> 10 \<notin> set header_line\<close>
+    \<open>es_ok_stage_block variant config (netty_initial_decoder_state variant config) line block\<close>
+    \<open>netty_default_strict_crlf_check config = Some strict_exception\<close> \<open>netty_config_chunked_supported config\<close>
+  shows \<open>\<exists>request rest. snd (netty_channel_read_all variant config segments (netty_initial_decoder_state variant config)) = Netty_http_request_object request # rest \<and>
+    netty_req_result request = Netty_decoder_success\<close>
+proof -
+  have phase: \<open>es_ok_head_phase variant config (netty_initial_decoder_state variant config) (netty_bytes_of_string (concat segments)) line block tail\<close>
+    using assms(1-4) by (simp add: es_ok_head_phase_def es_ok_initial_phase_def netty_initial_decoder_state_def)
+  show ?thesis
+    by (rule es_ok_read_all_in_head_phase[OF phase _ assms(5,6)]) (simp add: netty_initial_decoder_state_def)
 qed
 
 end
