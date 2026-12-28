@@ -20,6 +20,7 @@ session Elasticsearch_HTTP = HOL +
     "Requirements/Framing"
     "Impl/Netty_Decoder_Utilities"
     "Impl/Netty_Http_Object_Decoder"
+    "Impl/Elasticsearch_Http_Pipeline_Handlers"
     "Impl/Netty_Segmentation_Independence"
     "Requirements/Chunked_Prefix_Freeness"
     "Requirements/Bare_LF_Stream"
