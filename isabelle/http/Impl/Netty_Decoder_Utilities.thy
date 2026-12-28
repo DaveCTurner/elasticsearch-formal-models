@@ -395,8 +395,8 @@ text \<open>
   The switches from @{text netty_fix_request_target} on are used only by the whole-buffer decoder (theory @{text Netty_Http_Object_Decoder}):
   AF-03 (request-target syntax), AF-04 (@{verbatim \<open>Host\<close>} header), AF-09 (trailer fields that are dropped are validated first) and the three
   strictness fixes of the policy "strict parser, no leniency": AF-20 (no skipping of leading CR/LF), AF-21 (a request line is exactly three words separated by single SP)
-  and AF-22 (no obs-fold: a header or trailer line starting with SP or HTAB is an error). AF-24 (@{text netty_fix_quoted_transfer_coding}): a
-  @{verbatim \<open>Transfer-Encoding\<close>} value containing a double quote is an error, because Netty splits the list at every comma while RFC 9110 section 5.6.1.2 does not split inside a quoted string.
+  and AF-22 (no obs-fold: a header or trailer line starting with SP or HTAB is an error). AF-24 (@{text netty_fix_quoted_transfer_coding}): the
+  pieces of a @{verbatim \<open>Transfer-Encoding\<close>} list are found with a quote-aware split, because Netty splits at every comma while RFC 9110 section 5.6.1.2 does not split inside a quoted-string.
 \<close>
 
 definition netty_variant_as_shipped :: netty_decoder_variant where
@@ -1370,6 +1370,30 @@ definition netty_contains_comma_separated_trimmed :: \<open>string \<Rightarrow>
   \<open>netty_contains_comma_separated_trimmed raw_next expected ignore_case =
     (\<exists>piece \<in> set (netty_split_at_comma raw_next). netty_content_equals ignore_case (netty_string_trim piece) expected)\<close>
 
+text \<open>
+  AF-24 (assumed fix, no Java): the pieces of a list-valued field for the RFC 9110 section 5.6.1.2 list syntax, where a comma inside a quoted-string (with
+  backslash escapes inside it) does not separate members. The state is (inside a quoted-string, previous character was a backslash in a quoted-string).
+\<close>
+
+primrec netty_split_quote_aware :: \<open>bool \<Rightarrow> bool \<Rightarrow> string \<Rightarrow> string \<Rightarrow> string list\<close> where
+  \<open>netty_split_quote_aware quoted escaped current [] = [rev current]\<close>
+| \<open>netty_split_quote_aware quoted escaped current (c # cs) =
+    (if escaped then netty_split_quote_aware quoted False (c # current) cs
+     else if quoted \<and> c = CHR 0x5C then netty_split_quote_aware quoted True (c # current) cs
+     else if c = CHR 0x22 then netty_split_quote_aware (\<not> quoted) False (c # current) cs
+     else if c = CHR 0x2C \<and> \<not> quoted then rev current # netty_split_quote_aware quoted False [] cs
+     else netty_split_quote_aware quoted False (c # current) cs)\<close>
+
+text \<open>The pieces of one field value: Netty's split at every comma, or (AF-24) the quote-aware split.\<close>
+
+definition netty_te_split :: \<open>bool \<Rightarrow> string \<Rightarrow> string list\<close> where
+  \<open>netty_te_split quote_aware value =
+    (if quote_aware then netty_split_quote_aware False False [] value else netty_split_at_comma value)\<close>
+
+definition netty_contains_comma_separated_trimmed_in :: \<open>bool \<Rightarrow> string \<Rightarrow> string \<Rightarrow> bool \<Rightarrow> bool\<close> where
+  \<open>netty_contains_comma_separated_trimmed_in quote_aware raw_next expected ignore_case =
+    (\<exists>piece \<in> set (netty_te_split quote_aware raw_next). netty_content_equals ignore_case (netty_string_trim piece) expected)\<close>
+
 definition netty_headers_contains_value :: \<open>netty_headers \<Rightarrow> netty_header_name \<Rightarrow> string \<Rightarrow> bool \<Rightarrow> bool\<close> where
   \<open>netty_headers_contains_value headers name value ignore_case =
     (\<exists>raw_next \<in> set (netty_headers_get_all headers name). netty_contains_comma_separated_trimmed raw_next value ignore_case)\<close>
@@ -1388,6 +1412,15 @@ text \<open>
 definition netty_is_transfer_encoding_chunked :: \<open>netty_headers \<Rightarrow> bool\<close> where
   \<open>netty_is_transfer_encoding_chunked headers =
     netty_headers_contains_value headers netty_header_name_transfer_encoding netty_header_value_chunked True\<close>
+
+text \<open>
+  @{text netty_is_transfer_encoding_chunked_in}: the same test with the pieces chosen by AF-24 (@{const netty_fix_quoted_transfer_coding}).
+\<close>
+
+definition netty_is_transfer_encoding_chunked_in :: \<open>netty_decoder_variant \<Rightarrow> netty_headers \<Rightarrow> bool\<close> where
+  \<open>netty_is_transfer_encoding_chunked_in variant headers =
+    (\<exists>raw_next \<in> set (netty_headers_get_all headers netty_header_name_transfer_encoding).
+       netty_contains_comma_separated_trimmed_in (netty_fix_quoted_transfer_coding variant) raw_next netty_header_value_chunked True)\<close>
 
 text \<open>
   @{verbatim \<open>HttpObjectDecoder.isLastTransferEncodingChunked\<close>} on the list of @{verbatim \<open>Transfer-Encoding\<close>} field values. The
@@ -1449,16 +1482,21 @@ primrec netty_te_chunked_pieces :: \<open>string list \<Rightarrow> bool \<Right
         else netty_te_chunked_pieces pieces True True)
      else netty_te_chunked_pieces pieces chunked_seen False)\<close>
 
-primrec netty_te_chunked_fields :: \<open>string list \<Rightarrow> bool \<Rightarrow> bool \<Rightarrow> bool netty_result\<close> where
-  \<open>netty_te_chunked_fields [] chunked_seen last_chunked = Netty_returns last_chunked\<close>
-| \<open>netty_te_chunked_fields (value # values) chunked_seen last_chunked =
-    (case netty_te_chunked_pieces (map netty_trim_ows (netty_split_at_comma value)) chunked_seen last_chunked of
+primrec netty_te_chunked_fields :: \<open>bool \<Rightarrow> string list \<Rightarrow> bool \<Rightarrow> bool \<Rightarrow> bool netty_result\<close> where
+  \<open>netty_te_chunked_fields quote_aware [] chunked_seen last_chunked = Netty_returns last_chunked\<close>
+| \<open>netty_te_chunked_fields quote_aware (value # values) chunked_seen last_chunked =
+    (case netty_te_chunked_pieces (map netty_trim_ows (netty_te_split quote_aware value)) chunked_seen last_chunked of
        Netty_throws e \<Rightarrow> Netty_throws e
-     | Netty_returns state \<Rightarrow> netty_te_chunked_fields values (fst state) (snd state))\<close>
+     | Netty_returns state \<Rightarrow> netty_te_chunked_fields quote_aware values (fst state) (snd state))\<close>
 
-definition netty_is_last_transfer_encoding_chunked :: \<open>string list \<Rightarrow> bool netty_result\<close> where
-  \<open>netty_is_last_transfer_encoding_chunked transfer_encoding_fields =
-    netty_te_chunked_fields transfer_encoding_fields False False\<close>
+text \<open>The first argument of these functions selects the AF-24 split; @{term False} is the Java.\<close>
+
+definition netty_is_last_transfer_encoding_chunked_with :: \<open>bool \<Rightarrow> string list \<Rightarrow> bool netty_result\<close> where
+  \<open>netty_is_last_transfer_encoding_chunked_with quote_aware transfer_encoding_fields =
+    netty_te_chunked_fields quote_aware transfer_encoding_fields False False\<close>
+
+abbreviation netty_is_last_transfer_encoding_chunked :: \<open>string list \<Rightarrow> bool netty_result\<close> where
+  \<open>netty_is_last_transfer_encoding_chunked \<equiv> netty_is_last_transfer_encoding_chunked_with False\<close>
 
 text \<open>
   AF-16: the as-shipped check accepts @{verbatim \<open>gzip, chunked\<close>} and any unknown coding before the final @{verbatim \<open>chunked\<close>}. The
@@ -1466,15 +1504,15 @@ text \<open>
   coding other than @{verbatim \<open>chunked\<close>} stays 400, as the decoder does when this function returns @{term False}).
 \<close>
 
-definition netty_te_has_unknown_coding :: \<open>string list \<Rightarrow> bool\<close> where
-  \<open>netty_te_has_unknown_coding te_fields =
-    (\<exists>value \<in> set te_fields. \<exists>piece \<in> set (map netty_trim_ows (netty_split_at_comma value)).
+definition netty_te_has_unknown_coding :: \<open>bool \<Rightarrow> string list \<Rightarrow> bool\<close> where
+  \<open>netty_te_has_unknown_coding quote_aware te_fields =
+    (\<exists>value \<in> set te_fields. \<exists>piece \<in> set (map netty_trim_ows (netty_te_split quote_aware value)).
        piece \<noteq> [] \<and> \<not> netty_content_equals_ignore_case piece netty_header_value_chunked)\<close>
 
-definition netty_is_last_transfer_encoding_chunked_assumed_fix_af_16 :: \<open>string list \<Rightarrow> bool netty_result\<close> where
-  \<open>netty_is_last_transfer_encoding_chunked_assumed_fix_af_16 te_fields =
-    netty_bind (netty_is_last_transfer_encoding_chunked te_fields) (\<lambda>last_chunked.
-      if last_chunked \<and> netty_te_has_unknown_coding te_fields
+definition netty_is_last_transfer_encoding_chunked_assumed_fix_af_16 :: \<open>bool \<Rightarrow> string list \<Rightarrow> bool netty_result\<close> where
+  \<open>netty_is_last_transfer_encoding_chunked_assumed_fix_af_16 quote_aware te_fields =
+    netty_bind (netty_is_last_transfer_encoding_chunked_with quote_aware te_fields) (\<lambda>last_chunked.
+      if last_chunked \<and> netty_te_has_unknown_coding quote_aware te_fields
       then Netty_throws Transfer_coding_not_implemented_exception
       else Netty_returns last_chunked)\<close>
 
@@ -1482,18 +1520,17 @@ text \<open>
   AF-24 (assumed fix, no Java): the Java splits a @{verbatim \<open>Transfer-Encoding\<close>} value at every comma (@{verbatim \<open>isLastTransferEncodingChunked\<close>}
   above, @{verbatim \<open>containsCommaSeparatedTrimmed\<close>} for @{verbatim \<open>isTransferEncodingChunked\<close>}), whereas the list syntax of RFC 9110 section 5.6.1.2 does not
   split inside a quoted-string. A value whose parameter opens a quoted-string, such as @{verbatim \<open>x;p=\<close>}, a double quote, then @{verbatim \<open>a,chunked\<close>}, is one list member for the RFC (a coding @{verbatim \<open>x\<close>}, not chunked) and
-  two pieces for Netty, the last of which is @{verbatim \<open>chunked\<close>}. The strict fix rejects any Transfer-Encoding value that contains a double quote.
+  two pieces for Netty, the last of which is @{verbatim \<open>chunked\<close>}. The fix (the variant flag @{text netty_fix_quoted_transfer_coding}) splits with @{const netty_split_quote_aware}
+  in the three places that look at the pieces (@{const netty_is_transfer_encoding_chunked_in}, @{const netty_te_chunked_fields} and @{const netty_te_has_unknown_coding});
+  quoted-string parameters stay valid.
 \<close>
-
-definition netty_te_has_quoted_string :: \<open>string list \<Rightarrow> bool\<close> where
-  \<open>netty_te_has_quoted_string te_fields = (\<exists>field \<in> set te_fields. CHR 0x22 \<in> set field)\<close>
 
 definition netty_is_last_transfer_encoding_chunked_in ::
   \<open>netty_decoder_variant \<Rightarrow> string list \<Rightarrow> bool netty_result\<close> where
   \<open>netty_is_last_transfer_encoding_chunked_in variant te_fields =
     (if netty_fix_unknown_transfer_coding variant
-     then netty_is_last_transfer_encoding_chunked_assumed_fix_af_16 te_fields
-     else netty_is_last_transfer_encoding_chunked te_fields)\<close>
+     then netty_is_last_transfer_encoding_chunked_assumed_fix_af_16 (netty_fix_quoted_transfer_coding variant) te_fields
+     else netty_is_last_transfer_encoding_chunked_with (netty_fix_quoted_transfer_coding variant) te_fields)\<close>
 
 text \<open>
   @{verbatim \<open>Long.parseLong(String)\<close>} for the chars 0..255: an optional sign, then one or more ASCII digits, the value in the

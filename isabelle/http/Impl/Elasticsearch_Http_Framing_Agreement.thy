@@ -17,15 +17,14 @@ text \<open>
     @{text es_normalize_content_length_returns_valid} (what @{const netty_normalize_and_get_content_length} accepts is exactly one field line of digits),
     @{text es_content_length_defect_decoder_fails} (R9112-6.3-05: an invalid Content-Length makes @{const netty_read_headers_content_length} fail).
   \<^enum> Transfer-Encoding, RFC 9112 \<section>6.1 and \<section>6.3 item 4, list syntax of RFC 9110 \<section>5.6.1.2:
-    @{text es_split_commas_without_quotes} (without a double quote the quote-aware split of the spec is the plain comma split of Netty; with a quote the two differ, AF-24),
+    @{text es_split_quote_aware_is_split_commas_aux} (AF-24: Netty's quote-aware split under the fix is the spec's list split),
     @{text es_trim_ows_agrees} (the OWS trimming of the spec and Netty's @{const netty_trim_ows} agree),
     @{text es_te_last_chunked_implies_chunked_final} (what @{const netty_is_last_transfer_encoding_chunked} accepts is a list whose final coding is @{verbatim \<open>chunked\<close>} for the spec),
     @{text es_transfer_encoding_defect_decoder_fails} (R9112-6.3-04: a final coding other than chunked makes @{const netty_read_headers_transfer_encoding} fail).
   \<^enum> The two steps in sequence, as @{const netty_read_headers_finish} runs them: @{text es_framing_defect_fails_content_length_then_transfer_encoding}.
 
   \<^bold>\<open>Hypotheses.\<close> @{text es_framing_hypotheses} collects them in one predicate: the strict reading of Content-Length lists (no list of equal values,
-  @{text CL_list_of_equal_values} off in the specification and @{text allow_duplicate_content_lengths} off in the decoder configuration), the decoder fix AF-24 (quoted strings in
-  Transfer-Encoding), and the use of the RFC 9112 Transfer-Encoding rules in the decoder (so that HTTP/1.0 with Transfer-Encoding is rejected).
+  @{text CL_list_of_equal_values} off in the specification and @{text allow_duplicate_content_lengths} off in the decoder configuration), the decoder fix AF-24 (quote-aware Transfer-Encoding lists), and the use of the RFC 9112 Transfer-Encoding rules in the decoder (so that HTTP/1.0 with Transfer-Encoding is rejected).
   The caller supplies the link between the decoder's header list and the specification's field lines (the \<^emph>\<open>field-value link\<close>: the values of the Content-Length and Transfer-Encoding
   fields are the same lists of octets on both sides).
 
@@ -34,8 +33,7 @@ text \<open>
   @{text Elasticsearch_Http_Head_Phases} concerns single lines, while a framing defect is only visible once the block is complete. (c) The Transfer-Encoding/HTTP-version part (HTTP/1.0 with
   Transfer-Encoding) and R9112-6.3-02 (both fields present) are not stated. (d) Trace level: the rows are body-phase rows only in that the decoder fails at the end of the
   head, so K-EARLY does not apply, but without (b) no trace theorem is stated. (e) Chunk syntax and trailers are not attempted. (f) Differences in the strict direction (the decoder
-  rejects what the spec accepts: a Content-Length above @{text \<open>2^63 - 1\<close>}, @{verbatim \<open>chunked;x=1\<close>} as final coding, a Transfer-Encoding with quotes under AF-24,
-  Transfer-Encoding on HTTP/1.2 or with an invalid Content-Length) are C2 matters.
+  rejects what the spec accepts: a Content-Length above @{text \<open>2^63 - 1\<close>}, @{verbatim \<open>chunked;x=1\<close>} as final coding, Transfer-Encoding on HTTP/1.2 or with an invalid Content-Length) are C2 matters.
 \<close>
 
 definition es_framing_hypotheses ::
@@ -125,35 +123,14 @@ qed
 section \<open>2. Transfer-Encoding\<close>
 
 text \<open>
-  RFC 9110 \<section>5.6.1.2: the list is split at commas outside quoted strings. Netty: @{verbatim \<open>value.indexOf(',', start)\<close>}. Without a double quote in the value the two coincide
-  (the quote-aware state machine never leaves its initial state); this is why AF-24 rejects values with a double quote.
+  RFC 9110 \<section>5.6.1.2: the list is split at commas outside quoted strings. Netty: @{verbatim \<open>value.indexOf(',', start)\<close>}, which ignores quotes (AF-24). The assumed fix
+  @{const netty_split_quote_aware} is the specification's @{const split_commas_aux} (the same state machine), so with the fix the pieces are the members of the specification's list
+  for every value, quoted or not.
 \<close>
 
-lemma es_netty_split_at_comma_nonempty: \<open>netty_split_at_comma s \<noteq> []\<close>
-  by (induction s) (auto split: list.splits)
-
-lemma es_split_commas_without_quotes:
-  assumes \<open>CHR 0x22 \<notin> set s\<close>
-  shows \<open>split_commas_aux False False cur s =
-    (let ps = netty_split_at_comma s in (rev cur @ hd ps) # tl ps)\<close>
-  using assms
-proof (induction s arbitrary: cur)
-  case Nil
-  then show ?case by simp
-next
-  case (Cons c cs)
-  then have nq: \<open>c \<noteq> CHR 0x22\<close> \<open>CHR 0x22 \<notin> set cs\<close> by auto
-  obtain p ps where sp: \<open>netty_split_at_comma cs = p # ps\<close>
-    using es_netty_split_at_comma_nonempty[of cs] by (cases \<open>netty_split_at_comma cs\<close>) auto
-  show ?case
-  proof (cases \<open>c = CHR 0x2C\<close>)
-    case True
-    then show ?thesis using Cons.IH[OF nq(2), of \<open>[]\<close>] sp nq by simp
-  next
-    case False
-    then show ?thesis using Cons.IH[OF nq(2), of \<open>c # cur\<close>] sp nq by simp
-  qed
-qed
+lemma es_split_quote_aware_is_split_commas_aux:
+  \<open>netty_split_quote_aware quoted escaped current s = split_commas_aux quoted escaped current s\<close>
+  by (induction s arbitrary: quoted escaped current) simp_all
 
 lemma es_rtrim_Cons:
   \<open>rev (dropWhile P (rev (x # w))) =
@@ -218,25 +195,17 @@ text \<open>
   Netty's @{const netty_is_last_transfer_encoding_chunked} remembers whether the last non-empty piece is @{verbatim \<open>chunked\<close>}.
 \<close>
 
-definition es_netty_te_pieces :: \<open>string list \<Rightarrow> string list\<close> where
-  \<open>es_netty_te_pieces te_fields =
-    concat (map (\<lambda>fv. filter (\<lambda>piece. piece \<noteq> []) (map netty_trim_ows (netty_split_at_comma fv))) te_fields)\<close>
+definition es_netty_te_pieces :: \<open>bool \<Rightarrow> string list \<Rightarrow> string list\<close> where
+  \<open>es_netty_te_pieces quote_aware te_fields =
+    concat (map (\<lambda>fv. filter (\<lambda>piece. piece \<noteq> []) (map netty_trim_ows (netty_te_split quote_aware fv))) te_fields)\<close>
 
 lemma es_te_codings_are_netty_pieces:
-  assumes \<open>\<forall>fv \<in> set te_fields. CHR 0x22 \<notin> set fv\<close>
-  shows \<open>concat (map list_members te_fields) = es_netty_te_pieces te_fields\<close>
+  \<open>concat (map list_members te_fields) = es_netty_te_pieces True te_fields\<close>
 proof -
   have trim_funs: \<open>trim_ows = netty_trim_ows\<close> by (rule ext, rule es_trim_ows_agrees)
-  have \<open>list_members fv = filter (\<lambda>piece. piece \<noteq> []) (map netty_trim_ows (netty_split_at_comma fv))\<close>
-    if \<open>CHR 0x22 \<notin> set fv\<close> for fv
-  proof -
-    obtain p ps where sp: \<open>netty_split_at_comma fv = p # ps\<close>
-      using es_netty_split_at_comma_nonempty[of fv] by (cases \<open>netty_split_at_comma fv\<close>) auto
-    show ?thesis
-      using es_split_commas_without_quotes[OF that, of \<open>[]\<close>] sp
-      by (simp add: list_members_def trim_funs)
-  qed
-  then show ?thesis using assms by (auto simp: es_netty_te_pieces_def intro: arg_cong[of _ _ concat])
+  have member: \<open>list_members = (\<lambda>fv. filter (\<lambda>piece. piece \<noteq> []) (map netty_trim_ows (netty_te_split True fv)))\<close>
+    by (rule ext) (simp add: list_members_def netty_te_split_def trim_funs es_split_quote_aware_is_split_commas_aux)
+  show ?thesis by (simp add: es_netty_te_pieces_def member)
 qed
 
 lemma es_te_pieces_last_chunked:
@@ -270,8 +239,8 @@ next
 qed
 
 lemma es_te_fields_last_chunked:
-  assumes \<open>netty_te_chunked_fields te_fields seen was_last = Netty_returns result\<close>
-  shows \<open>result = (let ms = es_netty_te_pieces te_fields in
+  assumes \<open>netty_te_chunked_fields qa te_fields seen was_last = Netty_returns result\<close>
+  shows \<open>result = (let ms = es_netty_te_pieces qa te_fields in
     if ms = [] then was_last else netty_content_equals_ignore_case (List.last ms) netty_header_value_chunked)\<close>
   using assms
 proof (induction te_fields arbitrary: seen was_last)
@@ -280,27 +249,27 @@ proof (induction te_fields arbitrary: seen was_last)
 next
   case (Cons fv fvs)
   obtain seen1 last1 where pieces:
-    \<open>netty_te_chunked_pieces (map netty_trim_ows (netty_split_at_comma fv)) seen was_last = Netty_returns (seen1, last1)\<close>
-    and rest: \<open>netty_te_chunked_fields fvs seen1 last1 = Netty_returns result\<close>
-  proof (cases \<open>netty_te_chunked_pieces (map netty_trim_ows (netty_split_at_comma fv)) seen was_last\<close>)
+    \<open>netty_te_chunked_pieces (map netty_trim_ows (netty_te_split qa fv)) seen was_last = Netty_returns (seen1, last1)\<close>
+    and rest: \<open>netty_te_chunked_fields qa fvs seen1 last1 = Netty_returns result\<close>
+  proof (cases \<open>netty_te_chunked_pieces (map netty_trim_ows (netty_te_split qa fv)) seen was_last\<close>)
     case (Netty_throws e)
     then show ?thesis using Cons.prems by simp
   next
     case (Netty_returns p)
     then show ?thesis using Cons.prems that[of \<open>fst p\<close> \<open>snd p\<close>] by simp
   qed
-  have l1: \<open>last1 = (let ms = filter (\<lambda>piece. piece \<noteq> []) (map netty_trim_ows (netty_split_at_comma fv)) in
+  have l1: \<open>last1 = (let ms = filter (\<lambda>piece. piece \<noteq> []) (map netty_trim_ows (netty_te_split qa fv)) in
     if ms = [] then was_last else netty_content_equals_ignore_case (List.last ms) netty_header_value_chunked)\<close>
     by (rule es_te_pieces_last_chunked[OF pieces])
   note IH = Cons.IH[OF rest]
   show ?case
-  proof (cases \<open>filter (\<lambda>piece. piece \<noteq> []) (map netty_trim_ows (netty_split_at_comma fv)) = []\<close>)
+  proof (cases \<open>filter (\<lambda>piece. piece \<noteq> []) (map netty_trim_ows (netty_te_split qa fv)) = []\<close>)
     case True
     then show ?thesis using IH l1 by (simp add: es_netty_te_pieces_def Let_def)
   next
     case False
     then show ?thesis
-      using IH l1 by (cases \<open>es_netty_te_pieces fvs = []\<close>) (auto simp: es_netty_te_pieces_def Let_def)
+      using IH l1 by (cases \<open>es_netty_te_pieces qa fvs = []\<close>) (auto simp: es_netty_te_pieces_def Let_def)
   qed
 qed
 
@@ -328,31 +297,31 @@ proof -
 qed
 
 theorem es_te_last_chunked_implies_chunked_final:
-  assumes \<open>\<forall>fv \<in> set te_fields. CHR 0x22 \<notin> set fv\<close>
-    \<open>netty_is_last_transfer_encoding_chunked te_fields = Netty_returns True\<close>
+  assumes \<open>netty_is_last_transfer_encoding_chunked_with True te_fields = Netty_returns True\<close>
   shows \<open>let ms = concat (map list_members te_fields) in ms \<noteq> [] \<and> ci_equal (coding_name (List.last ms)) ''chunked''\<close>
 proof -
-  have r: \<open>True = (let ms = es_netty_te_pieces te_fields in
+  have r: \<open>True = (let ms = es_netty_te_pieces True te_fields in
     if ms = [] then False else netty_content_equals_ignore_case (List.last ms) netty_header_value_chunked)\<close>
-    by (rule es_te_fields_last_chunked[OF assms(2)[unfolded netty_is_last_transfer_encoding_chunked_def]])
-  then have \<open>es_netty_te_pieces te_fields \<noteq> []\<close>
-    and \<open>netty_content_equals_ignore_case (List.last (es_netty_te_pieces te_fields)) netty_header_value_chunked\<close>
+    by (rule es_te_fields_last_chunked[OF assms[unfolded netty_is_last_transfer_encoding_chunked_with_def]])
+  then have \<open>es_netty_te_pieces True te_fields \<noteq> []\<close>
+    and \<open>netty_content_equals_ignore_case (List.last (es_netty_te_pieces True te_fields)) netty_header_value_chunked\<close>
     by (auto simp: Let_def split: if_splits)
-  with es_chunked_piece_is_a_coding_name[of \<open>List.last (es_netty_te_pieces te_fields)\<close>]
-  show ?thesis by (simp add: es_te_codings_are_netty_pieces[OF assms(1)] Let_def)
+  with es_chunked_piece_is_a_coding_name[of \<open>List.last (es_netty_te_pieces True te_fields)\<close>]
+  show ?thesis by (simp add: es_te_codings_are_netty_pieces Let_def)
 qed
 
 lemma es_last_in_returns_true:
-  assumes \<open>netty_is_last_transfer_encoding_chunked_in variant te_fields = Netty_returns True\<close>
-  shows \<open>netty_is_last_transfer_encoding_chunked te_fields = Netty_returns True\<close>
+  assumes \<open>netty_fix_quoted_transfer_coding variant\<close>
+    \<open>netty_is_last_transfer_encoding_chunked_in variant te_fields = Netty_returns True\<close>
+  shows \<open>netty_is_last_transfer_encoding_chunked_with True te_fields = Netty_returns True\<close>
   using assms
   by (auto simp: netty_is_last_transfer_encoding_chunked_in_def netty_is_last_transfer_encoding_chunked_assumed_fix_af_16_def netty_bind_def
       split: if_splits netty_result.splits)
 
 text \<open>
   R9112-6.3-04 at the level of the decoder step: when the Transfer-Encoding fields of the decoder's header list are the values of a request whose final coding is not chunked
-  (or that has no coding at all), @{const netty_read_headers_transfer_encoding} fails. Netty fails for four reasons that can be told apart: the version is not the HTTP/1.1 constant
-  (@{text Transfer_encoding_not_allowed_exception}), AF-24 (a double quote), the list does not contain @{verbatim \<open>chunked\<close>}, or chunked is not last
+  (or that has no coding at all), @{const netty_read_headers_transfer_encoding} fails. Netty fails for three reasons that can be told apart: the version is not the HTTP/1.1 constant
+  (@{text Transfer_encoding_not_allowed_exception}), the list does not contain @{verbatim \<open>chunked\<close>}, or chunked is not last
   (@{const netty_is_last_transfer_encoding_chunked_in}, which may also throw for chunked twice and, with AF-16, for an unknown coding).
 \<close>
 
@@ -369,14 +338,11 @@ proof (rule ccontr)
   have rfc: \<open>netty_config_use_rfc9112_transfer_encoding config\<close> using assms(1) by (simp add: es_framing_hypotheses_def)
   have has_te: \<open>netty_headers_contains (netty_ds_headers st) netty_header_name_transfer_encoding\<close>
     using assms(2,3) by (simp add: netty_headers_contains_def)
-  have facts: \<open>\<not> netty_te_has_quoted_string (field_values req ''Transfer-Encoding'')
-      \<and> netty_is_last_transfer_encoding_chunked_in variant (field_values req ''Transfer-Encoding'') = Netty_returns True\<close>
-    using ok has_te quote_fix rfc assms(2)
+  have last_ok: \<open>netty_is_last_transfer_encoding_chunked_in variant (field_values req ''Transfer-Encoding'') = Netty_returns True\<close>
+    using ok has_te rfc assms(2)
     by (auto simp: netty_read_headers_transfer_encoding_def netty_is_decoding_request_def Let_def netty_st_bind_def
         split: if_splits netty_result.splits netty_st_result.splits)
-  have noq: \<open>\<forall>fv \<in> set (field_values req ''Transfer-Encoding''). CHR 0x22 \<notin> set fv\<close>
-    using facts by (auto simp: netty_te_has_quoted_string_def)
-  from es_te_last_chunked_implies_chunked_final[OF noq es_last_in_returns_true[OF conjunct2[OF facts]]]
+  from es_te_last_chunked_implies_chunked_final[OF es_last_in_returns_true[OF quote_fix last_ok]]
   have \<open>chunked_is_final req\<close> by (simp add: chunked_is_final_def te_codings_def Let_def)
   with assms(4) show False by simp
 qed

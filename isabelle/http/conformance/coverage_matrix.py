@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Status vocabulary: proved / partial (part proved, part exception) / exception / contract / out of scope.
+# Status vocabulary (K-EARLY-blocked = decoder-level proof possible, trace-level blocked by K-EARLY; see es_row_status): proved / partial (part proved, part exception) / exception / contract / out of scope.
 # Row format: (spec predicate, implementation model, proof, assumed fix, status)
 
 REQ_LINE_PROOFS = (

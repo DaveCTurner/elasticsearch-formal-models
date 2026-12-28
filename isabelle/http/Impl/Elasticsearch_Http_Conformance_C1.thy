@@ -1028,11 +1028,11 @@ text \<open>
 text \<open>
   Statuses: @{text Es_row_proved_by_characterisation}: proved for every delimited defect, arbitrary bytes, by @{text Elasticsearch_Http_Head_Characterisation}
   (stated there, later in the import chain). @{text Es_row_timeliness_exception}: the stream is malformed but the decoder does not answer until more input arrives
-  (prompt-rejection refinement, never an acceptance; see the overview of the characterisation theory). @{text Es_row_not_attempted}: no lemma yet.
+  (prompt-rejection refinement, never an acceptance; see the overview of the characterisation theory). @{text Es_row_k_early_blocked}: the row concerns the body phase; the decoder-level result can be proved but the trace-level result is blocked by the contract assumption K-EARLY (the REST layer may already have answered). @{text Es_row_not_attempted}: no lemma yet.
 \<close>
 
 datatype es_row_status = Es_row_proved_at_loop_level | Es_row_proved_by_characterisation | Es_row_timeliness_exception
-  | Es_row_not_attempted | Es_row_excepted
+  | Es_row_k_early_blocked | Es_row_not_attempted | Es_row_excepted
 
 definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times> string) list\<close> where
   \<open>es_c1_row_exceptions =
@@ -1049,7 +1049,7 @@ definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times
       ''es_c1_trace_of_bare_cr_in_value_row_for_all_segmentations and es_c1_trace_of_bare_cr_in_request_line_row_for_all_segmentations (Conformance_C1_Rows): a CR in the request line is outside es_request_line_in_grammar (es_cr_in_request_line_outside_grammar; AF-21 rejects it), a CR in a header value is outside parses_field_line; a CR in a header name is not attempted''),
      (''leading CR/LF before the request line'', Es_row_proved_by_characterisation,
       ''es_hc_leading_cr_first_head and es_c1_headline_for_delimited_head_defects (Head_Characterisation) for a leading CR (including a stream starting with CRLF); a leading bare LF is not attempted. Strict policy: AF-20 (netty_fix_leading_crlf) rejects it; a Grammar-row (R9112-2.2-10) case under no_leniency''),
-     (''body-phase rows, e.g. AF-02 invalid chunk'', Es_row_excepted,
+     (''body-phase rows, e.g. AF-02 invalid chunk'', Es_row_k_early_blocked,
       ''out of scope: K-EARLY lets the REST layer answer before the body is parsed, so no 4xx is guaranteed first''),
      (''R9112-C.1-01'', Es_row_proved_by_characterisation,
       ''es_c1_trace_of_http_09_row_for_all_segmentations, es_c1_trace_of_http_09_row_assumed_fixes (Conformance_C1_Rows): the line method SP request-target is outside es_request_line_in_grammar (es_http_09_line_outside_grammar); the row is OUGHT, status 400, Close_extension''),
