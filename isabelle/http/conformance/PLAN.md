@@ -66,6 +66,7 @@ Steps are grouped into phases; each ends in a commit. Subagents do the bulk of e
 - **B3. `Trace.thy`.** Define connection traces, the `conforms` predicate, selection/leniency parameterisation, and embed the existing request-side classification (stream classes) as the input-side view of a trace.
 - **B4. Priority-(i) family.** Define the "malformed input implies 4xx and close" predicate per requirement row (status from the row, close origin per A-12 in `REQUIREMENTS.md`), plus the C2 and C3 predicates.
 - **B5. Phase-1 gaps.** Prove chunked prefix-freeness (`chunked_body_decodes`) and the bare-LF stream lemma listed in `README.md`, since the implementation proofs need them.
+- **B6. Desynchronisation-risk family.** Define the framing outcome of a stream under a leniency configuration (malformed, incomplete, or complete request with its length and parse) and a *divergent* stream (two leniency configurations, over all combinations of the leniency flags, give different outcomes). Prove conservativity (a stream that is well-formed under no leniency has the same outcome under every leniency, so divergent streams are strict-malformed), and state the conformance predicate: a divergent stream must receive a 4xx response and the connection must be closed, independently of the `rq_close` tag of the violated rows. These streams are risky (request smuggling between recipients with different leniencies) even where a row only says "reject". The definition is parameterised so that Netty's own variants can be added to the family.
 
 ### Phase C - decoder model
 
@@ -83,7 +84,7 @@ Steps are grouped into phases; each ends in a commit. Subagents do the bulk of e
 ### Phase E - conformance proofs
 
 - **E1. C1, decoder level.** One lemma per requirement row: `stream_malformed` because of that row implies the decoder emits a failure. Unproved rows form an explicit exception list. A failed proof means a transcription error or a real bug: re-read the Java; if real, add or confirm the `ASSUMED_FIXES.md` entry, encode the fix and continue.
-- **E2. C1, pipeline level.** Decoder failure implies a 4xx response with the row's status and the connection is closed (`pipeline_400_and_close`).
+- **E2. C1 and desynchronisation family, pipeline level.** Decoder failure implies a 4xx response with the row's status and the connection is closed (`pipeline_400_and_close`).
 - **E3. C2 and C3.** Well-formed requests are not rejected at the syntax layer; incomplete input produces no premature response, up to documented leniencies.
 - **E4. Request-side families beyond malformed input (response-side families deferred).** For each family in the B1 order: define the trace predicate, prove it of the machine given the contracts, record exceptions and contract obligations.
 - **E5. Coverage matrix.** Fill in the README matrix (row, spec predicate, model, proof, contract, assumed fix; proved / exception / contract / out of scope).
