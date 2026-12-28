@@ -195,7 +195,7 @@ definition es_object_answerable_failed_head :: \<open>netty_http_object \<Righta
 
 definition es_decoder_reads :: \<open>es_machine_config \<Rightarrow> string list \<Rightarrow> netty_decoder_state \<times> netty_http_object list\<close> where
   \<open>es_decoder_reads config pieces =
-    netty_channel_read_all (es_mc_decoder_variant config) (es_mc_decoder_config config) pieces (netty_initial_decoder_state (es_mc_decoder_config config))\<close>
+    netty_channel_read_all (es_mc_decoder_variant config) (es_mc_decoder_config config) pieces (netty_initial_decoder_state (es_mc_decoder_variant config) (es_mc_decoder_config config))\<close>
 
 definition es_decoder_fails_first_head :: \<open>es_machine_config \<Rightarrow> octet list \<Rightarrow> bool\<close> where
   \<open>es_decoder_fails_first_head config raw =
@@ -597,7 +597,7 @@ text \<open>
 
 definition es_limits_hypothesis :: \<open>es_machine_config \<Rightarrow> octet list \<Rightarrow> bool\<close> where
   \<open>es_limits_hypothesis config raw =
-    (netty_limits_ok (es_mc_decoder_config config) (netty_initial_decoder_state (es_mc_decoder_config config)) raw \<and>
+    (netty_limits_ok (es_mc_decoder_config config) (netty_initial_decoder_state (es_mc_decoder_variant config) (es_mc_decoder_config config)) raw \<and>
      netty_resumable (es_mc_decoder_variant config) (es_mc_decoder_config config) (\<lambda>rest state. netty_limits_ok (es_mc_decoder_config config) state rest))\<close>
 
 definition es_no_leading_empty_content :: \<open>es_machine_config \<Rightarrow> octet list \<Rightarrow> bool\<close> where

@@ -174,12 +174,14 @@ text \<open>
   The state of a freshly created decoder (the constructor, @{verbatim \<open>HttpObjectDecoder(HttpDecoderConfig)\<close>}), with an empty cumulation.
 \<close>
 
-definition netty_initial_decoder_state :: \<open>netty_decoder_config \<Rightarrow> netty_decoder_state\<close> where
-  \<open>netty_initial_decoder_state config =
+definition netty_initial_decoder_state :: \<open>netty_decoder_variant \<Rightarrow> netty_decoder_config \<Rightarrow> netty_decoder_state\<close> where
+  \<open>netty_initial_decoder_state variant config =
     \<lparr> netty_ds_state = Netty_skip_initial_line_chars, netty_ds_message = None, netty_ds_name = None, netty_ds_value = [],
       netty_ds_content_length = netty_long_min_value, netty_ds_chunk_size = 0, netty_ds_chunked = False,
-      netty_ds_line_parser = \<lparr> netty_hp_max_length = netty_config_max_initial_line_length config, netty_hp_size = 0 \<rparr>,
-      netty_ds_header_parser = \<lparr> netty_hp_max_length = netty_config_max_header_size config, netty_hp_size = 0 \<rparr>,
+      netty_ds_line_parser = \<lparr> netty_hp_max_length = netty_config_max_initial_line_length config, netty_hp_size = 0,
+                               netty_hp_cr_at_limit_waits = netty_fix_cr_at_limit variant \<rparr>,
+      netty_ds_header_parser = \<lparr> netty_hp_max_length = netty_config_max_header_size config, netty_hp_size = 0,
+                                 netty_hp_cr_at_limit_waits = netty_fix_cr_at_limit variant \<rparr>,
       netty_ds_trailer = None, netty_ds_buffer = [] \<rparr>\<close>
 
 definition netty_ds_headers :: \<open>netty_decoder_state \<Rightarrow> netty_headers\<close> where
@@ -1775,7 +1777,7 @@ primrec netty_channel_read_all ::
 definition netty_decode_segments ::
   \<open>netty_decoder_variant \<Rightarrow> netty_decoder_config \<Rightarrow> string list \<Rightarrow> bool \<Rightarrow> netty_http_object list\<close> where
   \<open>netty_decode_segments variant config segs input_ended =
-    (case netty_channel_read_all variant config segs (netty_initial_decoder_state config) of
+    (case netty_channel_read_all variant config segs (netty_initial_decoder_state variant config) of
        (st1, out1) \<Rightarrow>
          (if input_ended then out1 @ snd (netty_channel_input_closed variant config st1) else out1))\<close>
 

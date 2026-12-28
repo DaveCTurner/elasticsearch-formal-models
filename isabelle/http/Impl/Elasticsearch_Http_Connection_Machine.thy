@@ -129,7 +129,7 @@ record es_machine_state =
 
 definition es_machine_initial_state :: \<open>es_machine_config \<Rightarrow> es_machine_state\<close> where
   \<open>es_machine_initial_state config =
-    \<lparr> es_ms_decoder = netty_initial_decoder_state (es_mc_decoder_config config), es_ms_pipeline = es_pipeline_initial_state \<rparr>\<close>
+    \<lparr> es_ms_decoder = netty_initial_decoder_state (es_mc_decoder_variant config) (es_mc_decoder_config config), es_ms_pipeline = es_pipeline_initial_state \<rparr>\<close>
 
 datatype es_machine_event =
   Es_machine_client_bytes \<open>octet list\<close>

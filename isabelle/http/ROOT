@@ -47,3 +47,4 @@ session Elasticsearch_HTTP = HOL +
     "Impl/Elasticsearch_Http_Trailer_Agreement"
     "Impl/Elasticsearch_Http_Body_Phase_Rejection"
     "Impl/Elasticsearch_Http_Head_Acceptance"
+    "Impl/Elasticsearch_Http_Head_Completeness"

@@ -390,6 +390,7 @@ record netty_decoder_variant =
   netty_fix_request_line_separators :: bool
   netty_fix_obs_fold :: bool
   netty_fix_quoted_transfer_coding :: bool
+  netty_fix_cr_at_limit :: bool
 
 text \<open>
   The switches from @{text netty_fix_request_target} on are used only by the whole-buffer decoder (theory @{text Netty_Http_Object_Decoder}):
@@ -397,6 +398,8 @@ text \<open>
   strictness fixes of the policy "strict parser, no leniency": AF-20 (no skipping of leading CR/LF), AF-21 (a request line is exactly three words separated by single SP)
   and AF-22 (no obs-fold: a header or trailer line starting with SP or HTAB is an error). AF-24 (@{text netty_fix_quoted_transfer_coding}): the
   pieces of a @{verbatim \<open>Transfer-Encoding\<close>} list are found with a quote-aware split, because Netty splits at every comma while RFC 9110 section 5.6.1.2 does not split inside a quoted-string.
+  AF-18 (@{text netty_fix_cr_at_limit}, netty/netty#19194): @{verbatim \<open>HeaderParser.parse\<close>} does not throw when exactly one byte more than the budget is readable, there is no LF and that last byte is CR (the LF may follow). The switch is copied into the parsers
+  (@{text netty_hp_cr_at_limit_waits}) when the decoder state is created.
 \<close>
 
 definition netty_variant_as_shipped :: netty_decoder_variant where
@@ -405,7 +408,7 @@ definition netty_variant_as_shipped :: netty_decoder_variant where
       netty_fix_chunk_extension = False, netty_fix_unknown_transfer_coding = False,
       netty_fix_request_target = False, netty_fix_host_header = False, netty_fix_trailer_validation = False,
       netty_fix_leading_crlf = False, netty_fix_request_line_separators = False, netty_fix_obs_fold = False,
-      netty_fix_quoted_transfer_coding = False \<rparr>\<close>
+      netty_fix_quoted_transfer_coding = False, netty_fix_cr_at_limit = False \<rparr>\<close>
 
 definition netty_variant_assumed_fixes :: netty_decoder_variant where
   \<open>netty_variant_assumed_fixes =
@@ -413,7 +416,7 @@ definition netty_variant_assumed_fixes :: netty_decoder_variant where
       netty_fix_chunk_extension = True, netty_fix_unknown_transfer_coding = True,
       netty_fix_request_target = True, netty_fix_host_header = True, netty_fix_trailer_validation = True,
       netty_fix_leading_crlf = True, netty_fix_request_line_separators = True, netty_fix_obs_fold = True,
-      netty_fix_quoted_transfer_coding = True \<rparr>\<close>
+      netty_fix_quoted_transfer_coding = True, netty_fix_cr_at_limit = True \<rparr>\<close>
 
 section \<open>Line and header parsers\<close>
 
@@ -494,11 +497,21 @@ text \<open>
     }\<close>}
 
   @{text maxBodySize} is non-negative by the @{verbatim \<open>assert\<close>} (natural subtraction is then exact).
+
+  \<^bold>\<open>AF-18 (netty/netty#19194).\<close> The proposed change (switch @{text netty_fix_cr_at_limit}, copied to @{text netty_hp_cr_at_limit_waits}) replaces the condition
+  of the throw in the Java above (@{verbatim \<open>HttpObjectDecoder.java:1332\<close>}) by
+
+  @{verbatim \<open>                // If right at the limit, and the last readable byte is a CR,
+                // then the next byte is needed to determine the outcome.
+                if (readableBytes > maxBodySize &&
+                        !(readableBytes == maxBodySize + 1 &&
+                                buffer.getByte(readerIndex + maxBodySize) == HttpConstants.CR)) {\<close>}
 \<close>
 
 record netty_header_parser =
   netty_hp_max_length :: nat
   netty_hp_size :: nat
+  netty_hp_cr_at_limit_waits :: bool
 
 datatype netty_parse_outcome =
     Netty_parse_incomplete
@@ -529,7 +542,8 @@ where
          index_of_lf = netty_buffer_index_of buffer reader_index to_index_exclusive 10
      in (case index_of_lf of
            None \<Rightarrow>
-             (if readable_bytes > max_body_size
+             (if readable_bytes > max_body_size \<and>
+                 \<not> (netty_hp_cr_at_limit_waits parser \<and> readable_bytes = max_body_size + 1 \<and> buffer ! max_body_size = 13)
               then \<lparr> netty_pr_outcome = Netty_parse_throws (new_exception (netty_hp_max_length parser)),
                      netty_pr_remaining = buffer, netty_pr_parser = parser \<rparr>
               else \<lparr> netty_pr_outcome = Netty_parse_incomplete, netty_pr_remaining = buffer, netty_pr_parser = parser \<rparr>)
@@ -2527,7 +2541,7 @@ text \<open>
 \<close>
 
 definition netty_example_parser :: \<open>nat \<Rightarrow> netty_header_parser\<close> where
-  \<open>netty_example_parser max_length = \<lparr> netty_hp_max_length = max_length, netty_hp_size = 0 \<rparr>\<close>
+  \<open>netty_example_parser max_length = \<lparr> netty_hp_max_length = max_length, netty_hp_size = 0, netty_hp_cr_at_limit_waits = False \<rparr>\<close>
 
 subsection \<open>Initial line\<close>
 

@@ -345,7 +345,7 @@ proof -
   from es_parsed_request_line_plain_start[OF assms(2)]
   have ne: \<open>?first_line \<noteq> []\<close> and not_cr: \<open>hd ?first_line \<noteq> cr_octet\<close> and no_lf: \<open>lf_octet \<notin> set ?first_line\<close> by simp_all
   let ?bytes = netty_bytes_of_string
-  let ?initial = \<open>netty_initial_decoder_state (es_mc_decoder_config config)\<close>
+  let ?initial = \<open>netty_initial_decoder_state (es_mc_decoder_variant config) (es_mc_decoder_config config)\<close>
   have raw_bytes: \<open>?bytes raw = ?bytes ?first_line @ 13 # 10 # ?bytes ?rest\<close> using raw by (simp add: netty_bytes_of_string_def es_netty_byte_of_crlf)
   have rest_bytes: \<open>?bytes ?rest = es_encode_header_lines (map ?bytes field_lines) @ 13 # 10 # ?bytes (req_body req)\<close>
     using es_encode_header_lines_of_octets[of field_lines] by (simp add: netty_bytes_of_string_def es_netty_byte_of_crlf)

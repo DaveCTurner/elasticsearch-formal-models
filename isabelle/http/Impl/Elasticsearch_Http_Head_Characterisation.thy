@@ -331,7 +331,7 @@ proof -
   from assms(2) obtain first_line rest where raw: \<open>raw = first_line @ crlf_octets @ rest\<close> \<open>lf_octet \<notin> set first_line\<close>
     and defect: \<open>\<not> es_request_line_in_grammar first_line \<or> es_header_block_defect rest\<close> unfolding es_delimited_head_defect_def by blast
   let ?bytes = netty_bytes_of_string
-  let ?initial = \<open>netty_initial_decoder_state (es_mc_decoder_config config)\<close>
+  let ?initial = \<open>netty_initial_decoder_state (es_mc_decoder_variant config) (es_mc_decoder_config config)\<close>
   have raw_bytes: \<open>?bytes raw = ?bytes first_line @ 13 # 10 # ?bytes rest\<close> using raw(1) by (simp add: netty_bytes_of_string_def es_netty_byte_of_crlf)
   have \<open>\<exists>obj rest'. snd (es_decoder_reads config pieces) = obj # rest' \<and> es_object_answerable_failed_head obj\<close> if pieces: \<open>concat pieces = raw\<close> for pieces
   proof (cases \<open>first_line = [] \<or> hd first_line = cr_octet\<close>)

@@ -8,8 +8,8 @@ text \<open>
   within the length budget, does not make the decoder fail". Nothing is output early and no failed head is produced. It is \<^emph>\<open>not finished\<close>:
 
   \<^item> Part 1 (parser): a LF-free buffer within the budget makes the header parser wait; a complete line within the budget is returned
-    (@{text es_header_parser_step_waits}, @{text es_header_parser_step_returns_line}). The budget of a block of lines is the total plus one
-    (@{text es_header_budget_ok}); a head that exactly fills @{const netty_hp_max_length} is rejected by Netty when a read ends between CR and LF.
+    (@{text es_header_parser_step_waits}, @{text es_header_parser_step_returns_line}). The budget of a block of lines is the total plus one (as shipped; the total with the AF-18 fix)
+    (@{text es_header_budget_ok}); as shipped, a head that exactly fills @{const netty_hp_max_length} is rejected by Netty when a read ends between CR and LF; with the AF-18 fix the plus one is not needed.
   \<^item> Part 2 (line handler): the line handler and the end of the block (@{text es_handles_ok}) do not depend on the buffer and the parser
     (@{text es_handles_ok_ignores_input}), so they can be moved across parser steps.
   \<^item> Part 3 (loop): @{text es_header_loop_accepts_complete_head}: if every line is handled and the end of the block succeeds, the loop of @{verbatim \<open>readHeaders\<close>}
@@ -24,12 +24,14 @@ section \<open>Part 1. The header parser on a head within its length budget\<clo
 text \<open>
   The header parser (@{const netty_header_parser_parse}) counts the bytes of the header lines in @{const netty_hp_size} and throws when a line would take the total above
   @{const netty_hp_max_length}. It also throws when no LF has arrived and the bytes waiting (which may include the CR that precedes the LF) exceed what is left of the budget.
-  The \<^emph>\<open>budget\<close> of a block of lines is therefore not the total of the lines, but the total plus one: the CR of a CRLF may arrive without its LF.
+  As shipped, the \<^emph>\<open>budget\<close> of a block of lines is therefore not the total of the lines, but the total plus one: the CR of a CRLF may arrive without its LF.
+  With the AF-18 fix (netty/netty#19194, @{const netty_hp_cr_at_limit_waits}) the parser waits for the LF in that case, and the budget is just the total of the lines.
 \<close>
 
 definition es_header_budget_ok :: \<open>netty_decoder_state \<Rightarrow> int list list \<Rightarrow> bool\<close> where
   \<open>es_header_budget_ok st lines =
-    (netty_hp_size (netty_ds_header_parser st) + sum_list (map length lines) + 1 \<le> netty_hp_max_length (netty_ds_header_parser st))\<close>
+    (netty_hp_size (netty_ds_header_parser st) + sum_list (map length lines) + (if netty_hp_cr_at_limit_waits (netty_ds_header_parser st) then 0 else 1)
+      \<le> netty_hp_max_length (netty_ds_header_parser st))\<close>
 
 lemma es_header_parser_step_waits:
   assumes \<open>10 \<notin> set (netty_ds_buffer st)\<close> \<open>length (netty_ds_buffer st) \<le> netty_hp_max_length (netty_ds_header_parser st) - netty_hp_size (netty_ds_header_parser st)\<close>
@@ -39,6 +41,21 @@ proof -
     using assms(1) by (auto simp: netty_buffer_index_of_def netty_first_index_def dest: in_set_takeD)
   then show ?thesis
     using assms(2) by (simp add: netty_header_parser_step_def netty_header_parser_parse_def Let_def)
+qed
+
+lemma es_header_parser_step_waits_at_limit:
+  assumes \<open>10 \<notin> set (netty_ds_buffer st)\<close> \<open>netty_hp_cr_at_limit_waits (netty_ds_header_parser st)\<close>
+    \<open>length (netty_ds_buffer st) = netty_hp_max_length (netty_ds_header_parser st) - netty_hp_size (netty_ds_header_parser st) + 1\<close>
+    \<open>last (netty_ds_buffer st) = 13\<close>
+  shows \<open>netty_header_parser_step config st = (st, Netty_parse_incomplete)\<close>
+proof -
+  have \<open>netty_buffer_index_of (netty_ds_buffer st) 0 to_index 10 = None\<close> for to_index
+    using assms(1) by (auto simp: netty_buffer_index_of_def netty_first_index_def dest: in_set_takeD)
+  moreover have ne: \<open>netty_ds_buffer st \<noteq> []\<close> using assms(3) by (cases \<open>netty_ds_buffer st\<close>) auto
+  moreover have \<open>netty_ds_buffer st ! (netty_hp_max_length (netty_ds_header_parser st) - netty_hp_size (netty_ds_header_parser st)) = 13\<close>
+    using last_conv_nth[OF ne] assms(3,4) by simp
+  ultimately show ?thesis
+    using assms(2,3) by (simp add: netty_header_parser_step_def netty_header_parser_parse_def Let_def)
 qed
 
 lemma es_header_parser_step_returns_line:

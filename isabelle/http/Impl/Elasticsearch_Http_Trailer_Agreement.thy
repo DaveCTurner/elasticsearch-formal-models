@@ -305,7 +305,7 @@ text \<open>
 
 definition es_trailer_example :: \<open>netty_decoder_variant \<Rightarrow> string \<Rightarrow> string \<Rightarrow> bool\<close> where
   \<open>es_trailer_example variant name value =
-    (let st = (netty_initial_decoder_state netty_elasticsearch_decoder_config)\<lparr> netty_ds_name := Some (netty_bytes_of_string name), netty_ds_value := value \<rparr>
+    (let st = (netty_initial_decoder_state variant netty_elasticsearch_decoder_config)\<lparr> netty_ds_name := Some (netty_bytes_of_string name), netty_ds_value := value \<rparr>
      in (case netty_add_pending_trailer variant st [] of Netty_returns _ \<Rightarrow> True | Netty_throws _ \<Rightarrow> False))\<close>
 
 lemma \<open>es_trailer_example netty_variant_as_shipped ''Content-Length'' ''1'' = True\<close> unfolding es_trailer_example_def by eval

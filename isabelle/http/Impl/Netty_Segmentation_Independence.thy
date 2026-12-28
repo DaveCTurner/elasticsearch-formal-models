@@ -253,6 +253,79 @@ lemma netty_skipped_control_characters_beyond_the_limit:
         (map (\<lambda>c. [c]) (replicate 30 (CHR 10) @ netty_ex_limit_line @ netty_ex_crlf @ netty_ex_crlf)) False\<close>
   by eval
 
+section \<open>2b. AF-18 fixed: the limit-exact examples are accepted for every cut (netty/netty#19194)\<close>
+
+text \<open>
+  With @{const netty_fix_cr_at_limit} (in @{const netty_variant_assumed_fixes}) @{text HeaderParser.parse} waits for the byte after a CR that is exactly one byte beyond the budget.
+  @{text netty_ex_all_cuts_accept} states the examples of AF-18 (a) and (c) as: for \<^emph>\<open>every\<close> cut of the input into two reads, and for the segmentation into single bytes,
+  the decoder emits a request whose decoder result is a success. The request-line example has the limit 14 (@{text "GET / HTTP/1.1"} is 14 octets);
+  the header example has the header section limit 9 (@{text "Host: a.b"} is 9 octets), as in the tests of the pull request (@{verbatim \<open>testInitialLineLimitIndependentOfCrLfSplit\<close>}, @{verbatim \<open>testHeaderLimitIndependentOfCrLfSplit\<close>}).
+\<close>
+
+definition netty_ex_header_limit_config :: netty_decoder_config where
+  \<open>netty_ex_header_limit_config = netty_default_decoder_config\<lparr> netty_config_max_header_size := 9 \<rparr>\<close>
+
+definition netty_ex_accepts :: \<open>netty_decoder_variant \<Rightarrow> netty_decoder_config \<Rightarrow> string list \<Rightarrow> bool\<close> where
+  \<open>netty_ex_accepts variant config segments =
+    (case netty_decode_segments variant config segments False of
+       Netty_http_request_object r # _ \<Rightarrow> netty_req_result r = Netty_decoder_success
+     | _ \<Rightarrow> False)\<close>
+
+definition netty_ex_all_cuts_accept :: \<open>netty_decoder_variant \<Rightarrow> netty_decoder_config \<Rightarrow> string \<Rightarrow> bool\<close> where
+  \<open>netty_ex_all_cuts_accept variant config input =
+    (list_all (\<lambda>i. netty_ex_accepts variant config [take i input, drop i input]) [0..<Suc (length input)] \<and>
+     netty_ex_accepts variant config (map (\<lambda>c. [c]) input))\<close>
+
+lemma netty_ex_request_line_at_limit_all_cuts_fixed:
+  \<open>netty_ex_all_cuts_accept netty_variant_assumed_fixes netty_ex_small_config (netty_ex_limit_line @ netty_ex_crlf @ ''Host: a.b'' @ netty_ex_crlf @ netty_ex_crlf)\<close>
+  by eval
+
+lemma netty_ex_header_line_at_limit_all_cuts_fixed:
+  \<open>netty_ex_all_cuts_accept netty_variant_assumed_fixes netty_ex_header_limit_config (''GET / HTTP/1.1'' @ netty_ex_crlf @ ''Host: a.b'' @ netty_ex_crlf @ netty_ex_crlf)\<close>
+  by eval
+
+text \<open>As shipped, the same inputs are rejected for the cuts between the CR and the LF of the limit-exact line.\<close>
+
+lemma netty_ex_request_line_at_limit_cut_as_shipped:
+  \<open>\<not> netty_ex_accepts netty_variant_as_shipped netty_ex_small_config
+      [netty_ex_limit_line @ [CHR 13], [CHR 10] @ ''Host: a.b'' @ netty_ex_crlf @ netty_ex_crlf]\<close>
+  by eval
+
+lemma netty_ex_header_line_at_limit_cut_as_shipped:
+  \<open>\<not> netty_ex_accepts netty_variant_as_shipped netty_ex_header_limit_config
+      [''GET / HTTP/1.1'' @ netty_ex_crlf @ ''Host: a.b'' @ [CHR 13], [CHR 10] @ netty_ex_crlf]\<close>
+  by eval
+
+text \<open>
+  One byte too many is still rejected under the fix (the byte after the CR is not an LF, or the line is longer than the limit), for every cut:
+  the fix moves the boundary of the budget from "bytes seen" to "bytes of the line", it does not remove the limit.
+\<close>
+
+lemma netty_ex_line_over_limit_still_rejected_fixed:
+  \<open>\<not> netty_ex_accepts netty_variant_assumed_fixes netty_ex_small_config [''GET /x HTTP/1.1'' @ netty_ex_crlf @ netty_ex_crlf]\<close>
+  \<open>\<not> netty_ex_accepts netty_variant_assumed_fixes netty_ex_small_config [netty_ex_limit_line @ [CHR 13], ''x'' @ netty_ex_crlf]\<close>
+  by eval+
+
+text \<open>
+  \<^bold>\<open>AF-18 (b), leading CR/LF skipped per call.\<close> This part is in the default configuration (@{const netty_default_decoder_config} has strict line parsing, which only
+  changes which bytes are skipped), and the pull request does not address it. It is moot under AF-20 (@{const netty_fix_leading_crlf}): leading CR/LF is rejected
+  whatever the cutting, so there is nothing to count. As shipped, 30 LF (limit 20) are rejected when read together and skipped when read byte by byte
+  (@{thm netty_skipped_control_characters_beyond_the_limit}); with the assumed fixes both are rejected.
+\<close>
+
+lemma netty_ex_leading_lf_rejected_for_all_cuts_fixed:
+  \<open>list_all (\<lambda>segments. \<not> netty_ex_accepts netty_variant_assumed_fixes netty_ex_skip_config segments)
+     [[replicate 30 (CHR 10) @ netty_ex_limit_line @ netty_ex_crlf @ netty_ex_crlf],
+      map (\<lambda>c. [c]) (replicate 30 (CHR 10) @ netty_ex_limit_line @ netty_ex_crlf @ netty_ex_crlf)]\<close>
+  by eval
+
+lemma netty_ex_leading_lf_skipped_byte_by_byte_as_shipped:
+  \<open>netty_ex_accepts netty_variant_as_shipped netty_ex_skip_config
+      (map (\<lambda>c. [c]) (replicate 30 (CHR 10) @ netty_ex_limit_line @ netty_ex_crlf @ netty_ex_crlf))\<close>
+  \<open>\<not> netty_ex_accepts netty_variant_as_shipped netty_ex_skip_config
+      [replicate 30 (CHR 10) @ netty_ex_limit_line @ netty_ex_crlf @ netty_ex_crlf]\<close>
+  by eval+
+
 section \<open>3. The precondition: no limit can bind\<close>
 
 text \<open>
@@ -269,13 +342,13 @@ definition netty_limits_ok :: \<open>netty_decoder_config \<Rightarrow> netty_de
      length (netty_ds_buffer st) + length rest < netty_config_max_initial_line_length config)\<close>
 
 lemma netty_limits_ok_initial:
-  \<open>netty_limits_ok config (netty_initial_decoder_state config) input =
+  \<open>netty_limits_ok config (netty_initial_decoder_state variant config) input =
     (length input < netty_config_max_header_size config \<and> length input < netty_config_max_initial_line_length config)\<close>
   by (simp add: netty_limits_ok_def netty_initial_decoder_state_def)
 
 text \<open>The counterexamples above violate the precondition (the control characters, or the limit line plus its CR LF, are not shorter than the limit).\<close>
 
-lemma \<open>\<not> netty_limits_ok netty_ex_small_config (netty_initial_decoder_state netty_ex_small_config)
+lemma \<open>\<not> netty_limits_ok netty_ex_small_config (netty_initial_decoder_state netty_variant_as_shipped netty_ex_small_config)
     (netty_ex_limit_line @ netty_ex_crlf @ netty_ex_crlf)\<close>
   by eval
 
@@ -361,22 +434,23 @@ text \<open>
 \<close>
 
 theorem netty_decode_segments_coalesce:
-  assumes \<open>netty_resumable variant config P\<close> \<open>segs \<noteq> []\<close> \<open>P (concat segs) (netty_initial_decoder_state config)\<close>
+  assumes \<open>netty_resumable variant config P\<close> \<open>segs \<noteq> []\<close> \<open>P (concat segs) (netty_initial_decoder_state variant config)\<close>
   shows \<open>netty_coalesce (netty_decode_segments variant config segs input_ended) =
     netty_coalesce (netty_decode_segments variant config [concat segs] input_ended)\<close>
 proof -
-  have key: \<open>fst (netty_channel_read_all variant config segs (netty_initial_decoder_state config)) =
-        fst (netty_channel_read variant config (netty_initial_decoder_state config) (concat segs)) \<and>
-      netty_coalesce (snd (netty_channel_read_all variant config segs (netty_initial_decoder_state config))) =
-        netty_coalesce (snd (netty_channel_read variant config (netty_initial_decoder_state config) (concat segs)))\<close>
+  let ?initial = \<open>netty_initial_decoder_state variant config\<close>
+  have key: \<open>fst (netty_channel_read_all variant config segs ?initial) =
+        fst (netty_channel_read variant config ?initial (concat segs)) \<and>
+      netty_coalesce (snd (netty_channel_read_all variant config segs ?initial)) =
+        netty_coalesce (snd (netty_channel_read variant config ?initial (concat segs)))\<close>
     using netty_channel_read_all_coalesce[OF assms(1)] assms(2,3) by blast
-  obtain sta oa where ra: \<open>netty_channel_read_all variant config segs (netty_initial_decoder_state config) = (sta, oa)\<close>
-    by (cases \<open>netty_channel_read_all variant config segs (netty_initial_decoder_state config)\<close>)
-  obtain stb ob where rb: \<open>netty_channel_read variant config (netty_initial_decoder_state config) (concat segs) = (stb, ob)\<close>
-    by (cases \<open>netty_channel_read variant config (netty_initial_decoder_state config) (concat segs)\<close>)
+  obtain sta oa where ra: \<open>netty_channel_read_all variant config segs ?initial = (sta, oa)\<close>
+    by (cases \<open>netty_channel_read_all variant config segs ?initial\<close>)
+  obtain stb ob where rb: \<open>netty_channel_read variant config ?initial (concat segs) = (stb, ob)\<close>
+    by (cases \<open>netty_channel_read variant config ?initial (concat segs)\<close>)
   have st_eq: \<open>sta = stb\<close> and out_eq: \<open>netty_coalesce oa = netty_coalesce ob\<close>
     using key ra rb by simp_all
-  have whole: \<open>netty_channel_read_all variant config [concat segs] (netty_initial_decoder_state config) = (stb, ob @ [])\<close>
+  have whole: \<open>netty_channel_read_all variant config [concat segs] ?initial = (stb, ob @ [])\<close>
     using rb by simp
   show ?thesis
   proof (cases input_ended)
@@ -394,7 +468,7 @@ qed
 text \<open>The statement in the terms of the claim: the whole-buffer function is representative of every segmentation of the same bytes.\<close>
 
 corollary netty_decode_segments_whole_buffer:
-  assumes \<open>netty_resumable variant config P\<close> \<open>segs \<noteq> []\<close> \<open>concat segs = input\<close> \<open>P input (netty_initial_decoder_state config)\<close>
+  assumes \<open>netty_resumable variant config P\<close> \<open>segs \<noteq> []\<close> \<open>concat segs = input\<close> \<open>P input (netty_initial_decoder_state variant config)\<close>
   shows \<open>netty_coalesce (netty_decode_segments variant config segs input_ended) =
     netty_coalesce (netty_decode_whole_buffer variant config input input_ended)\<close>
   using netty_decode_segments_coalesce[OF assms(1,2)] assms(3,4) by (simp add: netty_decode_whole_buffer_def)
