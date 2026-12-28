@@ -14,3 +14,4 @@ session Elasticsearch_HTTP = HOL +
     "Requirements/Requirement"
     "Requirements/Request_Model"
     "Requirements/Predicates"
+    "Requirements/Framing"

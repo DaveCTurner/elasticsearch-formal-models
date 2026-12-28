@@ -31,9 +31,15 @@ record server_config =
   max_method_length :: \<open>nat option\<close>
   max_target_length :: \<open>nat option\<close>
   known_codings :: \<open>octet list list option\<close>
+  known_methods :: \<open>octet list list option\<close>
+  max_chunk_ext_length :: \<open>nat option\<close>
+  max_field_line_length :: \<open>nat option\<close>
+  max_field_value_length :: \<open>nat option\<close>
+  max_field_section_length :: \<open>nat option\<close>
 
 definition default_config :: server_config where
-  \<open>default_config = \<lparr>lenient = no_leniency, CL_list_of_equal_values = False, max_method_length = None, max_target_length = None, known_codings = None\<rparr>\<close>
+  \<open>default_config = \<lparr>lenient = no_leniency, CL_list_of_equal_values = False, max_method_length = None, max_target_length = None, known_codings = None,
+    known_methods = None, max_chunk_ext_length = None, max_field_line_length = None, max_field_value_length = None, max_field_section_length = None\<rparr>\<close>
 
 datatype rq_check =
   Grammar
@@ -58,6 +64,17 @@ definition chunked_is_final :: \<open>http_request \<Rightarrow> bool\<close> wh
 
 definition ver_major :: \<open>octet list \<Rightarrow> nat\<close> where
   \<open>ver_major v = octet_code (v ! 5) - 0x30\<close>
+
+definition ver_minor :: \<open>octet list \<Rightarrow> nat\<close> where
+  \<open>ver_minor v = octet_code (v ! 7) - 0x30\<close>
+
+text \<open>
+  R9110-6.2-07 (RFC 9110 \<section>6.2): a request with major version 1 and a minor version above those implemented is processed as HTTP/1.1. @{text http11_semantics} holds for every
+  version @{verbatim \<open>HTTP/1.x\<close>} with @{text \<open>x \<ge> 1\<close>}; the requirements that are stated for ``HTTP/1.1 requests'' use it.
+\<close>
+
+definition http11_semantics :: \<open>http_request \<Rightarrow> bool\<close> where
+  \<open>http11_semantics req \<longleftrightarrow> length (req_version req) = 8 \<and> ver_major (req_version req) = 1 \<and> 1 \<le> ver_minor (req_version req)\<close>
 
 definition decimal_value :: \<open>octet list \<Rightarrow> nat\<close> where
   \<open>decimal_value = foldl (\<lambda>a c. 10 * a + (octet_code c - 0x30)) 0\<close>
@@ -192,7 +209,7 @@ text \<open>
 definition pred_R9112_3_2_06 :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
   \<open>pred_R9112_3_2_06 cfg req \<longleftrightarrow>
     (case field_values req ''Host'' of
-       [] \<Rightarrow> req_version req = ''HTTP/1.1''
+       [] \<Rightarrow> http11_semantics req
      | [h] \<Rightarrow> h \<notin> lang Host
      | _ \<Rightarrow> True)\<close>
 
@@ -459,6 +476,324 @@ definition rq_R9110_9_3_6_02 :: requirement where
     ''A server MUST reject a CONNECT request that targets an empty or invalid port number, typically by responding with a 400 (Bad Request) status code.''
     400 Close_extension\<close>
 
+subsection \<open>RFC 9112 \<section>3.3, \<section>6, \<section>7.1.1 and Appendix C.1\<close>
+
+text \<open>
+  R9112-3.3-01 (MAY, lower-case ``can''; ambiguity A-17), RFC 9112 \<section>3.3:
+
+  ``If the target URI's authority component is empty and its URI scheme requires a non-empty authority (as is the case for "http" and "https"), the server can reject the request or determine whether a configured default applies that is consistent with the incoming connection's context.''
+
+  The authority of a request whose target is in origin-form (or the asterisk) is reconstructed from the Host field line (RFC 9112 \<section>3.3); it is empty when there is no Host field line
+  (HTTP/1.0) or every Host field line is empty. For the absolute-form the authority is that of the target (rows R9110-4.2.1-02 and R9110-4.2.2-02) and for the authority-form it is the target itself.
+  The default configuration of the server is not modelled: this row is a permission to reject, so it is off in the default selection.
+\<close>
+
+definition pred_R9112_3_3_01 :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>pred_R9112_3_3_01 cfg req \<longleftrightarrow>
+    (req_target req \<in> lang origin_form \<or> req_target req = ''*'') \<and> (\<forall>h \<in> set (field_values req ''Host''). h = [])\<close>
+
+definition rq_R9112_3_3_01 :: requirement where
+  \<open>rq_R9112_3_3_01 = mkreq ''R9112-3.3-01'' ''RFC 9112'' ''3.3'' MAY
+    ''If the target URI's authority component is empty and its URI scheme requires a non-empty authority (as is the case for "http" and "https"), the server can reject the request or determine whether a configured default applies that is consistent with the incoming connection's context.''
+    400 Close_extension\<close>
+
+text \<open>
+  R9112-6.1-12 (MAY), RFC 9112 \<section>6.1:
+
+  ``A server MAY reject a request that contains both Content-Length and Transfer-Encoding or process such a request in accordance with the Transfer-Encoding alone.''
+
+  The reject branch is the same check as R9112-6.3-02 (@{const pred_R9112_6_3_02}); the other branch is how @{text Framing} determines the length of such a request (the Transfer-Encoding wins).
+  The obligation of R9112-6.1-13 to close the connection afterwards is a response-side obligation and is not part of the predicate (ambiguity A-5).
+\<close>
+
+definition pred_R9112_6_1_12 :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>pred_R9112_6_1_12 cfg req \<longleftrightarrow> pred_R9112_6_3_02 cfg req\<close>
+
+definition rq_R9112_6_1_12 :: requirement where
+  \<open>rq_R9112_6_1_12 = mkreq ''R9112-6.1-12'' ''RFC 9112'' ''6.1'' MAY
+    ''A server MAY reject a request that contains both Content-Length and Transfer-Encoding or process such a request in accordance with the Transfer-Encoding alone.''
+    400 Close_extension\<close>
+
+text \<open>
+  R9112-6.3-11 (MAY, 411), RFC 9112 \<section>6.3:
+
+  ``A server MAY reject a request that contains a message body but not a Content-Length by responding with 411 (Length Required).''
+
+  A request has a message body but no Content-Length when it has a Transfer-Encoding field and no Content-Length field (a request without either has no body, \<section>6.3 item 7).
+\<close>
+
+definition pred_R9112_6_3_11 :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>pred_R9112_6_3_11 cfg req \<longleftrightarrow> field_values req ''Transfer-Encoding'' \<noteq> [] \<and> field_values req ''Content-Length'' = []\<close>
+
+definition rq_R9112_6_3_11 :: requirement where
+  \<open>rq_R9112_6_3_11 = mkreq ''R9112-6.3-11'' ''RFC 9112'' ''6.3'' MAY
+    ''A server MAY reject a request that contains a message body but not a Content-Length by responding with 411 (Length Required).''
+    411 Close_none\<close>
+
+text \<open>
+  R9112-7.1.1-02 (OUGHT, ``appropriate 4xx''; ambiguity A-9), RFC 9112 \<section>7.1.1:
+
+  ``A server ought to limit the total length of chunk extensions received in a request to an amount reasonable for the services provided, in the same way that it applies length limitations and timeouts for other parts of a message, and generate an appropriate 4xx (Client Error) response if that amount is exceeded.''
+
+  Parameter: @{text max_chunk_ext_length}, the limit on the total number of octets of @{term chunk_ext} over all chunks (including that of the last chunk) of the chunked body.
+  @{text chunked_ext_total} is @{term chunked_body_decodes} with the sum of the extension lengths as its result; 400 is chosen from the conforming statuses.
+\<close>
+
+inductive chunked_ext_total :: \<open>octet list \<Rightarrow> nat \<Rightarrow> bool\<close> where
+  ext_last:
+    \<open>\<lbrakk> digits \<in> lang chunk_size; hex_value digits = 0; ext \<in> lang chunk_ext; trailer \<in> lang trailer_section \<rbrakk> \<Longrightarrow>
+     chunked_ext_total (digits @ ext @ crlf_octets @ trailer @ crlf_octets) (length ext)\<close>
+| ext_chunk:
+    \<open>\<lbrakk> digits \<in> lang chunk_size; ext \<in> lang chunk_ext; data \<in> lang chunk_data; length data = hex_value digits;
+       chunked_ext_total rest ext_len \<rbrakk> \<Longrightarrow>
+     chunked_ext_total (digits @ ext @ crlf_octets @ data @ crlf_octets @ rest) (length ext + ext_len)\<close>
+
+lemma chunked_ext_total_decodes:
+  \<open>chunked_ext_total body ext_len \<Longrightarrow> \<exists>content trailer. chunked_body_decodes body content trailer\<close>
+  by (induction rule: chunked_ext_total.induct) (blast intro: chunked_body_decodes.decodes_last, blast intro: chunked_body_decodes.decodes_chunk)
+
+definition pred_R9112_7_1_1_02 :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>pred_R9112_7_1_1_02 cfg req \<longleftrightarrow>
+    chunked_is_final req \<and>
+    (case max_chunk_ext_length cfg of
+       Some limit \<Rightarrow> \<exists>pre post ext_len. req_body req = pre @ post \<and> chunked_ext_total pre ext_len \<and> limit < ext_len
+     | None \<Rightarrow> False)\<close>
+
+text \<open>
+  @{const pred_R9112_7_1_1_02} quantifies over the decompositions of the body and is not executable; it is not needed for evaluating the default selection (the row is OUGHT), so
+  evaluation of it is aborted instead of failing code generation for @{text requirement_table}.
+\<close>
+
+declare [[code abort: pred_R9112_7_1_1_02]]
+
+definition rq_R9112_7_1_1_02 :: requirement where
+  \<open>rq_R9112_7_1_1_02 = mkreq ''R9112-7.1.1-02'' ''RFC 9112'' ''7.1.1'' OUGHT
+    ''A server ought to limit the total length of chunk extensions received in a request to an amount reasonable for the services provided, in the same way that it applies length limitations and timeouts for other parts of a message, and generate an appropriate 4xx (Client Error) response if that amount is exceeded.''
+    400 Close_extension\<close>
+
+text \<open>
+  R9112-C.1-01 (OUGHT), RFC 9112 Appendix C.1 (Changes from HTTP/0.9):
+
+  ``Any server that implements name-based virtual hosts ought to disable support for HTTP/0.9.''
+
+  An HTTP/0.9 request has a request-line without an HTTP-version (@{verbatim \<open>GET /\<close>}); it is not in @{term request_line}, so the grammar already rejects it (R9112-2.2-10) and the
+  requirement only matters for a server that chooses to support it. The shape of the line is not in the pinned RFCs (it is RFC 1945's ``Simple-Request''); @{text request_line_09} is its
+  approximation @{verbatim \<open>method SP request-target\<close>}. This is a check of the first line of a header section that has an empty line (@{term head_lines}); a bare @{verbatim \<open>GET /\<close>} CRLF without an empty line
+  is not a header section and is caught by the grammar only.
+\<close>
+
+definition request_line_09 :: abnf where
+  \<open>request_line_09 = method \<odot> SP \<odot> request_target\<close>
+
+definition pred_R9112_C_1_01 :: \<open>server_config \<Rightarrow> octet list list \<Rightarrow> bool\<close> where
+  \<open>pred_R9112_C_1_01 cfg ls \<longleftrightarrow> hd ls \<in> lang request_line_09\<close>
+
+definition rq_R9112_C_1_01 :: requirement where
+  \<open>rq_R9112_C_1_01 = mkreq ''R9112-C.1-01'' ''RFC 9112'' ''C.1'' OUGHT
+    ''Any server that implements name-based virtual hosts ought to disable support for HTTP/0.9.''
+    400 Close_extension\<close>
+
+subsection \<open>RFC 9110 \<section>4.2: empty host and userinfo in an absolute-form target\<close>
+
+text \<open>
+  The authority of an absolute-form target: for @{verbatim \<open>scheme://authority/...\<close>} the octets after the @{verbatim \<open>//\<close>} up to the first @{verbatim \<open>/\<close>}, @{verbatim \<open>?\<close>} or @{verbatim \<open>#\<close>}.
+  Its host is empty when what follows the userinfo (up to the first @{verbatim \<open>@\<close>}, if any) is empty or starts with the port delimiter. A target in @{term absolute_form} without @{verbatim \<open>//\<close>} has no authority.
+\<close>
+
+definition uri_scheme :: \<open>octet list \<Rightarrow> octet list\<close> where
+  \<open>uri_scheme t = takeWhile (\<lambda>c. c \<noteq> colon_octet) t\<close>
+
+definition uri_authority :: \<open>octet list \<Rightarrow> octet list option\<close> where
+  \<open>uri_authority t =
+    (let rest = drop 1 (dropWhile (\<lambda>c. c \<noteq> colon_octet) t) in
+     if take 2 rest = ''//'' then Some (takeWhile (\<lambda>c. c \<noteq> CHR 0x2F \<and> c \<noteq> CHR 0x3F \<and> c \<noteq> CHR 0x23) (drop 2 rest)) else None)\<close>
+
+definition authority_has_userinfo :: \<open>octet list \<Rightarrow> bool\<close> where
+  \<open>authority_has_userinfo a \<longleftrightarrow> CHR 0x40 \<in> set a\<close>
+
+definition authority_host_empty :: \<open>octet list \<Rightarrow> bool\<close> where
+  \<open>authority_host_empty a \<longleftrightarrow>
+    (let h = (if authority_has_userinfo a then tl (dropWhile (\<lambda>c. c \<noteq> CHR 0x40) a) else a) in h = [] \<or> hd h = colon_octet)\<close>
+
+definition http_uri_target :: \<open>octet list \<Rightarrow> octet list \<Rightarrow> bool\<close> where
+  \<open>http_uri_target scheme_name t \<longleftrightarrow> t \<in> lang absolute_form \<and> ci_equal (uri_scheme t) scheme_name\<close>
+
+text \<open>
+  R9110-4.2.1-02 (MUST, 400 implied; ambiguity A-11), RFC 9110 \<section>4.2.1:
+
+  ``A recipient that processes such a URI reference MUST reject it as invalid.''
+
+  ``Such a URI reference'' is the ``http'' URI with an empty host identifier of the preceding sentence (``A sender MUST NOT generate an "http" URI with an empty host identifier.'').
+  Violated by an absolute-form target with scheme @{verbatim \<open>http\<close>} (case-insensitive) whose host is empty. The grammar admits an empty host, since @{verbatim \<open>reg-name\<close>} may be empty.
+\<close>
+
+definition pred_R9110_4_2_1_02 :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>pred_R9110_4_2_1_02 cfg req \<longleftrightarrow>
+    http_uri_target ''http'' (req_target req) \<and> (case uri_authority (req_target req) of Some a \<Rightarrow> authority_host_empty a | None \<Rightarrow> False)\<close>
+
+definition rq_R9110_4_2_1_02 :: requirement where
+  \<open>rq_R9110_4_2_1_02 = mkreq ''R9110-4.2.1-02'' ''RFC 9110'' ''4.2.1'' MUST
+    ''A recipient that processes such a URI reference MUST reject it as invalid.''
+    400 Close_extension\<close>
+
+text \<open>
+  R9110-4.2.2-02 (MUST, 400 implied), RFC 9110 \<section>4.2.2:
+
+  ``A recipient that processes such a URI reference MUST reject it as invalid.''
+
+  As R9110-4.2.1-02 for the scheme @{verbatim \<open>https\<close>} (``A sender MUST NOT generate an "https" URI with an empty host identifier.'').
+\<close>
+
+definition pred_R9110_4_2_2_02 :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>pred_R9110_4_2_2_02 cfg req \<longleftrightarrow>
+    http_uri_target ''https'' (req_target req) \<and> (case uri_authority (req_target req) of Some a \<Rightarrow> authority_host_empty a | None \<Rightarrow> False)\<close>
+
+definition rq_R9110_4_2_2_02 :: requirement where
+  \<open>rq_R9110_4_2_2_02 = mkreq ''R9110-4.2.2-02'' ''RFC 9110'' ''4.2.2'' MUST
+    ''A recipient that processes such a URI reference MUST reject it as invalid.''
+    400 Close_extension\<close>
+
+text \<open>
+  R9110-4.2.4-02 (SHOULD, 400 implied), RFC 9110 \<section>4.2.4:
+
+  ``Before making use of an "http" or "https" URI reference received from an untrusted source, a recipient SHOULD parse for userinfo and treat its presence as an error; it is likely being used to obscure the authority for the sake of phishing attacks.''
+
+  A request-target is an input from an untrusted source. Violated by an absolute-form target with scheme @{verbatim \<open>http\<close>} or @{verbatim \<open>https\<close>} whose authority has a userinfo.
+  The Host field of the request is a field value that is only the authority, not a URI reference, so it is not checked. \<section>3.2.2-05 of RFC 9112 (the origin server ignores the Host field of an absolute-form request)
+  and ambiguity A-3 give no consistency requirement between the target's host and the Host field value, so none is modelled.
+\<close>
+
+definition pred_R9110_4_2_4_02 :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>pred_R9110_4_2_4_02 cfg req \<longleftrightarrow>
+    (http_uri_target ''http'' (req_target req) \<or> http_uri_target ''https'' (req_target req)) \<and>
+    (case uri_authority (req_target req) of Some a \<Rightarrow> authority_has_userinfo a | None \<Rightarrow> False)\<close>
+
+definition rq_R9110_4_2_4_02 :: requirement where
+  \<open>rq_R9110_4_2_4_02 = mkreq ''R9110-4.2.4-02'' ''RFC 9110'' ''4.2.4'' SHOULD
+    ''Before making use of an "http" or "https" URI reference received from an untrusted source, a recipient SHOULD parse for userinfo and treat its presence as an error; it is likely being used to obscure the authority for the sake of phishing attacks.''
+    400 Close_extension\<close>
+
+subsection \<open>RFC 9110 \<section>5.4 Field Limits\<close>
+
+text \<open>
+  R9110-5.4-02 (MUST, ``appropriate 4xx''; ambiguity A-9), RFC 9110 \<section>5.4:
+
+  ``A server that receives a request header field line, field value, or set of fields larger than it wishes to process MUST respond with an appropriate 4xx (Client Error) status code.''
+
+  Parameters: @{text max_field_line_length} (octets of a header line without its line terminator), @{text max_field_value_length} (octets of the value without the optional whitespace around it)
+  and @{text max_field_section_length} (octets of all header lines, each with its CRLF). 431 (RFC 6585, not one of the pinned RFCs) is the status chosen from the conforming ones (400, 413, 414, 431).
+  The limits are the server's own; with no limit the requirement cannot fire. A request that exceeds the limit is malformed only relative to the configuration, as for R9112-3-02 and R9112-3-03.
+\<close>
+
+definition pred_R9110_5_4_02 :: \<open>server_config \<Rightarrow> octet list list \<Rightarrow> bool\<close> where
+  \<open>pred_R9110_5_4_02 cfg ls \<longleftrightarrow>
+    (let hs = header_lines cfg ls in
+      (case max_field_line_length cfg of Some n \<Rightarrow> \<exists>l \<in> set hs. n < length l | None \<Rightarrow> False) \<or>
+      (case max_field_value_length cfg of Some n \<Rightarrow> \<exists>l \<in> set hs. n < length (trim_ows (after_colon l)) | None \<Rightarrow> False) \<or>
+      (case max_field_section_length cfg of Some n \<Rightarrow> n < sum_list (map (\<lambda>l. length l + 2) hs) | None \<Rightarrow> False))\<close>
+
+definition rq_R9110_5_4_02 :: requirement where
+  \<open>rq_R9110_5_4_02 = mkreq ''R9110-5.4-02'' ''RFC 9110'' ''5.4'' MUST
+    ''A server that receives a request header field line, field value, or set of fields larger than it wishes to process MUST respond with an appropriate 4xx (Client Error) status code.''
+    431 Close_extension\<close>
+
+subsection \<open>RFC 9110 \<section>6.2-07, \<section>9.1, \<section>9.3 and \<section>10.1.1\<close>
+
+text \<open>
+  R9110-6.2-07 (SHOULD, LENIENCY), RFC 9110 \<section>6.2:
+
+  ``A recipient that receives a message with a major version number that it implements and a minor version number higher than what it implements SHOULD process the message as if it were in the highest minor version within that major version to which the recipient is conformant.''
+
+  This is a duty to be lenient: it forbids rejecting a request only because of its minor version (@{verbatim \<open>HTTP/1.9\<close>} is in @{term HTTP_version}). It is not a property of a request that can be violated, so the
+  check never fires (see the note of the requirement table); the requirement acts through @{const http11_semantics}, which the HTTP/1.1-specific requirements use (R9112-3.2-06 and the framing of @{text Framing}).
+\<close>
+
+definition pred_R9110_6_2_07 :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>pred_R9110_6_2_07 cfg req \<longleftrightarrow> False\<close>
+
+definition rq_R9110_6_2_07 :: requirement where
+  \<open>rq_R9110_6_2_07 = mkreq ''R9110-6.2-07'' ''RFC 9110'' ''6.2'' SHOULD
+    ''A recipient that receives a message with a major version number that it implements and a minor version number higher than what it implements SHOULD process the message as if it were in the highest minor version within that major version to which the recipient is conformant.''
+    400 Close_none\<close>
+
+text \<open>
+  R9110-9.1-02 (SHOULD, 501), RFC 9110 \<section>9.1:
+
+  ``An origin server that receives a request method that is unrecognized or not implemented SHOULD respond with the 501 (Not Implemented) status code.''
+
+  Parameter: @{text known_methods}; method names are case-sensitive (RFC 9110 \<section>9.1).
+\<close>
+
+definition pred_R9110_9_1_02 :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>pred_R9110_9_1_02 cfg req \<longleftrightarrow> (case known_methods cfg of Some ms \<Rightarrow> req_method req \<notin> set ms | None \<Rightarrow> False)\<close>
+
+definition rq_R9110_9_1_02 :: requirement where
+  \<open>rq_R9110_9_1_02 = mkreq ''R9110-9.1-02'' ''RFC 9110'' ''9.1'' SHOULD
+    ''An origin server that receives a request method that is unrecognized or not implemented SHOULD respond with the 501 (Not Implemented) status code.''
+    501 Close_extension\<close>
+
+text \<open>
+  R9110-9.3.1-01, R9110-9.3.2-03 and R9110-9.3.5-01 (MAY-allowance, SHOULD NOT for the client; ambiguity A-4), RFC 9110 \<section>9.3.1 (GET), \<section>9.3.2 (HEAD), \<section>9.3.5 (DELETE):
+
+  ``Although request message framing is independent of the method used, content received in a GET request has no generally defined semantics, cannot alter the meaning or target of the request, and might lead some implementations to reject the request and close the connection because of its potential as a request smuggling attack (Section 11.2 of [HTTP/1.1]).  A client SHOULD NOT generate content in a GET request unless it is made directly to an origin server that has previously indicated, in or out of band, that such a request has a purpose and will be adequately supported.  An origin server SHOULD NOT rely on private agreements to receive content, since participants in HTTP communication are often unaware of intermediaries along the request chain.''
+
+  (and the same sentences for HEAD and DELETE). The only server behaviour allowed is to reject; framing is unchanged. The predicate holds for a request of that method that declares content: a Transfer-Encoding
+  field, or a valid Content-Length above zero. The level is MAY, so the rows are off in the default selection. TRACE (R9110-9.3.8-04) is a MUST NOT for the client only and is not
+  checked on a received request (REQUIREMENTS.md: SENDER-ONLY).
+\<close>
+
+definition content_length_value :: \<open>http_request \<Rightarrow> nat\<close> where
+  \<open>content_length_value req = decimal_value (hd (concat (map list_members (field_values req ''Content-Length''))))\<close>
+
+definition declares_content :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>declares_content cfg req \<longleftrightarrow>
+    field_values req ''Transfer-Encoding'' \<noteq> [] \<or> (content_length_valid cfg req \<and> 0 < content_length_value req)\<close>
+
+definition pred_R9110_9_3_1_01 :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>pred_R9110_9_3_1_01 cfg req \<longleftrightarrow> req_method req = ''GET'' \<and> declares_content cfg req\<close>
+
+definition pred_R9110_9_3_2_03 :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>pred_R9110_9_3_2_03 cfg req \<longleftrightarrow> req_method req = ''HEAD'' \<and> declares_content cfg req\<close>
+
+definition pred_R9110_9_3_5_01 :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>pred_R9110_9_3_5_01 cfg req \<longleftrightarrow> req_method req = ''DELETE'' \<and> declares_content cfg req\<close>
+
+definition mkreq_content_on :: \<open>string \<Rightarrow> string \<Rightarrow> string \<Rightarrow> requirement\<close> where
+  \<open>mkreq_content_on rid sec method_name =
+    mkreq rid ''RFC 9110'' sec MAY
+      (''Although request message framing is independent of the method used, content received in a '' @ method_name @ '' request has no generally defined semantics, cannot alter the meaning or target of the request, and might lead some implementations to reject the request and close the connection because of its potential as a request smuggling attack (Section 11.2 of [HTTP/1.1]).  A client SHOULD NOT generate content in a '' @ method_name @ '' request unless it is made directly to an origin server that has previously indicated, in or out of band, that such a request has a purpose and will be adequately supported.  An origin server SHOULD NOT rely on private agreements to receive content, since participants in HTTP communication are often unaware of intermediaries along the request chain.'')
+      400 Close_none\<close>
+
+definition rq_R9110_9_3_1_01 :: requirement where
+  \<open>rq_R9110_9_3_1_01 = mkreq_content_on ''R9110-9.3.1-01'' ''9.3.1'' ''GET''\<close>
+
+definition rq_R9110_9_3_2_03 :: requirement where
+  \<open>rq_R9110_9_3_2_03 = mkreq_content_on ''R9110-9.3.2-03'' ''9.3.2'' ''HEAD''\<close>
+
+definition rq_R9110_9_3_5_01 :: requirement where
+  \<open>rq_R9110_9_3_5_01 = mkreq_content_on ''R9110-9.3.5-01'' ''9.3.5'' ''DELETE''\<close>
+
+text \<open>
+  R9110-10.1.1-04a (MAY, 417), RFC 9110 \<section>10.1.1:
+
+  ``A server that receives an Expect field value containing a member other than 100-continue MAY respond with a 417 (Expectation Failed) status code to indicate that the unexpected expectation cannot be met.''
+
+  The members are those of the list-based Expect field (@{term list_members}, over all Expect field lines); the name of a member is what precedes any @{verbatim \<open>=\<close>}, @{verbatim \<open>;\<close>} or whitespace,
+  compared case-insensitively. R9110-10.1.1-05 (a 100-continue expectation in an HTTP/1.0 request is ignored) is not a rejection and is not modelled; the check applies to every version.
+\<close>
+
+definition expectation_name :: \<open>octet list \<Rightarrow> octet list\<close> where
+  \<open>expectation_name m = takeWhile (\<lambda>c. c \<noteq> CHR 0x3D \<and> c \<noteq> CHR 0x3B \<and> \<not> ows_octet c) m\<close>
+
+definition pred_R9110_10_1_1_04a :: \<open>server_config \<Rightarrow> http_request \<Rightarrow> bool\<close> where
+  \<open>pred_R9110_10_1_1_04a cfg req \<longleftrightarrow>
+    (\<exists>m \<in> set (concat (map list_members (field_values req ''Expect''))). \<not> ci_equal (expectation_name m) ''100-continue'')\<close>
+
+definition rq_R9110_10_1_1_04a :: requirement where
+  \<open>rq_R9110_10_1_1_04a = mkreq ''R9110-10.1.1-04a'' ''RFC 9110'' ''10.1.1'' MAY
+    ''A server that receives an Expect field value containing a member other than 100-continue MAY respond with a 417 (Expectation Failed) status code to indicate that the unexpected expectation cannot be met.''
+    417 Close_none\<close>
+
 subsection \<open>The table and malformed_request\<close>
 
 definition requirement_table :: \<open>(requirement \<times> rq_check) list\<close> where
@@ -482,7 +817,22 @@ definition requirement_table :: \<open>(requirement \<times> rq_check) list\<clo
      (rq_R9112_7_2_01, Semantic pred_R9112_7_2_01),
      (rq_R9110_6_2_06, Semantic pred_R9110_6_2_06),
      (rq_R9110_7_1_01, Semantic pred_R9110_7_1_01),
-     (rq_R9110_9_3_6_02, Semantic pred_R9110_9_3_6_02)]\<close>
+     (rq_R9110_9_3_6_02, Semantic pred_R9110_9_3_6_02),
+     (rq_R9112_3_3_01, Semantic pred_R9112_3_3_01),
+     (rq_R9112_6_1_12, Semantic pred_R9112_6_1_12),
+     (rq_R9112_6_3_11, Semantic pred_R9112_6_3_11),
+     (rq_R9112_7_1_1_02, Semantic pred_R9112_7_1_1_02),
+     (rq_R9112_C_1_01, Lexical pred_R9112_C_1_01),
+     (rq_R9110_4_2_1_02, Semantic pred_R9110_4_2_1_02),
+     (rq_R9110_4_2_2_02, Semantic pred_R9110_4_2_2_02),
+     (rq_R9110_4_2_4_02, Semantic pred_R9110_4_2_4_02),
+     (rq_R9110_5_4_02, Lexical pred_R9110_5_4_02),
+     (rq_R9110_6_2_07, Semantic pred_R9110_6_2_07),
+     (rq_R9110_9_1_02, Semantic pred_R9110_9_1_02),
+     (rq_R9110_9_3_1_01, Semantic pred_R9110_9_3_1_01),
+     (rq_R9110_9_3_2_03, Semantic pred_R9110_9_3_2_03),
+     (rq_R9110_9_3_5_01, Semantic pred_R9110_9_3_5_01),
+     (rq_R9110_10_1_1_04a, Semantic pred_R9110_10_1_1_04a)]\<close>
 
 text \<open>
   @{text \<open>fires cfg raw check\<close>}: the check finds a violation in @{text raw}. Lexical checks see the header lines before repair; the grammar and semantic checks see the message after
@@ -622,6 +972,92 @@ lemma semantic_examples_targets:
   \<open>\<not> pred_R9110_9_3_6_02 default_config (mk_req ''CONNECT'' ''example.com:443'' ''HTTP/1.1'' [] [])\<close>
   \<open>\<not> pred_R9110_9_3_6_02 default_config (mk_req ''GET'' ''example.com:'' ''HTTP/1.1'' [] [])\<close>
   by eval+
+
+lemma examples_authority_and_framing_rows:
+  \<open>pred_R9112_3_3_01 default_config (mk_req ''GET'' ''/'' ''HTTP/1.1'' [(''Host'', '''')] [])\<close>
+  \<open>pred_R9112_3_3_01 default_config (mk_req ''GET'' ''/'' ''HTTP/1.0'' [] [])\<close>
+  \<open>\<not> pred_R9112_3_3_01 default_config (mk_req ''GET'' ''/'' ''HTTP/1.1'' [(''Host'', ''a'')] [])\<close>
+  \<open>\<not> pred_R9112_3_3_01 default_config (mk_req ''GET'' ''http://a/'' ''HTTP/1.1'' [(''Host'', '''')] [])\<close>
+  \<open>pred_R9112_6_1_12 default_config (get11 [(''Transfer-Encoding'', ''chunked''), (''Content-Length'', ''3'')] [])\<close>
+  \<open>\<not> pred_R9112_6_1_12 default_config (get11 [(''Content-Length'', ''3'')] [])\<close>
+  \<open>pred_R9112_6_3_11 default_config (get11 [(''Transfer-Encoding'', ''chunked'')] [])\<close>
+  \<open>\<not> pred_R9112_6_3_11 default_config (get11 [(''Transfer-Encoding'', ''chunked''), (''Content-Length'', ''3'')] [])\<close>
+  \<open>\<not> pred_R9112_6_3_11 default_config (get11 [] [])\<close>
+  \<open>pred_R9112_C_1_01 default_config [''GET /'']\<close>
+  \<open>\<not> pred_R9112_C_1_01 default_config [''GET / HTTP/1.1'']\<close>
+  \<open>\<not> pred_R9112_C_1_01 default_config [''GET'']\<close>
+  by eval+
+
+lemma examples_absolute_form_rows:
+  \<open>pred_R9110_4_2_1_02 default_config (mk_req ''GET'' ''http:///x'' ''HTTP/1.1'' [] [])\<close>
+  \<open>pred_R9110_4_2_1_02 default_config (mk_req ''GET'' ''HTTP://:80/'' ''HTTP/1.1'' [] [])\<close>
+  \<open>\<not> pred_R9110_4_2_1_02 default_config (mk_req ''GET'' ''http://a/x'' ''HTTP/1.1'' [] [])\<close>
+  \<open>\<not> pred_R9110_4_2_1_02 default_config (mk_req ''GET'' ''https:///x'' ''HTTP/1.1'' [] [])\<close>
+  \<open>pred_R9110_4_2_2_02 default_config (mk_req ''GET'' ''https:///x'' ''HTTP/1.1'' [] [])\<close>
+  \<open>\<not> pred_R9110_4_2_2_02 default_config (mk_req ''GET'' ''https://a:443/x'' ''HTTP/1.1'' [] [])\<close>
+  \<open>pred_R9110_4_2_4_02 default_config (mk_req ''GET'' ''http://user@host/x'' ''HTTP/1.1'' [] [])\<close>
+  \<open>pred_R9110_4_2_4_02 default_config (mk_req ''GET'' ''https://u:p@host:8/'' ''HTTP/1.1'' [] [])\<close>
+  \<open>\<not> pred_R9110_4_2_4_02 default_config (mk_req ''GET'' ''http://host/x@y'' ''HTTP/1.1'' [] [])\<close>
+  \<open>\<not> pred_R9110_4_2_4_02 default_config (mk_req ''GET'' ''ftp://u@host/'' ''HTTP/1.1'' [] [])\<close>
+  \<open>\<not> pred_R9110_4_2_4_02 default_config (mk_req ''GET'' ''/x'' ''HTTP/1.1'' [] [])\<close>
+  by eval+
+
+lemma examples_limits_methods_content:
+  \<open>pred_R9110_5_4_02 (default_config\<lparr>max_field_line_length := Some 5\<rparr>) [''GET / HTTP/1.1'', ''A: bcdef'']\<close>
+  \<open>\<not> pred_R9110_5_4_02 (default_config\<lparr>max_field_line_length := Some 5\<rparr>) [''GET / HTTP/1.1'', ''A: bc'']\<close>
+  \<open>pred_R9110_5_4_02 (default_config\<lparr>max_field_value_length := Some 2\<rparr>) [''GET / HTTP/1.1'', ''A:  bcd  '']\<close>
+  \<open>\<not> pred_R9110_5_4_02 (default_config\<lparr>max_field_value_length := Some 3\<rparr>) [''GET / HTTP/1.1'', ''A:  bcd  '']\<close>
+  \<open>pred_R9110_5_4_02 (default_config\<lparr>max_field_section_length := Some 11\<rparr>) [''GET / HTTP/1.1'', ''A: b'', ''C: d'']\<close>
+  \<open>\<not> pred_R9110_5_4_02 (default_config\<lparr>max_field_section_length := Some 12\<rparr>) [''GET / HTTP/1.1'', ''A: b'', ''C: d'']\<close>
+  \<open>\<not> pred_R9110_5_4_02 default_config [''GET / HTTP/1.1'', ''A: bcdef'']\<close>
+  \<open>\<not> http11_semantics (mk_req ''GET'' ''/'' ''HTTP/1.0'' [] [])\<close>
+  \<open>http11_semantics (mk_req ''GET'' ''/'' ''HTTP/1.9'' [] [])\<close>
+  \<open>\<not> http11_semantics (mk_req ''GET'' ''/'' ''HTTP/2.0'' [] [])\<close>
+  \<open>pred_R9112_3_2_06 default_config (mk_req ''GET'' ''/'' ''HTTP/1.9'' [] [])\<close>
+  \<open>pred_R9110_9_1_02 (default_config\<lparr>known_methods := Some [''GET'', ''POST'']\<rparr>) (mk_req ''PATCH'' ''/'' ''HTTP/1.1'' [] [])\<close>
+  \<open>pred_R9110_9_1_02 (default_config\<lparr>known_methods := Some [''GET'', ''POST'']\<rparr>) (mk_req ''get'' ''/'' ''HTTP/1.1'' [] [])\<close>
+  \<open>\<not> pred_R9110_9_1_02 (default_config\<lparr>known_methods := Some [''GET'', ''POST'']\<rparr>) (mk_req ''GET'' ''/'' ''HTTP/1.1'' [] [])\<close>
+  \<open>\<not> pred_R9110_9_1_02 default_config (mk_req ''PATCH'' ''/'' ''HTTP/1.1'' [] [])\<close>
+  \<open>pred_R9110_9_3_1_01 default_config (mk_req ''GET'' ''/'' ''HTTP/1.1'' [(''Content-Length'', ''3'')] ''abc'')\<close>
+  \<open>\<not> pred_R9110_9_3_1_01 default_config (mk_req ''GET'' ''/'' ''HTTP/1.1'' [(''Content-Length'', ''0'')] [])\<close>
+  \<open>\<not> pred_R9110_9_3_1_01 default_config (mk_req ''GET'' ''/'' ''HTTP/1.1'' [] [])\<close>
+  \<open>pred_R9110_9_3_2_03 default_config (mk_req ''HEAD'' ''/'' ''HTTP/1.1'' [(''Transfer-Encoding'', ''chunked'')] [])\<close>
+  \<open>pred_R9110_9_3_5_01 default_config (mk_req ''DELETE'' ''/'' ''HTTP/1.1'' [(''Content-Length'', ''1'')] ''x'')\<close>
+  \<open>\<not> pred_R9110_9_3_5_01 default_config (mk_req ''POST'' ''/'' ''HTTP/1.1'' [(''Content-Length'', ''1'')] ''x'')\<close>
+  \<open>\<not> pred_R9110_9_3_5_01 default_config (mk_req ''DELETE'' ''/'' ''HTTP/1.1'' [(''Content-Length'', ''x'')] ''x'')\<close>
+  \<open>pred_R9110_10_1_1_04a default_config (get11 [(''Expect'', ''foo'')] [])\<close>
+  \<open>pred_R9110_10_1_1_04a default_config (get11 [(''Expect'', ''100-continue, foo=bar'')] [])\<close>
+  \<open>\<not> pred_R9110_10_1_1_04a default_config (get11 [(''Expect'', ''100-Continue'')] [])\<close>
+  \<open>\<not> pred_R9110_10_1_1_04a default_config (get11 [] [])\<close>
+  by eval+
+
+definition ext_example_body :: \<open>octet list\<close> where
+  \<open>ext_example_body = ''5;a=b'' @ crlf_s @ ''hello'' @ crlf_s @ ''0'' @ crlf_s @ crlf_s\<close>
+
+lemma example_chunk_extension_limit:
+  shows \<open>chunked_ext_total ext_example_body 4\<close>
+    and \<open>pred_R9112_7_1_1_02 (default_config\<lparr>max_chunk_ext_length := Some 3\<rparr>) (get11 [(''Transfer-Encoding'', ''chunked'')] ext_example_body)\<close>
+    and \<open>\<not> pred_R9112_7_1_1_02 default_config (get11 [(''Transfer-Encoding'', ''chunked'')] ext_example_body)\<close>
+    and \<open>\<not> pred_R9112_7_1_1_02 (default_config\<lparr>max_chunk_ext_length := Some 3\<rparr>) (get11 [(''Content-Length'', ''3'')] ext_example_body)\<close>
+proof -
+  have last: \<open>chunked_ext_total (''0'' @ [] @ crlf_octets @ [] @ crlf_octets) (length ([] :: octet list))\<close>
+    by (rule ext_last) eval+
+  have \<open>chunked_ext_total (''5'' @ '';a=b'' @ crlf_octets @ ''hello'' @ crlf_octets @ (''0'' @ [] @ crlf_octets @ [] @ crlf_octets)) (length '';a=b'' + length ([] :: octet list))\<close>
+    by (rule ext_chunk[OF _ _ _ _ last]) eval+
+  then show total: \<open>chunked_ext_total ext_example_body 4\<close>
+    unfolding ext_example_body_def by (simp add: numeral_eq_Suc)
+  have fin: \<open>chunked_is_final (get11 [(''Transfer-Encoding'', ''chunked'')] ext_example_body)\<close>
+    by eval
+  show \<open>pred_R9112_7_1_1_02 (default_config\<lparr>max_chunk_ext_length := Some 3\<rparr>) (get11 [(''Transfer-Encoding'', ''chunked'')] ext_example_body)\<close>
+    unfolding pred_R9112_7_1_1_02_def using fin total
+    by (simp add: default_config_def mk_req_def, intro exI[of _ ext_example_body] conjI exI[of _ "[]"] exI[of _ 4], simp_all add: total)
+  show \<open>\<not> pred_R9112_7_1_1_02 default_config (get11 [(''Transfer-Encoding'', ''chunked'')] ext_example_body)\<close>
+    unfolding pred_R9112_7_1_1_02_def default_config_def by simp
+  have nfin: \<open>\<not> chunked_is_final (get11 [(''Content-Length'', ''3'')] ext_example_body)\<close>
+    by eval
+  show \<open>\<not> pred_R9112_7_1_1_02 (default_config\<lparr>max_chunk_ext_length := Some 3\<rparr>) (get11 [(''Content-Length'', ''3'')] ext_example_body)\<close>
+    unfolding pred_R9112_7_1_1_02_def using nfin by simp
+qed
 
 subsection \<open>Whole messages\<close>
 
