@@ -127,8 +127,7 @@ Authoritative id list: `requirement_table` in `Predicates.thy`; the triage of al
 - Not covered (see `REQUIREMENTS.md`): sender-only requirements, responses, caching, TLS, HTTP/2+, connection management (§9), trailers
   content, and semantic requirements outside request acceptance (RFC 9110 §12-§14 etc.).
 - "400 and close" for prose requirements is an extension of RFC 9112 §2.2 unless the RFC says close (`REQUIREMENTS.md` A-12).
-- Status: the stream-level lemmas added in `Framing.thy` after `parses_request_unique` (from `normalise_append` to `body_cut_short_not_well_formed`) were
-  written without a final jEdit check in this pass; re-verify the session.
+- Status: all theories in the session check in jEdit with no errors (bulk check of `ROOT`).
 
 ## Design decisions
 

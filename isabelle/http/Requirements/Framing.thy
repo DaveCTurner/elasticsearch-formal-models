@@ -645,7 +645,8 @@ proof
   assume \<open>stream_well_formed cfg sel raw\<close>
   then obtain msg rest where r: \<open>raw = msg @ rest\<close> and c: \<open>complete_request cfg sel msg\<close> unfolding stream_well_formed_def by blast
   from complete_request_head[OF c] obtain ls a where h: \<open>head_lines (lenient cfg) msg = Some (ls, a)\<close> by blast
-  from head_lines_append[OF assms(1) h, of rest] r assms(2) show False by simp
+  from head_lines_append[OF assms(1) h, of rest] r assms(2)
+  show False by simp
 qed
 
 text \<open>
