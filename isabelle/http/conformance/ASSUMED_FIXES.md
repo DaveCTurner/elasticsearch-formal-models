@@ -270,6 +270,16 @@ Items that are only leniencies or deliberate strictness are in the last section.
 - **Assumed fix (model), two options:** (1) *Precondition* (current): the conformance statements assume `netty_limits_ok` for the client's bytes, i.e. they are claimed only for inputs shorter than the limits, which loses the over-limit rows (R9112-3-03) from the claim. (2) *Decoder change*: make the limits segmentation-independent, in `HeaderParser.parse` accept a line whose LF is exactly at index `maxLength + 1` (the CR counted in the window) by also looking for the LF when `readableBytes == maxBodySize + 1` and the last readable byte is CR, i.e. wait for one more byte before throwing, and in `skipLineChars` count skipped control characters cumulatively (a counter in the parser state) instead of per call, rejecting the same runs however they are split. Option (2) would be recorded as a new field of `netty_decoder_variant` (not added). Until then the model is option (1).
 - **Severity:** C1 for over-limit inputs (the verdict for one and the same invalid input differs by timing), and a desynchronisation-risk only in the sense of RFC 9110 §11.2 if the limit differs from an upstream proxy's.
 
+## AF-19 Control characters in obs-fold continuation lines are silently dropped
+
+- **Status:** SUSPECTED, shown by an executable example of the decoder model (`es_continuation_line_drops_nul`, `Impl/Elasticsearch_Http_Conformance_C1_Segmentation.thy`, Section 10). Not run against Netty.
+- **Rows:** R9110-5.5-04 (a recipient of a NUL, CR or bare LF in a field value MUST either reject the message or replace it with SP), R9112-5.2-02 (obs-fold).
+- **RFC:** RFC 9110 §5.5: > Field values containing CR, LF, or NUL characters are invalid and dangerous, due to the varying ways that implementations might parse and interpret those characters; a recipient of CR, LF, or NUL within a field value MUST either reject the message or replace each of those characters with SP before further processing or forwarding of that message.
+- **Implementation:** the continuation branch of `HttpObjectDecoder.splitHeader` caller appends the line with `.trim()` (`codec-http/.../HttpObjectDecoder.java:795-800`; the trailer analogue is at `1027-1032`). `String.trim()` deletes every character up to U+0020 at both ends, so a NUL or CR at the start (after the folding whitespace) or the end of a continuation line is dropped, and the value validator is not applied to the continuation text. Compare the first line of a header, where the value validator rejects such characters (proved: `es_c1_trace_of_control_in_value_row_for_all_segmentations`).
+- **Assumed fix (model):** reject (or replace by SP) any control character other than HTAB in a continuation line before trimming, or trim only SP/HTAB. Not added to `netty_decoder_variant`.
+- **Model gap:** `pred_R9110_5_5_04` looks only at text after the first colon of a line and so cannot see continuation lines (they have no colon); the finding is not a counterexample to any proved theorem. Open for the predicates.
+- **Severity:** C1 (R9110-5.5-04), smuggling-adjacent only if an upstream treats the dropped character differently.
+
 ---
 
 ## Not divergences / deliberate leniencies
@@ -285,7 +295,7 @@ Items in which the implementation is stricter than, or equal to, what the RFC al
 | First byte after leading CR/LF is an ISO control char: rejected | `HOD:1410-1415` | stricter than the RFC; such a line is not a request-line anyway | R9112-2.2-10 |
 | Whitespace before the colon, or between start-line and first field: rejected | `HOD:1182-1201`, name validator | required (400) or one allowed outcome | R9112-5.1-01, R9112-2.2-09 |
 | obs-fold accepted and replaced by SP (headers and trailers) | `HOD:795-800`, `1027-1032` | "replace" is an allowed outcome | R9112-5.2-02 |
-| CR/LF/NUL/other CTLs in values rejected; obs-text accepted | `HttpHeaderValidationUtil.java:104-163` | required for CR/LF/NUL; other CTLs are a MAY-retain | R9110-5.5-04/05 |
+| CR/LF/NUL/other CTLs in values rejected; obs-text accepted | `HttpHeaderValidationUtil.java:104-163` | required for CR/LF/NUL; other CTLs are a MAY-retain | R9110-5.5-04/05 (but see AF-19 for continuation lines) |
 | Duplicate or list `Content-Length` rejected even when identical; sign, empty, non-digit rejected | `HU:656-698` | identical-list acceptance is a MAY | R9112-6.3-05, R9112-NK-10 |
 | `Content-Length` > 2^63-1 or chunk size > 2^31-1 rejected | `HU:692-698`, `HOD:1104-1106` | resource limits (error response is permitted) | R9112-7.1-03 |
 | `Content-Length` plus `Transfer-Encoding` in HTTP/1.1 rejected | `HOD:884-888`, `989-993` | rejection is one allowed option (the missing close is AF-01) | R9112-6.1-12 |

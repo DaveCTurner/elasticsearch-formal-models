@@ -85,8 +85,8 @@ section \<open>2. The header loop over CRLF-terminated lines\<close>
 
 text \<open>
   @{text es_encode_header_lines} is the byte sequence of the header lines as the client sends them: every line followed by CRLF. A line is \<^emph>\<open>bad\<close> (@{text es_bad_header_line})
-  when the part before its first colon contains SP or HTAB, and it is not a continuation line: the shape of row R9112-5.1-01 (no whitespace between the field name and the colon)
-  after the line has been decoded to bytes.
+  when it is not a continuation line, has a colon, and either the part before its first colon contains SP or HTAB (row R9112-5.1-01, no whitespace between the field name and the colon)
+  or the part after it contains a control character other than HTAB, e.g. NUL or CR (row R9110-5.5-04), after the line has been decoded to bytes. Both make the pending header rejected (@{const es_pending_header_rejected}).
 \<close>
 
 definition es_encode_header_lines :: \<open>int list list \<Rightarrow> int list\<close> where
@@ -94,7 +94,7 @@ definition es_encode_header_lines :: \<open>int list list \<Rightarrow> int list
 
 definition es_bad_header_line :: \<open>int list \<Rightarrow> bool\<close> where
   \<open>es_bad_header_line header_line =
-    (\<exists>before after. header_line = before @ 58 # after \<and> 58 \<notin> set before \<and> (32 \<in> set before \<or> 9 \<in> set before) \<and>
+    (\<exists>before after. header_line = before @ 58 # after \<and> 58 \<notin> set before \<and> (32 \<in> set before \<or> 9 \<in> set before \<or> (\<exists>b \<in> set after. es_control_byte b)) \<and>
        \<not> netty_is_continuation_line True (hd header_line))\<close>
 
 text \<open>
@@ -131,22 +131,22 @@ text \<open>
   The state after a line that has been handled without failing: it keeps the buffer, and it has a rejected pending name when the line was bad or when the name was rejected before.
 \<close>
 
-lemma es_handle_line_establishes_rejected_name:
+lemma es_handle_line_establishes_rejected_header:
   assumes \<open>netty_read_headers_handle_line st header_line = Netty_st_ok st1\<close>
-    \<open>es_pending_name_rejected st \<or> es_bad_header_line header_line\<close>
-  shows \<open>es_pending_name_rejected st1\<close>
+    \<open>es_pending_header_rejected st \<or> es_bad_header_line header_line\<close>
+  shows \<open>es_pending_header_rejected st1\<close>
   using assms
 proof (elim disjE)
-  assume rejected: \<open>es_pending_name_rejected st\<close>
-  from es_handle_line_keeps_rejected_name[OF rejected assms(1)]
+  assume rejected: \<open>es_pending_header_rejected st\<close>
+  from es_handle_line_keeps_rejected_header[OF rejected assms(1)]
   show ?thesis .
 next
   assume \<open>es_bad_header_line header_line\<close>
-  then obtain before after where \<open>header_line = before @ 58 # after\<close> \<open>58 \<notin> set before\<close> \<open>32 \<in> set before \<or> 9 \<in> set before\<close>
+  then obtain before after where \<open>header_line = before @ 58 # after\<close> \<open>58 \<notin> set before\<close> \<open>32 \<in> set before \<or> 9 \<in> set before \<or> (\<exists>b \<in> set after. es_control_byte b)\<close>
     \<open>\<not> netty_is_continuation_line True (hd header_line)\<close>
     unfolding es_bad_header_line_def by blast
   with assms(1) show ?thesis
-    by (auto intro: es_header_line_with_whitespace_name_rejected)
+    by (auto intro: es_header_line_with_whitespace_name_rejected es_header_line_with_control_value_rejected)
 qed
 
 text \<open>
@@ -192,7 +192,7 @@ lemma es_header_loop_throws_on_bad_line:
   assumes \<open>\<forall>header_line \<in> set (line # rest). header_line \<noteq> [] \<and> 10 \<notin> set header_line\<close>
     \<open>netty_ds_buffer st = es_encode_header_lines rest @ 13 # 10 # tail\<close>
     \<open>length rest + 2 \<le> fuel\<close>
-    \<open>es_pending_name_rejected st \<or> (\<exists>header_line \<in> set (line # rest). es_bad_header_line header_line)\<close>
+    \<open>es_pending_header_rejected st \<or> (\<exists>header_line \<in> set (line # rest). es_bad_header_line header_line)\<close>
   shows \<open>\<exists>st1 exception. netty_read_headers_loop variant config fuel st line = (st1, Netty_headers_throws exception) \<and> es_message_line st1 = es_message_line st\<close>
   using assms
 proof (induction rest arbitrary: line st fuel)
@@ -205,8 +205,8 @@ proof (induction rest arbitrary: line st fuel)
     show ?thesis by simp
   next
     case (Netty_st_ok st1)
-    have rejected: \<open>es_pending_name_rejected st1\<close>
-      using es_handle_line_establishes_rejected_name[OF Netty_st_ok] Nil.prems(4) by auto
+    have rejected: \<open>es_pending_header_rejected st1\<close>
+      using es_handle_line_establishes_rejected_header[OF Netty_st_ok] Nil.prems(4) by auto
     have buffer: \<open>netty_ds_buffer st1 = [] @ 13 # 10 # tail\<close>
       using es_handle_line_keeps_buffer[OF Netty_st_ok] Nil.prems(2) by (simp add: es_encode_header_lines_def)
     obtain st2 outcome where step: \<open>netty_header_parser_step config st1 = (st2, outcome)\<close> by fastforce
@@ -219,8 +219,8 @@ proof (induction rest arbitrary: line st fuel)
       show ?thesis by simp
     next
       assume outcome: \<open>outcome = Netty_parse_line []\<close>
-      have \<open>es_pending_name_rejected st2\<close>
-        using rejected es_header_parser_step_keeps_name[OF step] by (simp add: es_pending_name_rejected_def)
+      have \<open>es_pending_header_rejected st2\<close>
+        using rejected es_header_parser_step_keeps_name_and_value[OF step] by (simp add: es_pending_header_rejected_def)
       from es_add_pending_header_fails[OF this] obtain st3 exception where finish_fails: \<open>netty_add_pending_header st2 = Netty_st_fails st3 exception\<close> by blast
       have \<open>es_message_line st3 = es_message_line st\<close>
         using es_add_pending_header_message_line(2)[OF finish_fails] es_header_parser_step_message_line[OF step] es_handle_line_message_line[of st line st1] Netty_st_ok by simp
@@ -253,12 +253,12 @@ next
       show ?thesis by simp
     next
       assume outcome: \<open>outcome = Netty_parse_line next_line\<close> \<open>netty_ds_buffer st2 = es_encode_header_lines rest @ 13 # 10 # tail\<close>
-      have invariant: \<open>es_pending_name_rejected st2 \<or> (\<exists>header_line \<in> set (next_line # rest). es_bad_header_line header_line)\<close>
+      have invariant: \<open>es_pending_header_rejected st2 \<or> (\<exists>header_line \<in> set (next_line # rest). es_bad_header_line header_line)\<close>
       proof -
-        have \<open>es_pending_name_rejected st1 \<or> (\<exists>header_line \<in> set (next_line # rest). es_bad_header_line header_line)\<close>
-          using es_handle_line_establishes_rejected_name[OF Netty_st_ok] Cons.prems(4) by auto
+        have \<open>es_pending_header_rejected st1 \<or> (\<exists>header_line \<in> set (next_line # rest). es_bad_header_line header_line)\<close>
+          using es_handle_line_establishes_rejected_header[OF Netty_st_ok] Cons.prems(4) by auto
         then show ?thesis
-          using es_header_parser_step_keeps_name[OF step] by (auto simp: es_pending_name_rejected_def)
+          using es_header_parser_step_keeps_name_and_value[OF step] by (auto simp: es_pending_header_rejected_def)
       qed
       obtain st3 exception where recursive: \<open>netty_read_headers_loop variant config fuel_left st2 next_line = (st3, Netty_headers_throws exception)\<close>
         \<open>es_message_line st3 = es_message_line st2\<close>

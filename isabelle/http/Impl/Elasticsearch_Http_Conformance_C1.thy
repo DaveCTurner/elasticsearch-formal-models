@@ -635,7 +635,7 @@ text \<open>
   seen by the loop is not proved (see @{text es_c1_row_exceptions}).
 
   [Netty leniency] Netty's behaviour as a @{type leniency} setting of the requirement table, used by every row theorem as the premise
-  @{text \<open>lenient cfg = es_leniency\<close>} (under the default configuration row R9112-2.2-04 would fire while Netty accepts the bare CR in the request line).
+  @{text \<open>lenient cfg = es_leniency\<close>} (under the default configuration row R9112-2.2-04 would fire while Netty accepts the bare CR in the request line; Netty rejects a CR in header lines, see es_leniency_strict_cr in the Segmentation theory).
 \<close>
 
 definition es_leniency :: leniency where
@@ -712,24 +712,55 @@ text \<open>
   last one after the empty line; a rejected name therefore makes @{const netty_read_headers_loop} throw, unless the input ends first.
 \<close>
 
-definition es_pending_name_rejected :: \<open>netty_decoder_state \<Rightarrow> bool\<close> where
-  \<open>es_pending_name_rejected st =
-    (\<exists>name. netty_ds_name st = Some name \<and> (32 \<in> set name \<or> 9 \<in> set name))\<close>
+text \<open>
+  A header value that the default value validator rejects (@{const netty_default_value_validator}, @{verbatim \<open>HttpHeaderValidationUtil.validateValidHeaderValue\<close>}): the first character
+  is below 0x21 or 0x7F, or a later character is a control character other than HTAB, or 0x7F. A rejected value stays rejected when a continuation line is appended.
+\<close>
+
+definition es_value_rejected :: \<open>string \<Rightarrow> bool\<close> where
+  \<open>es_value_rejected pending_text =
+    (pending_text \<noteq> [] \<and> (octet_code (hd pending_text) < 33 \<or> octet_code (hd pending_text) = 127 \<or>
+      (\<exists>c \<in> set (tl pending_text). (octet_code c < 32 \<and> octet_code c \<noteq> 9) \<or> octet_code c = 127)))\<close>
+
+lemma es_value_rejected_append: \<open>es_value_rejected pending_text \<Longrightarrow> es_value_rejected (pending_text @ extra)\<close>
+  by (cases pending_text) (auto simp: es_value_rejected_def)
+
+lemma es_value_rejected_validator: \<open>es_value_rejected pending_text \<Longrightarrow> \<exists>exception. netty_default_value_validator pending_text = Some exception\<close>
+  by (auto simp: es_value_rejected_def netty_default_value_validator_def netty_validate_valid_header_value_def
+      netty_verify_valid_header_value_char_sequence_def netty_first_index_def Let_def split: option.splits)
+
+text \<open>
+  A pending header (name and value, [HttpObjectDecoder.java:791-806] adds it before starting the next one and [HttpObjectDecoder.java:815-822] after the empty line) is
+  \<^emph>\<open>rejected\<close> when its name has SP or HTAB (the name validator) or its value is rejected (the value validator): adding it throws.
+\<close>
+
+definition es_pending_header_rejected :: \<open>netty_decoder_state \<Rightarrow> bool\<close> where
+  \<open>es_pending_header_rejected st =
+    (\<exists>name. netty_ds_name st = Some name \<and> (32 \<in> set name \<or> 9 \<in> set name \<or> es_value_rejected (netty_ds_value st)))\<close>
 
 lemma es_add_pending_header_fails:
-  assumes \<open>es_pending_name_rejected st\<close>
+  assumes \<open>es_pending_header_rejected st\<close>
   shows \<open>\<exists>st1 exception. netty_add_pending_header st = Netty_st_fails st1 exception\<close>
 proof -
-  from assms obtain name where name: \<open>netty_ds_name st = Some name\<close> \<open>32 \<in> set name \<or> 9 \<in> set name\<close>
-    unfolding es_pending_name_rejected_def by blast
-  from es_headers_add_rejects_whitespace_name[OF name(2), of \<open>netty_ds_headers st\<close> \<open>netty_ds_value st\<close>]
-  obtain exception where \<open>netty_headers_add (netty_ds_headers st) name (netty_ds_value st) = Netty_throws exception\<close> by blast
+  from assms obtain name where name: \<open>netty_ds_name st = Some name\<close> \<open>32 \<in> set name \<or> 9 \<in> set name \<or> es_value_rejected (netty_ds_value st)\<close>
+    unfolding es_pending_header_rejected_def by blast
+  have \<open>\<exists>exception. netty_headers_add (netty_ds_headers st) name (netty_ds_value st) = Netty_throws exception\<close>
+  proof (cases \<open>32 \<in> set name \<or> 9 \<in> set name\<close>)
+    case True
+    then show ?thesis by (rule es_headers_add_rejects_whitespace_name)
+  next
+    case False
+    with name(2) have \<open>es_value_rejected (netty_ds_value st)\<close> by blast
+    from es_value_rejected_validator[OF this]
+    show ?thesis by (auto simp: netty_headers_add_def netty_headers_add_with_def split: option.splits)
+  qed
+  then obtain exception where \<open>netty_headers_add (netty_ds_headers st) name (netty_ds_value st) = Netty_throws exception\<close> by blast
   then show ?thesis by (simp add: netty_add_pending_header_def name(1))
 qed
 
-lemma es_handle_line_keeps_rejected_name:
-  assumes \<open>es_pending_name_rejected st\<close> \<open>netty_read_headers_handle_line st line = Netty_st_ok st1\<close>
-  shows \<open>es_pending_name_rejected st1\<close>
+lemma es_handle_line_keeps_rejected_header:
+  assumes \<open>es_pending_header_rejected st\<close> \<open>netty_read_headers_handle_line st line = Netty_st_ok st1\<close>
+  shows \<open>es_pending_header_rejected st1\<close>
 proof -
   have continuation: \<open>netty_is_continuation_line (netty_ds_name st \<noteq> None) (hd line)\<close>
   proof (rule ccontr)
@@ -741,15 +772,15 @@ proof -
   then have \<open>st1 = st\<lparr> netty_ds_value := netty_append_continuation_line (netty_ds_value st) line \<rparr>\<close>
     using assms(2) by (simp add: netty_read_headers_handle_line_def)
   with assms(1) show ?thesis
-    by (simp add: es_pending_name_rejected_def)
+    by (auto simp: es_pending_header_rejected_def netty_append_continuation_line_def Let_def intro: es_value_rejected_append)
 qed
 
-lemma es_header_parser_step_keeps_name:
-  \<open>netty_header_parser_step config st = (st1, outcome) \<Longrightarrow> netty_ds_name st1 = netty_ds_name st\<close>
+lemma es_header_parser_step_keeps_name_and_value:
+  \<open>netty_header_parser_step config st = (st1, outcome) \<Longrightarrow> netty_ds_name st1 = netty_ds_name st \<and> netty_ds_value st1 = netty_ds_value st\<close>
   by (auto simp: netty_header_parser_step_def Let_def)
 
 lemma es_read_headers_loop_rejected_name_never_next:
-  assumes \<open>es_pending_name_rejected st\<close> \<open>netty_read_headers_loop variant config fuel st line = (st1, outcome)\<close>
+  assumes \<open>es_pending_header_rejected st\<close> \<open>netty_read_headers_loop variant config fuel st line = (st1, outcome)\<close>
   shows \<open>outcome \<noteq> Netty_headers_next state\<close>
   using assms
 proof (induction fuel arbitrary: st line st1 outcome)
@@ -771,10 +802,10 @@ next
       with False Suc.prems(2) show ?thesis by auto
     next
       case (Netty_st_ok st2)
-      have rejected2: \<open>es_pending_name_rejected (fst (netty_header_parser_step config st2))\<close>
-        using es_handle_line_keeps_rejected_name[OF Suc.prems(1) Netty_st_ok]
-          es_header_parser_step_keeps_name[of config st2 \<open>fst (netty_header_parser_step config st2)\<close> \<open>snd (netty_header_parser_step config st2)\<close>]
-        by (simp add: es_pending_name_rejected_def)
+      have rejected2: \<open>es_pending_header_rejected (fst (netty_header_parser_step config st2))\<close>
+        using es_handle_line_keeps_rejected_header[OF Suc.prems(1) Netty_st_ok]
+          es_header_parser_step_keeps_name_and_value[of config st2 \<open>fst (netty_header_parser_step config st2)\<close> \<open>snd (netty_header_parser_step config st2)\<close>]
+        by (simp add: es_pending_header_rejected_def)
       show ?thesis
         using Suc.prems(2) False Netty_st_ok
       proof (cases \<open>netty_header_parser_step config st2\<close>)
@@ -798,7 +829,7 @@ lemma es_header_line_with_whitespace_name_rejected:
   assumes \<open>58 \<notin> set before\<close> \<open>32 \<in> set before \<or> 9 \<in> set before\<close>
     \<open>netty_read_headers_handle_line st (before @ 58 # after) = Netty_st_ok st1\<close>
     \<open>netty_ds_name st = None \<or> \<not> netty_is_continuation_line True (hd (before @ 58 # after))\<close>
-  shows \<open>es_pending_name_rejected st1\<close>
+  shows \<open>es_pending_header_rejected st1\<close>
 proof -
   have not_continuation: \<open>\<not> netty_is_continuation_line (netty_ds_name st \<noteq> None) (hd (before @ 58 # after))\<close>
     using assms(4) by (auto simp: netty_is_continuation_line_def)
@@ -806,8 +837,160 @@ proof -
     for name_part value_part
     using es_split_header_request_name[OF assms(1)] by (simp add: netty_is_decoding_request_def)
   from assms(3) not_continuation show ?thesis
-    unfolding netty_read_headers_handle_line_def netty_st_bind_def es_pending_name_rejected_def
+    unfolding netty_read_headers_handle_line_def netty_st_bind_def es_pending_header_rejected_def
     using assms(2) name_is_before
+    by (auto split: netty_st_result.splits netty_result.splits prod.splits)
+qed
+
+subsection \<open>Line level: a control character in the value of a header line (R9110-5.5-04)\<close>
+
+text \<open>
+  @{text splitHeader} takes the value from the first non-whitespace byte after the colon to the last byte that is not SP or HTAB (@{text netty_find_non_whitespace},
+  @{text netty_find_end_of_string}). A control character other than HTAB (NUL, CR, \<dots>) is neither SP nor HTAB, so it lies inside that range, unless the leading scan has already thrown on it
+  (it is whitespace for Java but not OWS); the value validator then rejects the value (the first character is below 0x21, or a later one is a control character).
+\<close>
+
+definition es_control_byte :: \<open>int \<Rightarrow> bool\<close> where
+  \<open>es_control_byte b = ((0 \<le> b \<and> b < 32 \<and> b \<noteq> 9) \<or> b = 127)\<close>
+
+lemma es_find_non_whitespace_stops:
+  assumes \<open>i \<le> p\<close> \<open>p < limit\<close> \<open>\<not> netty_is_ows (sb ! p)\<close>
+  shows \<open>(\<exists>e. netty_find_non_whitespace sb i limit = Netty_throws e) \<or> (\<exists>s. netty_find_non_whitespace sb i limit = Netty_returns s \<and> i \<le> s \<and> s \<le> p)\<close>
+  using assms
+proof (induction sb i limit rule: netty_find_non_whitespace.induct)
+  case (1 sb result limit)
+  have in_range: \<open>result < limit\<close> using 1(2,3) by simp
+  show ?case
+  proof (cases \<open>netty_is_whitespace (sb ! result)\<close>)
+    case False
+    then show ?thesis using in_range 1(2) by (subst netty_find_non_whitespace.simps) auto
+  next
+    case True
+    show ?thesis
+    proof (cases \<open>netty_is_ows (sb ! result)\<close>)
+      case False
+      then show ?thesis using in_range True by (subst netty_find_non_whitespace.simps) auto
+    next
+      case ows: True
+      then have \<open>result \<noteq> p\<close> using 1(4) by auto
+      with 1(2) have lt: \<open>Suc result \<le> p\<close> by simp
+      from 1(1)[OF in_range _ _ lt 1(3) 1(4)] True ows
+      have ih: \<open>(\<exists>e. netty_find_non_whitespace sb (Suc result) limit = Netty_throws e) \<or>
+        (\<exists>s. netty_find_non_whitespace sb (Suc result) limit = Netty_returns s \<and> Suc result \<le> s \<and> s \<le> p)\<close> by simp
+      have step: \<open>netty_find_non_whitespace sb result limit = netty_find_non_whitespace sb (Suc result) limit\<close>
+        using in_range True ows by (subst netty_find_non_whitespace.simps) simp
+      show ?thesis using ih step by (metis Suc_leD)
+    qed
+  qed
+qed
+
+lemma es_find_end_of_string_loop_covers:
+  assumes \<open>start < p\<close> \<open>p \<le> r\<close> \<open>\<not> netty_is_ows (sb ! p)\<close>
+  shows \<open>p < netty_find_end_of_string_loop sb start r \<and> netty_find_end_of_string_loop sb start r \<le> r + 1\<close>
+  using assms
+proof (induction sb start r rule: netty_find_end_of_string_loop.induct)
+  case (1 sb start r)
+  have start_lt: \<open>start < r\<close> using 1(2,3) by simp
+  show ?case
+  proof (cases \<open>netty_is_ows (sb ! r)\<close>)
+    case False
+    then show ?thesis using start_lt 1(3) by (subst netty_find_end_of_string_loop.simps) auto
+  next
+    case True
+    then have \<open>r \<noteq> p\<close> using 1(4) by auto
+    with 1(3) have \<open>p \<le> r - 1\<close> by simp
+    have ih0: \<open>p < netty_find_end_of_string_loop sb start (r - 1) \<and> netty_find_end_of_string_loop sb start (r - 1) \<le> r - 1 + 1\<close>
+      by (rule 1(1)[OF start_lt _ 1(2) \<open>p \<le> r - 1\<close> 1(4)]) (simp add: True)
+    have ih: \<open>p < netty_find_end_of_string_loop sb start (r - 1) \<and> netty_find_end_of_string_loop sb start (r - 1) \<le> r\<close>
+      using ih0 start_lt by simp
+    have step: \<open>netty_find_end_of_string_loop sb start r = netty_find_end_of_string_loop sb start (r - 1)\<close>
+      using start_lt True by (subst netty_find_end_of_string_loop.simps) simp
+    show ?thesis using ih step by simp
+  qed
+qed
+
+lemma es_control_byte_octet_code: \<open>es_control_byte b \<Longrightarrow> octet_code (netty_octet_of_byte b) = nat b\<close>
+  by (auto simp: es_control_byte_def netty_octet_of_byte_def octet_code_def of_char_of mod_pos_pos_trivial)
+
+lemma es_value_rejected_of_control:
+  assumes \<open>c \<in> set pending_text\<close> \<open>(octet_code c < 32 \<and> octet_code c \<noteq> 9) \<or> octet_code c = 127\<close>
+  shows \<open>es_value_rejected pending_text\<close>
+  using assms by (cases pending_text) (force simp: es_value_rejected_def)+
+
+lemma es_split_header_request_value:
+  assumes \<open>58 \<notin> set before\<close> \<open>b \<in> set after\<close> \<open>es_control_byte b\<close> \<open>netty_split_header True (before @ 58 # after) = Netty_returns (name_part, value_part)\<close>
+  shows \<open>es_value_rejected value_part\<close>
+proof -
+  obtain a1 a2 where after: \<open>after = a1 @ b # a2\<close> using assms(2) by (metis split_list)
+  define line where \<open>line = before @ 58 # after\<close>
+  define p where \<open>p = Suc (length before + length a1)\<close>
+  have line_length: \<open>length line = Suc (length before + length after)\<close> by (simp add: line_def)
+  have p_lt: \<open>p < length line\<close> by (simp add: p_def line_length after)
+  have line_p: \<open>line ! p = b\<close> by (simp add: p_def line_def after nth_append)
+  have name_end: \<open>netty_split_header_name_end True line 0 (0 + length line) = length before\<close>
+    using es_split_header_name_end_before_colon[OF assms(1), of 0 after] by (simp add: line_def)
+  have colon_end: \<open>netty_split_header_colon_end line (length before) (0 + length line) = Suc (length before)\<close>
+    by (simp add: netty_split_header_colon_end.simps line_def nth_append)
+  have ows: \<open>\<not> netty_is_ows (line ! p)\<close> using assms(3) by (auto simp: line_p netty_is_ows_def es_control_byte_def)
+  have name_ne: \<open>length before \<noteq> 0 + length line\<close> using line_length by simp
+  have shape0: \<open>netty_bind (netty_find_non_whitespace line (Suc (length before)) (0 + length line)) (\<lambda>value_start.
+      if value_start = 0 + length line then Netty_returns (netty_split_header_name line 0 (length before - 0), [])
+      else Netty_returns (netty_split_header_name line 0 (length before - 0),
+        netty_lang_ascii_string line value_start (netty_find_end_of_string line 0 (0 + length line) - value_start))) =
+    Netty_returns (name_part, value_part)\<close>
+    using assms(4) unfolding netty_split_header_def Let_def line_def[symmetric]
+    by (simp only: name_end colon_end name_ne if_False)
+  have shape: \<open>netty_bind (netty_find_non_whitespace line (Suc (length before)) (length line)) (\<lambda>value_start.
+      if value_start = length line then Netty_returns (netty_split_header_name line 0 (length before), [])
+      else Netty_returns (netty_split_header_name line 0 (length before),
+        netty_lang_ascii_string line value_start (netty_find_end_of_string line 0 (length line) - value_start))) =
+    Netty_returns (name_part, value_part)\<close>
+    using shape0 by (simp only: add_0_left diff_zero)
+  have p_ge: \<open>Suc (length before) \<le> p\<close> by (simp add: p_def)
+  from es_find_non_whitespace_stops[OF p_ge p_lt ows]
+  have scan: \<open>(\<exists>e. netty_find_non_whitespace line (Suc (length before)) (length line) = Netty_throws e) \<or>
+    (\<exists>s. netty_find_non_whitespace line (Suc (length before)) (length line) = Netty_returns s \<and> Suc (length before) \<le> s \<and> s \<le> p)\<close> .
+  then obtain value_start where start: \<open>netty_find_non_whitespace line (Suc (length before)) (length line) = Netty_returns value_start\<close> \<open>value_start \<le> p\<close>
+  proof (elim disjE exE conjE)
+    fix e assume thrown: \<open>netty_find_non_whitespace line (Suc (length before)) (length line) = Netty_throws e\<close>
+    from shape[unfolded thrown] show ?thesis by (simp add: netty_bind_def)
+  next
+    fix s assume found: \<open>netty_find_non_whitespace line (Suc (length before)) (length line) = Netty_returns s\<close> \<open>s \<le> p\<close>
+    assume \<open>\<And>value_start. netty_find_non_whitespace line (Suc (length before)) (length line) = Netty_returns value_start \<Longrightarrow> value_start \<le> p \<Longrightarrow> thesis\<close>
+    from this[OF found] show ?thesis .
+  qed
+  have p_pos: \<open>0 < p\<close> by (simp add: p_def)
+  from es_find_end_of_string_loop_covers[OF p_pos _ ows, of \<open>length line - 1\<close>] p_lt
+  obtain value_end where stop: \<open>netty_find_end_of_string line 0 (length line) = value_end\<close> \<open>p < value_end\<close>
+    by (auto simp: netty_find_end_of_string_def)
+  have value_eq: \<open>value_part = netty_lang_ascii_string line value_start (value_end - value_start)\<close>
+    using shape start stop p_lt by (auto simp: netty_bind_def)
+  have \<open>take (value_end - value_start) (drop value_start line) ! (p - value_start) = line ! p\<close>
+    using start(2) stop(2) p_lt by (simp add: nth_take nth_drop)
+  moreover have \<open>p - value_start < length (take (value_end - value_start) (drop value_start line))\<close>
+    using start(2) stop(2) p_lt by (simp add: less_diff_conv2)
+  ultimately have \<open>b \<in> set (take (value_end - value_start) (drop value_start line))\<close>
+    by (metis nth_mem line_p)
+  then have \<open>netty_octet_of_byte b \<in> set value_part\<close>
+    using value_eq stop(2) start(2) by (auto simp: netty_lang_ascii_string_def)
+  then show ?thesis
+    by (rule es_value_rejected_of_control) (use assms(3) in \<open>simp add: es_control_byte_octet_code; unfold es_control_byte_def; arith\<close>)
+qed
+
+lemma es_header_line_with_control_value_rejected:
+  assumes \<open>58 \<notin> set before\<close> \<open>b \<in> set after\<close> \<open>es_control_byte b\<close>
+    \<open>netty_read_headers_handle_line st (before @ 58 # after) = Netty_st_ok st1\<close>
+    \<open>netty_ds_name st = None \<or> \<not> netty_is_continuation_line True (hd (before @ 58 # after))\<close>
+  shows \<open>es_pending_header_rejected st1\<close>
+proof -
+  have not_continuation: \<open>\<not> netty_is_continuation_line (netty_ds_name st \<noteq> None) (hd (before @ 58 # after))\<close>
+    using assms(5) by (auto simp: netty_is_continuation_line_def)
+  have value_rejected: \<open>netty_split_header netty_is_decoding_request (before @ 58 # after) = Netty_returns (name_part, value_part) \<Longrightarrow> es_value_rejected value_part\<close>
+    for name_part value_part
+    using es_split_header_request_value[OF assms(1,2,3)] by (simp add: netty_is_decoding_request_def)
+  from assms(4) not_continuation show ?thesis
+    unfolding netty_read_headers_handle_line_def netty_st_bind_def es_pending_header_rejected_def
+    using value_rejected
     by (auto split: netty_st_result.splits netty_result.splits prod.splits)
 qed
 
@@ -826,9 +1009,12 @@ definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times
       ''es_c1_trace_of_ws_before_colon_row_for_all_segmentations (Segmentation theory): from the stream to 400 + close for every cutting into reads, for a clean head (no leading CR/LF, no bare LF, no empty header line); no limits hypothesis is needed (a limit only adds failures); open: streams outside the clean-head scope''),
      (''R9112-2.2-09'', Es_row_proved_at_loop_level,
       ''first-line case of es_header_line_with_whitespace_name_rejected; the bytes-to-lines bridge is not proved''),
-     (''R9112-2.2-04'', Es_row_excepted, ''the row fires under default leniency but Netty has bare_CR_to_SP in the request line; needs the stricter reading of the row for header lines and a loop-level lemma''),
-     (''R9112-5.2-02'', Es_row_excepted, ''obs_fold_to_SP: Netty replaces the fold, so the row only fires without that leniency; not attempted''),
-     (''R9110-5.5-04'', Es_row_excepted, ''value validator (netty_default_value_validator) lemma not attempted''),
+     (''R9110-5.5-04'', Es_row_proved_for_clean_head,
+      ''es_c1_trace_of_control_in_value_row_for_all_segmentations (Segmentation theory): a control character (NUL, CR, ...) in the value of a non-continuation header line of a clean head; continuation lines are outside the scope because Netty trims them with String.trim (AF-19)''),
+     (''R9112-5.2-02'', Es_row_excepted,
+      ''inert under es_leniency (es_obs_fold_row_inert): Netty replaces the fold (obs_fold_to_SP), so the row never fires; see AF-19 for the trim of continuation lines, which the row predicate does not see''),
+     (''R9112-2.2-04'', Es_row_proved_for_clean_head,
+      ''inert under es_leniency (es_bare_cr_row_inert); a bare CR in a header value with es_leniency_strict_cr is the 5.5-04 theorem (cr_in_value corollary); the request line accepts it (replacement); a CR in a header name is not attempted; the flag is global (per-context leniency is a model limitation)''),
      (''body-phase rows, e.g. AF-02 invalid chunk'', Es_row_excepted,
       ''out of scope: K-EARLY lets the REST layer answer before the body is parsed, so no 4xx is guaranteed first''),
      (''rows needing AF-03, AF-04, AF-06 ...'', Es_row_excepted, ''not attempted in this cut'')]\<close>
