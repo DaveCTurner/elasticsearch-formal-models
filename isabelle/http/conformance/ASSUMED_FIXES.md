@@ -1,0 +1,283 @@
+# Assumed fixes: suspected non-conformances of Elasticsearch's HTTP stack
+
+Plan step A5. Status of every entry: **SUSPECTED** (read from source, never executed). Per the plan, the implementation model encodes the
+*fixed* behaviour; each entry says what the model will assume. Entries are marked in the theories so the as-shipped variant can be recovered.
+Merged from `IMPLEMENTATION_NOTES_DECODER.md` ("Observations", 28 items) and `IMPLEMENTATION_NOTES_ES.md` (S1-S9, headline answers, open questions).
+
+Conventions:
+- Pinned: Netty tag `4.1.142.Final` (`~/src/netty`, `codec-http/src/main/java/io/netty/handler/codec/http/`), Elasticsearch `3087140d6f7a` (`~/src/elasticsearch-main`).
+  Abbreviations: **HOD** `HttpObjectDecoder.java`, **HU** `HttpUtil.java`, **N4** `modules/transport-netty4/src/main/java/org/elasticsearch/http/netty4/`,
+  **H** `server/src/main/java/org/elasticsearch/http/`, **R** `server/src/main/java/org/elasticsearch/rest/`.
+- Every cited line was re-read for this file; where the notes' line numbers were off, the corrected ones are used
+  (e.g. `Netty4HttpPipeliningHandler.channelRead` is L120-155 and the content branch is L145-149).
+- Requirement ids exist in `REQUIREMENTS.md` (checked mechanically). RFC quotes are verbatim from the pinned texts (checked mechanically).
+- Severity: **C1** = breaks "malformed implies 4xx and close", **C2** = rejects a well-formed request at the syntax layer, **C3** = premature answer,
+  **other** = outside C1-C3 (response ordering, status choice for well-formed requests, connection management).
+- Profile P0 (see ES notes section 2.2): plain text, default settings, no security validator, no read timeout.
+
+## Summary
+
+| Id | Title | Rows | Severity |
+|---|---|---|---|
+| AF-01 | No close after a 400 for a header-phase decoder failure on HTTP/1.1 (zombie connection) | R9112-2.2-10, R9112-6.3-04/05/06, R9112-6.1-13 | **C1** |
+| AF-02 | Invalid chunk framing (size, terminator, trailer) is swallowed: no 400, no close | R9112-2.2-10, R9112-7.1-02, R9112-6.3-06 | **C1** |
+| AF-03 | Request-target syntax is not validated by the decoder | R9112-3.2-01, R9112-NK-05, R3986-2.1-01 | **C1** |
+| AF-04 | Missing, duplicate or invalid `Host` is never rejected | R9112-3.2-06, R9112-NK-11 | **C1** |
+| AF-05 | Over-long request line gets 400, not 414 (and 501 for long method) | R9112-3-03, R9112-3-02, R9110-5.4-02 | **C1** (status) |
+| AF-06 | HTTP-version leniencies: case-insensitive, any digits, version echoed, 1.x+TE | R9112-NK-02, R9110-6.2-06/07, R9112-6.1-14 | C1 / C2 / other |
+| AF-07 | Legacy WebSocket (Hixie-76) 8-byte body when no `Content-Length` | R9112-NK-09, R9112-NK-08 | **C1, C2, C3** (framing) |
+| AF-08 | Chunk-extension checker: rejects valid obs-text, accepts invalid names | R9112-7.1.1-01, R9112-7.1-02, R9112-2.2-10 | **C2** and C1 |
+| AF-09 | Trailer fields named `Content-Length`/`Transfer-Encoding`/`Trailer` are dropped unvalidated | R9112-7.1.2-01, R9112-2.2-10 | C1 (minor) |
+| AF-10 | REST-layer syntax errors do not close; bad percent-escape in a path gives 405 | R3986-2.1-01, R9112-3.2-01, R9112-2.2-10 | C1 |
+| AF-11 | 400 (and other ES-initiated closes) carry no `Connection: close` | R9112-9.6-01, R9110-10.1.1-07 | other (SHOULD) |
+| AF-12 | `Connection` is matched by whole-value equality on the first header line only | R9112-9.6-03, R9112-9.6-05 | other (and weakens AF-01) |
+| AF-13 | Repeated 413 writes for an oversize chunked or lying body | R9112-9.3.2-02, R9112-9.6-06 | other (response trace) |
+| AF-14 | 413/417/100 bypass pipelining order; the close can drop earlier responses | R9112-9.3.2-02 | other (response order) |
+| AF-15 | `100 Continue` for HTTP/1.0 and for requests without body; `Expect` not ignored for 1.0 | R9110-10.1.1-05, R9110-10.1.1-08 | other |
+| AF-16 | Transfer coding not understood before final `chunked` is accepted (no 501) | R9112-6.1-09, R9112-6.3-04 | other (SHOULD) |
+| AF-17 | Unknown method gives 405 instead of 501 | R9110-9.1-02, R9112-NK-04 | other (SHOULD) |
+
+17 entries, all SUSPECTED. Touching C1: AF-01 to AF-10 (10); C2: AF-06, AF-07, AF-08 (3); C3: AF-07 (1);
+other only (response trace, status choice, connection management): AF-11 to AF-17 (7).
+Items that are only leniencies or deliberate strictness are in the last section.
+
+---
+
+## AF-01 No close after a 400 for a header-phase decoder failure on HTTP/1.1 (zombie connection)
+
+- **Status:** SUSPECTED. Merges decoder obs. 26, ES S2, headline answer 2, open questions 1 and 8.
+- **Rows:** R9112-2.2-10, R9112-6.3-06, R9112-6.3-04, R9112-6.3-05, R9112-6.1-13, R9112-6.1-14.
+- **RFC:**
+  - RFC 9112 §6.3: > If the unrecoverable error is in a request message, the server MUST respond with a 400 (Bad Request) status code and then close the connection.
+  - RFC 9112 §6.1: > Regardless, the server MUST close the connection after responding to such a request to avoid the potential attacks.
+  - RFC 9112 §2.2: > the server SHOULD respond with a 400 (Bad Request) response and close the connection.
+- **Implementation:**
+  - Netty never closes. A failure after the request line parsed makes `invalidMessage(message, ...)` return the *partial real* request (`HOD:441-444`, `HOD:739-754`);
+    the decoder then discards all later input (`HOD:553-555`, "Keep discarding until disconnection").
+  - ES turns that into a 400 (`N4/Netty4HttpPipeliningHandler.java:127-136` builds the `Netty4HttpRequest` with the cause; `R/RestController.java:459` sends `BAD_REQUEST`).
+  - ES closes only if `HttpUtils.shouldCloseConnection(request)` (`H/DefaultRestChannel.java:101-102`; `H/HttpUtils.java:30-38`): `Connection` equals `close`, or HTTP/1.0 without `keep-alive`, or the version does not parse.
+  - So a failure *before* the request line completes closes (synthetic `HTTP/1.0 GET /bad-request`, `HttpRequestDecoder.java:377-381`), but a failure in the headers or post-header checks
+    (bad header name/value, whitespace before colon, obs-text rules, `TooLongHttpHeaderException`, duplicate/invalid `Content-Length`, `Transfer-Encoding` without final `chunked`,
+    `Content-Length` plus `Transfer-Encoding` `HOD:884-888`/`989-993`, `Transfer-Encoding` in HTTP/1.0 `HOD:858-863`) on an HTTP/1.1 request with no `Connection: close` parsed before the failure sends `HTTP/1.1 400` and keeps the TCP connection open.
+  - The connection is then dead: nothing further is ever parsed or answered, until the peer closes (`http.read_timeout` is 0 under P0).
+- **Assumed fix (model):** every decoder failure (including those raised after the request line) yields exactly one 400 response at that request's sequence position, followed by closing the connection,
+  independent of version and of any `Connection` header. The decoder-failure path ignores `shouldCloseConnection`.
+- **Severity:** **C1** (directly), and R9112-6.1-13 / R9112-6.1-14 (explicit "MUST close").
+
+## AF-02 Invalid chunk framing is swallowed: no 400, no close
+
+- **Status:** SUSPECTED. Merges decoder obs. 23-25 (error side), ES S3, headline answer 2, open question 9.
+- **Rows:** R9112-2.2-10, R9112-7.1-02, R9112-6.3-06.
+- **RFC:**
+  - RFC 9112 §7.1: > chunk          = chunk-size [ chunk-ext ] CRLF chunk-data CRLF
+  - RFC 9112 §2.2: > the server SHOULD respond with a 400 (Bad Request) response and close the connection.
+- **Implementation:**
+  - Failures in `READ_CHUNK_SIZE` (`HOD:503-505`: bad size, bad extension, bare LF, over-long line), `READ_CHUNK_DELIMITER` (`HOD:536`, anything but exact CRLF after chunk data) and `READ_CHUNK_FOOTER` (`HOD:549-551`, bad trailer)
+    call `invalidChunk` (`HOD:766-778`): state `BAD_MESSAGE`, input discarded, and a `DefaultLastHttpContent(EMPTY_BUFFER)` carrying `DecoderResult.failure`.
+  - `N4/Netty4HttpPipeliningHandler.channelRead` handles non-request objects at `L145-149` by passing them to `currentRequestStream.handleNettyContent` and never looks at `decoderResult()` (the only `decoderResult` checks in
+    the Netty4 module are on `HttpRequest`: `N4/Netty4HttpContentSizeHandler.java:101`, `N4/Netty4EmptyChunkHandler.java:27`, `N4/Netty4HttpPipeliningHandler.java:127`, and the validator plugin handler).
+  - The failed chunk therefore terminates the body as an ordinary last chunk: the request is dispatched with a silently truncated body and gets whatever the REST handler answers; the connection then becomes a zombie as in AF-01.
+- **Assumed fix (model):** a failed `HttpContent` is treated as a failed request: the request's response slot is the 400 (any REST response for that request is discarded), then the connection is closed.
+  If that request's response has already been written the model only closes.
+- **Severity:** **C1** (malformed chunked body is answered with a normal status and the connection stays open).
+
+## AF-03 Request-target syntax is not validated by the decoder
+
+- **Status:** SUSPECTED. Decoder obs. 8 (and 3, 5 for separators).
+- **Rows:** R9112-3.2-01, R9112-NK-05, R3986-2.1-01, R9112-2.2-10 (and R9112-3.2.2-06, which must stay satisfied).
+- **RFC:**
+  - RFC 9112 §3.2: > request-target = origin-form / absolute-form / authority-form / asterisk-form
+  - RFC 9112 §3.2: > Recipients of an invalid request-line SHOULD respond with either a 400 (Bad Request) error or a 301 (Moved Permanently) redirect with the request-target properly encoded.
+- **Implementation:** `HttpRequestDecoder.createMessage` (`HttpRequestDecoder.java:217-223`) builds a `DefaultHttpRequest` whose constructor (`DefaultHttpRequest.java:90-98`) calls `HttpUtil.validateRequestLineTokens`;
+  for the URI this is `isEncodingSafeStartLineToken` (`HU:105-117`), rejecting only chars `<= 0x20` and `0x7F`.
+  `"`, `<`, `>`, `\`, `^`, `` ` ``, `{`, `|`, `}`, `#`, bytes `>= 0x80`, a lone `%` or `%zz`, an empty target and any mixture of the four forms are accepted.
+  ES then parses the target leniently (`N4/Netty4HttpRequest.java:74` lazy `QueryStringDecoder`; REST layer, see AF-10).
+- **Assumed fix (model):** the decoder model checks the request-target against the ABNF `request-target` (RFC 9112 §3.2 with RFC 3986 `pct-encoded`, `absolute-URI`, `authority`, `"*"`, `origin-form`), and a non-matching target
+  is a decoder failure (400 + close as in AF-01). Absolute-form stays accepted.
+- **Severity:** **C1**.
+
+## AF-04 Missing, duplicate or invalid `Host` is never rejected
+
+- **Status:** SUSPECTED (negative evidence: a search found no check). Decoder obs. 15.
+- **Rows:** R9112-3.2-06, R9112-NK-11 (R9110-7.4-01 concerns scheme-specific checks, not modelled).
+- **RFC:** RFC 9112 §3.2: > A server MUST respond with a 400 (Bad Request) status code to any HTTP/1.1 request message that lacks a Host header field and to any request message that contains more than one Host header field line or a Host header field with an invalid field value.
+- **Implementation:** the only `Host` occurrences in the decoder are header-name interning (`HttpRequestDecoder.java:229-230`); no check in `HttpObjectDecoder`. In ES, a search of `modules/transport-netty4/src/main`, `server/src/main/java/org/elasticsearch/http`
+  and `.../rest` finds `Host` only as `CorsHandler.HOST` (`H/CorsHandler.java:73`), which is not a validity check. Requests like `GET / HTTP/1.1` with no `Host` are therefore handed to the REST layer.
+- **Assumed fix (model):** after a successful header parse, an HTTP/1.1 request with zero or more than one `Host` field line, or a `Host` value not matching `uri-host [ ":" port ]` (empty allowed only as the RFC permits), is a failure: 400 + close.
+- **Severity:** **C1** if R9112-3.2-06 is in the selection (it is a MUST, so default-on).
+
+## AF-05 Over-long request line gets 400, not 414 (long method: 400, not 501)
+
+- **Status:** SUSPECTED. Decoder obs. 8 (length part), obs. 16, 22; ES section 1.5 catalogue.
+- **Rows:** R9112-3-03, R9112-3-02, R9110-5.4-02 (the last allows any "appropriate 4xx", so 400 is acceptable there).
+- **RFC:** RFC 9112 §3 (a server that receives a request-target): > longer than any URI it wishes to parse MUST respond with a 414 (URI Too Long) status code
+- **Implementation:** the request line is limited as a whole to `http.max_initial_line_length` = 4096 (`HOD:1357-1360`, `1403-1407`: `TooLongHttpLineException`); the failure happens in `READ_INITIAL` so the message is the synthetic
+  `HTTP/1.0 GET /bad-request` (`HttpRequestDecoder.java:377-381`) and `R/RestController.java:459` answers `BAD_REQUEST` for every cause. No path produces 414 or 501. (The close is performed, by the HTTP/1.0 rule.)
+- **Assumed fix (model):** exceeding the request-line limit while reading a request line is answered 414 (the target is the only element that can exceed it in practice; method-too-long 501 is not modelled),
+  then close. Header-section overflow stays 400 (`R9110-5.4-02`).
+- **Severity:** **C1** (status prescribed by a MUST).
+
+## AF-06 HTTP-version leniencies
+
+- **Status:** SUSPECTED. Merges decoder obs. 9, 10; ES open question 4 and S5-adjacent response-version echo.
+- **Rows:** R9112-NK-02, R9110-6.2-06, R9110-6.2-07, R9112-6.1-14.
+- **RFC:**
+  - RFC 9112 §2.3: > HTTP-version is case-sensitive.
+  - RFC 9110 §6.2: > A server can send a 505 (HTTP Version Not Supported) response if it wishes, for any reason, to refuse service of the client's major protocol version.
+  - RFC 9110 §6.2: > A recipient that receives a message with a major version number that it implements and a minor version number higher than what it implements SHOULD process the message as if it were in the highest minor version within that major version to which the recipient is conformant.
+- **Implementation:**
+  - `HttpVersion.valueOf(text, true)` (`HttpVersion.java:64-92`) falls back to `new HttpVersion(text, true, true)` which upper-cases the text (`HttpVersion.java:135`) and accepts any `HTTP/<digit>.<digit>` (`HttpVersion.java:142-147`):
+    `http/1.1` (malformed, case-sensitive name), `HTTP/0.9`, `HTTP/2.0`, `HTTP/9.9` pass the decoder. Non-constant instances get `keepAliveDefault = true` (`HttpVersion.java:162-163`).
+  - `Transfer-Encoding` is rejected whenever `protocolVersion() != HTTP_1_1` by reference comparison (`HOD:858-863`), so `HTTP/1.2` + chunked (well-formed, to be treated as 1.1) gets 400.
+  - ES: `Netty4HttpRequest.protocolVersion()` throws for anything but 1.0/1.1 (`N4/Netty4HttpRequest.java:141-148`), which makes `shouldCloseConnection` close (`H/HttpUtils.java:35-37`) but the response status line echoes the raw request version
+    (`N4/Netty4HttpRequest.java:171`, e.g. `HTTP/2.0 200 OK` or `HTTP/1.9 ...`). Where else the throw is not handled is not traced.
+- **Assumed fix (model):** version must match `HTTP/DIGIT.DIGIT` case-sensitively else 400 + close; major version other than 1 gets 505 + close; `HTTP/1.x` with `x >= 2` is processed as `HTTP/1.1` (including `Transfer-Encoding`)
+  and answered as `HTTP/1.1`; `Transfer-Encoding` with `HTTP/1.0` stays rejected (R9112-6.1-14).
+- **Severity:** C1 (lowercase name accepted), C2 (`HTTP/1.2` with chunked rejected), other (echoed version).
+
+## AF-07 Legacy WebSocket (Hixie-76) 8-byte body when no `Content-Length`
+
+- **Status:** SUSPECTED. Decoder obs. 20.
+- **Rows:** R9112-NK-09, R9112-NK-08.
+- **RFC:** RFC 9112 §6.3: > If this is a request message and none of the above are true, then the message body length is zero (no message body is present).
+- **Implementation:** with no `Content-Length`, `HOD:844-848` sets `contentLength = HttpUtil.getWebSocketContentLength(message)`; for a `GET` that has both `Sec-WebSocket-Key1` and `Sec-WebSocket-Key2` this returns 8 (`HU:262-271`),
+  and the decoder goes to `READ_FIXED_LENGTH_CONTENT`, swallowing the next 8 octets as body. By the RFC those 8 octets begin the next request (a front-end proxy would see it that way: smuggling-style desynchronisation).
+- **Assumed fix (model):** body length of a request without `Content-Length`/`Transfer-Encoding` is always 0; the WebSocket rule is absent.
+- **Severity:** **C1, C2, C3** (it changes stream framing, so any stream class can be misjudged).
+
+## AF-08 Chunk-extension checker is neither sound nor complete w.r.t. `chunk-ext`
+
+- **Status:** SUSPECTED. Decoder obs. 24 and the "SUSPECTED bug" in READ_CHUNK_SIZE.
+- **Rows:** R9112-7.1.1-01, R9112-7.1-02, R9112-2.2-10.
+- **RFC:**
+  - RFC 9112 §7.1.1: > A recipient MUST ignore unrecognized chunk extensions.
+  - RFC 9112 §7.1.1: > chunk-ext-name = token
+- **Implementation:** `checkChunkExtensions` runs `HttpChunkLineValidatingByteProcessor` (`HOD:494`). Its `process(byte)` calls `State.match(byte)` which calls `BitSet.get(value)` with a Java `byte`
+  (`HttpChunkLineValidatingByteProcessor.java:141-143`): for any octet `>= 0x80` the index is negative, so `BitSet.get` throws `IndexOutOfBoundsException`, caught as a generic failure (`HOD:503-504`).
+  The intended acceptance of `obs-text` in quoted values (`HttpChunkLineValidatingByteProcessor.java:119`, `124`) is therefore dead: a *well-formed* quoted extension value containing obs-text is rejected.
+  Conversely the name state accepts empty names (`;;`), `;`, `"` and SP/HT inside a name (`HttpChunkLineValidatingByteProcessor.java:100-105`), none of which is a `token`.
+- **Assumed fix (model):** chunk-ext lines are accepted exactly when they match `chunk-ext` with `obs-text` allowed in `quoted-string`; extensions are ignored.
+- **Severity:** **C2** (valid obs-text rejected) and C1 (invalid names accepted; minor).
+
+## AF-09 Forbidden trailer fields are dropped without validation
+
+- **Status:** SUSPECTED. Decoder obs. 25.
+- **Rows:** R9112-7.1.2-01, R9112-2.2-10.
+- **RFC:** RFC 9112 §7.1.2: > trailer-section = *( field-line CRLF )
+- **Implementation:** in `readTrailingHeaders` a field named `Content-Length`, `Transfer-Encoding` or `Trailer` is not added (`HOD:1034`, `1048`, `1063-1067`), so the name and value validators (which fire on `add`) never run;
+  only `splitHeader` (colon search) and the line parser apply. A trailer line `Content-Length: <NUL>` or with control characters is accepted.
+- **Assumed fix (model):** trailer lines are validated against `field-line` before any dropping; dropping those three names (a permitted discard) stays.
+- **Severity:** C1 (minor).
+
+## AF-10 REST-layer syntax errors do not close; bad percent-escape in a path gives 405
+
+- **Status:** SUSPECTED. Merges ES section 1.4(6), S7.
+- **Rows:** R3986-2.1-01, R9112-3.2-01, R9112-2.2-10.
+- **RFC:** RFC 3986 §2.1: > pct-encoded = "%" HEXDIG HEXDIG
+- **Implementation:**
+  - A bad escape in the query is detected in `RestRequest.request` (`BadParameterException`), handled in `H/AbstractHttpServerTransport.java:573-576` and answered through `dispatchBadRequest`: 400 but, being an HTTP/1.1 request with a valid request line, the connection stays open (AF-01 rule, `H/DefaultRestChannel.java:101-102`).
+  - A bad escape in a matched path wildcard throws `IllegalArgumentException` inside route matching and is caught at `R/RestController.java:750-753`, which calls `handleUnsupportedHttpMethod` (`R/RestController.java:806-828`): status **405** (`METHOD_NOT_ALLOWED`) and no close.
+  - Invalid `Accept`/`Content-Type` syntax also ends in 400 without close (ES section 1.4(6)).
+- **Assumed fix (model):** with AF-03 the decoder rejects malformed `pct-encoded` in the target (400 + close) before the REST layer; REST-layer syntactic failures that remain are modelled as 400 + close, and the path-decode failure as 400 not 405.
+- **Severity:** C1 (remaining REST-level syntax errors; the selection decides whether field-value syntax of `Accept`/`Content-Type` is within the stream classification).
+
+## AF-11 400 and other ES-initiated closes carry no `Connection: close`
+
+- **Status:** SUSPECTED. Merges ES S1, headline answer 2, section 1.4(2).
+- **Rows:** R9112-9.6-01, R9110-10.1.1-07.
+- **RFC:** RFC 9112 §9.6: > A sender SHOULD send a Connection header field (Section 7.6.1 of [HTTP]) containing the "close" connection option when it intends to close a connection.
+- **Implementation:** `H/DefaultRestChannel.java:164-183` adds CORS, custom, thread-context, `Date`, `Content-Type`, `Content-Length` headers and no `Connection`; `H/AbstractHttpServerTransport.java:725-730` asserts none is present and adds `close` only when shutting down.
+  Closes decided by `shouldCloseConnection` (L101-102) are silent. (Only the `413`/`417` constants, `N4/Netty4HttpContentSizeHandler.java:66-79`, carry the header.)
+- **Assumed fix (model):** whenever the model closes after a response it adds `Connection: close` to that response.
+- **Severity:** other (SHOULD); becomes C1 only if the C1 predicate requires the header.
+
+## AF-12 `Connection` is matched by whole-value equality on the first header line
+
+- **Status:** SUSPECTED. ES S8, open question 2.
+- **Rows:** R9112-9.6-03, R9112-9.6-05 (grammar for the field: RFC 9110 §7.6.1).
+- **RFC:**
+  - RFC 9112 §9.6: > A server that receives a "close" connection option MUST initiate closure of the connection (see below) after it sends the final response to the request that contained the "close" connection option.
+  - RFC 9110 §7.6.1: > Connection        = #connection-option
+- **Implementation:** `HttpUtils.shouldCloseConnection` uses `CLOSE.equalsIgnoreCase(httpRequest.header(CONNECTION))` (`H/HttpUtils.java:33-34`) and `HttpPreRequest.header` returns only the first value of the first line (`H/HttpPreRequest.java:60-66`).
+  `Connection: keep-alive, close`, `Connection: TE, close`, or a second `Connection: close` line do not close; HTTP/1.0 `Connection: keep-alive, X` is treated as keep-alive only on exact equality.
+- **Assumed fix (model):** `Connection` is split into comma-separated options over all field lines, case-insensitively; `close` among them closes after the response.
+- **Severity:** other (connection management); it also weakens AF-01's workaround.
+
+## AF-13 Repeated 413 writes for an oversize chunked or lying body
+
+- **Status:** SUSPECTED. ES S4, section 1.7.
+- **Rows:** R9112-9.3.2-02, R9112-9.6-06 (no row says "one response per request"; the nearest are response ordering and closing after the response).
+- **RFC:** RFC 9112 §9.3.2: > it MUST send the corresponding responses in the same order that the requests were received.
+- **Implementation:** `N4/Netty4HttpContentSizeHandler.handleContent` (`L134-148`): when `currentContentLength > maxContentLength` it writes `TOO_LARGE_CLOSE` with a `CLOSE` listener (`L142`) but, unlike the declared-length path (`L100` `ignoreContent = true`), does not set `ignoreContent`.
+  Every further content piece that arrives before the close takes effect writes another 413.
+- **Assumed fix (model):** after the first 413 the handler is in an ignore state: exactly one 413 and nothing further.
+- **Severity:** other (output trace: extra unmatched responses).
+
+## AF-14 413/417/100 bypass pipelining order; the close can drop earlier responses
+
+- **Status:** SUSPECTED. ES S6, section 1.6.
+- **Rows:** R9112-9.3.2-02.
+- **RFC:** as AF-13.
+- **Implementation:** `Netty4HttpContentSizeHandler` writes `100`, `413`, `417` with `ctx.writeAndFlush` (`L113`, `L121`, `L127`, `L142`) from its own position in the pipeline, below `HttpResponseEncoder` and
+  never through `Netty4HttpPipeliningHandler` (so no sequence number). With R1 still in flight and R2 `Expect: foo`, the 417 is written first, then `CLOSE`, so R1's response is lost.
+- **Assumed fix (model):** these responses take a sequence slot and are released in request order; the close follows the last queued response.
+- **Severity:** other (response ordering; also truncates earlier responses).
+
+## AF-15 `100 Continue` for HTTP/1.0 and for body-less requests; `Expect` not ignored for HTTP/1.0
+
+- **Status:** SUSPECTED. ES S5, section 1.4(5).
+- **Rows:** R9110-10.1.1-05, R9110-10.1.1-08.
+- **RFC:** RFC 9110 §10.1.1: > A server that receives a 100-continue expectation in an HTTP/1.0 request MUST ignore that expectation.
+- **Implementation:** `N4/Netty4HttpContentSizeHandler.handleRequest` reads `Expect` regardless of version (`L106-117`): `100-continue` writes `CONTINUE` (`L126-128`) even for an HTTP/1.0 request or one declaring no body,
+  and any other value (`L112-115`) yields 417 + close even on HTTP/1.0. Only the first `Expect` line is examined (`headers().get`, `L106`).
+- **Assumed fix (model):** for HTTP/1.0 `Expect` is ignored (no 100, no 417); for HTTP/1.1 100 is sent only when a body is indicated (`Content-Length` > 0 or chunked); 417 stays (MAY).
+- **Severity:** other.
+
+## AF-16 Transfer coding not understood before the final `chunked` is accepted
+
+- **Status:** SUSPECTED. Decoder obs. 19.
+- **Rows:** R9112-6.1-09, R9112-6.3-04.
+- **RFC:** RFC 9112 §6.1: > A server that receives a request message with a transfer coding it does not understand SHOULD respond with 501 (Not Implemented).
+- **Implementation:** `isLastTransferEncodingChunked` (`HOD:897-931`) checks only the *last* element and duplicate `chunked`; `gzip, chunked` and any unknown or misspelt coding ahead of `chunked` pass (`HOD:871-889`).
+  ES installs a `HttpContentDecompressor` (`N4/Netty4HttpServerTransport.java:430`); its handling of such requests was not traced. (A request whose final coding is not `chunked` is 400 per `HOD:868-870`, as R9112-6.3-04 requires.)
+- **Assumed fix (model):** any coding other than `chunked` (and none that the model lists as implemented) leads to 501 + close.
+- **Severity:** other (SHOULD; framing stays consistent).
+
+## AF-17 Unknown method gives 405 instead of 501
+
+- **Status:** SUSPECTED. Decoder obs. 7, ES section 1.4(6).
+- **Rows:** R9110-9.1-02, R9112-NK-04 (and R9110-9.1-03 for the 405 case).
+- **RFC:** RFC 9110 §9.1: > An origin server that receives a request method that is unrecognized or not implemented SHOULD respond with the 501 (Not Implemented) status code.
+- **Implementation:** any token is a valid method for Netty (`HttpMethod.java:142-154`); `Netty4HttpRequest.translateRequestMethod` throws `IllegalArgumentException` for non-constant methods (`N4/Netty4HttpRequest.java:217`),
+  which route matching catches (`R/RestController.java:750-753`) and answers via `handleUnsupportedHttpMethod`: 405 with an `Allow` header (`R/RestController.java:824-826`).
+- **Assumed fix (model):** a method token outside the implemented set is answered 501 (connection kept open; it is a well-formed request).
+- **Severity:** other.
+
+---
+
+## Not divergences / deliberate leniencies
+
+Items in which the implementation is stricter than, or equal to, what the RFC allows, or where the relaxation is a spec leniency flag (no fix assumed; the model's configuration selects the behaviour).
+
+| Behaviour | Where | Why not a divergence | Flag / row |
+|---|---|---|---|
+| Bare LF rejected in start-line, fields, trailers, chunk-size lines; chunk terminator needs exact CRLF | `HOD:1342-1350`, `HOD:528-537` | acceptance is a MAY | `bare_LF_terminator` off, R9112-2.2-02 |
+| Leading CR/LF (any mix, up to 4096 bytes) before the request line skipped | `HOD:1398-1409` | SHOULD ignore at least one CRLF; more is tolerated | R9112-2.2-07 |
+| Bare CR in the request line acts as a separator; elsewhere it is rejected | `HOD:1263-1265`, `HOD:1342-1350` | "replace each bare CR with SP" is one allowed outcome | R9112-2.2-04 (`bare_CR_to_SP`) |
+| Request-line elements separated by any run of SP/HT/VT/FF/CR, leading whitespace ignored | `HOD:1133-1140`, `1255-1265` | RFC 9112 §3: "recipients MAY instead parse on whitespace-delimited word boundaries and ... treat any form of whitespace as the SP separator while ignoring preceding or trailing whitespace" | R9112-3-01 |
+| First byte after leading CR/LF is an ISO control char: rejected | `HOD:1410-1415` | stricter than the RFC; such a line is not a request-line anyway | R9112-2.2-10 |
+| Whitespace before the colon, or between start-line and first field: rejected | `HOD:1182-1201`, name validator | required (400) or one allowed outcome | R9112-5.1-01, R9112-2.2-09 |
+| obs-fold accepted and replaced by SP (headers and trailers) | `HOD:795-800`, `1027-1032` | "replace" is an allowed outcome | R9112-5.2-02 |
+| CR/LF/NUL/other CTLs in values rejected; obs-text accepted | `HttpHeaderValidationUtil.java:104-163` | required for CR/LF/NUL; other CTLs are a MAY-retain | R9110-5.5-04/05 |
+| Duplicate or list `Content-Length` rejected even when identical; sign, empty, non-digit rejected | `HU:656-698` | identical-list acceptance is a MAY | R9112-6.3-05, R9112-NK-10 |
+| `Content-Length` > 2^63-1 or chunk size > 2^31-1 rejected | `HU:692-698`, `HOD:1104-1106` | resource limits (error response is permitted) | R9112-7.1-03 |
+| `Content-Length` plus `Transfer-Encoding` in HTTP/1.1 rejected | `HOD:884-888`, `989-993` | rejection is one allowed option (the missing close is AF-01) | R9112-6.1-12 |
+| `Transfer-Encoding` with parameters (`chunked;x=y`) or without final `chunked`: rejected | `HOD:865-870` | parameters SHOULD be an error; missing final chunked is 400 | R9112-7.1-04, R9112-6.3-04 |
+| Header section (16 KiB, cumulative with trailers), request line (4 KiB), declared/actual body > 100 MiB: error | `HOD:1357-1361`, `N4/Netty4HttpContentSizeHandler.java:119, 140` | server-chosen limits; "appropriate 4xx" | R9110-5.4-02 (the 414 status is AF-05) |
+| Any token accepted as method; method case-sensitive | `HttpMethod.java:99-154` | grammar `method = token` | R9112-NK-04 (501 is AF-17) |
+| No read-until-close for requests; request without CL/TE has no body | `HOD:414-422` | equals RFC (apart from AF-07) | R9112-NK-09 |
+| Truncated message at EOF: half request line dropped, partial headers fail, partial body no `LastHttpContent` | `HOD:574-631` | R9112-8-01 is a MAY; the 400 write on a closed channel fails harmlessly (no bytes; C3 holds) | R9112-8-01, R9112-6.3-09 |
+| Pipelining queue overflow (`http.pipelining.max_events`) and read timeout close with no response | `N4/Netty4HttpPipeliningHandler.java:198-200` | resource/timer behaviour, off or unreachable under P0 | environment assumption |
+| 400 body gzip-compressed when `Accept-Encoding` was already parsed; decompression errors close | ES S9, ES section 1.2 #11, #14 | outside P0 (compression off in the model) | P0 |
+
+Not entered as AF because they depend on out-of-scope pieces: the security header validator (`Netty4HttpHeaderValidator`), TLS, CORS, `http.read_timeout > 0` and graceful shutdown.
