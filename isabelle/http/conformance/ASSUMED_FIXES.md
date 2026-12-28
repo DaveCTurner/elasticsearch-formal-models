@@ -318,6 +318,12 @@ recipient read different requests. Such leniencies are therefore entered as assu
 
 ---
 
+## Note: timeliness exceptions to C1 (not an AF entry)
+
+C1 is proved for *delimited* head defects (`es_c1_headline_for_delimited_head_defects`). Three malformed streams get no prompt 400 from the decoder: (a) a malformed first line with no LF yet; (b) a bad last header line with nothing after it and no FIN (header lines are validated when the next line arrives, `HttpObjectDecoder.java:791-806`); (c) FIN in SKIP_INITIAL/READ_INITIAL with an unfinished malformed first line (`decodeLast` does nothing; the server closes without a 400). In each the request is never accepted, so there is no desynchronisation: the decoder waits or closes on FIN. Under the `Connection_Trace` definition they are nevertheless C1 violations (`stream_malformed` does not depend on the FIN); they are a "prompt rejection" refinement, not a safety property. Eager validation of the first line (reject at the first offending byte) and of the last header line would remove them; this is a possible later AF-23, deliberately not added. Examples (by eval): section 5 of `Impl/Elasticsearch_Http_Head_Characterisation.thy`.
+
+---
+
 ## Not divergences / deliberate leniencies
 
 Items in which the implementation is stricter than, or equal to, what the RFC allows, or where the relaxation is a spec leniency flag (no fix assumed; the model's configuration selects the behaviour).

@@ -1025,7 +1025,14 @@ text \<open>
   ("stream malformed in this row's sense @{text \<Longrightarrow>} the decoder emits a failed head").
 \<close>
 
-datatype es_row_status = Es_row_proved_for_clean_head | Es_row_proved_at_loop_level | Es_row_excepted
+text \<open>
+  Statuses: @{text Es_row_proved_by_characterisation}: proved for every delimited defect, arbitrary bytes, by @{text Elasticsearch_Http_Head_Characterisation}
+  (stated there, later in the import chain). @{text Es_row_timeliness_exception}: the stream is malformed but the decoder does not answer until more input arrives
+  (prompt-rejection refinement, never an acceptance; see the overview of the characterisation theory). @{text Es_row_not_attempted}: no lemma yet.
+\<close>
+
+datatype es_row_status = Es_row_proved_for_clean_head | Es_row_proved_at_loop_level | Es_row_proved_by_characterisation | Es_row_timeliness_exception
+  | Es_row_not_attempted | Es_row_excepted
 
 definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times> string) list\<close> where
   \<open>es_c1_row_exceptions =
@@ -1035,12 +1042,12 @@ definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times
       ''first-line case of es_header_line_with_whitespace_name_rejected; the bytes-to-lines bridge is not proved''),
      (''R9110-5.5-04'', Es_row_proved_for_clean_head,
       ''es_c1_trace_of_control_in_value_row_for_all_segmentations (Segmentation theory): a control character (NUL, CR, ...) in the value of a non-continuation header line of a clean head; continuation lines are outside the scope; as shipped Netty trims them with String.trim (AF-19), a counterexample to C1 that AF-22 removes by rejecting continuation lines''),
-     (''R9112-5.2-02'', Es_row_excepted,
-      ''strict policy: obs-fold must be rejected; as shipped Netty replaces it (AF-22 fix: netty_fix_obs_fold, netty_read_headers_handle_line_checked and the trailer handler; examples in the decoder theory); trace theorem pending: the head-phase invariants need the pending-header state (an obs-fold is bad only after a header), part of the planned characterisation of accepted heads''),
-     (''R9112-2.2-04'', Es_row_excepted,
-      ''strict policy: a bare CR must be rejected; in a header value it is covered by the 5.5-04 theorem (cr_in_value corollary, no_leniency); in the request line AF-21 (netty_fix_request_line_separators) rejects it (examples in the decoder theory), trace theorem pending (the visible-words scope excludes CR); a CR in a header name is not attempted''),
-     (''leading CR/LF before the request line'', Es_row_excepted,
-      ''strict policy: AF-20 (netty_fix_leading_crlf) rejects it; it is a Grammar-row (R9112-2.2-10) case under no_leniency, trace theorem pending (the clean-head scope excludes it); es_read_initial_of_clean_line shows the fix does not fire for clean heads''),
+     (''R9112-5.2-02'', Es_row_proved_by_characterisation,
+      ''es_c1_headline_for_delimited_head_defects (Head_Characterisation): an obs-fold line is outside parses_field_line, so a delimited block containing it is a header defect (needs AF-22). Strict policy: obs-fold must be rejected; as shipped Netty replaces it (AF-22 fix: netty_fix_obs_fold, netty_read_headers_handle_line_checked and the trailer handler; examples in the decoder theory); trace theorem pending: the head-phase invariants need the pending-header state (an obs-fold is bad only after a header), part of the planned characterisation of accepted heads''),
+     (''R9112-2.2-04'', Es_row_proved_by_characterisation,
+      ''es_c1_headline_for_delimited_head_defects (Head_Characterisation) for delimited header and request lines (AF-21 for the request line); a CR in a header name or value makes the line outside parses_field_line. Strict policy: a bare CR must be rejected; in a header value it is covered by the 5.5-04 theorem (cr_in_value corollary, no_leniency); in the request line AF-21 (netty_fix_request_line_separators) rejects it (examples in the decoder theory), trace theorem pending (the visible-words scope excludes CR); a CR in a header name is not attempted''),
+     (''leading CR/LF before the request line'', Es_row_proved_by_characterisation,
+      ''es_hc_leading_cr_first_head and es_c1_headline_for_delimited_head_defects (Head_Characterisation) for a leading CR (including a stream starting with CRLF); a leading bare LF is not attempted. Strict policy: AF-20 (netty_fix_leading_crlf) rejects it; it is a Grammar-row (R9112-2.2-10) case under no_leniency, trace theorem pending (the clean-head scope excludes it); es_read_initial_of_clean_line shows the fix does not fire for clean heads''),
      (''body-phase rows, e.g. AF-02 invalid chunk'', Es_row_excepted,
       ''out of scope: K-EARLY lets the REST layer answer before the body is parsed, so no 4xx is guaranteed first''),
      (''R9112-C.1-01'', Es_row_proved_for_clean_head,
@@ -1051,11 +1058,19 @@ definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times
       ''es_c1_trace_of_bad_request_target_row_for_all_segmentations (Request_Line theory), under AF-03 (netty_fix_request_target, netty_check_request_target_assumed_fix_af_03 in netty_request_decoder_create_message); as shipped it is a counterexample, not a proof gap: netty_validate_request_line_tokens refuses only chars <= 32 and 127, so targets such as /a|b or a lone % are accepted (see the examples of the decoder theory); same scope as the method row''),
      (''R9112-2.2-10 (request line: HTTP-version)'', Es_row_proved_for_clean_head,
       ''es_c1_trace_of_bad_http_version_row_for_all_segmentations (Request_Line theory): the version word is not HTTP-version; AF-06 (netty_http_version_value_of_assumed_fix_af_06) accepts exactly HTTP/d.d and es_version_accepted_is_http_version shows it; HTTP/d.d with a major version other than 1 is in the grammar and answered 505, not 400, so it is outside C1; same scope as the method row''),
-     (''R9112-2.2-10 (request line: SP separators)'', Es_row_excepted,
-      ''strict policy: exactly one SP between the words; AF-21 rejects runs, HTAB, VT, FF, CR and leading white space (netty_strict_request_line_shape_assumed_fix_af_21); trace theorem pending, same scope issue as the bare-CR row''),
+     (''R9112-2.2-10 (request line: SP separators)'', Es_row_proved_by_characterisation,
+      ''es_request_line_not_refused_is_in_grammar and es_c1_headline_for_delimited_head_defects (Head_Characterisation) for a CRLF-terminated line. Strict policy: exactly one SP between the words; AF-21 rejects runs, HTAB, VT, FF, CR and leading white space (netty_strict_request_line_shape_assumed_fix_af_21); trace theorem pending, same scope issue as the bare-CR row''),
      (''R9112-3-02, R9112-3-03'', Es_row_excepted,
       ''limits rows with status 501 and 414, not 400; limits are outside the C1 scope (es_limits_hypothesis)''),
-     (''rows needing AF-04 ...'', Es_row_excepted, ''not attempted in this cut'')]\<close>
+     (''timeliness (a): unterminated malformed request line'', Es_row_timeliness_exception,
+      ''malformed first line without LF yet, e.g. GET /a b: the decoder waits for the line end; never accepted; example in Head_Characterisation section 5''),
+     (''timeliness (b): bad last header line before the next line'', Es_row_timeliness_exception,
+      ''header lines are validated when the next line arrives (HttpObjectDecoder.java:791-806); with a FIN in READ_HEADER the 400 is sent; example in Head_Characterisation section 5''),
+     (''timeliness (c): FIN with an unfinished malformed first line'', Es_row_timeliness_exception,
+      ''decodeLast does nothing in SKIP_INITIAL/READ_INITIAL: closed by the server without a 400; example in Head_Characterisation section 5''),
+     (''bare LF in the first line or inside a header line'', Es_row_not_attempted, ''head-phase invariants for a bare LF (classes IB, H3 of Head_Characterisation) are not proved''),
+     (''header defect followed by lines but no empty line yet'', Es_row_not_attempted, ''Head_Phases covers only blocks ended by the empty line''),
+     (''rows needing AF-04 ...'', Es_row_not_attempted, ''not attempted in this cut'')]\<close>
 
 text \<open>
   Unproved hypotheses that the layered statement @{text es_c1_of_covered_streams} still relies on (through its cover premise):

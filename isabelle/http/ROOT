@@ -36,3 +36,4 @@ session Elasticsearch_HTTP = HOL +
     "Impl/Elasticsearch_Http_Field_Line_Agreement"
     "Impl/Elasticsearch_Http_Header_Block_End"
     "Impl/Elasticsearch_Http_Head_Phases"
+    "Impl/Elasticsearch_Http_Head_Characterisation"

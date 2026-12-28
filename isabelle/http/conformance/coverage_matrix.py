@@ -24,7 +24,10 @@ REQ_LINE_PROOFS = (
     "`es_c1_trace_of_bad_visible_request_line_for_all_segmentations` and its corollaries (bad method: `es_c1_trace_of_bad_method_row_for_all_segmentations`, "
     "bad target: `es_c1_trace_of_bad_request_target_row_for_all_segmentations`, bad version: `es_c1_trace_of_bad_http_version_row_for_all_segmentations`), "
     "`es_c1_trace_of_bad_visible_request_line_assumed_fixes`; scope: clean head, three visible words, single SP separators. "
-    "Exception: control characters, HTAB, other separators, a missing header block, streams with a leading CR/LF (AF-20, pending) or a bare LF, body-phase failures (K-EARLY)")
+    "Characterisation (arbitrary bytes, delimited defects): `es_c1_headline_for_delimited_head_defects`, `es_decoder_fails_first_head_of_delimited_head_defect`, "
+    "`es_delimited_head_defect_stream_malformed`, `es_hc_leading_cr_first_head` (leading CR, AF-20), AF-21 separators. "
+    "Timeliness exceptions (unterminated first line, bad last header line, FIN in skip/READ_INITIAL): malformed but not answered promptly, never accepted. "
+    "Exception: a bare LF in the first line or inside a header line (not attempted), a defect followed by lines but no empty line yet, body-phase failures (K-EARLY)")
 
 DECODER_FAILURE_IMPL = (
     "`netty_decode_read_initial`, `netty_request_decoder_create_message`, `netty_read_headers`; "

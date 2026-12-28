@@ -98,8 +98,9 @@ Steps are grouped into phases; each ends in a commit. Subagents do the bulk of e
 
 ## Status
 
-Done (24 theories, `ROOT` checks with no errors):
+Done (30 theories, `ROOT` checks with no errors):
 
+- **Head characterisation (delimited defects, done).** Component theories `Line_Terminator_Agreement`, `Request_Line_Agreement`, `Field_Line_Agreement`, `Header_Block_End`, `Head_Phases`, `Head_Characterisation` (headline `es_c1_headline_for_delimited_head_defects`, one hypotheses predicate). Timeliness exceptions (a)-(c) documented with by-eval examples. Remaining: bare LF classes, defects not yet followed by the empty line, corollaries replacing the per-row theorems and deletion of the clean-head scaffolding (per-row theorems kept for now), framing and body phases.
 - **Strict-parser switch (done in the decoder, C1 stated against `no_leniency`).** AF-20..AF-22 with variant flags and as-shipped/fixed examples; trace theorems for 2.2-04 (request line), 5.2-02 and leading CRLF pending; next: characterisation of accepted heads (proposal awaiting approval).
 - **A, B, C, D.** Survey, spec extension (`Connection_Trace`, `Leniency_Divergence`, response grammar), decoder model (`Netty_Http_Object_Decoder`, variant switches `netty_fix_*`), pipeline handlers and connection machine (`es_fix_*`, `es_machine_behaviour`), `CONTRACTS.md` (K-STATUS .. K-PARSE), `ASSUMED_FIXES.md` AF-01..AF-19.
 - **E1/E2 (first cuts).** C1 framework `es_c1_of_covered_streams`; rows proved end to end for all segmentations within the clean-head scope: R9112-5.1-01, R9110-5.5-04 (not continuation lines), R9112-C.1-01, and the request-line Grammar row R9112-2.2-10 (method, target under AF-03, version). Resumability and limits invariants proved for the real decoder (`netty_limits_ok`, `netty_limits_ok_initial`). Remaining rows are in `es_c1_row_exceptions`.
