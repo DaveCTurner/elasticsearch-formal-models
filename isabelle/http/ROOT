@@ -1,0 +1,13 @@
+session Elasticsearch_HTTP = HOL +
+  description
+    "Formal definition of a malformed HTTP/1.1 request (RFC 9112 and the RFCs it imports)."
+  directories
+    "ABNF"
+    "RFC"
+    "Requirements"
+  theories
+    "ABNF/ABNF"
+    "RFC/RFC5234_Core"
+    "RFC/RFC3986"
+    "RFC/RFC9110"
+    "RFC/RFC9112"
