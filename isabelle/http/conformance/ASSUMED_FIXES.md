@@ -36,8 +36,9 @@ Conventions:
 | AF-15 | `100 Continue` for HTTP/1.0 and for requests without body; `Expect` not ignored for 1.0 | R9110-10.1.1-05, R9110-10.1.1-08 | other |
 | AF-16 | Transfer coding not understood before final `chunked` is accepted (no 501) | R9112-6.1-09, R9112-6.3-04 | other (SHOULD) |
 | AF-17 | Unknown method gives 405 instead of 501 | R9110-9.1-02, R9112-NK-04 | other (SHOULD) |
+| AF-18 | Size limits make the verdict depend on how the bytes are segmented | R9112-2.2-10, R9112-3-03, R9110-17.5-01 | **C1** (over-limit inputs) |
 
-17 entries, all SUSPECTED. Touching C1: AF-01 to AF-10 (10); C2: AF-06, AF-07, AF-08 (3); C3: AF-07 (1);
+18 entries, all SUSPECTED. Touching C1: AF-01 to AF-10 and AF-18 (11); C2: AF-06, AF-07, AF-08 (3); C3: AF-07 (1);
 other only (response trace, status choice, connection management): AF-11 to AF-17 (7).
 Items that are only leniencies or deliberate strictness are in the last section.
 
@@ -115,7 +116,7 @@ Items that are only leniencies or deliberate strictness are in the last section.
   `HTTP/1.0 GET /bad-request` (`HttpRequestDecoder.java:377-381`) and `R/RestController.java:459` answers `BAD_REQUEST` for every cause. No path produces 414 or 501. (The close is performed, by the HTTP/1.0 rule.)
 - **Assumed fix (model):** exceeding the request-line limit while reading a request line is answered 414 (the target is the only element that can exceed it in practice; method-too-long 501 is not modelled),
   then close. Header-section overflow stays 400 (`R9110-5.4-02`).
-- **Model representation:** the decoder model has no switch for AF-05: an over-long request line is represented by the failed message whose decoder result carries the exception kind `Too_long_http_line_exception` (as shipped, the same failure also happens, the Netty exception being `TooLongHttpLineException`). The status (400 as shipped, 414 as fixed) is decided by the layer above the decoder, from this exception kind; likewise an over-long header section is `Too_long_http_header_exception` and stays 400.
+- **Model representation:** AF-05 is *not* represented by any switch, in `netty_decoder_variant` or in `es_pipeline_variant`. The decoder model only records the failure kind: an over-long request line is a failed message whose decoder result is `Netty_decoder_failure Too_long_http_line_exception` (`Netty_Decoder_Utilities.thy`, datatype `netty_exception`; checked in `Netty_Http_Object_Decoder.thy` by the `testTooLargeInitialLine` example), an over-long header section gives `Too_long_http_header_exception`. The pipeline model does not look at the kind: `es_dispatch_request` (`Elasticsearch_Http_Pipeline_Handlers.thy`) only tests `has_bad_request_cause` and `es_rest_controller_dispatch_bad_request` always sends 400, so the models implement the as-shipped status (400) in all variants and never produce 414 (or 501). Consequence: the 414 row R9112-3-03 can only be met by a layer that is not modelled, so a C1 proof with that row in the selection needs this entry as an explicit hypothesis, or the fix added to the pipeline model as a switch that maps `Too_long_http_line_exception` to 414.
 - **Severity:** **C1** (status prescribed by a MUST).
 
 ## AF-06 HTTP-version leniencies
@@ -256,6 +257,18 @@ Items that are only leniencies or deliberate strictness are in the last section.
   which route matching catches (`R/RestController.java:750-753`) and answers via `handleUnsupportedHttpMethod`: 405 with an `Allow` header (`R/RestController.java:824-826`).
 - **Assumed fix (model):** a method token outside the implemented set is answered 501 (connection kept open; it is a well-formed request).
 - **Severity:** other.
+
+## AF-18 Size limits make the verdict depend on how the bytes are segmented
+
+- **Status:** SUSPECTED, and shown by executable counterexamples of the decoder model (`Impl/Netty_Segmentation_Independence.thy`, Section 2, examples around `netty_ex_limit_line`). Not run against Netty.
+- **Rows:** R9112-2.2-10 (an invalid request MUST NOT be accepted in some reads and rejected in others; the verdict has to be a function of the octets), R9112-3-03, R9110-5.4-02 and R9110-17.5-01 (limits); RFC 9110 §11.2 (request smuggling: differences in parsing between recipients).
+- **RFC:** RFC 9112 §2.2: > Although the line terminator for the start-line and fields is the sequence CRLF, a recipient MAY recognize a single LF as a line terminator and ignore any preceding CR.
+  Nothing in the RFCs makes the verdict depend on read boundaries; the size limit is a server choice (RFC 9112 §3, RFC 9110 §15.5.15).
+- **Implementation:** `HttpObjectDecoder.HeaderParser.parse` (`codec-http/.../HttpObjectDecoder.java:1319-1360`) looks at `min(maxLength - size + 2, readableBytes)` bytes for an LF; if there is none and `readableBytes > maxBodySize` it throws (`1332-1338`, `TooLongHttpLineException` for the request line via `LineParser.newException`, `1423-1424`; `TooLongHttpHeaderException` for headers, `1372-1373`).
+  (a) A request line of exactly `maxInitialLineLength` octets followed by CR LF is accepted when CR LF arrive in the same read (LF is within the window, `maxBodySize + 2`), but when a read ends between the CR and the LF the parser has `limit + 1` readable bytes and no LF, and throws. (b) `LineParser.skipLineChars` (`1397-1416`) skips at most `min(maxLength, readableBytes)` leading control characters per call and throws only if the run is still longer than `maxLength` within one call (`1403-1407`), so more than `maxInitialLineLength` leading CR/LF is rejected when it arrives in one read and skipped when it arrives byte by byte. The same applies to the header section limit (`maxHeaderSize`, cumulative `size`).
+- **Model representation:** `netty_limits_ok` (`Netty_Segmentation_Independence.thy`, Section 3) is the precondition under which no limit can bind: the whole input is shorter than both the initial line limit and the header size limit. The segmentation-independence theorem is proved under it and under the resumability hypothesis `netty_resumable`; `Elasticsearch_Http_Conformance_C1.thy` carries it as hypothesis (c), `es_limits_hypothesis`. `Leniency_Divergence.thy` defines `segmentation_divergent` and `target_limit_divergent` for this axis without characterising it.
+- **Assumed fix (model), two options:** (1) *Precondition* (current): the conformance statements assume `netty_limits_ok` for the client's bytes, i.e. they are claimed only for inputs shorter than the limits, which loses the over-limit rows (R9112-3-03) from the claim. (2) *Decoder change*: make the limits segmentation-independent, in `HeaderParser.parse` accept a line whose LF is exactly at index `maxLength + 1` (the CR counted in the window) by also looking for the LF when `readableBytes == maxBodySize + 1` and the last readable byte is CR, i.e. wait for one more byte before throwing, and in `skipLineChars` count skipped control characters cumulatively (a counter in the parser state) instead of per call, rejecting the same runs however they are split. Option (2) would be recorded as a new field of `netty_decoder_variant` (not added). Until then the model is option (1).
+- **Severity:** C1 for over-limit inputs (the verdict for one and the same invalid input differs by timing), and a desynchronisation-risk only in the sense of RFC 9110 §11.2 if the limit differs from an upstream proxy's.
 
 ---
 

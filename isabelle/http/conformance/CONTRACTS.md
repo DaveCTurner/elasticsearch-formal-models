@@ -29,7 +29,7 @@ The contracts below are what the conformance statements C1-C3 assume. They are n
 * Chunked (streamed) responses, `HEAD` responses, CORS, compression, `Content-Length` and other headers of a response: only the status, the
   body kind and the presence of `Connection: close` are modelled (see `es_render_response`).
 * Time: the REST layer's response time, the read timeout and the close timeout are not modelled; only the order of events is.
-* A `100 Continue` that the REST layer would send itself (the transport's `Netty4HttpContentSizeHandler` sends it directly; open question in AF-14).
+* `100 Continue`: the transport's `Netty4HttpContentSizeHandler` writes it directly to the channel (an *interim* response), outside the REST contract. It is not a response in the sense of K-ONCE (the request stays pending) and is not rendered by `es_render_response`; a 1xx written by the REST layer itself is not covered (K-STATUS). AF-14 records the open question.
 * What the REST layer does with the content (no resource model).
 
 ## How the machine uses the contracts
@@ -38,3 +38,23 @@ The contracts below are what the conformance statements C1-C3 assume. They are n
 (by the definition of `behaviour_quiescent`) K-LIVENESS. K-NO-CONNECTION and K-PARSE are built into the transport model. A conformance statement
 C1/C3 about the machine therefore holds *for every REST layer that satisfies these contracts*. If a contract is dropped, the corresponding guard is
 the single place to change.
+
+## K-EARLY and the conformance claims
+
+* **C1 (malformed input rejected).** Only failures of the request line and header section (the *head phase*) are claimed: no request is dispatched
+  before the head is complete, so nothing can be answered earlier by the REST layer, and the first response must be the transport's 400 with a close
+  (`es_machine_failed_head_answered_and_closed`). A body-phase failure (AF-02, an invalid chunk or a failed last content) arrives after the request was dispatched,
+  and by K-EARLY the REST layer may already have answered it; C1 for body-phase rows therefore needs a stronger contract or is excepted
+  (`es_c1_row_exceptions`).
+* **C3 (a well-formed request receives the matching response).** K-EARLY is tightened as follows for C3: the REST layer's *one* response to a request
+  (K-ONCE) is the response to that request, whether it is given before or after the body is complete; the transport then must not close the connection
+  unless `HttpUtils.shouldCloseConnection` says so, and a body that arrives after an early response is discarded and never answered. What the contract
+  still does not say: that an early response is *appropriate* to a request whose body is not yet known to be well-formed (e.g. a 200 for a request whose
+  chunked body later turns out malformed); C3 only concerns well-formed requests, so this does not matter for it, but C1 for body-phase failures does.
+
+## Finding about the trace model (not a REST contract)
+
+`Connection_Trace` has no event for the client's end-of-input (FIN). `es_machine_step_client_input_closed` closes the connection, which is the
+event `Connection_closed_by_server`; the trace `[Client_bytes_received partial_head, Connection_closed_by_server]` is then a complete trace with
+no response, so the full `es_machine_behaviour` is too weak to state C1 (`Elasticsearch_Http_Conformance_C1` therefore uses
+`es_machine_behaviour_open_client`). Open question: add a client-FIN event to `Connection_Trace`.

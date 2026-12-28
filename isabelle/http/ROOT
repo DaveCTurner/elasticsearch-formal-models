@@ -27,3 +27,4 @@ session Elasticsearch_HTTP = HOL +
     "Requirements/Connection_Trace"
     "Requirements/Leniency_Divergence"
     "Impl/Elasticsearch_Http_Connection_Machine"
+    "Impl/Elasticsearch_Http_Conformance_C1"
