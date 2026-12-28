@@ -167,7 +167,7 @@ recipient read different requests. Such leniencies are therefore entered as assu
   (`HttpChunkLineValidatingByteProcessor.java:141-143`): for any octet `>= 0x80` the index is negative, so `BitSet.get` throws `IndexOutOfBoundsException`, caught as a generic failure (`HOD:503-504`).
   The intended acceptance of `obs-text` in quoted values (`HttpChunkLineValidatingByteProcessor.java:119`, `124`) is therefore dead: a *well-formed* quoted extension value containing obs-text is rejected.
   Conversely the name state accepts empty names (`;;`), `;`, `"` and SP/HT inside a name (`HttpChunkLineValidatingByteProcessor.java:100-105`), none of which is a `token`.
-- **Assumed fix (model):** chunk-ext lines are accepted exactly when they match `chunk-ext` with `obs-text` allowed in `quoted-string`; extensions are ignored.
+- **Assumed fix (model):** chunk-ext lines are accepted exactly when they match `chunk-ext` with `obs-text` allowed in `quoted-string`; extensions are ignored. Encoded as a byte automaton (`netty_chunk_ext_step`); proved equal to `chunk_ext` in `Impl/Elasticsearch_Http_Chunk_Extension_Agreement` (`es_ext_automaton_iff_chunk_ext`). Relating the automaton to the grammar found that the first version accepted trailing whitespace after an extension (BWS belongs to the next item); corrected.
 - **Severity:** **C2** (valid obs-text rejected) and C1 (invalid names accepted; minor).
 
 ## AF-09 Forbidden trailer fields are dropped without validation

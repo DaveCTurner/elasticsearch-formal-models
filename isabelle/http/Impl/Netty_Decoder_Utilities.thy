@@ -2441,7 +2441,9 @@ text \<open>
   AF-08: the assumed fix accepts a line that has a semicolon exactly when it matches
   @{verbatim \<open>chunk-size [ *( BWS ";" BWS chunk-ext-name [ BWS "=" BWS ( token / quoted-string ) ] ) ]\<close>}
   (RFC 9112 section 7.1.1) with @{verbatim \<open>obs-text\<close>} allowed in a quoted string. It is a deterministic automaton on the
-  unsigned bytes; the empty chunk-ext-name is rejected.
+  unsigned bytes; the empty chunk-ext-name is rejected. Whitespace is accepted only when a @{verbatim \<open>;\<close>} or @{verbatim \<open>=\<close>} follows it
+  (@{verbatim \<open>BWS\<close>} is part of the next item, not a trailer): the states @{text Netty_ext_name_end} and @{text Netty_ext_value_end}, entered after whitespace, are not accepting.
+  (A first version accepted trailing whitespace after an extension, which the grammar does not allow; found when relating the automaton to @{const chunk_ext}.)
 \<close>
 
 datatype netty_chunk_ext_state =
@@ -2453,6 +2455,7 @@ datatype netty_chunk_ext_state =
   | Netty_ext_token
   | Netty_ext_quoted
   | Netty_ext_escape
+  | Netty_ext_quoted_end
   | Netty_ext_value_end
 
 definition netty_chunk_ext_step :: \<open>netty_chunk_ext_state \<Rightarrow> int \<Rightarrow> netty_chunk_ext_state option\<close> where
@@ -2481,9 +2484,11 @@ definition netty_chunk_ext_step :: \<open>netty_chunk_ext_state \<Rightarrow> in
         | Netty_ext_quoted \<Rightarrow>
             (if b = 9 \<or> b = 32 \<or> b = 33 \<or> (35 \<le> b \<and> b \<le> 91) \<or> (93 \<le> b \<and> b \<le> 126) \<or> b \<ge> 128
              then Some Netty_ext_quoted
-             else if b = 92 then Some Netty_ext_escape else if b = 34 then Some Netty_ext_value_end else None)
+             else if b = 92 then Some Netty_ext_escape else if b = 34 then Some Netty_ext_quoted_end else None)
         | Netty_ext_escape \<Rightarrow>
             (if b = 9 \<or> b = 32 \<or> (33 \<le> b \<and> b \<le> 126) \<or> b \<ge> 128 then Some Netty_ext_quoted else None)
+        | Netty_ext_quoted_end \<Rightarrow>
+            (if ows then Some Netty_ext_value_end else if b = 59 then Some Netty_ext_semi else None)
         | Netty_ext_value_end \<Rightarrow>
             (if ows then Some Netty_ext_value_end else if b = 59 then Some Netty_ext_semi else None))\<close>
 
@@ -2496,7 +2501,7 @@ primrec netty_chunk_ext_run :: \<open>int list \<Rightarrow> netty_chunk_ext_sta
 
 definition netty_chunk_ext_accepting :: \<open>netty_chunk_ext_state \<Rightarrow> bool\<close> where
   \<open>netty_chunk_ext_accepting state =
-    (state \<in> {Netty_ext_size, Netty_ext_name, Netty_ext_name_end, Netty_ext_token, Netty_ext_value_end})\<close>
+    (state \<in> {Netty_ext_size, Netty_ext_name, Netty_ext_token, Netty_ext_quoted_end})\<close>
 
 definition netty_check_chunk_extensions_assumed_fix_af_08 :: \<open>int list \<Rightarrow> unit netty_result\<close> where
   \<open>netty_check_chunk_extensions_assumed_fix_af_08 line =

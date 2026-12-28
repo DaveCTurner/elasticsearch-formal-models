@@ -85,7 +85,7 @@ PART_A = {
                      "exception: not attempted", "AF-07", "exception"),
     "S9112-6.3-07": ("`pred_R9112_6_3_11` (MAY, off in `enabled_default`)", "no 411 path in the model", "out of scope: MAY, not in the default selection", "", "out of scope"),
     "S9112-7.1-01": ("none (overflow of the chunk size)", "`netty_decode_read_chunk_size`, `netty_get_chunk_size`", "decoder step (size part): `es_chunk_size_of_digits`, `es_chunk_size_line_iff`, `es_chunk_size_fails_without_digits` (Chunk_Size_Agreement); trace level K-EARLY-blocked (body phase)", "", "partial"),
-    "S9112-7.1.1-01": ("C2 (extensions do not change the body)", "`netty_decode_read_chunk_size` (switch `netty_fix_chunk_extension`)", "exception: extension grammar (AF-08 automaton vs `chunk_ext`) not related to the ABNF; examples only; trace level K-EARLY-blocked", "AF-08", "exception"),
+    "S9112-7.1.1-01": ("C2 (extensions do not change the body)", "`netty_decode_read_chunk_size` (switch `netty_fix_chunk_extension`)", "decoder step: `es_ext_automaton_iff_chunk_ext` (automaton = `chunk_ext`), `es_chunk_size_line_with_extensions_iff` (Chunk_Extension_Agreement), under the AF-08 variant; trace level K-EARLY-blocked", "AF-08", "partial"),
     "S9112-7.1.1-02": ("`pred_R9112_7_1_1_02` (OUGHT, off in `enabled_default`)", "`netty_config_max_chunk_size`",
                        "out of scope: OUGHT, not in the default selection", "AF-18", "out of scope"),
     "S9110-6.2-01": ("`pred_R9110_6_2_07`", "`netty_http_version_value_of_assumed_fix_af_06`", "exception: C2-type, not attempted", "AF-06", "exception"),
