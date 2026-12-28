@@ -16,7 +16,7 @@ text \<open>
   \<^enum> Section 5, \<^emph>\<open>octets and signed bytes\<close>, and the shape of @{const head_lines} on a clean head.
   \<^enum> Section 6, \<^emph>\<open>assembly\<close> through @{text netty_call_decode} and @{text netty_channel_read}: @{text es_decoder_reads_first_head_of_clean_bad_head}.
   \<^enum> Section 7, \<^emph>\<open>row R9112-5.1-01\<close>: @{text es_c1_trace_of_ws_before_colon_row} proves @{text malformed_input_rejected} for a trace whose stream is a clean head with whitespace before a
-    colon, under @{text es_limits_hypothesis} and @{text es_no_leading_empty_content} (both still open) and @{text \<open>lenient cfg = es_leniency\<close>}.
+    colon, under @{text es_limits_hypothesis} and @{text es_no_leading_empty_content} (both are removed in @{text Elasticsearch_Http_Conformance_C1_Segmentation}, Section 8) and @{text \<open>lenient cfg = es_leniency\<close>}.
 
   Further rows plug in as a lemma ``@{text fires} for a clean head'' plus a lemma ``the bad line makes the loop throw'' against the same scope (@{text es_bridge_scope}, @{text es_clean_head}).
 \<close>

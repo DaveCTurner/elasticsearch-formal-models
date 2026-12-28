@@ -823,7 +823,7 @@ datatype es_row_status = Es_row_proved_for_clean_head | Es_row_proved_at_loop_le
 definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times> string) list\<close> where
   \<open>es_c1_row_exceptions =
     [(''R9112-5.1-01'', Es_row_proved_for_clean_head,
-      ''es_c1_trace_of_ws_before_colon_row (Bridge theory): from the stream to 400 + close, for a clean head (no leading CR/LF, no bare LF, no empty header line); open: es_limits_hypothesis, es_no_leading_empty_content, and streams outside the clean-head scope''),
+      ''es_c1_trace_of_ws_before_colon_row_for_all_segmentations (Segmentation theory): from the stream to 400 + close for every cutting into reads, for a clean head (no leading CR/LF, no bare LF, no empty header line); no limits hypothesis is needed (a limit only adds failures); open: streams outside the clean-head scope''),
      (''R9112-2.2-09'', Es_row_proved_at_loop_level,
       ''first-line case of es_header_line_with_whitespace_name_rejected; the bytes-to-lines bridge is not proved''),
      (''R9112-2.2-04'', Es_row_excepted, ''the row fires under default leniency but Netty has bare_CR_to_SP in the request line; needs the stricter reading of the row for header lines and a loop-level lemma''),
@@ -836,7 +836,7 @@ definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times
 text \<open>
   Unproved hypotheses that the layered statement @{text es_c1_of_covered_streams} still relies on (through its cover premise):
   the bytes-to-lines bridge for streams outside the clean-head scope (proved for clean heads in @{text Elasticsearch_Http_Conformance_C1_Bridge}), @{text es_limits_hypothesis} (its @{const netty_resumable}
-  conjunct), @{text es_no_leading_empty_content}, and that the version text of a failed head is HTTP/1.0 or HTTP/1.1
+  conjunct), @{text es_no_leading_empty_content} (both are avoided for clean heads by @{text Elasticsearch_Http_Conformance_C1_Segmentation}, which proves the first-head failure for every cutting directly), and that the version text of a failed head is HTTP/1.0 or HTTP/1.1
   (@{text es_object_answerable_failed_head}).
 \<close>
 
