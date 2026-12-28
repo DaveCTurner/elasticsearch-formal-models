@@ -20,19 +20,17 @@ text \<open>
   \<^enum> (c) The decoder's limits do not bind: @{text netty_limits_ok} for the client's bytes, and the resumability of the decoder under it
     (@{text "netty_resumable variant config netty_limits_ok"}, the unproved hypothesis of @{text Netty_Segmentation_Independence}, Section 4), which makes the
     verdict independent of how the bytes are cut into reads. Both are combined in @{text es_limits_hypothesis} (Section 4).
-  \<^enum> (d) The client's side stays open until the bytes are delivered: a FIN is an event of @{text es_machine_behaviour} that closes the connection without a response
-    (the trace cannot say that the client closed first), so the full behaviour is too weak for C1 and this theory uses @{text es_machine_behaviour_open_client}
-    (Section 2). This is a finding about the machine of step D2/D3, see Section 6.
+  The FIN is an event of the trace (@{const Client_input_closed}); the claim holds for the full behaviour, including executions in which the client sends a FIN (phase D of the
+  machine invariant, Section 2).
 
   \<^bold>\<open>Layers.\<close>
   \<^enum> Section 1, \<^emph>\<open>pipeline\<close>: a failed request head that is the first object that the decoder emits is answered with a 400 that carries @{verbatim \<open>Connection: close\<close>} and
     the channel is closed. One lemma per stage: @{text Netty4HttpContentSizeHandler}, @{text Netty4EmptyChunkHandler}, @{text Netty4HttpPipeliningHandler},
     @{text AbstractHttpServerTransport}/@{text DefaultRestChannel}, the write. All proved.
-  \<^enum> Section 2, \<^emph>\<open>machine\<close>: the pipeline lemma lifted to the traces of the machine (@{text es_decoder_fails_first_head}, the decoder-level premise, becomes a
+  \<^enum> Section 2, \<^emph>\<open>machine\<close>: the pipeline lemma lifted (with the phase invariant of the executions, including the FIN) to the traces of the machine (@{text es_decoder_fails_first_head}, the decoder-level premise, becomes a
     first response with status 400 and a close in every complete trace). Proved, given the premise.
-  \<^enum> Section 2 also contains the machine without FIN (@{text es_machine_behaviour_open_client}, a sub-behaviour of the full one), with the phase invariant of its executions.
   \<^enum> Section 3, \<^emph>\<open>behaviour\<close>: the statement for C1 as a theorem about complete traces (@{text es_c1_of_covered_streams}): if every malformed stream is covered by a
-    requirement row and the decoder-level premise, the open-client behaviour conforms to C1.
+    requirement row and the decoder-level premise, the machine conforms to C1.
   \<^enum> Section 4, \<^emph>\<open>segmentation\<close>: from the whole-buffer decoder to every segmentation (the premise for all reads), under hypothesis (c).
   \<^enum> Section 5, \<^emph>\<open>decoder, rows\<close>: ``the stream is malformed in the row's sense implies that the decoder rejects the head'', row by row. Proved so far: R9112-5.1-01 and
     R9112-2.2-09, at the level of the header lines (@{const netty_read_headers_loop}); the bridge from bytes to lines is an explicit exception, as is every other row
@@ -226,6 +224,8 @@ lemma es_pipeline_run_failed_head_first_ex:
       (state, [Es_response_written (es_bad_request_close_response request), Es_channel_closed]) \<and> \<not> es_ps_channel_open state\<close>
   using es_pipeline_run_failed_head_first[OF assms] by metis
 
+lemma es_received_bytes_nil: \<open>received_bytes [] = []\<close> by (simp add: received_bytes_def)
+
 lemma es_received_bytes_cons: \<open>received_bytes (event # rest) = event_received_bytes event @ received_bytes rest\<close>
   by (simp add: received_bytes_def)
 
@@ -277,38 +277,6 @@ proof -
     by (auto simp: digits phrase es_render_connection_close_header_def)
 qed
 
-subsection \<open>The machine without FIN\<close>
-
-text \<open>
-  \<^bold>\<open>Finding about the machine of D2/D3.\<close> In @{text es_machine_behaviour} the client's end of input is an event whose trace is @{const Connection_closed_by_server}
-  (@{text es_machine_step_client_input_closed}). @{text Connection_trace} does not have the client's FIN as an event (the modelling choice in its section on complete
-  traces), so in the trace @{text "[Client_bytes_received partial_head, Connection_closed_by_server]"} the server's close at the FIN is indistinguishable from a
-  close of a connection whose request was rejected silently: the trace is a complete trace of case 2 of @{text client_input_delivered} (the server closed, the rest
-  was not delivered) without any response. The full behaviour therefore does \<^emph>\<open>not\<close> satisfy @{text conforms_C1}: it is too weak, not because of a bug in the server
-  (closing at the FIN is right, RFC 9112 \<section>8) but because the trace language cannot tell the two closes apart. This theory restricts the machine to executions
-  in which the client does not send a FIN (hypothesis (d)); the decision whether to add a FIN event to @{text Connection_trace} is open (see the reply).
-\<close>
-
-inductive es_machine_execution_open_client :: \<open>es_machine_config \<Rightarrow> es_machine_state \<Rightarrow> connection_trace \<Rightarrow> bool\<close> for config where
-  es_machine_execution_open_client_initial: \<open>es_machine_execution_open_client config (es_machine_initial_state config) []\<close>
-| es_machine_execution_open_client_step:
-    \<open>es_machine_execution_open_client config state trace \<Longrightarrow> es_machine_enabled state event \<Longrightarrow> event \<noteq> Es_machine_client_input_closed \<Longrightarrow>
-      es_machine_step config state event = (state', new_events) \<Longrightarrow> es_machine_execution_open_client config state' (trace @ new_events)\<close>
-
-lemma es_machine_execution_open_client_is_execution:
-  assumes \<open>es_machine_execution_open_client config state trace\<close>
-  shows \<open>es_machine_execution config state trace\<close>
-  using assms by induction (auto intro: es_machine_execution.intros)
-
-definition es_machine_behaviour_open_client :: \<open>es_machine_config \<Rightarrow> connection_behaviour\<close> where
-  \<open>es_machine_behaviour_open_client config =
-    \<lparr> behaviour_traces = {trace. \<exists>state. es_machine_execution_open_client config state trace},
-      behaviour_quiescent = (\<lambda>trace. \<exists>state. es_machine_execution_open_client config state trace \<and> es_machine_quiescent_state state) \<rparr>\<close>
-
-lemma es_machine_behaviour_open_client_traces:
-  \<open>behaviour_traces (es_machine_behaviour_open_client config) \<subseteq> behaviour_traces (es_machine_behaviour config)\<close>
-  unfolding es_machine_behaviour_open_client_def es_machine_behaviour_def using es_machine_execution_open_client_is_execution by auto
-
 subsection \<open>The shape of the steps\<close>
 
 lemma es_machine_step_client_bytes_shape:
@@ -341,15 +309,17 @@ lemma es_pending_sequences_initial_pipeline:
 subsection \<open>The invariant\<close>
 
 text \<open>
-  Every trace of the machine without FIN is in one of three phases, where @{text es_decoder_reads} are the decoder's reads of the pieces received so far:
+  Every trace of the machine is in one of four phases, where @{text es_decoder_reads} are the decoder's reads of the pieces received so far:
   \<^enum> (A) nothing has been emitted by the decoder yet: the trace is the received pieces, and the pipeline has not changed;
   \<^enum> (B) the first emitted object is an answerable failed head and the read that emitted it is the last event: the trace ends with the 400 for it and the close, and the
     channel is closed;
-  \<^enum> (C) the first emitted object is something else (the case that the decoder premise rules out for the bytes it speaks about).
+  \<^enum> (C) the first emitted object is something else (the case that the decoder premise rules out for the bytes it speaks about);
+  \<^enum> (D) the client's end of input has arrived without an answerable failed head as the first emitted object: the channel is closed and the trace ends with
+    @{const Client_input_closed} and the server's close. The decoder premise rules it out as well.
 \<close>
 
-lemma es_machine_execution_open_client_phases:
-  assumes \<open>es_machine_execution_open_client config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close>
+lemma es_machine_execution_phases:
+  assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close>
   shows
     \<open>(\<exists>pieces. trace = map Client_bytes_received pieces \<and> es_ms_decoder state = fst (es_decoder_reads config pieces) \<and>
         es_ms_pipeline state = es_pipeline_initial_state \<and> snd (es_decoder_reads config pieces) = [])
@@ -358,16 +328,18 @@ lemma es_machine_execution_open_client_phases:
             Connection_closed_by_server] \<and>
           snd (es_decoder_reads config (pieces @ [piece])) = obj # rest \<and> obj = Netty_http_request_object request \<and> es_object_answerable_failed_head obj \<and>
           \<not> es_ps_channel_open (es_ms_pipeline state))
-     \<or> (\<exists>pieces obj rest. received_bytes trace = concat pieces \<and> snd (es_decoder_reads config pieces) = obj # rest \<and> \<not> es_object_answerable_failed_head obj)\<close>
+     \<or> (\<exists>pieces obj rest. received_bytes trace = concat pieces \<and> snd (es_decoder_reads config pieces) = obj # rest \<and> \<not> es_object_answerable_failed_head obj)
+     \<or> (\<exists>pieces. received_bytes trace = concat pieces \<and> \<not> es_ps_channel_open (es_ms_pipeline state) \<and>
+          \<not> (\<exists>obj rest. snd (es_decoder_reads config pieces) = obj # rest \<and> es_object_answerable_failed_head obj))\<close>
   using assms(1)
 proof induction
-  case es_machine_execution_open_client_initial
+  case es_machine_execution_initial
   show ?case by (rule disjI1, rule exI[of _ \<open>[]\<close>]) (simp add: es_machine_initial_state_def es_decoder_reads_def)
 next
-  case (es_machine_execution_open_client_step state trace event state' new_events)
-  from es_machine_execution_open_client_step.hyps(2)
+  case (es_machine_execution_step state trace event state' new_events)
+  from es_machine_execution_step.hyps(2)
   have channel_open: \<open>es_ps_channel_open (es_ms_pipeline state)\<close> by (simp add: es_machine_enabled_def)
-  from es_machine_execution_open_client_step.IH consider (phase_a) \<open>\<exists>pieces. trace = map Client_bytes_received pieces \<and> es_ms_decoder state = fst (es_decoder_reads config pieces) \<and>
+  from es_machine_execution_step.IH consider (phase_a) \<open>\<exists>pieces. trace = map Client_bytes_received pieces \<and> es_ms_decoder state = fst (es_decoder_reads config pieces) \<and>
         es_ms_pipeline state = es_pipeline_initial_state \<and> snd (es_decoder_reads config pieces) = []\<close>
     | (phase_b) \<open>\<exists>pieces piece obj rest request.
           trace = map Client_bytes_received pieces @ [Client_bytes_received piece, Server_bytes_sent (es_render_response (es_bad_request_close_response request)),
@@ -375,6 +347,8 @@ next
           snd (es_decoder_reads config (pieces @ [piece])) = obj # rest \<and> obj = Netty_http_request_object request \<and> es_object_answerable_failed_head obj \<and>
           \<not> es_ps_channel_open (es_ms_pipeline state)\<close>
     | (phase_c) \<open>\<exists>pieces obj rest. received_bytes trace = concat pieces \<and> snd (es_decoder_reads config pieces) = obj # rest \<and> \<not> es_object_answerable_failed_head obj\<close>
+    | (phase_d) \<open>(\<exists>pieces. received_bytes trace = concat pieces \<and> \<not> es_ps_channel_open (es_ms_pipeline state) \<and>
+          \<not> (\<exists>obj rest. snd (es_decoder_reads config pieces) = obj # rest \<and> es_object_answerable_failed_head obj))\<close>
     by blast
   then show ?case
   proof cases
@@ -384,7 +358,7 @@ next
     show ?thesis
     proof (cases event)
       case (Es_machine_client_bytes piece)
-      from es_machine_step_client_bytes_shape[OF es_machine_execution_open_client_step.hyps(4)[unfolded Es_machine_client_bytes]]
+      from es_machine_step_client_bytes_shape[OF es_machine_execution_step.hyps(3)[unfolded Es_machine_client_bytes]]
       obtain decoder1 objects pipeline1 outputs where read: \<open>netty_channel_read (es_mc_decoder_variant config) (es_mc_decoder_config config) (es_ms_decoder state) piece = (decoder1, objects)\<close>
         and run: \<open>es_pipeline_run (es_mc_pipeline_variant config) (es_mc_pipeline_settings config) (es_ms_pipeline state) (map Es_decoder_emitted objects) = (pipeline1, outputs)\<close>
         and state_decoder: \<open>es_ms_decoder state' = decoder1\<close> and state_pipeline: \<open>es_ms_pipeline state' = pipeline1\<close>
@@ -420,16 +394,21 @@ next
           case False
           have \<open>received_bytes new_events_trace = concat (pieces @ [piece])\<close> if \<open>new_events_trace = trace @ new_events\<close> for new_events_trace
             using that trace events by (simp add: received_bytes_append es_received_bytes_client_pieces es_received_bytes_cons es_outputs_to_trace_received)
-          then show ?thesis using reads1 Cons False by (intro disjI2 exI[of _ \<open>pieces @ [piece]\<close>] exI[of _ obj] exI[of _ rest]) simp
+          then show ?thesis using reads1 Cons False by (intro disjI2 disjI1 exI[of _ \<open>pieces @ [piece]\<close>] exI[of _ obj] exI[of _ rest]) simp
         qed
       qed
     next
       case Es_machine_client_input_closed
-      with es_machine_execution_open_client_step.hyps(3)
-      show ?thesis by simp
+      with es_machine_execution_step.hyps(3)
+      have events: \<open>new_events = [Client_input_closed, Connection_closed_by_server]\<close> and closed: \<open>\<not> es_ps_channel_open (es_ms_pipeline state')\<close>
+        by (auto simp: es_machine_step_def es_machine_step_client_input_closed_def split: prod.splits)
+      show ?thesis
+        using trace no_objects events closed
+        by (intro disjI2 disjI2 exI[of _ pieces])
+           (simp add: received_bytes_append es_received_bytes_client_pieces es_received_bytes_cons es_received_bytes_nil)
     next
       case (Es_machine_rest_response_ready sequence response)
-      with es_machine_execution_open_client_step.hyps(2) pipeline es_pending_sequences_initial_pipeline
+      with es_machine_execution_step.hyps(2) pipeline es_pending_sequences_initial_pipeline
       have False
         by (simp add: es_machine_enabled_def)
       then show ?thesis ..
@@ -438,13 +417,16 @@ next
     case phase_b
     with channel_open show ?thesis by auto
   next
+    case phase_d
+    with channel_open show ?thesis by auto
+  next
     case phase_c
     then obtain pieces obj rest where received: \<open>received_bytes trace = concat pieces\<close> and reads: \<open>snd (es_decoder_reads config pieces) = obj # rest\<close>
       and not_answerable: \<open>\<not> es_object_answerable_failed_head obj\<close> by blast
     show ?thesis
     proof (cases event)
       case (Es_machine_client_bytes piece)
-      from es_machine_step_client_bytes_shape[OF es_machine_execution_open_client_step.hyps(4)[unfolded Es_machine_client_bytes]]
+      from es_machine_step_client_bytes_shape[OF es_machine_execution_step.hyps(3)[unfolded Es_machine_client_bytes]]
       obtain decoder1 objects outputs where read: \<open>netty_channel_read (es_mc_decoder_variant config) (es_mc_decoder_config config) (es_ms_decoder state) piece = (decoder1, objects)\<close>
         and events: \<open>new_events = Client_bytes_received piece # es_outputs_to_trace outputs\<close> by blast
       obtain decoder0 where reads0: \<open>es_decoder_reads config pieces = (decoder0, obj # rest)\<close>
@@ -455,18 +437,23 @@ next
         using reads0[unfolded es_decoder_reads_def] read2 by (simp add: es_decoder_reads_def es_decoder_reads_append)
       then show ?thesis
         using received events not_answerable
-        by (intro disjI2 exI[of _ \<open>pieces @ [piece]\<close>] exI[of _ obj])
+        by (intro disjI2 disjI1 exI[of _ \<open>pieces @ [piece]\<close>] exI[of _ obj])
            (simp add: received_bytes_append es_outputs_to_trace_received es_received_bytes_cons)
     next
       case Es_machine_client_input_closed
-      with es_machine_execution_open_client_step.hyps(3)
-      show ?thesis by simp
+      with es_machine_execution_step.hyps(3)
+      have events: \<open>new_events = [Client_input_closed, Connection_closed_by_server]\<close> and closed: \<open>\<not> es_ps_channel_open (es_ms_pipeline state')\<close>
+        by (auto simp: es_machine_step_def es_machine_step_client_input_closed_def split: prod.splits)
+      show ?thesis
+        using received reads not_answerable events closed
+        by (intro disjI2 disjI2 exI[of _ pieces])
+           (auto simp: received_bytes_append es_received_bytes_cons es_received_bytes_nil)
     next
       case (Es_machine_rest_response_ready sequence response)
-      from es_machine_step_rest_response_shape[OF es_machine_execution_open_client_step.hyps(4)[unfolded Es_machine_rest_response_ready]]
+      from es_machine_step_rest_response_shape[OF es_machine_execution_step.hyps(3)[unfolded Es_machine_rest_response_ready]]
       obtain outputs where \<open>new_events = es_outputs_to_trace outputs\<close> .
       then show ?thesis
-        using received reads not_answerable by (intro disjI2 exI[of _ pieces] exI[of _ obj]) (simp add: received_bytes_append es_outputs_to_trace_received)
+        using received reads not_answerable by (intro disjI2 disjI1 exI[of _ pieces] exI[of _ obj]) (simp add: received_bytes_append es_outputs_to_trace_received)
     qed
   qed
 qed
@@ -475,16 +462,16 @@ qed
 subsection \<open>The machine lemma\<close>
 
 text \<open>
-  Every trace of the machine without FIN whose received bytes are the ones of the decoder premise starts its response with status 400 and ends with the server's close.
-  The proof excludes phases (A) and (C) with the premise; phase (B) is the pipeline lemma.
+  Every trace of the machine whose received bytes are the ones of the decoder premise starts its response with status 400 and ends with the server's close.
+  The proof excludes phases (A), (C) and (D) with the premise; phase (B) is the pipeline lemma.
 \<close>
 
 lemma es_machine_failed_head_answered_and_closed:
-  assumes \<open>es_machine_execution_open_client config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close>
+  assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close>
     \<open>es_decoder_fails_first_head config (received_bytes trace)\<close>
   shows \<open>first_response_has_status 400 (sent_bytes trace)\<close> \<open>server_closed_connection trace\<close>
 proof -
-  from es_machine_execution_open_client_phases[OF assms(1,2)]
+  from es_machine_execution_phases[OF assms(1,2)]
   have \<open>first_response_has_status 400 (sent_bytes trace) \<and> server_closed_connection trace\<close>
   proof (elim disjE exE conjE)
     fix pieces
@@ -504,6 +491,11 @@ proof -
   next
     fix pieces obj rest
     assume \<open>received_bytes trace = concat pieces\<close> \<open>snd (es_decoder_reads config pieces) = obj # rest\<close> \<open>\<not> es_object_answerable_failed_head obj\<close>
+    then show ?thesis
+      using assms(3) unfolding es_decoder_fails_first_head_def by auto
+  next
+    fix pieces
+    assume \<open>received_bytes trace = concat pieces\<close> \<open>\<not> (\<exists>obj rest. snd (es_decoder_reads config pieces) = obj # rest \<and> es_object_answerable_failed_head obj)\<close>
     then show ?thesis
       using assms(3) unfolding es_decoder_fails_first_head_def by auto
   qed
@@ -526,7 +518,7 @@ definition es_row_prescribes_rejection ::
     (\<exists>row check. (row, check) \<in> set requirement_table \<and> sel row \<and> fires cfg raw check \<and> rq_status row = 400 \<and> rq_close row \<in> closing_origins)\<close>
 
 theorem es_c1_trace_of_violated_row:
-  assumes \<open>es_machine_execution_open_client config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close>
+  assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close>
     \<open>es_row_prescribes_rejection closing_origins cfg sel (received_bytes trace)\<close> \<open>es_decoder_fails_first_head config (received_bytes trace)\<close>
   shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
 proof (rule malformed_input_rejected_I)
@@ -543,13 +535,13 @@ qed
 theorem es_c1_of_covered_streams:
   assumes \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close>
     \<open>\<And>raw. stream_malformed cfg sel raw \<Longrightarrow> es_row_prescribes_rejection closing_origins cfg sel raw \<and> es_decoder_fails_first_head config raw\<close>
-  shows \<open>conforms_C1 (es_machine_behaviour_open_client config) closing_origins cfg sel\<close>
+  shows \<open>conforms_C1 (es_machine_behaviour config) closing_origins cfg sel\<close>
   unfolding conforms_C1_def
 proof (intro allI impI)
   fix client_bytes trace
-  assume complete: \<open>complete_trace (es_machine_behaviour_open_client config) client_bytes trace\<close>
-  then obtain state where execution: \<open>es_machine_execution_open_client config state trace\<close>
-    unfolding complete_trace_def es_machine_behaviour_open_client_def by auto
+  assume complete: \<open>complete_trace (es_machine_behaviour config) client_bytes trace\<close>
+  then obtain state where execution: \<open>es_machine_execution config state trace\<close>
+    unfolding complete_trace_def es_machine_behaviour_def by auto
   show \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
   proof (rule malformed_input_rejected_I)
     assume malformed: \<open>stream_malformed cfg sel (received_bytes trace)\<close>
@@ -853,7 +845,7 @@ section \<open>6. Examples\<close>
 text \<open>
   AF-01 (a header-phase failure of an HTTP/1.1 request answered by 400 without closing) and AF-02 (an invalid chunk) are demonstrated for both variants by
   @{text es_machine_as_shipped} and @{text es_machine_assumed_fixes} in theory @{text Elasticsearch_Http_Connection_Machine}. Here is the
-  C1-specific example: the missing FIN event makes the full behaviour too weak.
+  C1-specific examples.
 \<close>
 
 definition es_c1_ex_ws_before_colon :: string where
@@ -874,14 +866,13 @@ lemma \<open>map_option (filter (\<lambda>event. event = Connection_closed_by_se
   by eval
 
 text \<open>
-  The finding about the FIN: the machine emits @{const Connection_closed_by_server} when the client's input closes, and the trace model has no FIN
-  event. The trace below is then a complete trace without any response, so the full behaviour is too weak for C1 and the theorem uses
-  @{text es_machine_behaviour_open_client}.
+  The FIN (@{const Client_input_closed}): an incomplete head followed by the client's end of input is closed without a response, and the trace says that the client
+  closed first, so this is not a violation of C1 (the stream is incomplete, not malformed).
 \<close>
 
 lemma \<open>es_machine_ex_trace es_machine_assumed_fixes
     [Es_machine_client_bytes ''GET / HTTP/1.1'', Es_machine_client_input_closed]
-    = Some [Client_bytes_received ''GET / HTTP/1.1'', Connection_closed_by_server]\<close>
+    = Some [Client_bytes_received ''GET / HTTP/1.1'', Client_input_closed, Connection_closed_by_server]\<close>
   by eval
 
 end

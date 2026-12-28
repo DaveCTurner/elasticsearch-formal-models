@@ -200,14 +200,15 @@ text \<open>
   @{verbatim \<open>    close(voidPromise());\<close>}
 
   The decoder's @{text netty_channel_input_closed} (@{verbatim \<open>decodeLast\<close>}) runs on the way, but the channel is already closed when its objects reach the handlers,
-  so their writes fail and they are dropped here. The state keeps the decoder's final state.
+  so their writes fail and they are dropped here. The state keeps the decoder's final state. The trace shows the client's end of input
+  (@{const Client_input_closed}) followed by the server's close.
 \<close>
 
 definition es_machine_step_client_input_closed ::
   \<open>es_machine_config \<Rightarrow> es_machine_state \<Rightarrow> es_machine_state \<times> connection_trace\<close> where
   \<open>es_machine_step_client_input_closed config state =
     (let (decoder, objects) = netty_channel_input_closed (es_mc_decoder_variant config) (es_mc_decoder_config config) (es_ms_decoder state)
-     in (\<lparr> es_ms_decoder = decoder, es_ms_pipeline = (es_ms_pipeline state)\<lparr> es_ps_channel_open := False \<rparr> \<rparr>, [Connection_closed_by_server]))\<close>
+     in (\<lparr> es_ms_decoder = decoder, es_ms_pipeline = (es_ms_pipeline state)\<lparr> es_ps_channel_open := False \<rparr> \<rparr>, [Client_input_closed, Connection_closed_by_server]))\<close>
 
 definition es_machine_step ::
   \<open>es_machine_config \<Rightarrow> es_machine_state \<Rightarrow> es_machine_event \<Rightarrow> es_machine_state \<times> connection_trace\<close> where
@@ -490,6 +491,81 @@ lemma es_machine_server_closed_iff:
   \<open>es_machine_execution config state trace \<Longrightarrow> server_closed_connection trace \<longleftrightarrow> \<not> es_ps_channel_open (es_ms_pipeline state)\<close>
   unfolding server_closed_connection_def using es_machine_execution_invariant by blast
 
+lemma es_outputs_to_trace_no_input_closed: \<open>Client_input_closed \<notin> set (es_outputs_to_trace outputs)\<close>
+proof (induction outputs)
+  case Nil
+  then show ?case by (simp add: es_outputs_to_trace_def)
+next
+  case (Cons first_output rest)
+  then show ?case by (cases first_output) (auto simp: es_outputs_to_trace_def)
+qed
+
+text \<open>
+  The client's end of input is, if it occurs, the last input of the trace: it is followed by the server's close only (an end of input is enabled only while the channel is open,
+  and it closes the channel), and it occurs once.
+\<close>
+
+lemma es_machine_execution_input_closed_shape:
+  assumes \<open>es_machine_execution config state trace\<close>
+  shows \<open>Client_input_closed \<in> set trace \<longrightarrow> (\<exists>before. trace = before @ [Client_input_closed, Connection_closed_by_server] \<and> Client_input_closed \<notin> set before)\<close>
+  using assms
+proof induction
+  case es_machine_execution_initial
+  then show ?case by simp
+next
+  case (es_machine_execution_step state trace event state' new_events)
+  from es_machine_execution_step.hyps(1) have invariant: \<open>(Connection_closed_by_server \<in> set trace) = (\<not> es_ps_channel_open (es_ms_pipeline state))\<close>
+    using es_machine_execution_invariant by blast
+  from es_machine_execution_step.hyps(2) have \<open>es_ps_channel_open (es_ms_pipeline state)\<close> by (simp add: es_machine_enabled_def)
+  with invariant have closed_absent: \<open>Connection_closed_by_server \<notin> set trace\<close> by simp
+  with es_machine_execution_step.IH have trace_absent: \<open>Client_input_closed \<notin> set trace\<close> by auto
+  show ?case
+  proof (cases event)
+    case (Es_machine_client_bytes bytes)
+    obtain decoder objects where read: \<open>netty_channel_read (es_mc_decoder_variant config) (es_mc_decoder_config config) (es_ms_decoder state) bytes = (decoder, objects)\<close>
+      by fastforce
+    obtain pipeline outputs where run:
+      \<open>es_pipeline_run (es_mc_pipeline_variant config) (es_mc_pipeline_settings config) (es_ms_pipeline state) (map Es_decoder_emitted objects) = (pipeline, outputs)\<close>
+      by fastforce
+    from es_machine_execution_step.hyps(3) Es_machine_client_bytes read run
+    have \<open>new_events = Client_bytes_received bytes # es_outputs_to_trace outputs\<close>
+      by (simp add: es_machine_step_def es_machine_step_client_bytes_def)
+    with trace_absent show ?thesis by (simp add: es_outputs_to_trace_no_input_closed)
+  next
+    case Es_machine_client_input_closed
+    with es_machine_execution_step.hyps(3) trace_absent
+    show ?thesis
+      by (auto simp: es_machine_step_def es_machine_step_client_input_closed_def split: prod.splits)
+  next
+    case (Es_machine_rest_response_ready sequence response)
+    obtain pipeline outputs where step:
+      \<open>es_pipeline_step (es_mc_pipeline_variant config) (es_mc_pipeline_settings config) (es_ms_pipeline state) (Es_rest_response_ready sequence response) = (pipeline, outputs)\<close>
+      by fastforce
+    from es_machine_execution_step.hyps(3) Es_machine_rest_response_ready step
+    have \<open>new_events = es_outputs_to_trace outputs\<close>
+      by (simp add: es_machine_step_def es_machine_step_rest_response_def)
+    with trace_absent show ?thesis by (simp add: es_outputs_to_trace_no_input_closed)
+  qed
+qed
+
+theorem es_machine_behaviour_input_closed_is_last_input:
+  assumes \<open>trace \<in> behaviour_traces (es_machine_behaviour config)\<close>
+  shows \<open>client_input_closed_is_last_input trace\<close>
+  unfolding client_input_closed_is_last_input_def
+proof (intro allI impI)
+  fix before after
+  assume split: \<open>trace = before @ Client_input_closed # after\<close>
+  from assms obtain state where execution: \<open>es_machine_execution config state trace\<close> by (auto simp: es_machine_behaviour_def)
+  from es_machine_execution_input_closed_shape[OF execution] split
+  obtain prefix where \<open>before @ Client_input_closed # after = prefix @ [Client_input_closed, Connection_closed_by_server]\<close> \<open>Client_input_closed \<notin> set prefix\<close>
+    by auto
+  then have \<open>after = [Connection_closed_by_server]\<close>
+    apply (clarsimp simp: append_eq_append_conv2)
+    subgoal for us by (cases us) (auto simp: append_eq_Cons_conv)
+    done
+  then show \<open>Client_input_closed \<notin> set after \<and> (\<forall>received. Client_bytes_received received \<notin> set after)\<close> by simp
+qed
+
 lemma es_machine_empty_trace: \<open>[] \<in> behaviour_traces (es_machine_behaviour config)\<close>
   unfolding es_machine_behaviour_def using es_machine_execution_initial by auto
 
@@ -638,7 +714,7 @@ subsection \<open>The client closes its side\<close>
 text \<open>An incomplete request followed by the client's FIN: the server closes without a response; nothing further is enabled.\<close>
 
 lemma \<open>es_machine_ex_trace es_machine_as_shipped (es_machine_ex_segments [''GET / HTTP/1.1'' @ netty_ex_crlf @ ''Host: a''] @ [Es_machine_client_input_closed])
-    = Some [Client_bytes_received (''GET / HTTP/1.1'' @ netty_ex_crlf @ ''Host: a''), Connection_closed_by_server]\<close>
+    = Some [Client_bytes_received (''GET / HTTP/1.1'' @ netty_ex_crlf @ ''Host: a''), Client_input_closed, Connection_closed_by_server]\<close>
   by eval
 
 lemma \<open>es_machine_ex_trace es_machine_as_shipped ([Es_machine_client_input_closed] @ es_machine_ex_segments [''x'']) = None\<close>

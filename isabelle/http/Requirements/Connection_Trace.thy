@@ -34,23 +34,28 @@ text \<open>
 subsection \<open>Connection events and finite traces\<close>
 
 text \<open>
-  PLAN.md \<section>5: ``a connection is an input byte stream, an output byte stream and close events''. Exactly these three observable kinds of events are modelled.
+  PLAN.md \<section>5: ``a connection is an input byte stream, an output byte stream and close events''. Exactly these four observable kinds of events are modelled.
   The constructor names say who does what; octets are reported in the order in which they cross the boundary between the server and the TCP connection.
 
   \<^item> @{text Client_bytes_received}: the server reads these octets from the connection. Octets are delivered in arbitrary segmentation: the same input can be split into
     any number of events (this is what Phase C4 of PLAN.md must show irrelevant).
+  \<^item> @{text Client_input_closed}: the client ends its side of the connection (the end of the input, the TCP FIN): no more octets will come. It is an observation of
+    the environment, like @{text Client_bytes_received}; the server may still write (a half-closed connection) or close. After it no @{text Client_bytes_received} follows
+    (see @{text client_input_closed_is_last_input}), so the octets that a classifier sees are the octets received up to this event, which are all of them
+    (see @{text received_bytes_ignore_after_input_closed}).
   \<^item> @{text Server_bytes_sent}: the server writes these octets to the connection (responses, in the order written).
   \<^item> @{text Connection_closed_by_server}: the server closes the connection. This is the last event of a trace: nothing is sent or received afterwards
     (see @{text closed_connection_is_final}).
 
   Deliberately absent: timers, ``write completed'' notifications and REST-layer events. They are internal to the reactive implementation model of PLAN.md \<section>5; only their
-  observable effects (octets and close) appear here. Also absent: the client closing or half-closing its side (the client's end-of-input); see the discussion of complete traces.
+  observable effects (octets and close) appear here.
 \<close>
 
 datatype connection_event =
   Client_bytes_received \<open>octet list\<close>
 | Server_bytes_sent \<open>octet list\<close>
 | Connection_closed_by_server
+| Client_input_closed
 
 type_synonym connection_trace = \<open>connection_event list\<close>
 
@@ -58,11 +63,13 @@ primrec event_received_bytes :: \<open>connection_event \<Rightarrow> octet list
   \<open>event_received_bytes (Client_bytes_received received) = received\<close>
 | \<open>event_received_bytes (Server_bytes_sent sent) = []\<close>
 | \<open>event_received_bytes Connection_closed_by_server = []\<close>
+| \<open>event_received_bytes Client_input_closed = []\<close>
 
 primrec event_sent_bytes :: \<open>connection_event \<Rightarrow> octet list\<close> where
   \<open>event_sent_bytes (Client_bytes_received received) = []\<close>
 | \<open>event_sent_bytes (Server_bytes_sent sent) = sent\<close>
 | \<open>event_sent_bytes Connection_closed_by_server = []\<close>
+| \<open>event_sent_bytes Client_input_closed = []\<close>
 
 text \<open>The streams of a trace: everything the server read, everything it wrote, and whether it closed the connection.\<close>
 
@@ -75,11 +82,56 @@ definition sent_bytes :: \<open>connection_trace \<Rightarrow> octet list\<close
 definition server_closed_connection :: \<open>connection_trace \<Rightarrow> bool\<close> where
   \<open>server_closed_connection trace \<longleftrightarrow> Connection_closed_by_server \<in> set trace\<close>
 
+definition client_input_ended :: \<open>connection_trace \<Rightarrow> bool\<close> where
+  \<open>client_input_ended trace \<longleftrightarrow> Client_input_closed \<in> set trace\<close>
+
+text \<open>
+  The client's end of input comes at most once and nothing is received after it: this is what makes ``the octets received so far'' the whole stream of the client.
+\<close>
+
+definition client_input_closed_is_last_input :: \<open>connection_trace \<Rightarrow> bool\<close> where
+  \<open>client_input_closed_is_last_input trace \<longleftrightarrow>
+    (\<forall>before after. trace = before @ Client_input_closed # after \<longrightarrow>
+      Client_input_closed \<notin> set after \<and> (\<forall>received. Client_bytes_received received \<notin> set after))\<close>
+
 lemma received_bytes_append: \<open>received_bytes (first @ second) = received_bytes first @ received_bytes second\<close>
   by (simp add: received_bytes_def)
 
 lemma sent_bytes_append: \<open>sent_bytes (first @ second) = sent_bytes first @ sent_bytes second\<close>
   by (simp add: sent_bytes_def)
+
+text \<open>
+  The stream that a classifier (@{const stream_malformed} etc.) sees is @{const received_bytes} of the trace, that is, the octets received up to the client's end of input;
+  the octets after it are none.
+\<close>
+
+lemma received_bytes_without_input_events:
+  assumes \<open>\<forall>received. Client_bytes_received received \<notin> set events\<close>
+  shows \<open>received_bytes events = []\<close>
+  using assms
+proof (induction events)
+  case Nil
+  show ?case by (simp add: received_bytes_def)
+next
+  case (Cons event rest)
+  from Cons.prems have rest_empty: \<open>received_bytes rest = []\<close> by (intro Cons.IH) simp
+  have \<open>event_received_bytes event = []\<close>
+  proof (cases event)
+    case (Client_bytes_received received)
+    with Cons.prems have False by (metis list.set_intros(1))
+    then show ?thesis ..
+  qed simp_all
+  with rest_empty show ?case by (simp add: received_bytes_def)
+qed
+
+lemma received_bytes_ignore_after_input_closed:
+  assumes \<open>trace = before @ Client_input_closed # after\<close> \<open>client_input_closed_is_last_input trace\<close>
+  shows \<open>received_bytes trace = received_bytes before\<close>
+proof -
+  from assms have \<open>\<forall>received. Client_bytes_received received \<notin> set after\<close> unfolding client_input_closed_is_last_input_def by blast
+  then have \<open>received_bytes after = []\<close> by (rule received_bytes_without_input_events)
+  with assms(1) show ?thesis by (simp add: received_bytes_append received_bytes_def)
+qed
 
 text \<open>A closed connection carries no further events.\<close>
 
@@ -105,7 +157,7 @@ text \<open>
   A trace is @{emph \<open>complete\<close>} for the octets @{text client_bytes} that the client intends to send if
 
   \<^enum> it is a trace of the behaviour at all (@{text behaviour_traces}),
-  \<^enum> the closed connection is final (@{const closed_connection_is_final}),
+  \<^enum> the closed connection is final (@{const closed_connection_is_final}) and the client's end of input is the last input (@{const client_input_closed_is_last_input}),
   \<^enum> all client octets are delivered: the server received exactly @{text client_bytes}, or it closed the connection and received a prefix of them (octets arriving at a closed
     connection are not delivered to anybody; this models a server that closes before the client has finished sending), and
   \<^enum> the behaviour is quiescent after the trace (@{text behaviour_quiescent}).
@@ -115,8 +167,10 @@ text \<open>
   be what it rejects. The price is that a server which closes a fresh connection without reading anything satisfies C1 vacuously; closing without having read is not a
   rejection of anything, and such a server is detected by the liveness checks of the test plan rather than by C1.
 
-  The client's end-of-input (FIN) is not an event. It would only strengthen quiescence (the server knows no more octets come), and that is exactly the situation in which RFC 9112 \<section>8 /
-  \<section>6.3 (S9112-6.3-05) tells the server to treat an unfinished message as incomplete and close; C3 therefore does not claim anything about the closing of an incomplete request.
+  The client's end of input (FIN) is the event @{const Client_input_closed}. It is the situation in which RFC 9112 \<section>8 / \<section>6.3 (S9112-6.3-05) tells the server to treat an unfinished
+  message as incomplete and close; the server's close after it is not a rejection of anything, and C3 does not claim anything about the closing of an incomplete request. The
+  classifiers see the octets received up to the FIN, which are all the octets received. C1 applies to the received octets whether or not the FIN follows: a malformed prefix
+  must be rejected when it is received, a FIN afterwards does not excuse the server. C3 still says that an incomplete stream gets no response, also when the FIN has arrived.
 
   The behaviour of a server is not a function but a set of traces (the connection is nondeterministic from the outside: segmentation, scheduling); it is paired with the predicate
   of quiescent traces. The machine of PLAN.md \<section>5 induces both: @{text behaviour_traces} are its reachable event sequences, @{text behaviour_quiescent} its states without pending work.
@@ -135,6 +189,7 @@ definition complete_trace :: \<open>connection_behaviour \<Rightarrow> octet lis
   \<open>complete_trace behaviour client_bytes trace \<longleftrightarrow>
     trace \<in> behaviour_traces behaviour \<and>
     closed_connection_is_final trace \<and>
+    client_input_closed_is_last_input trace \<and>
     client_input_delivered client_bytes trace \<and>
     behaviour_quiescent behaviour trace\<close>
 

@@ -52,9 +52,9 @@ the single place to change.
   still does not say: that an early response is *appropriate* to a request whose body is not yet known to be well-formed (e.g. a 200 for a request whose
   chunked body later turns out malformed); C3 only concerns well-formed requests, so this does not matter for it, but C1 for body-phase failures does.
 
-## Finding about the trace model (not a REST contract)
+## The client's end of input (resolved)
 
-`Connection_Trace` has no event for the client's end-of-input (FIN). `es_machine_step_client_input_closed` closes the connection, which is the
-event `Connection_closed_by_server`; the trace `[Client_bytes_received partial_head, Connection_closed_by_server]` is then a complete trace with
-no response, so the full `es_machine_behaviour` is too weak to state C1 (`Elasticsearch_Http_Conformance_C1` therefore uses
-`es_machine_behaviour_open_client`). Open question: add a client-FIN event to `Connection_Trace`.
+`Connection_Trace` has the event `Client_input_closed` (the client's FIN). `es_machine_step_client_input_closed` emits
+`[Client_input_closed, Connection_closed_by_server]`; `complete_trace` requires `client_input_closed_is_last_input`, which the machine satisfies
+(`es_machine_behaviour_input_closed_is_last_input`). The classifier's stream is the bytes received up to the FIN: C1 applies to malformed prefixes regardless of
+the FIN, C3 still says that an incomplete stream gets no response. `Elasticsearch_Http_Conformance_C1` is stated for the full `es_machine_behaviour`.

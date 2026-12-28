@@ -28,3 +28,4 @@ session Elasticsearch_HTTP = HOL +
     "Requirements/Leniency_Divergence"
     "Impl/Elasticsearch_Http_Connection_Machine"
     "Impl/Elasticsearch_Http_Conformance_C1"
+    "Impl/Elasticsearch_Http_Conformance_C1_Bridge"
