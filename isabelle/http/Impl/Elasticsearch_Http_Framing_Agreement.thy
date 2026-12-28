@@ -29,10 +29,10 @@ text \<open>
   fields are the same lists of octets on both sides).
 
   \<^bold>\<open>What is not covered.\<close> (a) The link between the decoder's header list and the field lines of the request, with ASCII case folding of names, is an explicit hypothesis here; it is proved at handler level in @{text Elasticsearch_Http_Header_Accumulation}. (b)
-  The lifting of the step-level result through every segmentation of the stream (as @{text Elasticsearch_Http_Head_Characterisation} does for the head) is not done: the doom invariant of
+  The lifting of the step-level result through every segmentation of the stream is done in @{text Elasticsearch_Http_Framing_Lift} (with the doom locale of @{text Elasticsearch_Http_Head_Doom}): the doom invariant of
   @{text Elasticsearch_Http_Head_Phases} concerns single lines, while a framing defect is only visible once the block is complete. (c) The Transfer-Encoding/HTTP-version part (HTTP/1.0 with
   Transfer-Encoding) and R9112-6.3-02 (both fields present) are not stated. (d) Trace level: the rows are body-phase rows only in that the decoder fails at the end of the
-  head, so K-EARLY does not apply, but without (b) no trace theorem is stated. (e) Chunk syntax and trailers are not attempted. (f) Differences in the strict direction (the decoder
+  head, so K-EARLY does not apply, and the trace theorem is in @{text Elasticsearch_Http_Framing_Lift}. (e) Chunk syntax and trailers are not attempted. (f) Differences in the strict direction (the decoder
   rejects what the spec accepts: a Content-Length above @{text \<open>2^63 - 1\<close>}, @{verbatim \<open>chunked;x=1\<close>} as final coding, Transfer-Encoding on HTTP/1.2 or with an invalid Content-Length) are C2 matters.
 \<close>
 
