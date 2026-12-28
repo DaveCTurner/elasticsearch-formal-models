@@ -696,4 +696,74 @@ proof -
   then show ?thesis using decoded step(1,4) by blast
 qed
 
+lemma es_machine_run_from_append:
+  \<open>es_machine_run_from config state trace (xs @ ys) =
+    (case es_machine_run_from config state trace xs of None \<Rightarrow> None | Some (state1, trace1) \<Rightarrow> es_machine_run_from config state1 trace1 ys)\<close>
+  by (induction xs arbitrary: state trace) (auto split: prod.splits)
+
+section \<open>6. C2 for a request with a Content-Length body, from the client's bytes\<close>
+
+text \<open>
+  \<^bold>\<open>Statement.\<close> The client's bytes are exactly an acceptable head (the premises of @{text es_c2_head_machine}) in any segmentation into non-empty reads, and the header block
+  frames a body of a positive number @{text r} of bytes by Content-Length. Then the machine, run on the reads, produces only the client's reads as trace (no response, no close), and the state
+  afterwards satisfies @{const es_fixed_body_invariant} for @{text r}: the decoder awaits the @{text r} bytes with nothing buffered, and the pipeline is streaming the request.
+  Together with @{text es_c2_fixed_body_complete} and @{text es_c3_fixed_body_incomplete} this covers a complete Content-Length request from the first byte.
+
+  \<^bold>\<open>Premises.\<close> Besides the head premises and the REST-layer contract (the transport lets the request through), @{text framing} says that the header block that is read is framed by
+  Content-Length @{text r} (the next state is @{const Netty_read_fixed_length_content} and the content length is @{text r}). It is stated for every header block read, not derived from the
+  field lines. The request ends with its head (nothing follows the empty line); bytes after the head in the same read are not covered here (open item).
+\<close>
+
+theorem es_c2_content_length_request_from_bytes:
+  fixes config :: es_machine_config
+  assumes \<open>netty_bytes_of_string (concat segments) = line @ 13 # 10 # (es_encode_header_lines block @ 13 # 10 # [])\<close>
+    \<open>\<forall>segment \<in> set segments. segment \<noteq> []\<close>
+    \<open>es_ok_request_line (es_mc_decoder_variant config) (netty_ds_line_parser (es_ms_decoder (es_machine_initial_state config))) line\<close>
+    \<open>\<forall>header_line \<in> set block. header_line \<noteq> [] \<and> 10 \<notin> set header_line\<close>
+    \<open>es_ok_stage_block (es_mc_decoder_variant config) (es_mc_decoder_config config) (es_ms_decoder (es_machine_initial_state config)) line block\<close>
+    \<open>netty_default_strict_crlf_check (es_mc_decoder_config config) = Some strict_exception\<close> \<open>netty_config_chunked_supported (es_mc_decoder_config config)\<close>
+    \<open>\<And>st_pre st1 next_state. netty_read_headers (es_mc_decoder_variant config) (es_mc_decoder_config config) st_pre = (st1, Netty_headers_next next_state) \<Longrightarrow> es_message_ok st1 \<Longrightarrow>
+      next_state = Netty_read_fixed_length_content \<and> netty_ds_content_length st1 = int r\<close>
+    \<open>0 < r\<close> \<open>0 < netty_config_max_chunk_size (es_mc_decoder_config config)\<close>
+    \<open>\<And>request. netty_req_result request = Netty_decoder_success \<Longrightarrow>
+      es_transport_lets_request_through (es_mc_pipeline_variant config) (es_mc_pipeline_settings config) request \<and>
+      \<not> netty_is_transfer_encoding_chunked (netty_req_headers request) \<and> \<not> netty_req_full request \<and>
+      es_http_util_get_content_length request (- 1) = Netty_returns (int r)\<close>
+  shows \<open>\<exists>state1. es_machine_run config (map Es_machine_client_bytes segments) = Some (state1, map Client_bytes_received segments) \<and> es_fixed_body_invariant config state1 r\<close>
+proof -
+  let ?variant = \<open>es_mc_decoder_variant config\<close> and ?config = \<open>es_mc_decoder_config config\<close>
+  have initial_decoder: \<open>es_ms_decoder (es_machine_initial_state config) = netty_initial_decoder_state ?variant ?config\<close> by (simp add: es_machine_initial_state_def)
+  have initial_pipeline: \<open>es_ms_pipeline (es_machine_initial_state config) = es_pipeline_initial_state\<close> by (simp add: es_machine_initial_state_def)
+  have request_line: \<open>es_ok_request_line ?variant (netty_ds_line_parser (netty_initial_decoder_state ?variant ?config)) line\<close> using assms(3) initial_decoder by simp
+  have stage: \<open>es_ok_stage_block ?variant ?config (netty_initial_decoder_state ?variant ?config) line block\<close> using assms(5) initial_decoder by simp
+  have phase: \<open>es_ok_head_phase ?variant ?config (netty_initial_decoder_state ?variant ?config) (netty_bytes_of_string (concat segments)) line block []\<close>
+    using assms(1) request_line assms(4) stage by (simp add: es_ok_head_phase_def es_ok_initial_phase_def netty_initial_decoder_state_def)
+  have no_lf: \<open>10 \<notin> set (netty_ds_buffer (netty_initial_decoder_state ?variant ?config))\<close> by (simp add: netty_initial_decoder_state_def)
+  from es_ok_read_all_head_post_state[OF phase no_lf assms(6,7)]
+  obtain before segment after read_state st_pre st1 next_state where
+    split: \<open>segments = before @ segment # after\<close> and before: \<open>netty_channel_read_all ?variant ?config before (netty_initial_decoder_state ?variant ?config) = (read_state, [])\<close>
+    and headers: \<open>netty_read_headers ?variant ?config st_pre = (st1, Netty_headers_next next_state)\<close> \<open>es_message_ok st1\<close> \<open>netty_ds_buffer st1 = []\<close>
+    and read: \<open>netty_channel_read ?variant ?config read_state segment = netty_decode_read_header ?variant ?config st_pre\<close>
+    and after_blank: \<open>\<forall>s \<in> set after. s = []\<close> by blast
+  have after_empty: \<open>after = []\<close> using assms(2) split after_blank by (cases after) auto
+  have nonempty: \<open>\<forall>segment \<in> set before. segment \<noteq> []\<close> and segment_nonempty: \<open>segment \<noteq> []\<close> using assms(2) split by auto
+  from assms(8)[OF headers(1,2)] have framing: \<open>next_state = Netty_read_fixed_length_content\<close> \<open>netty_ds_content_length st1 = int r\<close> by simp_all
+  from es_c2_content_length_request[of config st_pre st1 r, OF _ _ assms(9) headers(2,3) assms(10) assms(11)] headers(1) framing
+  obtain st3 request state1 outputs where
+    decoded: \<open>netty_decode_read_header ?variant ?config st_pre = (st3, [Netty_http_request_object request])\<close>
+    and step: \<open>es_pipeline_step (es_mc_pipeline_variant config) (es_mc_pipeline_settings config) es_pipeline_initial_state (Es_decoder_emitted (Netty_http_request_object request)) = (state1, outputs)\<close>
+    and trace: \<open>es_outputs_to_trace outputs = []\<close> and invariant: \<open>es_fixed_body_invariant config \<lparr> es_ms_decoder = st3, es_ms_pipeline = state1 \<rparr> r\<close> by blast
+  let ?state_b = \<open>\<lparr> es_ms_decoder = read_state, es_ms_pipeline = es_pipeline_initial_state \<rparr> :: es_machine_state\<close>
+  have run_before: \<open>es_machine_run_from config (es_machine_initial_state config) [] (map Es_machine_client_bytes before) = Some (?state_b, map Client_bytes_received before)\<close>
+    using es_machine_run_segments_without_objects[of config before \<open>es_machine_initial_state config\<close> read_state \<open>[]\<close>] before nonempty
+    by (simp add: initial_decoder initial_pipeline es_machine_initial_state_def es_pipeline_initial_state_def)
+  have enabled: \<open>es_machine_enabled ?state_b (Es_machine_client_bytes segment)\<close>
+    using segment_nonempty by (simp add: es_machine_enabled_def es_pipeline_initial_state_def es_pipelining_initial_state_def)
+  have last: \<open>es_machine_step config ?state_b (Es_machine_client_bytes segment) = (\<lparr> es_ms_decoder = st3, es_ms_pipeline = state1 \<rparr>, [Client_bytes_received segment])\<close>
+    using read decoded step trace by (simp add: es_machine_step_def es_machine_step_client_bytes_def)
+  have \<open>es_machine_run config (map Es_machine_client_bytes segments) = Some (\<lparr> es_ms_decoder = st3, es_ms_pipeline = state1 \<rparr>, map Client_bytes_received segments)\<close>
+    using split after_empty run_before enabled last unfolding es_machine_run_def by (simp add: es_machine_run_from_append)
+  then show ?thesis using invariant by blast
+qed
+
 end

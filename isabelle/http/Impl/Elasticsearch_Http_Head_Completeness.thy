@@ -446,16 +446,54 @@ proof -
     by (auto simp: netty_decode_read_header_def es_emits_ok_request_def Let_def split: if_splits prod.splits)
 qed
 
+text \<open>
+  \<^bold>\<open>What the emission leaves behind.\<close> @{text es_emits_head} strengthens @{const es_emits_ok_request} with the decoder's post-state. The request is emitted by
+  @{const netty_decode_read_header} for a decoder state @{text st_pre} whose @{const netty_read_headers} ends the block (@{text st1}, @{text ns} the next state) with the tail of the head in
+  the buffer. When the head has no tail (@{text "tail = []"}) nothing but the request is left to decode, and the result is exactly that of @{const netty_decode_read_header} with an empty buffer. The Content-Length
+  and next-state facts about @{text st1} are then what decides the framing of the body (see @{text Elasticsearch_Http_Body_Acceptance}).
+\<close>
+
+definition es_emits_head ::
+  \<open>netty_decoder_variant \<Rightarrow> netty_decoder_config \<Rightarrow> int list \<Rightarrow> int list \<Rightarrow> netty_decoder_state \<times> netty_http_object list \<Rightarrow> bool\<close> where
+  \<open>es_emits_head variant config future tail result =
+    (\<exists>request rest st_pre st1 ns. snd result = Netty_http_request_object request # rest \<and> netty_req_result request = Netty_decoder_success \<and>
+      netty_read_headers variant config st_pre = (st1, Netty_headers_next ns) \<and> es_message_ok st1 \<and> netty_ds_buffer st1 @ future = tail \<and>
+      (tail = [] \<longrightarrow> result = netty_decode_read_header variant config st_pre \<and> netty_ds_buffer (fst result) = []))\<close>
+
+lemma es_decode_read_header_keeps_buffer:
+  assumes \<open>netty_read_headers variant config st = (st1, Netty_headers_next ns)\<close> \<open>netty_config_chunked_supported config\<close>
+    \<open>netty_decode_read_header variant config st = (st3, out)\<close>
+  shows \<open>netty_ds_buffer st3 = netty_ds_buffer st1\<close>
+  using assms
+  by (auto simp: netty_decode_read_header_def Let_def netty_add_current_message_def netty_reset_now_def netty_clear_content_length_def
+      split: prod.splits if_splits option.splits)
+
+lemma es_decode_read_header_emits_head:
+  assumes \<open>netty_read_headers variant config st = (st1, Netty_headers_next ns)\<close> \<open>es_message_ok st1\<close> \<open>netty_config_chunked_supported config\<close>
+    \<open>netty_ds_buffer st1 @ future = tail\<close>
+  shows \<open>es_emits_head variant config future tail (netty_decode_read_header variant config st)\<close>
+proof -
+  from es_decode_read_header_emits_ok_request[OF assms(1-3)]
+  obtain request rest where
+    out: \<open>snd (netty_decode_read_header variant config st) = Netty_http_request_object request # rest\<close> and ok: \<open>netty_req_result request = Netty_decoder_success\<close>
+    by (auto simp: es_emits_ok_request_def)
+  obtain st3 out3 where res: \<open>netty_decode_read_header variant config st = (st3, out3)\<close> by (cases \<open>netty_decode_read_header variant config st\<close>) blast
+  have buffer: \<open>netty_ds_buffer st3 = netty_ds_buffer st1\<close> using es_decode_read_header_keeps_buffer[OF assms(1,3) res] .
+  have empty: \<open>netty_ds_buffer st1 = [] \<close> if \<open>tail = []\<close> using assms(4) that by simp
+  show ?thesis
+    unfolding es_emits_head_def using out ok assms(1,2,4) res buffer empty by (intro exI[of _ request] exI[of _ rest] exI[of _ st] exI[of _ st1] exI[of _ ns]) simp
+qed
+
 lemma es_decode_in_header_phase:
   assumes \<open>netty_ds_state st = Netty_read_header\<close> \<open>es_ok_header_inv variant config st future ls tail\<close> \<open>netty_config_chunked_supported config\<close>
-  shows \<open>es_emits_ok_request (netty_decode variant config st) \<or>
+  shows \<open>es_emits_head variant config future tail (netty_decode variant config st) \<or>
     (\<exists>st1 remaining_lines. netty_decode variant config st = (st1, []) \<and> netty_ds_state st1 = Netty_read_header \<and> es_ok_header_inv variant config st1 future remaining_lines tail \<and>
       10 \<notin> set (netty_ds_buffer st1) \<and> length (netty_ds_buffer st1) \<le> length (netty_ds_buffer st))\<close>
   using es_ok_read_headers_on_prefix[OF assms(2)]
 proof (elim disjE exE conjE)
   fix st1 next_state
-  assume \<open>netty_read_headers variant config st = (st1, Netty_headers_next next_state)\<close> \<open>es_message_ok st1\<close>
-  then show ?thesis using assms(1,3) es_decode_read_header_emits_ok_request by (intro disjI1) (simp add: netty_decode_def)
+  assume \<open>netty_read_headers variant config st = (st1, Netty_headers_next next_state)\<close> \<open>netty_ds_buffer st1 @ future = tail\<close> \<open>es_message_ok st1\<close>
+  then show ?thesis using assms(1,3) es_decode_read_header_emits_head by (intro disjI1) (simp add: netty_decode_def)
 next
   fix st1 remaining_lines
   assume \<open>netty_read_headers variant config st = (st1, Netty_headers_incomplete)\<close> \<open>netty_ds_state st1 = netty_ds_state st\<close>
@@ -936,7 +974,7 @@ qed
 
 lemma es_ok_decode_in_head_phase:
   assumes \<open>es_ok_head_phase variant config st future line block tail\<close> \<open>netty_default_strict_crlf_check config = Some strict_exception\<close> \<open>netty_config_chunked_supported config\<close>
-  shows \<open>es_emits_ok_request (netty_decode variant config st) \<or>
+  shows \<open>es_emits_head variant config future tail (netty_decode variant config st) \<or>
     (\<exists>st1. netty_decode variant config st = (st1, []) \<and> es_ok_head_phase variant config st1 future line block tail \<and> 10 \<notin> set (netty_ds_buffer st1) \<and>
        length (netty_ds_buffer st1) \<le> length (netty_ds_buffer st))\<close>
 proof (cases \<open>es_ok_initial_phase variant config st future line block tail\<close>)
@@ -956,8 +994,10 @@ proof (cases \<open>es_ok_initial_phase variant config st future line block tail
     from es_decode_in_header_phase[OF state1 inv assms(3)]
     show ?thesis
     proof (elim disjE exE conjE)
-      assume \<open>es_emits_ok_request (netty_decode variant config st1)\<close>
-      then show ?thesis using falls source state1 by (intro disjI1) (auto simp: netty_decode_def netty_decode_then_def netty_decode_read_header_def)
+      assume emitted: \<open>es_emits_head variant config future tail (netty_decode variant config st1)\<close>
+      have same: \<open>netty_decode variant config st = netty_decode variant config st1\<close>
+        using falls source state1 by (auto simp: netty_decode_def netty_decode_then_def netty_decode_read_header_def)
+      show ?thesis using emitted same by (intro disjI1) simp
     next
       fix st2 remaining_lines
       assume \<open>netty_decode variant config st1 = (st2, [])\<close> \<open>netty_ds_state st2 = Netty_read_header\<close> \<open>es_ok_header_inv variant config st2 future remaining_lines tail\<close>
@@ -979,7 +1019,7 @@ qed
 lemma es_ok_call_decode_loop_in_head_phase:
   assumes \<open>es_ok_head_phase variant config st future line block tail\<close> \<open>netty_default_strict_crlf_check config = Some strict_exception\<close> \<open>netty_config_chunked_supported config\<close>
     \<open>length (netty_ds_buffer st) < fuel\<close>
-  shows \<open>es_emits_ok_request (netty_call_decode_loop variant config fuel st) \<or>
+  shows \<open>es_emits_head variant config future tail (netty_call_decode_loop variant config fuel st) \<or>
     (\<exists>st1. netty_call_decode_loop variant config fuel st = (st1, []) \<and> es_ok_head_phase variant config st1 future line block tail \<and> 10 \<notin> set (netty_ds_buffer st1))\<close>
   using assms
 proof (induction fuel arbitrary: st)
@@ -996,12 +1036,52 @@ next
     from es_ok_decode_in_head_phase[OF Suc.prems(1,2,3)]
     show ?thesis
     proof (elim disjE exE conjE)
-      assume emitted: \<open>es_emits_ok_request (netty_decode variant config st)\<close>
-      then obtain st1 request rest where decoded: \<open>netty_decode variant config st = (st1, Netty_http_request_object request # rest)\<close>
-        and ok: \<open>netty_req_result request = Netty_decoder_success\<close>
-        by (cases \<open>netty_decode variant config st\<close>) (auto simp: es_emits_ok_request_def)
-      show ?thesis
-        using False decoded ok by (intro disjI1) (auto simp: es_emits_ok_request_def split: prod.splits)
+      assume emitted: \<open>es_emits_head variant config future tail (netty_decode variant config st)\<close>
+      obtain st3 out where decoded: \<open>netty_decode variant config st = (st3, out)\<close> by (cases \<open>netty_decode variant config st\<close>) blast
+      have emitted2: \<open>es_emits_head variant config future tail (st3, out)\<close> using emitted decoded by simp
+      from emitted2[unfolded es_emits_head_def] obtain request rest st_pre st2 ns where
+        props0: \<open>snd (st3, out) = Netty_http_request_object request # rest \<and> netty_req_result request = Netty_decoder_success \<and>
+          netty_read_headers variant config st_pre = (st2, Netty_headers_next ns) \<and> es_message_ok st2 \<and> netty_ds_buffer st2 @ future = tail \<and>
+          (tail = [] \<longrightarrow> (st3, out) = netty_decode_read_header variant config st_pre \<and> netty_ds_buffer (fst (st3, out)) = [])\<close> by blast
+      have props: \<open>out = Netty_http_request_object request # rest\<close> \<open>netty_req_result request = Netty_decoder_success\<close>
+        \<open>netty_read_headers variant config st_pre = (st2, Netty_headers_next ns)\<close> \<open>es_message_ok st2\<close> \<open>netty_ds_buffer st2 @ future = tail\<close>
+        \<open>tail = [] \<Longrightarrow> (st3, out) = netty_decode_read_header variant config st_pre \<and> netty_ds_buffer st3 = []\<close>
+        using props0 by auto
+      have more: \<open>\<exists>more. snd (netty_call_decode_loop variant config (Suc fuel) st) = out @ more\<close>
+        using False decoded by (cases \<open>netty_call_decode_loop variant config fuel st3\<close>) (auto split: prod.splits)
+      then obtain more where more: \<open>snd (netty_call_decode_loop variant config (Suc fuel) st) = out @ more\<close> ..
+      have exact: \<open>tail = [] \<Longrightarrow> netty_call_decode_loop variant config (Suc fuel) st = (st3, out)\<close>
+      proof -
+        assume tail: \<open>tail = []\<close>
+        have empty: \<open>netty_ds_buffer st3 = []\<close> using props(6) tail by simp
+        have differs: \<open>length (netty_ds_buffer st3) \<noteq> length (netty_ds_buffer st)\<close> using empty False by simp
+        show \<open>netty_call_decode_loop variant config (Suc fuel) st = (st3, out)\<close>
+          using False decoded differs empty by (simp add: es_call_decode_loop_of_empty_buffer)
+      qed
+      obtain st4 out4 where lr: \<open>netty_call_decode_loop variant config (Suc fuel) st = (st4, out4)\<close> by (cases \<open>netty_call_decode_loop variant config (Suc fuel) st\<close>) blast
+      have out4: \<open>out4 = out @ more\<close> using more lr by simp
+      have exact4: \<open>tail = [] \<Longrightarrow> (st4, out4) = (st3, out)\<close> using exact lr by simp
+      have final: \<open>es_emits_head variant config future tail (st4, out4)\<close>
+        unfolding es_emits_head_def
+      proof (rule exI[of _ request], rule exI[of _ \<open>rest @ more\<close>], rule exI[of _ st_pre], rule exI[of _ st2], rule exI[of _ ns], intro conjI)
+        show \<open>snd (st4, out4) = Netty_http_request_object request # rest @ more\<close> using out4 props(1) by simp
+        show \<open>netty_req_result request = Netty_decoder_success\<close> by (fact props(2))
+        show \<open>netty_read_headers variant config st_pre = (st2, Netty_headers_next ns)\<close> by (fact props(3))
+        show \<open>es_message_ok st2\<close> by (fact props(4))
+        show \<open>netty_ds_buffer st2 @ future = tail\<close> by (fact props(5))
+        show \<open>tail = [] \<longrightarrow> (st4, out4) = netty_decode_read_header variant config st_pre \<and> netty_ds_buffer (fst (st4, out4)) = []\<close>
+        proof (intro impI)
+          assume t: \<open>tail = []\<close>
+          have same: \<open>(st4, out4) = (st3, out)\<close> by (fact exact4[OF t])
+          have p6: \<open>(st3, out) = netty_decode_read_header variant config st_pre\<close> \<open>netty_ds_buffer st3 = []\<close> using props(6)[OF t] by simp_all
+          show \<open>(st4, out4) = netty_decode_read_header variant config st_pre \<and> netty_ds_buffer (fst (st4, out4)) = []\<close>
+          proof (intro conjI)
+            show \<open>(st4, out4) = netty_decode_read_header variant config st_pre\<close> using same p6(1) by (rule trans)
+            show \<open>netty_ds_buffer (fst (st4, out4)) = []\<close> using same p6(2) by simp
+          qed
+        qed
+      qed
+      show ?thesis using final lr by (intro disjI1) simp
     next
       fix st1
       assume decoded: \<open>netty_decode variant config st = (st1, [])\<close> and phase: \<open>es_ok_head_phase variant config st1 future line block tail\<close> and no_lf: \<open>10 \<notin> set (netty_ds_buffer st1)\<close>
@@ -1014,7 +1094,7 @@ next
         case False': False
         then have \<open>length (netty_ds_buffer st1) < fuel\<close> using shrink Suc.prems(4) by simp
         from Suc.IH[OF phase Suc.prems(2,3) this] show ?thesis
-          using False decoded False' by (auto split: prod.splits simp: es_emits_ok_request_def)
+          using False decoded False' by (auto split: prod.splits)
       qed
     qed
   qed
@@ -1038,11 +1118,11 @@ next
   from es_ok_call_decode_loop_in_head_phase[OF phase Cons.prems(3,4) fuel]
   show ?case
   proof (elim disjE exE conjE)
-    assume emitted: \<open>es_emits_ok_request (netty_call_decode_loop variant config (length (netty_ds_buffer ?st) + 1) ?st)\<close>
+    assume emitted: \<open>es_emits_head variant config (netty_bytes_of_string (concat segments)) tail (netty_call_decode_loop variant config (length (netty_ds_buffer ?st) + 1) ?st)\<close>
     obtain st1 out where loop: \<open>netty_call_decode_loop variant config (length (netty_ds_buffer ?st) + 1) ?st = (st1, out)\<close>
       by (cases \<open>netty_call_decode_loop variant config (length (netty_ds_buffer ?st) + 1) ?st\<close>) blast
     with emitted obtain request rest where out: \<open>out = Netty_http_request_object request # rest\<close> \<open>netty_req_result request = Netty_decoder_success\<close>
-      by (auto simp: es_emits_ok_request_def)
+      by (auto simp: es_emits_head_def)
     have chan: \<open>netty_channel_read variant config st segment = (st1, out)\<close>
       using loop by (simp add: netty_channel_read_def netty_call_decode_def)
     obtain st2 out2 where \<open>netty_channel_read_all variant config segments st1 = (st2, out2)\<close> by (cases \<open>netty_channel_read_all variant config segments st1\<close>) blast
@@ -1053,6 +1133,72 @@ next
       and phase1: \<open>es_ok_head_phase variant config st1 (netty_bytes_of_string (concat segments)) line block tail\<close> and no_lf: \<open>10 \<notin> set (netty_ds_buffer st1)\<close>
     from Cons.IH[OF phase1 no_lf Cons.prems(3,4)] show ?thesis
       using loop by (auto simp: netty_channel_read_def netty_call_decode_def split: prod.splits)
+  qed
+qed
+
+text \<open>
+  \<^bold>\<open>Where the decoder is left.\<close> If the client's bytes end exactly with the head (nothing after the empty line), the head is emitted by one particular read of the segmentation: the
+  reads before it only buffer and emit nothing, that read is exactly @{const netty_decode_read_header} on the state in which the header block was read, it leaves the buffer empty, and all
+  later reads are empty. The post-state of the whole run is therefore the post-state of @{const netty_decode_read_header}.
+\<close>
+
+lemma es_read_all_of_empty_segments:
+  assumes \<open>netty_ds_buffer st = []\<close> \<open>\<forall>segment \<in> set segments. segment = []\<close>
+  shows \<open>netty_channel_read_all variant config segments st = (st, [])\<close>
+proof -
+  have reset: \<open>st\<lparr> netty_ds_buffer := [] \<rparr> = st\<close> using assms(1) by (cases st) simp
+  from assms(2) show ?thesis
+    by (induction segments) (simp_all add: netty_channel_read_def netty_call_decode_def netty_bytes_of_string_def assms(1) reset es_call_decode_loop_of_empty_buffer)
+qed
+
+lemma es_ok_read_all_head_post_state:
+  assumes \<open>es_ok_head_phase variant config st (netty_bytes_of_string (concat segments)) line block []\<close> \<open>10 \<notin> set (netty_ds_buffer st)\<close>
+    \<open>netty_default_strict_crlf_check config = Some strict_exception\<close> \<open>netty_config_chunked_supported config\<close>
+  shows \<open>\<exists>before segment after read_state st_pre st1 ns.
+    segments = before @ segment # after \<and> netty_channel_read_all variant config before st = (read_state, []) \<and>
+    netty_read_headers variant config st_pre = (st1, Netty_headers_next ns) \<and> es_message_ok st1 \<and> netty_ds_buffer st1 = [] \<and>
+    netty_channel_read variant config read_state segment = netty_decode_read_header variant config st_pre \<and>
+    netty_channel_read_all variant config segments st = netty_decode_read_header variant config st_pre \<and> (\<forall>segment \<in> set after. segment = [])\<close>
+  using assms
+proof (induction segments arbitrary: st)
+  case Nil
+  from es_ok_head_phase_stream_has_line_feed[OF Nil.prems(1)] Nil.prems(2)
+  show ?case by (simp add: netty_bytes_of_string_def)
+next
+  case (Cons segment segments)
+  let ?st = \<open>st\<lparr> netty_ds_buffer := netty_ds_buffer st @ netty_bytes_of_string segment \<rparr>\<close>
+  have phase: \<open>es_ok_head_phase variant config ?st (netty_bytes_of_string (concat segments)) line block []\<close>
+    by (rule es_ok_head_phase_after_read[OF Cons.prems(1)]) (simp add: netty_bytes_of_string_def)
+  have fuel: \<open>length (netty_ds_buffer ?st) < length (netty_ds_buffer ?st) + 1\<close> by simp
+  from es_ok_call_decode_loop_in_head_phase[OF phase Cons.prems(3,4) fuel]
+  show ?case
+  proof (elim disjE exE conjE)
+    assume emitted: \<open>es_emits_head variant config (netty_bytes_of_string (concat segments)) [] (netty_call_decode_loop variant config (length (netty_ds_buffer ?st) + 1) ?st)\<close>
+    obtain st3 out where loop: \<open>netty_call_decode_loop variant config (length (netty_ds_buffer ?st) + 1) ?st = (st3, out)\<close>
+      by (cases \<open>netty_call_decode_loop variant config (length (netty_ds_buffer ?st) + 1) ?st\<close>) blast
+    with emitted obtain request rest st_pre st1 ns where props: \<open>netty_read_headers variant config st_pre = (st1, Netty_headers_next ns)\<close> \<open>es_message_ok st1\<close>
+      \<open>netty_ds_buffer st1 @ netty_bytes_of_string (concat segments) = []\<close> \<open>(st3, out) = netty_decode_read_header variant config st_pre\<close> \<open>netty_ds_buffer st3 = []\<close>
+      unfolding es_emits_head_def by auto
+    have chan: \<open>netty_channel_read variant config st segment = netty_decode_read_header variant config st_pre\<close>
+      using loop props(4) by (simp add: netty_channel_read_def netty_call_decode_def)
+    have empties: \<open>\<forall>s \<in> set segments. s = []\<close> using props(3) by (induction segments) (auto simp: netty_bytes_of_string_def)
+    have rest: \<open>netty_channel_read_all variant config segments st3 = (st3, [])\<close> by (rule es_read_all_of_empty_segments[OF props(5) empties])
+    show ?thesis
+      apply (rule exI[of _ \<open>[]\<close>], rule exI[of _ segment], rule exI[of _ segments], rule exI[of _ st], rule exI[of _ st_pre], rule exI[of _ st1], rule exI[of _ ns])
+      using props chan rest loop empties by (auto simp: netty_channel_read_def netty_call_decode_def split: prod.splits)
+  next
+    fix st1
+    assume loop: \<open>netty_call_decode_loop variant config (length (netty_ds_buffer ?st) + 1) ?st = (st1, [])\<close>
+      and phase1: \<open>es_ok_head_phase variant config st1 (netty_bytes_of_string (concat segments)) line block []\<close> and no_lf: \<open>10 \<notin> set (netty_ds_buffer st1)\<close>
+    have chan: \<open>netty_channel_read variant config st segment = (st1, [])\<close> using loop by (simp add: netty_channel_read_def netty_call_decode_def)
+    from Cons.IH[OF phase1 no_lf Cons.prems(3,4)] obtain before seg after read_state st_pre st2 ns where
+      ih: \<open>segments = before @ seg # after\<close> \<open>netty_channel_read_all variant config before st1 = (read_state, [])\<close>
+      \<open>netty_read_headers variant config st_pre = (st2, Netty_headers_next ns)\<close> \<open>es_message_ok st2\<close> \<open>netty_ds_buffer st2 = []\<close>
+      \<open>netty_channel_read variant config read_state seg = netty_decode_read_header variant config st_pre\<close>
+      \<open>netty_channel_read_all variant config segments st1 = netty_decode_read_header variant config st_pre\<close> \<open>\<forall>s \<in> set after. s = []\<close> by blast
+    show ?thesis
+      apply (rule exI[of _ \<open>segment # before\<close>], rule exI[of _ seg], rule exI[of _ after], rule exI[of _ read_state], rule exI[of _ st_pre], rule exI[of _ st2], rule exI[of _ ns])
+      using ih chan by (auto split: prod.splits)
   qed
 qed
 
