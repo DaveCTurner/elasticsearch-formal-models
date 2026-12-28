@@ -70,7 +70,7 @@ qed
 section \<open>2. The header loop on a prefix of the head\<close>
 
 text \<open>
-  \<^bold>\<open>The invariant of the header phase.\<close> While the decoder is reading headers of a clean head with a bad line, the stream that has not been consumed is the buffer followed by the
+  \<^bold>\<open>The invariant of the header phase.\<close> While the decoder is reading the headers of a head (request line, header lines, empty line) with a bad line, the stream that has not been consumed is the buffer followed by the
   bytes that have not arrived yet (@{text future}). @{text es_header_phase_inv} says that this stream is the remaining header lines (@{text ls}, each followed by CRLF), the empty line
   and the @{text tail}; and that the bad line is still ahead or has already made the pending name rejected (@{const es_pending_header_rejected}), so that the pending header will not be accepted.
 \<close>
@@ -461,7 +461,7 @@ proof -
 qed
 
 text \<open>
-  @{text es_initial_phase} is the state of a decoder that is still reading the request line of a clean head with a bad header line: skipping or reading the initial line, no message, a line
+  @{text es_initial_phase} is the state of a decoder that is still reading the request line of a head with a bad header line: skipping or reading the initial line, no message, a line
   parser with a positive limit, and the not yet consumed stream (@{text \<open>buffer @ future\<close>}) is the request line (which does not start with CR or LF and has no LF), CRLF, the header block and the empty line.
 \<close>
 
@@ -852,205 +852,13 @@ next
   qed
 qed
 
-section \<open>7. The decoder fails the first head of a clean head with a bad header line, however the stream is cut\<close>
+section \<open>7. Finding AF-19: continuation lines drop NUL\<close>
 
 text \<open>
-  The segmentation-independent form of @{thm es_decoder_reads_first_head_of_clean_bad_head}: for \<^emph>\<open>every\<close> cutting of the stream into reads the first object that the decoder emits is a failed head that the
-  response can render. No limit needs to be assumed (a limit only turns a read into a failure, Section 1) and neither does the absence of leading empty content: the scope of the clean head
-  (no leading CR or LF) already entails it.
-\<close>
-
-theorem es_decoder_fails_first_head_of_clean_defective_head:
-  assumes \<open>es_bridge_scope config\<close> \<open>es_clean_head raw first_line header_block tail\<close>
-    \<open>es_head_defect (es_mc_decoder_variant config) (netty_bytes_of_string first_line) (map netty_bytes_of_string header_block)\<close>
-  shows \<open>es_decoder_fails_first_head config raw\<close>
-proof -
-  from assms(1) have strict: \<open>netty_default_strict_crlf_check (es_mc_decoder_config config) = Some Invalid_line_separator_exception\<close>
-    and fixed: \<open>netty_fix_http_version (es_mc_decoder_variant config)\<close> and positive: \<open>0 < netty_config_max_initial_line_length (es_mc_decoder_config config)\<close>
-    by (simp_all add: es_bridge_scope_def netty_default_strict_crlf_check_def)
-  from assms(2) have clean: \<open>first_line \<noteq> []\<close> \<open>hd first_line \<noteq> cr_octet\<close> \<open>hd first_line \<noteq> lf_octet\<close> \<open>lf_octet \<notin> set first_line\<close> \<open>header_block \<noteq> []\<close>
-    \<open>\<forall>header_line \<in> set header_block. header_line \<noteq> [] \<and> lf_octet \<notin> set header_line\<close> by (simp_all add: es_clean_head_def)
-  have \<open>raw \<noteq> []\<close> using clean(1) assms(2) by (auto simp: es_clean_head_def)
-  moreover have \<open>\<exists>obj rest. snd (es_decoder_reads config pieces) = obj # rest \<and> es_object_answerable_failed_head obj\<close> if pieces: \<open>concat pieces = raw\<close> for pieces
-  proof -
-    let ?initial = \<open>netty_initial_decoder_state (es_mc_decoder_config config)\<close>
-    have phase: \<open>es_head_phase (es_mc_decoder_variant config) ?initial (netty_bytes_of_string (concat pieces)) (netty_bytes_of_string first_line) (map netty_bytes_of_string header_block)
-        (netty_bytes_of_string tail)\<close>
-      unfolding es_head_phase_def es_initial_phase_def
-      using es_bytes_of_clean_head[OF assms(2)] pieces clean positive assms(3)
-      by (auto simp: netty_initial_decoder_state_def netty_bytes_of_string_def hd_map es_netty_byte_cr es_netty_byte_lf)
-    show ?thesis
-      using es_read_all_in_head_phase[OF phase _ strict fixed] by (simp add: es_decoder_reads_def netty_initial_decoder_state_def)
-  qed
-  ultimately show ?thesis by (simp add: es_decoder_fails_first_head_def)
-qed
-
-text \<open>The header-line form: a bad header line makes the head defective.\<close>
-
-theorem es_decoder_fails_first_head_of_clean_bad_head:
-  assumes \<open>es_bridge_scope config\<close> \<open>es_clean_head raw first_line header_block tail\<close>
-    \<open>\<exists>header_line \<in> set header_block. es_bad_header_line (netty_bytes_of_string header_line)\<close>
-  shows \<open>es_decoder_fails_first_head config raw\<close>
-  using assms(3) by (intro es_decoder_fails_first_head_of_clean_defective_head[OF assms(1,2)]) (auto simp: es_head_defect_def)
-
-section \<open>8. Row R9112-5.1-01 without the transfer hypotheses\<close>
-
-text \<open>
-  @{text es_c1_trace_of_ws_before_colon_row} of the Bridge theory with @{const es_limits_hypothesis} and @{const es_no_leading_empty_content} removed. What remains is the scope:
-  the configuration (@{const es_bridge_scope}), the requirement table read without leniency (@{const no_leniency}: the strict-parser policy), the closing origin of the row, and the stream being a clean head with a line that has whitespace before the colon.
-\<close>
-
-theorem es_c1_trace_of_ws_before_colon_row_for_all_segmentations:
-  assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_5_1_01\<close> \<open>rq_close rq_R9112_5_1_01 \<in> closing_origins\<close>
-    \<open>es_clean_head (received_bytes trace) first_line header_block tail\<close> \<open>\<exists>header_line \<in> set header_block. ws_before_colon header_line\<close>
-  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
-proof (rule es_c1_trace_of_violated_row[OF assms(1,2)])
-  show \<open>es_row_prescribes_rejection closing_origins cfg sel (received_bytes trace)\<close>
-    unfolding es_row_prescribes_rejection_def
-    by (rule exI[of _ rq_R9112_5_1_01], rule exI[of _ \<open>Lexical pred_R9112_5_1_01\<close>],
-        intro conjI space_before_colon_row_in_table assms(5) es_fires_ws_before_colon_row[OF assms(4,7,8)] assms(6))
-      (simp add: rq_R9112_5_1_01_def mkreq_def requirement_template_def)
-  from assms(8) have \<open>\<exists>header_line \<in> set header_block. es_bad_header_line (netty_bytes_of_string header_line)\<close>
-    using es_ws_before_colon_is_bad_header_line by (auto simp: netty_bytes_of_string_def)
-  then show \<open>es_decoder_fails_first_head config (received_bytes trace)\<close>
-    by (rule es_decoder_fails_first_head_of_clean_bad_head[OF assms(3,7)])
-qed
-
-section \<open>9. Row R9110-5.5-04: a NUL or a CR in a field value\<close>
-
-text \<open>
-  Row R9110-5.5-04 (@{const pred_R9110_5_5_04}) is violated by a CR, an LF or a NUL in the value part of a header line. In the scope of a clean head (Section 7) there is no LF. The decoder rejects a header
-  line with any control character other than HTAB after the colon: @{const netty_split_header} either throws (a leading control character other than SP and HTAB makes @{const netty_find_non_whitespace} throw) or
-  puts the character inside the value, and the value validator refuses it (@{thm es_header_line_with_control_value_rejected}). The theorem below is therefore stated once for any such character; the two
-  instances (NUL, CR) differ only in the witness. Under the policy ``strict parser'' (@{const no_leniency}) both fire, because no replacement option is taken.
-
-  Scope: the line is not a continuation line, i.e. it does not start with SP or HTAB. A continuation line is trimmed with Java's @{verbatim \<open>String.trim()\<close>} (AF-19), which strips control characters at its ends, so
-  such a character can escape the validator; under the assumed fixes AF-22 rejects every continuation line before the trim, but this theory does not yet use that (see Section 10).
-\<close>
-
-definition es_control_octet :: \<open>octet \<Rightarrow> bool\<close> where
-  \<open>es_control_octet c = ((octet_code c < 32 \<and> octet_code c \<noteq> 9) \<or> octet_code c = 127)\<close>
-
-lemma nul_in_value_row_in_table:
-  \<open>(rq_R9110_5_5_04, Lexical pred_R9110_5_5_04) \<in> set requirement_table\<close>
-  by (simp add: requirement_table_def)
-
-lemma es_not_continuation_value_text:
-  assumes \<open>c \<in> set (after_colon header_line)\<close> \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
-  shows \<open>field_value_text header_line = after_colon header_line\<close>
-proof (cases header_line)
-  case Nil
-  with assms(1) show ?thesis by (simp add: after_colon_def)
-next
-  case (Cons h t)
-  with assms show ?thesis by (simp add: field_value_text_def starts_ws_def ows_octet_def)
-qed
-
-lemma es_fires_nul_in_value_row:
-  assumes \<open>lenient cfg = no_leniency\<close> \<open>es_clean_head raw first_line header_block tail\<close>
-    \<open>header_line \<in> set header_block\<close> \<open>nul_octet \<in> set (after_colon header_line)\<close>
-    \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
-  shows \<open>fires cfg raw (Lexical pred_R9110_5_5_04)\<close>
-  using assms(3,4) es_head_lines_of_clean_head[OF assms(2)] es_not_continuation_value_text[OF assms(4,5,6)]
-  by (auto simp: assms(1) pred_R9110_5_5_04_def no_leniency_def intro!: bexI[of _ header_line])
-
-lemma es_fires_cr_in_value_row:
-  assumes \<open>lenient cfg = no_leniency\<close> \<open>es_clean_head raw first_line header_block tail\<close>
-    \<open>header_line \<in> set header_block\<close> \<open>cr_octet \<in> set (after_colon header_line)\<close>
-    \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
-  shows \<open>fires cfg raw (Lexical pred_R9110_5_5_04)\<close>
-  using assms(3,4) es_head_lines_of_clean_head[OF assms(2)] es_not_continuation_value_text[OF assms(4,5,6)]
-  by (auto simp: assms(1) pred_R9110_5_5_04_def no_leniency_def intro!: bexI[of _ header_line])
-
-lemma es_control_after_colon_is_bad_header_line:
-  assumes \<open>c \<in> set (after_colon header_line)\<close> \<open>es_control_octet c\<close> \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
-  shows \<open>es_bad_header_line (map netty_byte_of_octet header_line)\<close>
-proof -
-  let ?name = \<open>takeWhile (\<lambda>c. c \<noteq> colon_octet) header_line\<close>
-  let ?tail = \<open>dropWhile (\<lambda>c. c \<noteq> colon_octet) header_line\<close>
-  from assms(1) have tail_nonempty: \<open>?tail \<noteq> []\<close> by (cases ?tail) (auto simp: after_colon_def)
-  then obtain after where tail: \<open>?tail = colon_octet # after\<close>
-  proof -
-    have \<open>\<not> (hd ?tail \<noteq> colon_octet)\<close> using tail_nonempty by (rule hd_dropWhile)
-    then show ?thesis using tail_nonempty that by (cases ?tail) auto
-  qed
-  have after_is: \<open>after_colon header_line = after\<close> using tail by (simp add: after_colon_def)
-  have split: \<open>header_line = ?name @ colon_octet # after\<close>
-    using takeWhile_dropWhile_id[of \<open>\<lambda>c. c \<noteq> colon_octet\<close> header_line] tail by simp
-  have no_colon: \<open>colon_octet \<notin> set ?name\<close> by (auto dest: set_takeWhileD)
-  have bytes: \<open>map netty_byte_of_octet header_line = map netty_byte_of_octet ?name @ 58 # map netty_byte_of_octet after\<close>
-    using split by (metis list.simps(9) map_append es_netty_byte_colon)
-  have control_byte: \<open>netty_byte_of_octet c \<in> set (map netty_byte_of_octet after) \<and> es_control_byte (netty_byte_of_octet c)\<close>
-  proof -
-    have \<open>octet_code c < 256\<close> unfolding octet_code_def by (rule nat_of_char_less_256)
-    with assms(2) show ?thesis
-      using assms(1) after_is by (auto simp: es_control_octet_def es_control_byte_def netty_byte_of_octet_def)
-  qed
-  have not_continuation: \<open>\<not> netty_is_continuation_line True (hd (map netty_byte_of_octet header_line))\<close>
-    using assms(3,4) split by (cases header_line) (auto simp: netty_is_continuation_line_def es_netty_byte_sp es_netty_byte_htab)
-  show ?thesis
-    unfolding es_bad_header_line_def
-    using bytes no_colon control_byte not_continuation
-    by (intro exI[of _ \<open>map netty_byte_of_octet ?name\<close>] exI[of _ \<open>map netty_byte_of_octet after\<close>])
-      (auto simp: es_netty_byte_colon)
-qed
-
-theorem es_c1_trace_of_control_in_value_row_for_all_segmentations:
-  assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>sel rq_R9110_5_5_04\<close> \<open>rq_close rq_R9110_5_5_04 \<in> closing_origins\<close> \<open>fires cfg (received_bytes trace) (Lexical pred_R9110_5_5_04)\<close>
-    \<open>es_clean_head (received_bytes trace) first_line header_block tail\<close>
-    \<open>header_line \<in> set header_block\<close> \<open>c \<in> set (after_colon header_line)\<close> \<open>es_control_octet c\<close> \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
-  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
-proof (rule es_c1_trace_of_violated_row[OF assms(1,2)])
-  show \<open>es_row_prescribes_rejection closing_origins cfg sel (received_bytes trace)\<close>
-    unfolding es_row_prescribes_rejection_def
-    by (rule exI[of _ rq_R9110_5_5_04], rule exI[of _ \<open>Lexical pred_R9110_5_5_04\<close>],
-        intro conjI nul_in_value_row_in_table assms(4,6,5))
-      (simp add: rq_R9110_5_5_04_def mkreq_def requirement_template_def enabled_default_def)
-  from es_control_after_colon_is_bad_header_line[OF assms(9,10,11,12)] assms(8)
-  have \<open>\<exists>header_line \<in> set header_block. es_bad_header_line (netty_bytes_of_string header_line)\<close>
-    by (auto simp: netty_bytes_of_string_def)
-  then show \<open>es_decoder_fails_first_head config (received_bytes trace)\<close>
-    by (rule es_decoder_fails_first_head_of_clean_bad_head[OF assms(3,7)])
-qed
-
-corollary es_c1_trace_of_nul_in_value_row_for_all_segmentations:
-  assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9110_5_5_04\<close> \<open>rq_close rq_R9110_5_5_04 \<in> closing_origins\<close>
-    \<open>es_clean_head (received_bytes trace) first_line header_block tail\<close>
-    \<open>header_line \<in> set header_block\<close> \<open>nul_octet \<in> set (after_colon header_line)\<close> \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
-  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
-proof -
-  have control: \<open>es_control_octet nul_octet\<close> by (simp add: es_control_octet_def octet_code_def)
-  show ?thesis
-    using assms(1,2,3,5,6) es_fires_nul_in_value_row[OF assms(4,7,8,9,10,11)] assms(7,8,9) control assms(10,11)
-    by (rule es_c1_trace_of_control_in_value_row_for_all_segmentations[where sel = sel and closing_origins = closing_origins and cfg = cfg and c = nul_octet])
-qed
-
-corollary es_c1_trace_of_cr_in_value_row_for_all_segmentations:
-  assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9110_5_5_04\<close> \<open>rq_close rq_R9110_5_5_04 \<in> closing_origins\<close>
-    \<open>es_clean_head (received_bytes trace) first_line header_block tail\<close>
-    \<open>header_line \<in> set header_block\<close> \<open>cr_octet \<in> set (after_colon header_line)\<close> \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
-  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
-proof -
-  have control: \<open>es_control_octet cr_octet\<close> by (simp add: es_control_octet_def octet_code_def)
-  show ?thesis
-    using assms(1,2,3,5,6) es_fires_cr_in_value_row[OF assms(4,7,8,9,10,11)] assms(7,8,9) control assms(10,11)
-    by (rule es_c1_trace_of_control_in_value_row_for_all_segmentations[where sel = sel and closing_origins = closing_origins and cfg = cfg and c = cr_octet])
-qed
-
-section \<open>10. Rows that Netty satisfies only by leniency: bare CR (R9112-2.2-04) and obs-fold (R9112-5.2-02)\<close>
-
-text \<open>
-  Both rows offer the server a choice (reject, or replace by SP). The target is a \<^emph>\<open>strict\<close> parser, so the choice taken is ``reject'' and the rows are read with @{const no_leniency}, where they fire. As shipped, Netty takes the
-  replacement option in the request line (a bare CR separates the words, @{verbatim \<open>isSPLenient\<close>}) and for every continuation line (the continuation branch of @{const netty_append_continuation_line}), so for these
-  constructs C1 fails for the as-shipped decoder; the assumed fixes AF-21 (request line: exactly two single SP) and AF-22 (no obs-fold) make the decoder reject them
-  (@{const netty_strict_request_line_shape_assumed_fix_af_21}, @{const netty_read_headers_handle_line_checked}; the examples at the end of @{text Netty_Http_Object_Decoder} show the as-shipped and the fixed outcome).
-
-  \<^emph>\<open>Status.\<close> The \<^emph>\<open>trace\<close> theorems for these two rows are not proved yet: a bare CR in a header value is covered by Section 9 (the value validator); a bare CR in the request line and an obs-fold need the head-phase
-  invariants of Section 3 to carry the AF-21 shape and the ``a header is pending'' state, which is part of the planned characterisation of the accepted heads (see @{text es_c1_row_exceptions}).
+  Bare CR and obs-fold are rejected by the strict parser; as shipped, Netty replaces a bare CR by SP in the request line (@{verbatim \<open>isSPLenient\<close>}) and accepts every continuation line
+  (the continuation branch of @{const netty_append_continuation_line}), so for these constructs C1 fails for the as-shipped decoder; the assumed fixes AF-21 (request line: exactly two single SP) and
+  AF-22 (no obs-fold) make the decoder reject them (@{const netty_strict_request_line_shape_assumed_fix_af_21}, @{const netty_read_headers_handle_line_checked}; the examples at the end of
+  @{text Netty_Http_Object_Decoder} show both outcomes). The trace theorems for these rows are in @{text Elasticsearch_Http_Conformance_C1_Rows}.
 
   \<^emph>\<open>Finding (AF-19).\<close> As shipped, the continuation branch trims the line with Java's @{verbatim \<open>String.trim()\<close>}, which deletes every character up to U+0020 at both ends. A NUL or a CR at the start (after the folding
   whitespace) or at the end of a continuation line is therefore neither rejected nor replaced by SP but silently dropped, which violates R9110-5.5-04. AF-22 removes the branch, which makes the finding moot under the fixes.

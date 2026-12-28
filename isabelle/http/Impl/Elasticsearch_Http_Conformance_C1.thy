@@ -33,7 +33,7 @@ text \<open>
     requirement row and the decoder-level premise, the machine conforms to C1.
   \<^enum> Section 4, \<^emph>\<open>segmentation\<close>: from the whole-buffer decoder to every segmentation (the premise for all reads), under hypothesis (c).
   \<^enum> Section 5, \<^emph>\<open>decoder, rows\<close>: ``the stream is malformed in the row's sense implies that the decoder rejects the head'', row by row. Proved so far: R9112-5.1-01 and
-    R9112-2.2-09, at the level of the header lines (@{const netty_read_headers_loop}); R9112-5.1-01 is proved from the stream for clean heads in @{text Elasticsearch_Http_Conformance_C1_Bridge}; every other row is an explicit exception
+    R9112-2.2-09, at the level of the header lines (@{const netty_read_headers_loop}); the rows are proved from the stream for delimited defects by @{text Elasticsearch_Http_Head_Characterisation} and the corollaries of @{text Elasticsearch_Http_Conformance_C1_Rows}; every other row is an explicit exception
     (@{text es_c1_row_exceptions}, each with its reason).
   \<^enum> Section 6, \<^emph>\<open>examples\<close>: executable cases (the AF-01 and AF-02 examples are in @{text Elasticsearch_Http_Connection_Machine}), and the FIN finding.
 
@@ -1031,35 +1031,36 @@ text \<open>
   (prompt-rejection refinement, never an acceptance; see the overview of the characterisation theory). @{text Es_row_not_attempted}: no lemma yet.
 \<close>
 
-datatype es_row_status = Es_row_proved_for_clean_head | Es_row_proved_at_loop_level | Es_row_proved_by_characterisation | Es_row_timeliness_exception
+datatype es_row_status = Es_row_proved_at_loop_level | Es_row_proved_by_characterisation | Es_row_timeliness_exception
   | Es_row_not_attempted | Es_row_excepted
 
 definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times> string) list\<close> where
   \<open>es_c1_row_exceptions =
-    [(''R9112-5.1-01'', Es_row_proved_for_clean_head,
-      ''es_c1_trace_of_ws_before_colon_row_for_all_segmentations (Segmentation theory): from the stream to 400 + close for every cutting into reads, for a clean head (no leading CR/LF, no bare LF, no empty header line); no limits hypothesis is needed (a limit only adds failures); open: streams outside the clean-head scope''),
+    [
+     (''R9112-5.1-01'', Es_row_proved_by_characterisation,
+      ''es_c1_trace_of_ws_before_colon_row_for_all_segmentations (Conformance_C1_Rows): a header line with whitespace before the colon is outside parses_field_line (es_ws_before_colon_outside_grammar), so a delimited block containing it is a header defect; every cutting into reads, arbitrary bytes elsewhere; the row-firing premise is a hypothesis of the corollary (the Grammar row fires on every delimited defect without it)''),
      (''R9112-2.2-09'', Es_row_proved_at_loop_level,
       ''first-line case of es_header_line_with_whitespace_name_rejected; the bytes-to-lines bridge is not proved''),
-     (''R9110-5.5-04'', Es_row_proved_for_clean_head,
-      ''es_c1_trace_of_control_in_value_row_for_all_segmentations (Segmentation theory): a control character (NUL, CR, ...) in the value of a non-continuation header line of a clean head; continuation lines are outside the scope; as shipped Netty trims them with String.trim (AF-19), a counterexample to C1 that AF-22 removes by rejecting continuation lines''),
+     (''R9110-5.5-04'', Es_row_proved_by_characterisation,
+      ''es_c1_trace_of_control_in_value_row_for_all_segmentations, ..._nul_..., ..._cr_... (Conformance_C1_Rows): a control character (NUL, CR, ...) after the colon is outside parses_field_line (es_control_in_value_outside_grammar); continuation lines are covered by the obs-fold row (as shipped Netty trims them with String.trim, AF-19, a counterexample to C1 that AF-22 removes)''),
      (''R9112-5.2-02'', Es_row_proved_by_characterisation,
-      ''es_c1_headline_for_delimited_head_defects (Head_Characterisation): an obs-fold line is outside parses_field_line, so a delimited block containing it is a header defect (needs AF-22). Strict policy: obs-fold must be rejected; as shipped Netty replaces it (AF-22 fix: netty_fix_obs_fold, netty_read_headers_handle_line_checked and the trailer handler; examples in the decoder theory); trace theorem pending: the head-phase invariants need the pending-header state (an obs-fold is bad only after a header), part of the planned characterisation of accepted heads''),
+      ''es_c1_trace_of_obs_fold_row_for_all_segmentations (Conformance_C1_Rows): an obs-fold line is outside parses_field_line (es_continuation_line_outside_grammar), so a delimited block containing it is a header defect (needs AF-22: netty_fix_obs_fold, netty_read_headers_handle_line_checked and the trailer handler; as-shipped Netty replaces it, examples in the decoder theory)''),
      (''R9112-2.2-04'', Es_row_proved_by_characterisation,
-      ''es_c1_headline_for_delimited_head_defects (Head_Characterisation) for delimited header and request lines (AF-21 for the request line); a CR in a header name or value makes the line outside parses_field_line. Strict policy: a bare CR must be rejected; in a header value it is covered by the 5.5-04 theorem (cr_in_value corollary, no_leniency); in the request line AF-21 (netty_fix_request_line_separators) rejects it (examples in the decoder theory), trace theorem pending (the visible-words scope excludes CR); a CR in a header name is not attempted''),
+      ''es_c1_trace_of_bare_cr_in_value_row_for_all_segmentations and es_c1_trace_of_bare_cr_in_request_line_row_for_all_segmentations (Conformance_C1_Rows): a CR in the request line is outside es_request_line_in_grammar (es_cr_in_request_line_outside_grammar; AF-21 rejects it), a CR in a header value is outside parses_field_line; a CR in a header name is not attempted''),
      (''leading CR/LF before the request line'', Es_row_proved_by_characterisation,
-      ''es_hc_leading_cr_first_head and es_c1_headline_for_delimited_head_defects (Head_Characterisation) for a leading CR (including a stream starting with CRLF); a leading bare LF is not attempted. Strict policy: AF-20 (netty_fix_leading_crlf) rejects it; it is a Grammar-row (R9112-2.2-10) case under no_leniency, trace theorem pending (the clean-head scope excludes it); es_read_initial_of_clean_line shows the fix does not fire for clean heads''),
+      ''es_hc_leading_cr_first_head and es_c1_headline_for_delimited_head_defects (Head_Characterisation) for a leading CR (including a stream starting with CRLF); a leading bare LF is not attempted. Strict policy: AF-20 (netty_fix_leading_crlf) rejects it; a Grammar-row (R9112-2.2-10) case under no_leniency''),
      (''body-phase rows, e.g. AF-02 invalid chunk'', Es_row_excepted,
       ''out of scope: K-EARLY lets the REST layer answer before the body is parsed, so no 4xx is guaranteed first''),
-     (''R9112-C.1-01'', Es_row_proved_for_clean_head,
-      ''es_c1_trace_of_http_09_row_for_all_segmentations (Request_Line theory): a clean head whose first line is method SP request-target (no version); the decoder rejects the empty version word under AF-06 (es_http_09_line_is_bad); the row is OUGHT, status 400, Close_extension; scope: visible words, at least one header line (a clean head needs a header block)''),
-     (''R9112-2.2-10 (request line: method token)'', Es_row_proved_for_clean_head,
-      ''es_c1_trace_of_bad_method_row_for_all_segmentations (Request_Line theory): a request line of three single-SP-separated visible words whose method is not a token; scope: visible words (33..126), exactly two SPs, a clean head; other bytes (control characters, HTAB, several or lenient separators) are not attempted; needs netty_fix_request_target as a scope hypothesis''),
-     (''R9112-2.2-10 (request line: request-target)'', Es_row_proved_for_clean_head,
-      ''es_c1_trace_of_bad_request_target_row_for_all_segmentations (Request_Line theory), under AF-03 (netty_fix_request_target, netty_check_request_target_assumed_fix_af_03 in netty_request_decoder_create_message); as shipped it is a counterexample, not a proof gap: netty_validate_request_line_tokens refuses only chars <= 32 and 127, so targets such as /a|b or a lone % are accepted (see the examples of the decoder theory); same scope as the method row''),
-     (''R9112-2.2-10 (request line: HTTP-version)'', Es_row_proved_for_clean_head,
-      ''es_c1_trace_of_bad_http_version_row_for_all_segmentations (Request_Line theory): the version word is not HTTP-version; AF-06 (netty_http_version_value_of_assumed_fix_af_06) accepts exactly HTTP/d.d and es_version_accepted_is_http_version shows it; HTTP/d.d with a major version other than 1 is in the grammar and answered 505, not 400, so it is outside C1; same scope as the method row''),
+     (''R9112-C.1-01'', Es_row_proved_by_characterisation,
+      ''es_c1_trace_of_http_09_row_for_all_segmentations, es_c1_trace_of_http_09_row_assumed_fixes (Conformance_C1_Rows): the line method SP request-target is outside es_request_line_in_grammar (es_http_09_line_outside_grammar); the row is OUGHT, status 400, Close_extension''),
+     (''R9112-2.2-10 (request line: method token)'', Es_row_proved_by_characterisation,
+      ''es_c1_trace_of_bad_method_row_for_all_segmentations (Conformance_C1_Rows): a line of three visible words whose method is not a token is outside the grammar (es_visible_words_outside_grammar); other bytes are covered by the generic es_c1_trace_of_request_line_outside_grammar''),
+     (''R9112-2.2-10 (request line: request-target)'', Es_row_proved_by_characterisation,
+      ''es_c1_trace_of_bad_request_target_row_for_all_segmentations (Conformance_C1_Rows), under AF-03 (netty_fix_request_target, netty_check_request_target_assumed_fix_af_03; es_machine_assumed_fixes_fixes_request_target); as shipped it is a counterexample: netty_validate_request_line_tokens refuses only chars <= 32 and 127, so /a|b or a lone % are accepted (examples in the decoder theory)''),
+     (''R9112-2.2-10 (request line: HTTP-version)'', Es_row_proved_by_characterisation,
+      ''es_c1_trace_of_bad_http_version_row_for_all_segmentations (Conformance_C1_Rows): the version word is not HTTP-version; AF-06 accepts exactly HTTP/d.d (es_version_accepted_is_http_version); HTTP/d.d with a major version other than 1 is in the grammar and answered 505, not 400, so it is outside C1''),
      (''R9112-2.2-10 (request line: SP separators)'', Es_row_proved_by_characterisation,
-      ''es_request_line_not_refused_is_in_grammar and es_c1_headline_for_delimited_head_defects (Head_Characterisation) for a CRLF-terminated line. Strict policy: exactly one SP between the words; AF-21 rejects runs, HTAB, VT, FF, CR and leading white space (netty_strict_request_line_shape_assumed_fix_af_21); trace theorem pending, same scope issue as the bare-CR row''),
+      ''es_request_line_not_refused_is_in_grammar and es_c1_trace_of_request_line_outside_grammar (Conformance_C1_Rows, Head_Characterisation) for a CRLF-terminated line. Strict policy: exactly one SP between the words; AF-21 rejects runs, HTAB, VT, FF, CR and leading white space (netty_strict_request_line_shape_assumed_fix_af_21)''),
      (''R9112-3-02, R9112-3-03'', Es_row_excepted,
       ''limits rows with status 501 and 414, not 400; limits are outside the C1 scope (es_limits_hypothesis)''),
      (''timeliness (a): unterminated malformed request line'', Es_row_timeliness_exception,
@@ -1073,10 +1074,8 @@ definition es_c1_row_exceptions :: \<open>(string \<times> es_row_status \<times
      (''rows needing AF-04 ...'', Es_row_not_attempted, ''not attempted in this cut'')]\<close>
 
 text \<open>
-  Unproved hypotheses that the layered statement @{text es_c1_of_covered_streams} still relies on (through its cover premise):
-  the bytes-to-lines bridge for streams outside the clean-head scope (proved for clean heads in @{text Elasticsearch_Http_Conformance_C1_Bridge}), @{text es_limits_hypothesis} (its @{const netty_resumable}
-  conjunct), @{text es_no_leading_empty_content} (both are avoided for clean heads by @{text Elasticsearch_Http_Conformance_C1_Segmentation}, which proves the first-head failure for every cutting directly), and that the version text of a failed head is HTTP/1.0 or HTTP/1.1
-  (@{text es_object_answerable_failed_head}).
+  Hypotheses of the layered statement @{text es_c1_of_covered_streams} that are not discharged here: the cover premise (every malformed stream is covered by a row and the decoder-level premise). The decoder-level
+  premise is proved for delimited head defects by @{text Elasticsearch_Http_Head_Characterisation}, under the single hypotheses predicate @{text es_head_characterisation_hypotheses}.
 \<close>
 
 section \<open>6. Examples\<close>

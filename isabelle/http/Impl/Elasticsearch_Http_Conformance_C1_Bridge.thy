@@ -5,20 +5,13 @@ begin
 section \<open>Overview\<close>
 
 text \<open>
-  Step E2, bridge from bytes to lines. The decoder-level statement ``the head has a header line that violates row R9112-5.1-01, therefore the decoder emits a
-  failed head'' is proved in @{text Elasticsearch_Http_Conformance_C1} for a line handed to @{const netty_read_headers_loop}. This theory connects that to the bytes of the stream, for a
-  \<^emph>\<open>clean head\<close> (@{text es_clean_head}): first line without leading CR/LF and without LF, CRLF-terminated, non-empty LF-free header lines, an empty line, then anything.
+  Bridge from the bytes of the stream to what the decoder's loops see; the building blocks of the head characterisation (@{text Elasticsearch_Http_Head_Characterisation}).
 
   \<^enum> Section 1, \<^emph>\<open>header parser\<close>: @{text netty_header_parser_parse} on a buffer that starts with a CRLF-terminated line returns that line (or throws because it is too long).
   \<^enum> Section 2, \<^emph>\<open>header loop\<close>: the loop of @{verbatim \<open>readHeaders\<close>} throws on a bad line (@{text es_bad_header_line}).
   \<^enum> Section 3, \<^emph>\<open>request line\<close>: the line parser, the AF-06 renderable version, @{text es_read_initial_of_clean_line}.
-  \<^enum> Section 4, \<^emph>\<open>one decode step\<close>: @{text es_decode_of_clean_head} emits one failed head with an empty buffer.
-  \<^enum> Section 5, \<^emph>\<open>octets and signed bytes\<close>, and the shape of @{const head_lines} on a clean head.
-  \<^enum> Section 6, \<^emph>\<open>assembly\<close> through @{text netty_call_decode} and @{text netty_channel_read}: @{text es_decoder_reads_first_head_of_clean_bad_head}.
-  \<^enum> Section 7, \<^emph>\<open>row R9112-5.1-01\<close>: @{text es_c1_trace_of_ws_before_colon_row} proves @{text malformed_input_rejected} for a trace whose stream is a clean head with whitespace before a
-    colon, under @{text es_limits_hypothesis} and @{text es_no_leading_empty_content} (both are removed in @{text Elasticsearch_Http_Conformance_C1_Segmentation}, Section 8) and @{text \<open>lenient cfg = no_leniency\<close>}.
-
-  Further rows plug in as a lemma ``@{text fires} for a clean head'' plus a lemma ``the bad line makes the loop throw'' against the same scope (@{text es_bridge_scope}, @{text es_clean_head}).
+  \<^enum> Section 4, \<^emph>\<open>octets and signed bytes\<close>.
+  \<^enum> Section 5, \<^emph>\<open>configuration conditions\<close> (@{text es_bridge_scope}).
 \<close>
 
 section \<open>1. The header parser on CRLF-terminated lines\<close>
@@ -333,7 +326,7 @@ proof -
   qed
 qed
 
-section \<open>3. The request line: the first line of a clean head\<close>
+section \<open>3. The request line: the first line of the head\<close>
 
 text \<open>
   \<^bold>\<open>What the decoder emits.\<close> @{text es_failed_head_emitted} says that a call of the decoder has emitted exactly one object, a request with a failed decoder result whose version can be
@@ -522,71 +515,12 @@ proof -
   qed
 qed
 
-section \<open>4. One call of the decoder on a clean head with a bad header line\<close>
+section \<open>4. From the octets of the stream to the signed bytes of the buffer\<close>
 
 text \<open>
-  \<^bold>\<open>The decoder's dispatch.\<close> A buffer holding the request line, CRLF, a block of header lines each followed by CRLF, and the empty line, with at least one
-  bad header line (@{text es_bad_header_line}), makes one call of @{const netty_decode} emit a failed head. The request line stage either fails
-  (the message is still @{const None}: the failed head is @{const netty_create_invalid_message}, HTTP/1.0) or falls through to the header stage, which throws with
-  the request line kept in the message (AF-06 makes its version answerable).
+  The requirement rows speak about octets (@{type char}); the decoder's cumulation is a list of signed bytes (@{const netty_bytes_of_string}). The lemmas below relate the two for the octets that matter
+  (CR, LF, SP, HTAB, colon).
 \<close>
-
-lemma es_decode_of_clean_head:
-  assumes \<open>netty_ds_state st = Netty_skip_initial_line_chars\<close> \<open>netty_ds_message st = None\<close>
-    \<open>netty_ds_buffer st = line @ 13 # 10 # (es_encode_header_lines header_block @ 13 # 10 # tail)\<close>
-    \<open>line \<noteq> []\<close> \<open>hd line \<noteq> 13\<close> \<open>hd line \<noteq> 10\<close> \<open>10 \<notin> set line\<close> \<open>0 < netty_hp_max_length (netty_ds_line_parser st)\<close>
-    \<open>netty_default_strict_crlf_check config = Some strict_exception\<close> \<open>netty_fix_http_version variant\<close>
-    \<open>\<forall>header_line \<in> set header_block. header_line \<noteq> [] \<and> 10 \<notin> set header_line\<close>
-    \<open>header_block \<noteq> []\<close> \<open>\<exists>header_line \<in> set header_block. es_bad_header_line header_line\<close>
-  shows \<open>es_failed_head_emitted (netty_decode variant config st)\<close>
-proof -
-  have initial: \<open>es_initial_stage_failed (netty_decode_read_initial variant config st) \<or>
-    (\<exists>st1 parsed_line. netty_decode_read_initial variant config st = Netty_decode_falls_through st1 [] \<and>
-       netty_ds_buffer st1 = es_encode_header_lines header_block @ 13 # 10 # tail \<and>
-       netty_ds_message st1 = Some (netty_new_request parsed_line) \<and> netty_ds_state st1 = Netty_read_header \<and> es_answerable_version parsed_line)\<close>
-    using es_read_initial_of_clean_line[where st = st and line = line and rest = \<open>es_encode_header_lines header_block @ 13 # 10 # tail\<close> and config = config and variant = variant]
-      assms(1-10) by blast
-  show ?thesis
-    using initial
-  proof (elim disjE exE conjE)
-    assume \<open>es_initial_stage_failed (netty_decode_read_initial variant config st)\<close>
-    then obtain st1 exception where \<open>netty_decode_read_initial variant config st = netty_decode_failed (netty_invalid_message st1 exception)\<close>
-      and \<open>netty_ds_message st1 = None\<close> by (auto simp: es_initial_stage_failed_def)
-    then show ?thesis
-      using es_invalid_message_emitted[of st1 exception] assms(1)
-      by (simp add: netty_decode_def netty_decode_then_def netty_decode_failed_def)
-  next
-    fix st1 parsed_line
-    assume falls: \<open>netty_decode_read_initial variant config st = Netty_decode_falls_through st1 []\<close>
-      and buffer: \<open>netty_ds_buffer st1 = es_encode_header_lines header_block @ 13 # 10 # tail\<close>
-      and message: \<open>netty_ds_message st1 = Some (netty_new_request parsed_line)\<close> and answerable: \<open>es_answerable_version parsed_line\<close>
-    from es_read_headers_throws_on_bad_line[OF assms(11) buffer assms(12,13), where variant = variant and config = config]
-    obtain st2 exception where throws: \<open>netty_read_headers variant config st1 = (st2, Netty_headers_throws exception)\<close>
-      and kept: \<open>es_message_line st2 = es_message_line st1\<close> by blast
-    have \<open>es_failed_head_emitted (netty_invalid_message st2 exception)\<close>
-      using kept message answerable by (intro es_invalid_message_emitted) (auto simp: es_message_line_def netty_new_request_def)
-    then show ?thesis
-      using falls throws assms(1) by (simp add: netty_decode_def netty_decode_then_def netty_decode_read_header_def)
-  qed
-qed
-
-section \<open>5. From the octets of the stream to the signed bytes of the buffer\<close>
-
-text \<open>
-  The requirement rows speak about octets (@{type char}); the decoder's cumulation is a list of signed bytes (@{const netty_bytes_of_string}). The scope that the theorems of this theory
-  cover is a \<^emph>\<open>clean head\<close> (@{text es_clean_head}): the stream is a request line, CRLF, header lines each followed by CRLF, the empty line and the rest, where the request line does not
-  start with CR or LF (so that no leading CRLF is skipped; as shipped the decoder skips it, AF-20) and neither the request line nor any header line is empty or contains a bare LF.
-  Other row theorems plug into the same scope; they only differ in the part that says which header line is bad.
-\<close>
-
-definition es_encode_octet_lines :: \<open>octet list list \<Rightarrow> octet list\<close> where
-  \<open>es_encode_octet_lines lines_to_encode = concat (map (\<lambda>l. l @ crlf_octets) lines_to_encode)\<close>
-
-definition es_clean_head :: \<open>octet list \<Rightarrow> octet list \<Rightarrow> octet list list \<Rightarrow> octet list \<Rightarrow> bool\<close> where
-  \<open>es_clean_head raw first_line header_block tail =
-    (raw = first_line @ crlf_octets @ es_encode_octet_lines header_block @ crlf_octets @ tail \<and>
-     first_line \<noteq> [] \<and> hd first_line \<noteq> cr_octet \<and> hd first_line \<noteq> lf_octet \<and> lf_octet \<notin> set first_line \<and>
-     header_block \<noteq> [] \<and> (\<forall>header_line \<in> set header_block. header_line \<noteq> [] \<and> lf_octet \<notin> set header_line))\<close>
 
 subsection \<open>Signed bytes of the octets that matter\<close>
 
@@ -619,154 +553,10 @@ lemma es_netty_byte_colon: \<open>netty_byte_of_octet c = 58 \<longleftrightarro
 lemma es_netty_byte_of_crlf: \<open>netty_byte_of_octet cr_octet = 13\<close> \<open>netty_byte_of_octet lf_octet = 10\<close>
   using es_netty_byte_cr[of cr_octet] es_netty_byte_lf[of lf_octet] by simp_all
 
-lemma es_bytes_of_encode_octet_lines:
-  \<open>netty_bytes_of_string (es_encode_octet_lines lines_to_encode) = es_encode_header_lines (map netty_bytes_of_string lines_to_encode)\<close>
-  by (simp add: es_netty_byte_of_crlf es_encode_octet_lines_def es_encode_header_lines_def netty_bytes_of_string_def comp_def map_concat)
-  
-subsection \<open>The stream is a clean head: @{const head_lines} sees the same lines\<close>
-
-lemma es_take_line_of_clean_line:
-  assumes \<open>lf_octet \<notin> set line\<close>
-  shows \<open>take_line False acc (line @ crlf_octets @ rest) = Some (rev acc @ line, rest)\<close>
-  using assms
-proof (induction line arbitrary: acc)
-  case Nil
-  show ?case by (simp add: take_line_def)
-next
-  case (Cons octet line)
-  then have \<open>octet \<noteq> lf_octet\<close> by auto
-  with Cons show ?case by simp
-qed
-
-lemma es_split_head_n_of_clean_block:
-  assumes \<open>\<forall>header_line \<in> set header_block. header_line \<noteq> [] \<and> lf_octet \<notin> set header_line\<close> \<open>length header_block < fuel\<close>
-  shows \<open>split_head_n fuel False (es_encode_octet_lines header_block @ crlf_octets @ tail) = Some (header_block, tail)\<close>
-  using assms
-proof (induction header_block arbitrary: fuel)
-  case Nil
-  then obtain fuel' where \<open>fuel = Suc fuel'\<close> by (cases fuel) auto
-  then show ?case using es_take_line_of_clean_line[of \<open>[]\<close> \<open>[]\<close> tail] by (simp add: es_encode_octet_lines_def)
-next
-  case (Cons header_line others)
-  then obtain fuel' where fuel: \<open>fuel = Suc fuel'\<close> by (cases fuel) auto
-  have \<open>split_head_n fuel' False (es_encode_octet_lines others @ crlf_octets @ tail) = Some (others, tail)\<close>
-    using Cons.IH Cons.prems fuel by simp
-  moreover have \<open>es_encode_octet_lines (header_line # others) = header_line @ crlf_octets @ es_encode_octet_lines others\<close>
-    by (simp add: es_encode_octet_lines_def)
-  ultimately show ?case
-    using Cons.prems fuel es_take_line_of_clean_line[of header_line \<open>[]\<close> \<open>es_encode_octet_lines others @ crlf_octets @ tail\<close>] by simp
-qed
-
-lemma es_length_encode_octet_lines: \<open>\<forall>header_line \<in> set header_block. header_line \<noteq> [] \<Longrightarrow> length header_block \<le> length (es_encode_octet_lines header_block)\<close>
-  by (induction header_block) (auto simp: es_encode_octet_lines_def)
-
-lemma es_head_lines_of_clean_head:
-  assumes \<open>es_clean_head raw first_line header_block tail\<close>
-  shows \<open>head_lines no_leniency raw = Some (first_line # header_block, tail)\<close>
-proof -
-  from assms obtain first_char first_rest where first: \<open>first_line = first_char # first_rest\<close> and \<open>first_char \<noteq> cr_octet\<close>
-    by (cases first_line) (auto simp: es_clean_head_def)
-  have raw: \<open>raw = first_line @ crlf_octets @ es_encode_octet_lines header_block @ crlf_octets @ tail\<close> and
-    block: \<open>\<forall>header_line \<in> set header_block. header_line \<noteq> [] \<and> lf_octet \<notin> set header_line\<close> and \<open>lf_octet \<notin> set first_line\<close>
-    using assms by (simp_all add: es_clean_head_def)
-  have strip: \<open>strip_leading False raw = raw\<close> using raw first \<open>first_char \<noteq> cr_octet\<close> by simp
-  have bound: \<open>length header_block < length raw\<close>
-    using es_length_encode_octet_lines[of header_block] block raw by simp
-  have \<open>take_line False [] raw = Some (first_line, es_encode_octet_lines header_block @ crlf_octets @ tail)\<close>
-    using es_take_line_of_clean_line[of first_line \<open>[]\<close> \<open>es_encode_octet_lines header_block @ crlf_octets @ tail\<close>] \<open>lf_octet \<notin> set first_line\<close> raw by simp
-  then show ?thesis
-    using es_split_head_n_of_clean_block[OF block bound, of tail] first
-    by (simp add: head_lines_def no_leniency_def strip)
-qed
-
-subsection \<open>Whitespace before the colon is a bad header line of the header loop\<close>
-
-lemma es_lang_ci_octet_not_whitespace:
-  assumes \<open>word \<in> lang (ci_octet octet)\<close> \<open>of_char octet \<noteq> (9 :: nat)\<close> \<open>of_char octet \<noteq> (32 :: nat)\<close>
-  shows \<open>\<exists>other. word = [other] \<and> of_char other \<noteq> (9 :: nat) \<and> of_char other \<noteq> (32 :: nat)\<close>
-proof -
-  have \<open>octet_code (char_of n) = n mod 256\<close> for n :: nat by (simp add: octet_code_def)
-  with assms show ?thesis
-    by (auto simp: ci_octet_def lang_Octet octet_code_def split: if_splits)
-qed
-
-lemma es_tchar_is_not_whitespace: \<open>token_octets \<in> lang tchar \<Longrightarrow> \<exists>other. token_octets = [other] \<and> \<not> ows_octet other\<close>
-proof -
-  assume \<open>token_octets \<in> lang tchar\<close>
-  then have \<open>\<exists>other. token_octets = [other] \<and> of_char other \<noteq> (9 :: nat) \<and> of_char other \<noteq> (32 :: nat)\<close>
-    by (auto simp: tchar_def DIGIT_def ALPHA_def octet_code_def)
-      ((erule es_lang_ci_octet_not_whitespace; simp)+)
-  then obtain other where \<open>token_octets = [other]\<close> and not_tab: \<open>of_char other \<noteq> (9 :: nat)\<close> and not_sp: \<open>of_char other \<noteq> (32 :: nat)\<close> by blast
-  moreover have \<open>\<not> ows_octet other\<close>
-    unfolding ows_octet_def by (rule notI, elim disjE) (use not_tab not_sp in simp_all)
-  ultimately show ?thesis by blast
-qed
-
-lemma es_field_name_starts_with_token_octet:
-  assumes \<open>field_octets \<in> lang field_name\<close>
-  shows \<open>field_octets \<noteq> [] \<and> \<not> ows_octet (hd field_octets)\<close>
-proof -
-  from assms obtain pieces where pieces: \<open>set pieces \<subseteq> lang tchar\<close> \<open>1 \<le> length pieces\<close> \<open>field_octets = concat pieces\<close>
-    by (auto simp: field_name_def token_def Plus1_def)
-  then obtain first_piece others where \<open>pieces = first_piece # others\<close> by (cases pieces) auto
-  with pieces es_tchar_is_not_whitespace[of first_piece]
-  show ?thesis by auto
-qed
-
-lemma es_rtrim_ows_prefix: \<open>\<exists>suffix. word = rtrim_ows word @ suffix\<close>
-  unfolding rtrim_ows_def
-  by (rule exI[of _ \<open>rev (takeWhile ows_octet (rev word))\<close>])
-    (metis rev_append rev_rev_ident takeWhile_dropWhile_id)
-
-lemma es_ws_before_colon_is_bad_header_line:
-  assumes \<open>ws_before_colon header_line\<close>
-  shows \<open>es_bad_header_line (map netty_byte_of_octet header_line)\<close>
-proof -
-  let ?name = \<open>takeWhile (\<lambda>c. c \<noteq> colon_octet) header_line\<close>
-  let ?tail = \<open>dropWhile (\<lambda>c. c \<noteq> colon_octet) header_line\<close>
-  from assms have colon: \<open>colon_octet \<in> set header_line\<close> and name: \<open>?name \<noteq> []\<close> and trailing: \<open>ows_octet (last ?name)\<close>
-    and field: \<open>rtrim_ows ?name \<in> lang field_name\<close> by (simp_all add: ws_before_colon_def Let_def)
-  have tail_nonempty: \<open>?tail \<noteq> []\<close> using colon by (simp add: dropWhile_eq_Nil_conv)
-  then obtain after where tail: \<open>?tail = colon_octet # after\<close>
-  proof -
-    have \<open>\<not> (hd ?tail \<noteq> colon_octet)\<close> using tail_nonempty by (rule hd_dropWhile)
-    then show ?thesis using tail_nonempty that by (cases ?tail) auto
-  qed
-  have split: \<open>header_line = ?name @ colon_octet # after\<close>
-    using takeWhile_dropWhile_id[of \<open>\<lambda>c. c \<noteq> colon_octet\<close> header_line] tail by simp
-  have no_colon: \<open>colon_octet \<notin> set ?name\<close> by (auto dest: set_takeWhileD)
-  obtain suffix where prefix: \<open>?name = rtrim_ows ?name @ suffix\<close> using es_rtrim_ows_prefix by blast
-  from es_field_name_starts_with_token_octet[OF field]
-  have trimmed: \<open>rtrim_ows ?name \<noteq> []\<close> and first: \<open>\<not> ows_octet (hd (rtrim_ows ?name))\<close> by simp_all
-  have first_of_name: \<open>hd ?name = hd (rtrim_ows ?name)\<close>
-    using prefix trimmed by (cases \<open>rtrim_ows ?name\<close>) auto
-  have whitespace_in_name: \<open>sp_octet \<in> set ?name \<or> htab_octet \<in> set ?name\<close>
-    using trailing name by (auto simp: ows_octet_def dest: last_in_set)
-  have first_of_line: \<open>hd header_line = hd ?name\<close> using split name by (metis hd_append2)
-  have bytes: \<open>map netty_byte_of_octet header_line = map netty_byte_of_octet ?name @ 58 # map netty_byte_of_octet after\<close>
-    using split by (metis list.simps(9) map_append es_netty_byte_colon)
-  have not_continuation: \<open>\<not> netty_is_continuation_line True (hd (map netty_byte_of_octet header_line))\<close>
-  proof -
-    have \<open>hd (map netty_byte_of_octet header_line) = netty_byte_of_octet (hd header_line)\<close>
-      using colon by (intro hd_map) auto
-    moreover have \<open>hd header_line \<noteq> sp_octet\<close> \<open>hd header_line \<noteq> htab_octet\<close>
-      using first first_of_name first_of_line by (auto simp: ows_octet_def)
-    ultimately show ?thesis by (simp add: netty_is_continuation_line_def es_netty_byte_sp es_netty_byte_htab)
-  qed
-  show ?thesis
-    unfolding es_bad_header_line_def
-    using bytes no_colon not_continuation whitespace_in_name
-    by (intro exI[of _ \<open>map netty_byte_of_octet ?name\<close>] exI[of _ \<open>map netty_byte_of_octet after\<close>])
-      (auto simp: es_netty_byte_colon es_netty_byte_sp es_netty_byte_htab)
-qed
-
-section \<open>6. Assembly: from a clean head with a bad header line to the first emitted object\<close>
+section \<open>5. Configuration conditions\<close>
 
 text \<open>
-  The pieces of Sections 1 to 5 are put together along @{verbatim \<open>ByteToMessageDecoder.channelRead\<close>}: the bytes are appended to the (empty) cumulation,
-  @{const netty_call_decode} runs @{const netty_decode} once (the stage of Section 4 empties the buffer), and the loop ends on the empty buffer.
-  \<^item> @{text es_bridge_scope}: the configuration conditions that the lemmas of Sections 3 and 4 need (strict line parsing, a positive maximum initial line, the AF-06 fix).
-  \<^item> The scope of the stream is a \<^emph>\<open>clean head\<close> (@{const es_clean_head}): no leading CR or LF, no bare LF, no empty header line, and at least one header line.
+  @{text es_bridge_scope}: the configuration conditions that the lemmas of the head phase need (strict line parsing, a positive maximum initial line, the AF-06 fix).
 \<close>
 
 definition es_bridge_scope :: \<open>es_machine_config \<Rightarrow> bool\<close> where
@@ -777,119 +567,5 @@ definition es_bridge_scope :: \<open>es_machine_config \<Rightarrow> bool\<close
 lemma es_bridge_scope_assumed_fixes: \<open>es_bridge_scope es_machine_assumed_fixes\<close>
   by (simp add: es_bridge_scope_def es_machine_assumed_fixes_def netty_elasticsearch_decoder_config_def netty_default_decoder_config_def
       netty_variant_assumed_fixes_def)
-
-lemma es_call_decode_of_failed_head:
-  assumes \<open>netty_ds_buffer st \<noteq> []\<close> \<open>es_failed_head_emitted (netty_decode variant config st)\<close>
-  shows \<open>\<exists>obj. snd (netty_call_decode variant config st) = [obj] \<and> es_object_answerable_failed_head obj\<close>
-proof -
-  obtain st1 out where decoded: \<open>netty_decode variant config st = (st1, out)\<close> by (cases \<open>netty_decode variant config st\<close>)
-  with assms(2) obtain request exception where out: \<open>out = [Netty_http_request_object request]\<close> and failure: \<open>netty_req_result request = Netty_decoder_failure exception\<close>
-    and version: \<open>es_answerable_version (netty_req_line request)\<close> and emptied: \<open>netty_ds_buffer st1 = []\<close>
-    by (auto simp: es_failed_head_emitted_def)
-  obtain n where length: \<open>length (netty_ds_buffer st) = Suc n\<close> using assms(1) by (cases \<open>netty_ds_buffer st\<close>) auto
-  have \<open>snd (netty_call_decode variant config st) = out\<close>
-    using length decoded emptied assms(1) by (simp add: netty_call_decode_def)
-  moreover have \<open>es_object_answerable_failed_head (Netty_http_request_object request)\<close>
-    using failure version by (simp add: es_object_answerable_failed_head_def es_is_failed_head_def es_answerable_version_def)
-  ultimately show ?thesis using out by simp
-qed
-
-lemma es_bytes_of_clean_head:
-  assumes \<open>es_clean_head raw first_line header_block tail\<close>
-  shows \<open>netty_bytes_of_string raw =
-    netty_bytes_of_string first_line @ 13 # 10 # (es_encode_header_lines (map netty_bytes_of_string header_block) @ 13 # 10 # netty_bytes_of_string tail)\<close>
-proof -
-  have append: \<open>netty_bytes_of_string (xs @ ys) = netty_bytes_of_string xs @ netty_bytes_of_string ys\<close> for xs ys
-    by (simp add: netty_bytes_of_string_def)
-  have cons: \<open>netty_bytes_of_string (octet # xs) = netty_byte_of_octet octet # netty_bytes_of_string xs\<close> for octet xs
-    by (simp add: netty_bytes_of_string_def)
-  from assms have \<open>raw = first_line @ [cr_octet, lf_octet] @ es_encode_octet_lines header_block @ [cr_octet, lf_octet] @ tail\<close>
-    by (simp add: es_clean_head_def)
-  then show ?thesis by (simp add: append cons es_netty_byte_of_crlf es_bytes_of_encode_octet_lines)
-qed
-
-theorem es_decoder_reads_first_head_of_clean_bad_head:
-  assumes \<open>es_bridge_scope config\<close> \<open>es_clean_head raw first_line header_block tail\<close>
-    \<open>\<exists>header_line \<in> set header_block. es_bad_header_line (netty_bytes_of_string header_line)\<close>
-  shows \<open>\<exists>obj. snd (es_decoder_reads config [raw]) = [obj] \<and> es_object_answerable_failed_head obj\<close>
-proof -
-  let ?initial = \<open>netty_initial_decoder_state (es_mc_decoder_config config)\<close>
-  let ?st = \<open>?initial\<lparr> netty_ds_buffer := netty_ds_buffer ?initial @ netty_bytes_of_string raw \<rparr>\<close>
-  from assms(2) have clean: \<open>raw = first_line @ crlf_octets @ es_encode_octet_lines header_block @ crlf_octets @ tail\<close>
-    \<open>first_line \<noteq> []\<close> \<open>hd first_line \<noteq> cr_octet\<close> \<open>hd first_line \<noteq> lf_octet\<close> \<open>lf_octet \<notin> set first_line\<close> \<open>header_block \<noteq> []\<close>
-    \<open>\<forall>header_line \<in> set header_block. header_line \<noteq> [] \<and> lf_octet \<notin> set header_line\<close> by (simp_all add: es_clean_head_def)
-  from assms(1) have strict: \<open>netty_default_strict_crlf_check (es_mc_decoder_config config) = Some Invalid_line_separator_exception\<close>
-    and fixed: \<open>netty_fix_http_version (es_mc_decoder_variant config)\<close> and positive: \<open>0 < netty_config_max_initial_line_length (es_mc_decoder_config config)\<close>
-    by (simp_all add: es_bridge_scope_def netty_default_strict_crlf_check_def)
-  have first_ne: \<open>netty_bytes_of_string first_line \<noteq> []\<close> using clean(2) by (simp add: netty_bytes_of_string_def)
-  have \<open>es_failed_head_emitted (netty_decode (es_mc_decoder_variant config) (es_mc_decoder_config config) ?st)\<close>
-    apply (rule es_decode_of_clean_head[where line = \<open>netty_bytes_of_string first_line\<close> and header_block = \<open>map netty_bytes_of_string header_block\<close>
-          and tail = \<open>netty_bytes_of_string tail\<close> and strict_exception = Invalid_line_separator_exception])
-    subgoal by (simp add: netty_initial_decoder_state_def)
-    subgoal by (simp add: netty_initial_decoder_state_def)
-    subgoal using es_bytes_of_clean_head[OF assms(2)] by (simp add: netty_initial_decoder_state_def)
-    subgoal by (rule first_ne)
-    subgoal using clean(2,3) by (simp add: netty_bytes_of_string_def hd_map es_netty_byte_cr)
-    subgoal using clean(2,4) by (simp add: netty_bytes_of_string_def hd_map es_netty_byte_lf)
-    subgoal using clean(5) by (auto simp: netty_bytes_of_string_def es_netty_byte_lf)
-    subgoal using positive by (simp add: netty_initial_decoder_state_def)
-    subgoal by (rule strict)
-    subgoal by (rule fixed)
-    subgoal using clean(7) by (auto simp: netty_bytes_of_string_def es_netty_byte_lf)
-    subgoal using clean(6) by simp
-    subgoal using assms(3) by auto
-    done
-  moreover have \<open>netty_ds_buffer ?st \<noteq> []\<close> using first_ne es_bytes_of_clean_head[OF assms(2)] by (simp add: netty_initial_decoder_state_def)
-  ultimately show ?thesis
-    using es_call_decode_of_failed_head[of ?st \<open>es_mc_decoder_variant config\<close> \<open>es_mc_decoder_config config\<close>]
-    by (simp add: es_decoder_reads_def netty_channel_read_def split: prod.splits)
-qed
-
-section \<open>7. Row R9112-5.1-01 (whitespace before the colon) from the stream to 400 and close\<close>
-
-text \<open>
-  The first row proved end to end, within the scope of Section 6. The hypotheses that remain are listed in the theorem; the two limit-related ones are the
-  open exceptions of @{text es_c1_row_exceptions}:
-  \<^item> @{text \<open>lenient cfg = no_leniency\<close>}: the requirement table is read without leniency (@{const no_leniency}), the strict-parser policy;
-  \<^item> @{const es_limits_hypothesis} and @{const es_no_leading_empty_content}: the transfer from the whole buffer to every cutting into reads;
-  \<^item> the stream is a clean head (@{const es_clean_head}).
-\<close>
-
-lemma es_fires_ws_before_colon_row:
-  assumes \<open>lenient cfg = no_leniency\<close> \<open>es_clean_head raw first_line header_block tail\<close> \<open>\<exists>header_line \<in> set header_block. ws_before_colon header_line\<close>
-  shows \<open>fires cfg raw (Lexical pred_R9112_5_1_01)\<close>
-  using assms(3) es_head_lines_of_clean_head[OF assms(2)]
-  by (auto simp: assms(1) pred_R9112_5_1_01_def)
-
-theorem es_decoder_fails_first_head_of_ws_before_colon:
-  assumes \<open>es_bridge_scope config\<close> \<open>es_clean_head raw first_line header_block tail\<close> \<open>\<exists>header_line \<in> set header_block. ws_before_colon header_line\<close>
-    \<open>es_limits_hypothesis config raw\<close> \<open>es_no_leading_empty_content config raw\<close>
-  shows \<open>es_decoder_fails_first_head config raw\<close>
-proof -
-  from assms(3) have bad: \<open>\<exists>header_line \<in> set header_block. es_bad_header_line (netty_bytes_of_string header_line)\<close>
-    using es_ws_before_colon_is_bad_header_line by (auto simp: netty_bytes_of_string_def)
-  from es_decoder_reads_first_head_of_clean_bad_head[OF assms(1,2) bad]
-  obtain request_object where
-    \<open>snd (es_decoder_reads config [raw]) = [request_object]\<close> \<open>es_object_answerable_failed_head request_object\<close> by blast
-  moreover have \<open>raw \<noteq> []\<close> using assms(2) by (auto simp: es_clean_head_def)
-  ultimately show ?thesis
-    using es_decoder_fails_first_head_of_whole_buffer[OF assms(4,5), where request_object = request_object and rest = \<open>[]\<close>] by blast
-qed
-
-theorem es_c1_trace_of_ws_before_colon_row:
-  assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_5_1_01\<close> \<open>rq_close rq_R9112_5_1_01 \<in> closing_origins\<close>
-    \<open>es_clean_head (received_bytes trace) first_line header_block tail\<close> \<open>\<exists>header_line \<in> set header_block. ws_before_colon header_line\<close>
-    \<open>es_limits_hypothesis config (received_bytes trace)\<close> \<open>es_no_leading_empty_content config (received_bytes trace)\<close>
-  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
-proof (rule es_c1_trace_of_violated_row[OF assms(1,2)])
-  show \<open>es_row_prescribes_rejection closing_origins cfg sel (received_bytes trace)\<close>
-    unfolding es_row_prescribes_rejection_def
-    by (rule exI[of _ rq_R9112_5_1_01], rule exI[of _ \<open>Lexical pred_R9112_5_1_01\<close>],
-        intro conjI space_before_colon_row_in_table assms(5) es_fires_ws_before_colon_row[OF assms(4,7,8)] assms(6))
-      (simp add: rq_R9112_5_1_01_def mkreq_def requirement_template_def)
-  show \<open>es_decoder_fails_first_head config (received_bytes trace)\<close>
-    by (rule es_decoder_fails_first_head_of_ws_before_colon[OF assms(3,7,8,9,10)])
-qed
 
 end

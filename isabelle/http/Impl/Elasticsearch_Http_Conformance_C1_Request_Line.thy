@@ -5,17 +5,14 @@ begin
 section \<open>Overview\<close>
 
 text \<open>
-  The request-line rows of claim C1, proved from the stream to the trace for every cutting into reads, in the scope of a \<^emph>\<open>clean head\<close> (@{const es_clean_head}) whose request line is made of
-  \<^emph>\<open>visible words\<close>: the line is @{text \<open>w0 SP w1 SP w2\<close>} (or @{text \<open>w0 SP w1\<close>} for the HTTP/0.9 row) and every word is a non-empty run of visible ASCII octets (0x21 to 0x7E, @{text es_visible_octet}).
-  Inside this scope Netty's three-way split of the line (@{const netty_split_initial_line}) is regular, so the only way the decoder can accept the line is that each word passes its own check
-  (method token, request-target, HTTP-version); a defective line that is outside the scope (control characters, other whitespace, several separators) is not covered here.
+  Facts about the request-line stage that the agreement theories (@{text Elasticsearch_Http_Request_Line_Agreement}, @{text Elasticsearch_Http_Line_Terminator_Agreement}) use: the split of a line of
+  \<^emph>\<open>visible words\<close> (non-empty runs of visible ASCII octets, 0x21 to 0x7E, @{text es_visible_octet}) by Netty's index arithmetic (@{const netty_split_initial_line}), and what the decoder accepts.
 
-  \<^bold>\<open>Layers.\<close>
   \<^enum> Section 1: the split of a line of visible words, at the level of Netty's index arithmetic.
   \<^enum> Section 2: what the decoder accepts: if @{const netty_request_decoder_create_message} returns, then the method is a token, the request-target matches the grammar (AF-03) and the version is
-    HTTP/1.0 or HTTP/1.1 (AF-06). Hence a visible-word line that is not in @{const request_line}, or that has no version, is a @{const es_bad_request_line}.
-  \<^enum> Section 3: the requirement rows fire on such a stream: R9112-2.2-10 (the grammar, with Netty's leniency) and R9112-C.1-01 (the HTTP/0.9 line).
-  \<^enum> Section 4: the trace theorems for all segmentations: one generic statement and its instances for the method token, the request-target and the HTTP-version, and for HTTP/0.9.
+    HTTP/1.0 or HTTP/1.1 (AF-06).
+  \<^enum> Section 3: a visible-word line with a word outside its nonterminal is an @{const es_bad_request_line}; method and request-target are visible words.
+  \<^enum> Section 4: the assumed-fixes machine fixes the request target (AF-03).
 \<close>
 
 section \<open>1. The split of a line of visible words\<close>
@@ -353,7 +350,7 @@ proof -
   show \<open>w1 \<in> lang request_target\<close> using t by (auto simp: netty_check_request_target_assumed_fix_af_03_def netty_octets_match_iff split: if_splits)
 qed
 
-section \<open>3. A bad word makes the line bad, and the grammar row fires\<close>
+section \<open>3. A bad word makes the line bad\<close>
 
 text \<open>
   The words of a request line of visible words are exactly what the split returns (Section 1). If one of them is outside its nonterminal the decoder throws on the line (Section 2).
@@ -383,7 +380,7 @@ proof -
   with split show ?thesis by (auto simp: es_bad_request_line_def)
 qed
 
-subsection \<open>The grammar row fires\<close>
+subsection \<open>Facts about the words of the grammar\<close>
 
 lemma es_octets_not_sp_method: \<open>octets_satisfy (\<lambda>c. c \<noteq> sp_octet) method\<close>
   unfolding method_def by eval
@@ -396,28 +393,6 @@ lemma es_sp_not_in_method: \<open>m \<in> lang method \<Longrightarrow> sp_octet
 
 lemma es_sp_not_in_version: \<open>v \<in> lang HTTP_version \<Longrightarrow> sp_octet \<notin> set v\<close>
   using octets_satisfy_lang[OF es_octets_not_sp_version] by auto
-
-lemma es_words_aux_word_then_sp:
-  assumes \<open>\<forall>c \<in> set w. \<not> is_ws_sep c\<close>
-  shows \<open>words_aux cur (w @ sp_octet # r) = (if cur = [] \<and> w = [] then words_aux [] r else rev (rev w @ cur) # words_aux [] r)\<close>
-  using assms by (induction w arbitrary: cur) (simp_all add: is_ws_sep_def ows_octet_def)
-
-lemma es_words_aux_last_word:
-  assumes \<open>\<forall>c \<in> set w. \<not> is_ws_sep c\<close>
-  shows \<open>words_aux cur w = (if cur = [] \<and> w = [] then [] else [rev (rev w @ cur)])\<close>
-  using assms by (induction w arbitrary: cur) simp_all
-
-lemma es_visible_word_not_ws_sep: \<open>es_visible_word w \<Longrightarrow> \<forall>c \<in> set w. \<not> is_ws_sep c\<close>
-proof -
-  have \<open>\<forall>c::octet. es_visible_octet c \<longrightarrow> \<not> is_ws_sep c\<close> by eval
-  then show \<open>es_visible_word w \<Longrightarrow> ?thesis\<close> by (auto simp: es_visible_word_def)
-qed
-
-lemma es_visible_word_not_repaired: \<open>es_visible_word w \<Longrightarrow> \<forall>c \<in> set w. c \<noteq> cr_octet \<and> c \<noteq> nul_octet\<close>
-proof -
-  have \<open>\<forall>c::octet. es_visible_octet c \<longrightarrow> c \<noteq> cr_octet \<and> c \<noteq> nul_octet\<close> by eval
-  then show \<open>es_visible_word w \<Longrightarrow> ?thesis\<close> by (auto simp: es_visible_word_def)
-qed
 
 lemma es_visible_word_no_sp: \<open>es_visible_word w \<Longrightarrow> sp_octet \<notin> set w\<close>
 proof -
@@ -437,61 +412,7 @@ next
   then show ?case by (cases z) auto
 qed
 
-text \<open>
-  Without leniency the normalisation is the identity (@{thm normalise_no_leniency}), so the stream is already the request line, CRLF and the rest.
-\<close>
-
-lemma es_normalise_of_visible_request_line:
-  assumes \<open>es_clean_head raw (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close>
-  shows \<open>\<exists>rest. normalise no_leniency raw = (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) @ crlf_octets @ rest\<close>
-  using assms(1) by (auto simp: normalise_no_leniency es_clean_head_def)
-
-theorem es_fires_grammar_row_of_bad_visible_line:
-  assumes \<open>lenient cfg = no_leniency\<close> \<open>es_clean_head raw (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close>
-    \<open>\<not> es_words_in_grammar w0 w1 w2\<close>
-  shows \<open>fires cfg raw Grammar\<close>
-proof -
-  from es_normalise_of_visible_request_line[OF assms(2,3)]
-  obtain rest where norm: \<open>normalise no_leniency raw = (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) @ crlf_octets @ rest\<close> ..
-  from assms(3) have v: \<open>es_visible_word w0\<close> \<open>es_visible_word w1\<close> \<open>es_visible_word w2\<close> by (simp_all add: es_visible_request_line_def)
-  have \<open>normalise no_leniency raw \<in> lang HTTP_message_request \<Longrightarrow> False\<close>
-  proof -
-    assume \<open>normalise no_leniency raw \<in> lang HTTP_message_request\<close>
-    from parses_request_complete[OF this] obtain req where \<open>parses_request (normalise no_leniency raw) req\<close> ..
-    then obtain lines where m: \<open>req_method req \<in> lang method\<close> and t: \<open>req_target req \<in> lang request_target\<close> and ver: \<open>req_version req \<in> lang HTTP_version\<close>
-      and eq: \<open>normalise no_leniency raw = req_method req @ [sp_octet] @ req_target req @ [sp_octet] @ req_version req @ crlf_octets @
-        concat (map (\<lambda>line. line @ crlf_octets) lines) @ crlf_octets @ req_body req\<close>
-      unfolding parses_request_def by blast
-    have nolf_req: \<open>lf_octet \<notin> set (req_method req @ [sp_octet] @ req_target req @ [sp_octet] @ req_version req @ [cr_octet])\<close>
-      using request_line_contains_no_lf[OF m t ver] by simp
-    have nolf_line: \<open>lf_octet \<notin> set ((w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) @ [cr_octet])\<close>
-      using assms(2) by (auto simp: es_clean_head_def)
-    have \<open>(req_method req @ [sp_octet] @ req_target req @ [sp_octet] @ req_version req @ [cr_octet]) @ [lf_octet] @
-        (concat (map (\<lambda>line. line @ crlf_octets) lines) @ crlf_octets @ req_body req) =
-        ((w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) @ [cr_octet]) @ [lf_octet] @ rest\<close>
-      using eq norm by simp
-    from first_lf_unique[OF nolf_req nolf_line this]
-    have \<open>req_method req @ sp_octet # req_target req @ sp_octet # req_version req = w0 @ sp_octet # w1 @ sp_octet # w2\<close> by simp
-    from es_split_at_first_sp[OF es_sp_not_in_method[OF m] es_visible_word_no_sp[OF v(1)] this]
-    have mw: \<open>req_method req = w0\<close> and rest_eq: \<open>req_target req @ sp_octet # req_version req = w1 @ sp_octet # w2\<close> by simp_all
-    have rev_eq: \<open>rev (req_version req) @ sp_octet # rev (req_target req) = rev w2 @ sp_octet # rev w1\<close> using arg_cong[where f = rev, OF rest_eq] by simp
-    have nsp: \<open>sp_octet \<notin> set (rev (req_version req))\<close> \<open>sp_octet \<notin> set (rev w2)\<close> using es_sp_not_in_version[OF ver] es_visible_word_no_sp[OF v(3)] by simp_all
-    from es_split_at_first_sp[OF nsp rev_eq] have vw: \<open>req_version req = w2\<close> and tw: \<open>req_target req = w1\<close> by simp_all
-    from m t ver mw tw vw assms(4) show False by (simp add: es_words_in_grammar_def)
-  qed
-  then show ?thesis using assms(1) by (auto simp: fires.simps)
-qed
-
-subsection \<open>The HTTP/0.9 row fires\<close>
-
-text \<open>
-  Row R9112-C.1-01 (@{const pred_R9112_C_1_01}): the first line is @{text \<open>method SP request-target\<close>}. It is a lexical check on the head lines, which in a clean head are the first line and the header block.
-\<close>
-
-lemma es_fires_http_09_row:
-  assumes \<open>lenient cfg = no_leniency\<close> \<open>es_clean_head raw first_line header_block tail\<close> \<open>first_line \<in> lang request_line_09\<close>
-  shows \<open>fires cfg raw (Lexical pred_R9112_C_1_01)\<close>
-  using es_head_lines_of_clean_head[OF assms(2)] assms(1,3) by (simp add: fires.simps pred_R9112_C_1_01_def)
+subsection \<open>Method and request-target are visible words\<close>
 
 lemma es_method_octets_visible: \<open>octets_satisfy es_visible_octet method\<close>
   unfolding method_def token_def tchar_def by (simp add: es_visible_octet_def) eval
@@ -511,125 +432,17 @@ lemma es_method_and_target_visible:
   using octets_satisfy_lang[OF es_method_octets_visible assms(1)] octets_satisfy_lang[OF es_request_target_octets_visible assms(2)] assms(3,4)
   by (auto simp: es_visible_word_def)
 
-lemma es_http_09_line_is_bad:
-  assumes \<open>es_visible_word w0\<close> \<open>es_visible_word w1\<close> \<open>netty_fix_http_version variant\<close>
-  shows \<open>es_bad_request_line variant (netty_bytes_of_string (w0 @ [sp_octet] @ w1))\<close>
-proof -
-  have split: \<open>netty_split_initial_line netty_is_decoding_request (netty_bytes_of_string (w0 @ [sp_octet] @ w1)) = Netty_returns (w0, w1, [])\<close>
-    using es_split_two_visible_words[OF assms(1,2)] by (simp add: netty_is_decoding_request_def)
-  have \<open>\<exists>exception. netty_request_decoder_create_message variant (w0, w1, []) = Netty_throws exception\<close>
-    using assms(3)
-    by (simp add: netty_request_decoder_create_message_def netty_create_message_def netty_http_version_value_of_def
-        netty_http_version_value_of_assumed_fix_af_06_def netty_bind_def)
-  with split show ?thesis by (auto simp: es_bad_request_line_def)
-qed
-
-section \<open>4. Trace theorems for all segmentations\<close>
+section \<open>4. The assumed-fixes machine\<close>
 
 text \<open>
-  Each theorem has the shape of @{thm es_c1_trace_of_ws_before_colon_row_for_all_segmentations}: any execution of the machine whose received bytes form a clean head with a defective request line is rejected
-  with the status and close of the row that the line violates. The extra scope hypothesis @{text \<open>netty_fix_request_target\<close>} (AF-03) is needed because without the fix the decoder accepts targets
-  outside the grammar (see the exception entry for the request target); it is part of the assumed-fixes decoder variant.
+  The configuration hypotheses of the request-target row (AF-03) hold for @{const es_machine_assumed_fixes}.
+  The trace theorems of the request-line rows are in @{text Elasticsearch_Http_Conformance_C1_Rows}, as corollaries of the characterisation.
 \<close>
 
 lemma grammar_row_in_table: \<open>(rq_R9112_2_2_10, Grammar) \<in> set requirement_table\<close>
   by (simp add: requirement_table_def)
 
-lemma http_09_row_in_table: \<open>(rq_R9112_C_1_01, Lexical pred_R9112_C_1_01) \<in> set requirement_table\<close>
-  by (simp add: requirement_table_def)
-
-theorem es_c1_trace_of_bad_visible_request_line_for_all_segmentations:
-  assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>netty_fix_request_target (es_mc_decoder_variant config)\<close> \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_2_2_10\<close> \<open>rq_close rq_R9112_2_2_10 \<in> closing_origins\<close>
-    \<open>es_clean_head (received_bytes trace) (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close>
-    \<open>\<not> es_words_in_grammar w0 w1 w2\<close>
-  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
-proof (rule es_c1_trace_of_violated_row[OF assms(1,2)])
-  show \<open>es_row_prescribes_rejection closing_origins cfg sel (received_bytes trace)\<close>
-    unfolding es_row_prescribes_rejection_def
-    by (rule exI[of _ rq_R9112_2_2_10], rule exI[of _ Grammar],
-        intro conjI grammar_row_in_table assms(6) es_fires_grammar_row_of_bad_visible_line[OF assms(5,8,9,10)] assms(7))
-      (simp add: rq_R9112_2_2_10_def mkreq_def requirement_template_def)
-  from assms(3) have fixed: \<open>netty_fix_http_version (es_mc_decoder_variant config)\<close> by (simp add: es_bridge_scope_def)
-  from es_bad_request_line_of_word_outside_grammar[OF assms(9) fixed assms(4) assms(10)]
-  have \<open>es_head_defect (es_mc_decoder_variant config) (netty_bytes_of_string (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2)) (map netty_bytes_of_string header_block)\<close>
-    by (simp add: es_head_defect_def)
-  then show \<open>es_decoder_fails_first_head config (received_bytes trace)\<close>
-    by (rule es_decoder_fails_first_head_of_clean_defective_head[OF assms(3,8)])
-qed
-
-corollary es_c1_trace_of_bad_method_row_for_all_segmentations:
-  assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>netty_fix_request_target (es_mc_decoder_variant config)\<close> \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_2_2_10\<close> \<open>rq_close rq_R9112_2_2_10 \<in> closing_origins\<close>
-    \<open>es_clean_head (received_bytes trace) (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close> \<open>w0 \<notin> lang method\<close>
-  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
-  using assms by (intro es_c1_trace_of_bad_visible_request_line_for_all_segmentations) (auto simp: es_words_in_grammar_def)
-
-corollary es_c1_trace_of_bad_request_target_row_for_all_segmentations:
-  assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>netty_fix_request_target (es_mc_decoder_variant config)\<close> \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_2_2_10\<close> \<open>rq_close rq_R9112_2_2_10 \<in> closing_origins\<close>
-    \<open>es_clean_head (received_bytes trace) (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close> \<open>w1 \<notin> lang request_target\<close>
-  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
-  using assms by (intro es_c1_trace_of_bad_visible_request_line_for_all_segmentations) (auto simp: es_words_in_grammar_def)
-
-corollary es_c1_trace_of_bad_http_version_row_for_all_segmentations:
-  assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>netty_fix_request_target (es_mc_decoder_variant config)\<close> \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_2_2_10\<close> \<open>rq_close rq_R9112_2_2_10 \<in> closing_origins\<close>
-    \<open>es_clean_head (received_bytes trace) (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close> \<open>w2 \<notin> lang HTTP_version\<close>
-  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
-  using assms by (intro es_c1_trace_of_bad_visible_request_line_for_all_segmentations) (auto simp: es_words_in_grammar_def)
-
-theorem es_c1_trace_of_http_09_row_for_all_segmentations:
-  assumes \<open>es_machine_execution config state trace\<close> \<open>es_mc_pipeline_variant config = es_variant_assumed_fixes\<close> \<open>es_bridge_scope config\<close>
-    \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_C_1_01\<close> \<open>rq_close rq_R9112_C_1_01 \<in> closing_origins\<close>
-    \<open>es_clean_head (received_bytes trace) first_line header_block tail\<close> \<open>first_line \<in> lang request_line_09\<close> \<open>first_line \<noteq> []\<close>
-  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
-proof -
-  from assms(8) obtain m t where mt: \<open>first_line = m @ [sp_octet] @ t\<close> \<open>m \<in> lang method\<close> \<open>t \<in> lang request_target\<close>
-    unfolding request_line_09_def by (auto simp: SP_def lang_Octet)
-  have ne: \<open>m \<noteq> []\<close> \<open>t \<noteq> []\<close> using mt(2,3) es_method_nonempty es_request_target_nonempty by auto
-  from es_method_and_target_visible[OF mt(2,3) ne]
-  have v: \<open>es_visible_word m\<close> \<open>es_visible_word t\<close> .
-  show ?thesis
-  proof (rule es_c1_trace_of_violated_row[OF assms(1,2)])
-    show \<open>es_row_prescribes_rejection closing_origins cfg sel (received_bytes trace)\<close>
-      unfolding es_row_prescribes_rejection_def
-      by (rule exI[of _ rq_R9112_C_1_01], rule exI[of _ \<open>Lexical pred_R9112_C_1_01\<close>],
-          intro conjI http_09_row_in_table assms(5) es_fires_http_09_row[OF assms(4,7,8)] assms(6))
-        (simp add: rq_R9112_C_1_01_def mkreq_def requirement_template_def)
-    from assms(3) have fixed: \<open>netty_fix_http_version (es_mc_decoder_variant config)\<close> by (simp add: es_bridge_scope_def)
-    from es_http_09_line_is_bad[OF v fixed] mt(1)
-    have \<open>es_head_defect (es_mc_decoder_variant config) (netty_bytes_of_string first_line) (map netty_bytes_of_string header_block)\<close>
-      by (simp add: es_head_defect_def)
-    then show \<open>es_decoder_fails_first_head config (received_bytes trace)\<close>
-      by (rule es_decoder_fails_first_head_of_clean_defective_head[OF assms(3,7)])
-  qed
-qed
-
-section \<open>5. The assumed-fixes machine\<close>
-
-text \<open>
-  The scope hypotheses of Section 4 that concern the configuration all hold for @{const es_machine_assumed_fixes}, so the theorems specialise to it without them.
-\<close>
-
 lemma es_machine_assumed_fixes_fixes_request_target: \<open>netty_fix_request_target (es_mc_decoder_variant es_machine_assumed_fixes)\<close>
   by (simp add: es_machine_assumed_fixes_def netty_variant_assumed_fixes_def)
-
-theorem es_c1_trace_of_bad_visible_request_line_assumed_fixes:
-  assumes \<open>es_machine_execution es_machine_assumed_fixes state trace\<close> \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_2_2_10\<close> \<open>rq_close rq_R9112_2_2_10 \<in> closing_origins\<close>
-    \<open>es_clean_head (received_bytes trace) (w0 @ [sp_octet] @ w1 @ [sp_octet] @ w2) header_block tail\<close> \<open>es_visible_request_line w0 w1 w2\<close>
-    \<open>\<not> es_words_in_grammar w0 w1 w2\<close>
-  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
-  using assms es_machine_assumed_fixes_fixes_request_target
-  by (intro es_c1_trace_of_bad_visible_request_line_for_all_segmentations[where config = es_machine_assumed_fixes])
-    (simp_all add: es_machine_assumed_fixes_def es_bridge_scope_assumed_fixes[unfolded es_machine_assumed_fixes_def])
-
-theorem es_c1_trace_of_http_09_row_assumed_fixes:
-  assumes \<open>es_machine_execution es_machine_assumed_fixes state trace\<close> \<open>lenient cfg = no_leniency\<close> \<open>sel rq_R9112_C_1_01\<close> \<open>rq_close rq_R9112_C_1_01 \<in> closing_origins\<close>
-    \<open>es_clean_head (received_bytes trace) first_line header_block tail\<close> \<open>first_line \<in> lang request_line_09\<close> \<open>first_line \<noteq> []\<close>
-  shows \<open>malformed_input_rejected closing_origins cfg sel trace\<close>
-  using assms
-  by (intro es_c1_trace_of_http_09_row_for_all_segmentations[where config = es_machine_assumed_fixes])
-    (simp_all add: es_machine_assumed_fixes_def es_bridge_scope_assumed_fixes[unfolded es_machine_assumed_fixes_def])
 
 end

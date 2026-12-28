@@ -21,9 +21,9 @@ ROOT = Path(__file__).resolve().parent.parent
 # Row format: (spec predicate, implementation model, proof, assumed fix, status)
 
 REQ_LINE_PROOFS = (
-    "`es_c1_trace_of_bad_visible_request_line_for_all_segmentations` and its corollaries (bad method: `es_c1_trace_of_bad_method_row_for_all_segmentations`, "
+    "`es_c1_trace_of_request_line_outside_grammar` and its corollaries in `Conformance_C1_Rows` (bad method: `es_c1_trace_of_bad_method_row_for_all_segmentations`, "
     "bad target: `es_c1_trace_of_bad_request_target_row_for_all_segmentations`, bad version: `es_c1_trace_of_bad_http_version_row_for_all_segmentations`), "
-    "`es_c1_trace_of_bad_visible_request_line_assumed_fixes`; scope: clean head, three visible words, single SP separators. "
+    "`es_c1_trace_of_bad_visible_request_line_assumed_fixes`. "
     "Characterisation (arbitrary bytes, delimited defects): `es_c1_headline_for_delimited_head_defects`, `es_decoder_fails_first_head_of_delimited_head_defect`, "
     "`es_delimited_head_defect_stream_malformed`, `es_hc_leading_cr_first_head` (leading CR, AF-20), AF-21 separators. "
     "Timeliness exceptions (unterminated first line, bad last header line, FIN in skip/READ_INITIAL): malformed but not answered promptly, never accepted. "
@@ -39,8 +39,8 @@ PART_A = {
                      "; header-line defects: see S9112-5.1-01, S9112-2.2-03 and R9110-5.5-04; framework `es_c1_trace_of_violated_row`, `es_c1_of_covered_streams`",
                      "AF-01, AF-03, AF-06, AF-08, AF-09", "partial"),
     "S9112-2.2-02": ("`pred_R9112_2_2_04`", "request line: `netty_split_initial_line` (CR is a separator); header: `netty_split_header`, `es_value_rejected_validator`",
-                     "strict policy: a CR in a header value: `es_c1_trace_of_cr_in_value_row_for_all_segmentations` (no_leniency); "
-                     "exception: a CR in the request line (decoder fix AF-21 with examples, trace theorem pending), a CR in a header name",
+                     "strict policy: a CR in a header value: `es_c1_trace_of_bare_cr_in_value_row_for_all_segmentations`, `es_c1_trace_of_bare_cr_in_request_line_row_for_all_segmentations` (no_leniency, AF-21); "
+                     "exception: a CR in a header name",
                      "AF-21, AF-19", "partial"),
     "S9112-2.2-03": ("`pred_R9112_2_2_09`", "`netty_split_header`, `netty_read_headers_loop`",
                      "`es_header_line_with_whitespace_name_rejected` (first-line case, decoder-loop level); exception: no trace theorem (not in `es_c1_trace_of_...` form)",
@@ -59,8 +59,8 @@ PART_A = {
     "S9112-3.2-03": ("`pred_R9112_3_2_06`", "`netty_check_host_header_assumed_fix_af_04` (switch `netty_fix_host_header`); nothing in the REST layer model",
                      "exception: not attempted (decoder check exists only as an assumed fix; rows needing AF-04)", "AF-04", "exception"),
     "S9112-5.1-01": ("`pred_R9112_5_1_01`", "`netty_split_header`, `netty_header_parser_step`, `netty_read_headers_loop`",
-                     "`es_c1_trace_of_ws_before_colon_row_for_all_segmentations` (clean-head scope, every segmentation), `es_c1_trace_of_ws_before_colon_row`; "
-                     "bridge: `es_header_line_with_whitespace_name_rejected`", "AF-01 (the close)", "proved"),
+                     "`es_c1_trace_of_ws_before_colon_row_for_all_segmentations` (delimited head, every segmentation; `es_ws_before_colon_outside_grammar`), `es_c1_trace_of_ws_before_colon_row_assumed_fixes`; "
+                     "loop level: `es_header_line_with_whitespace_name_rejected`", "AF-01 (the close)", "proved"),
     "S9112-5.2-01": ("`pred_R9112_5_2_02`", "`netty_read_headers_handle_line_checked` (AF-22 rejects continuation lines), `netty_read_headers_handle_line`",
                      "exception: strict policy, the decoder rejects obs-fold under AF-22 (`netty_fix_obs_fold`, examples in the decoder theory); "
                      "trace theorem pending (needs pending-header head invariants)", "AF-22, AF-19", "exception"),
@@ -126,8 +126,7 @@ TABLE_ONLY = {
     "R9110-9.3.6-02": ("not modelled (no CONNECT handling)", "exception: not attempted", "", "exception"),
     "R9112-3.3-01": ("none", "out of scope: MAY, not in the default selection", "AF-03", "out of scope"),
     "R9112-C.1-01": ("`netty_split_initial_line` (two words), `netty_request_decoder_create_message`, `netty_http_version_value_of_assumed_fix_af_06` (the empty version is refused)",
-                     "`es_c1_trace_of_http_09_row_for_all_segmentations`, `es_c1_trace_of_http_09_row_assumed_fixes` (via `es_http_09_line_is_bad`); the row is OUGHT, so it needs a selection that enables it; "
-                     "scope: visible words, a clean head with at least one header line", "AF-06", "proved"),
+                     "`es_c1_trace_of_http_09_row_for_all_segmentations`, `es_c1_trace_of_http_09_row_assumed_fixes` (via `es_http_09_line_outside_grammar`); the row is OUGHT, so it needs a selection that enables it", "AF-06", "proved"),
     "R9110-4.2.1-02": ("`netty_check_request_target_assumed_fix_af_03` (the decoder accepts absolute-form targets unchecked as shipped)", "exception: semantic URI check, not attempted", "AF-03", "exception"),
     "R9110-4.2.2-02": ("as R9110-4.2.1-02", "exception: semantic URI check, not attempted", "AF-03", "exception"),
     "R9110-4.2.4-02": ("as R9110-4.2.1-02", "exception: semantic URI check, not attempted", "AF-03", "exception"),
@@ -189,8 +188,8 @@ def build():
       "(a counterexample, a finding, or work not yet attempted); `contract`: assumed of the REST layer (CONTRACTS.md, `K-...`); `out of scope`: not a claim of the model (reason given; "
       "includes MAY and OUGHT rows, which are off in `enabled_default`).\n")
     w("**Conventions.** C1 theorems quantify over every cutting of the client bytes into reads and are stated for the assumed-fixes machine `es_machine_assumed_fixes` "
-      "(`es_variant_assumed_fixes`, decoder variant with all fixes), against the strict `no_leniency` and the REST contract; the scope *clean head* is `es_clean_head` "
-      "(Bridge theory). Assumed fixes are in `ASSUMED_FIXES.md`; the as-shipped behaviour is reproducible with the variant switches and demonstrated by examples.\n")
+      "(`es_variant_assumed_fixes`, decoder variant with all fixes), against the strict `no_leniency` and the REST contract; the scope is a *delimited head defect* (`es_delimited_head_defect`, Head_Characterisation; per-row corollaries in `Conformance_C1_Rows`). "
+      " Assumed fixes are in `ASSUMED_FIXES.md`; the as-shipped behaviour is reproducible with the variant switches and demonstrated by examples.\n")
     w("## Table 1. Part A: request-triggered obligations (`REQUIREMENTS_SERVER.md`)\n")
     w("| Requirement id | Level | Spec predicate | Implementation model | Proof | Assumed fix | Status |")
     w("|---|---|---|---|---|---|---|")
