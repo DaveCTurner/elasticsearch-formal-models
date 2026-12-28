@@ -766,4 +766,58 @@ proof -
   then show ?thesis using invariant by blast
 qed
 
+section \<open>7. C3 for the head phase: a proper prefix of a head gets no response\<close>
+
+text \<open>
+  \<^bold>\<open>Statement.\<close> The client has sent the reads @{text segs}, and the bytes still to come (@{text rest}, nonempty) would complete an acceptable head (the premises of
+  @{text es_c2_head_machine}). In any segmentation, the decoder emits nothing for @{text segs}: the machine's trace is only the client's reads (no response, no close), the pipeline is
+  untouched and the channel is open. This is the converse view of @{text es_ok_read_all_head_post_state}: the request is emitted only by the read that delivers the last byte of the head
+  (all later reads are empty), so a read that leaves bytes of the head outstanding cannot emit it. The syntax layer is therefore silent on a proper prefix of an acceptable head.
+
+  What it does not say: a prefix of a head that is \<^emph>\<open>not\<close> acceptable can be rejected early (that is C1, which fires as soon as the defect has arrived).
+\<close>
+
+theorem es_c3_head_prefix_machine:
+  fixes config :: es_machine_config
+  assumes \<open>netty_bytes_of_string (concat (segs @ [rest])) = line @ 13 # 10 # (es_encode_header_lines block @ 13 # 10 # [])\<close>
+    \<open>\<forall>segment \<in> set segs. segment \<noteq> []\<close> \<open>rest \<noteq> []\<close>
+    \<open>es_ok_request_line (es_mc_decoder_variant config) (netty_ds_line_parser (es_ms_decoder (es_machine_initial_state config))) line\<close>
+    \<open>\<forall>header_line \<in> set block. header_line \<noteq> [] \<and> 10 \<notin> set header_line\<close>
+    \<open>es_ok_stage_block (es_mc_decoder_variant config) (es_mc_decoder_config config) (es_ms_decoder (es_machine_initial_state config)) line block\<close>
+    \<open>netty_default_strict_crlf_check (es_mc_decoder_config config) = Some strict_exception\<close> \<open>netty_config_chunked_supported (es_mc_decoder_config config)\<close>
+  shows \<open>\<exists>decoder1. es_machine_run config (map Es_machine_client_bytes segs)
+      = Some (\<lparr> es_ms_decoder = decoder1, es_ms_pipeline = es_pipeline_initial_state \<rparr>, map Client_bytes_received segs) \<and>
+    es_ps_channel_open es_pipeline_initial_state\<close>
+proof -
+  let ?variant = \<open>es_mc_decoder_variant config\<close> and ?config = \<open>es_mc_decoder_config config\<close>
+  have initial_decoder: \<open>es_ms_decoder (es_machine_initial_state config) = netty_initial_decoder_state ?variant ?config\<close> by (simp add: es_machine_initial_state_def)
+  have initial_pipeline: \<open>es_ms_pipeline (es_machine_initial_state config) = es_pipeline_initial_state\<close> by (simp add: es_machine_initial_state_def)
+  have request_line: \<open>es_ok_request_line ?variant (netty_ds_line_parser (netty_initial_decoder_state ?variant ?config)) line\<close> using assms(4) initial_decoder by simp
+  have stage: \<open>es_ok_stage_block ?variant ?config (netty_initial_decoder_state ?variant ?config) line block\<close> using assms(6) initial_decoder by simp
+  have phase: \<open>es_ok_head_phase ?variant ?config (netty_initial_decoder_state ?variant ?config) (netty_bytes_of_string (concat (segs @ [rest]))) line block []\<close>
+    using assms(1) request_line assms(5) stage by (simp add: es_ok_head_phase_def es_ok_initial_phase_def netty_initial_decoder_state_def)
+  have no_lf: \<open>10 \<notin> set (netty_ds_buffer (netty_initial_decoder_state ?variant ?config))\<close> by (simp add: netty_initial_decoder_state_def)
+  from es_ok_read_all_head_post_state[OF phase no_lf assms(7,8)]
+  obtain before segment after read_state where
+    split: \<open>segs @ [rest] = before @ segment # after\<close> and before: \<open>netty_channel_read_all ?variant ?config before (netty_initial_decoder_state ?variant ?config) = (read_state, [])\<close>
+    and after_blank: \<open>\<forall>s \<in> set after. s = []\<close> by blast
+  have after_empty: \<open>after = []\<close>
+  proof (cases after rule: rev_cases)
+    case Nil
+    then show ?thesis .
+  next
+    case (snoc init last)
+    with split after_blank assms(3) show ?thesis by simp
+  qed
+  with split have before_segs: \<open>before = segs\<close> by simp
+  have channel_open: \<open>es_ps_channel_open (es_ms_pipeline (es_machine_initial_state config))\<close>
+    by (simp add: es_machine_initial_state_def es_pipeline_initial_state_def es_pipelining_initial_state_def)
+  have run: \<open>es_machine_run_from config (es_machine_initial_state config) [] (map Es_machine_client_bytes segs) =
+      Some ((es_machine_initial_state config)\<lparr> es_ms_decoder := read_state \<rparr>, [] @ map Client_bytes_received segs)\<close>
+    using es_machine_run_segments_without_objects[of config segs \<open>es_machine_initial_state config\<close> read_state \<open>[]\<close>] before before_segs assms(2) channel_open initial_decoder
+    by simp
+  then show ?thesis using channel_open initial_pipeline
+    by (intro exI[of _ read_state]) (simp add: es_machine_run_def es_machine_initial_state_def es_pipeline_initial_state_def es_pipelining_initial_state_def)
+qed
+
 end
