@@ -1,5 +1,5 @@
 theory Elasticsearch_Http_Body_Acceptance
-  imports Elasticsearch_Http_Connection_Machine Elasticsearch_Http_Head_Completeness
+  imports Elasticsearch_Http_Connection_Machine Elasticsearch_Http_Head_Completeness Elasticsearch_Http_Conformance_C2_Head
 begin
 
 section \<open>Overview\<close>
@@ -16,7 +16,9 @@ text \<open>
   \<^enum> Section 3, the machine: a read of a body piece is a step whose trace is the bytes received and nothing else (@{text es_machine_step_fixed_body}), for every segmentation (@{text es_machine_run_fixed_body}).
   \<^enum> Section 4: C2 for the complete body (@{text es_c2_fixed_body_complete}) and C3 for an incomplete one (@{text es_c3_fixed_body_incomplete}).
 
-  \<^bold>\<open>What is not proved.\<close> That the head leaves the decoder in @{text es_fixed_state} with the declared length (it follows from @{const netty_decode_read_header}, and is a premise here);
+  \<^enum> Section 5: the invariant is discharged from the head step (@{text es_c2_content_length_request}): the decoder step @{const netty_decode_read_header} leaves the decoder in @{text es_fixed_state} and the pipeline streaming.
+
+  \<^bold>\<open>What is not proved.\<close> That the buffer is empty after the head, and that the head-phase loop (@{text es_ok_call_decode_loop_in_head_phase}) ends in that decode step: the loop lemma does not expose the post-state (premise of @{text es_c2_content_length_request});
   what happens when more than @{text r} bytes arrive in one read (the rest is the next request, covered by the head theorem again, not composed here); the chunked body.
 \<close>
 
@@ -605,6 +607,93 @@ proof -
   obtain state1 where \<open>es_machine_run_from config state trace (map Es_machine_client_bytes reads) = Some (state1, trace @ map Client_bytes_received reads)\<close>
     \<open>es_fixed_body_invariant config state1 (r - sum_list (map length reads))\<close> by fastforce
   then show ?thesis by blast
+qed
+
+section \<open>5. Entering the body: discharging the invariant\<close>
+
+text \<open>
+  The head theorem (@{text es_head_accepted_for_all_segmentations}) says that the request is emitted. This section shows what the decoder and the pipeline look like \<^emph>\<open>after\<close>
+  that emission, for a request framed by a positive Content-Length: the decoder is in @{const Netty_read_fixed_length_content} with the declared length to come
+  (@{text es_head_completion_enters_fixed_body}), and the pipeline is streaming the request with a zero count (@{text es_pipeline_step_starts_streaming}). Together
+  they give @{text es_fixed_body_invariant} (@{text es_c2_content_length_request}).
+
+  What is still a premise: that the decoder's buffer is empty after the emission (the head ends at the end of the read; bytes after the head in the same read
+  are the next request or the body's first bytes, see the open items in the overview) and that the emission is the decoder step of
+  @{const netty_decode_read_header} for the header block of the request (the loop that leads there is @{text es_ok_call_decode_loop_in_head_phase}, which does not expose the
+  post-state).
+\<close>
+
+lemma es_head_completion_enters_fixed_body:
+  assumes \<open>netty_read_headers variant config st = (st1, Netty_headers_next Netty_read_fixed_length_content)\<close> \<open>netty_ds_content_length st1 = int r\<close> \<open>0 < r\<close>
+    \<open>es_message_ok st1\<close>
+  shows \<open>\<exists>st3 request. netty_decode_read_header variant config st = (st3, [Netty_http_request_object request]) \<and> netty_req_result request = Netty_decoder_success \<and>
+    es_fixed_state st3 r \<and> netty_ds_buffer st3 = netty_ds_buffer st1\<close>
+proof -
+  obtain m where message: \<open>netty_ds_message st1 = Some m\<close> and ok: \<open>netty_req_result m = Netty_decoder_success\<close>
+    using assms(4) by (cases \<open>netty_ds_message st1\<close>) (auto simp add: es_message_ok_def es_message_head_def)
+  show ?thesis
+    using assms(1-3) message ok
+    by (simp add: netty_decode_read_header_def Let_def netty_add_current_message_def netty_is_decoding_request_def es_fixed_state_def)
+qed
+
+lemma es_pipeline_step_starts_streaming:
+  assumes \<open>netty_req_result request = Netty_decoder_success\<close> \<open>es_transport_lets_request_through variant settings request\<close>
+    \<open>\<not> netty_is_transfer_encoding_chunked (netty_req_headers request)\<close> \<open>\<not> netty_req_full request\<close>
+  shows \<open>\<exists>state1 outputs. es_pipeline_step variant settings es_pipeline_initial_state (Es_decoder_emitted (Netty_http_request_object request)) = (state1, outputs) \<and>
+    es_body_streaming state1 \<and> es_cs_current_content_length (es_ps_content_size state1) = 0 \<and> es_outputs_to_trace outputs = []\<close>
+proof -
+  from es_pipeline_step_lets_request_through[OF assms(1,2)]
+  obtain state1 outputs where step: \<open>es_pipeline_step variant settings es_pipeline_initial_state (Es_decoder_emitted (Netty_http_request_object request)) = (state1, outputs)\<close>
+    \<open>es_outputs_to_trace outputs = []\<close> by blast
+  from assms(2) obtain content_length where
+    expect: \<open>es_content_size_expect_value variant request = None\<close>
+    and length: \<open>es_http_util_get_content_length request (- 1) = Netty_returns content_length\<close> \<open>content_length \<le> es_max_content_length settings\<close>
+    and parse: \<open>\<not> es_rest_request_parse_fails settings request\<close>
+    unfolding es_transport_lets_request_through_def by blast
+  have within_limit: \<open>\<not> es_max_content_length settings < content_length\<close> using length(2) by simp
+  have \<open>es_body_streaming state1 \<and> es_cs_current_content_length (es_ps_content_size state1) = 0\<close>
+    using step(1) assms(1,3,4) expect length(1) within_limit parse
+    by (auto simp add: Let_def es_pipeline_step_def es_pipeline_initial_state_def es_content_size_receive_def es_content_size_channel_read_def
+        es_content_size_handle_request_def es_content_size_accept_request_def es_content_size_initial_state_def
+        es_run_content_size_effects_def es_empty_chunk_receive_def es_empty_chunk_channel_read_def es_pipelining_receive_def
+        es_pipelining_channel_read_def es_pipelining_read_request_def es_pipelining_initial_state_def es_pipelining_finish_read_def
+        es_incoming_request_def es_handle_incoming_request_def es_body_streaming_def
+        es_dispatch_request_def es_transport_initial_state_def es_outputs_until_close_def es_output_to_trace_def es_outputs_to_trace_def
+        es_empty_chunk_initial_state_def es_run_pipelining_effects_def es_run_transport_effects_def es_run_transport_effect_def
+        es_run_pipelining_effect_def es_run_empty_chunk_effects_def es_content_is_last_def)
+  then show ?thesis using step by blast
+qed
+
+theorem es_c2_content_length_request:
+  fixes config :: es_machine_config
+  assumes \<open>netty_read_headers (es_mc_decoder_variant config) (es_mc_decoder_config config) st = (st1, Netty_headers_next Netty_read_fixed_length_content)\<close>
+    \<open>netty_ds_content_length st1 = int r\<close> \<open>0 < r\<close> \<open>es_message_ok st1\<close> \<open>netty_ds_buffer st1 = []\<close>
+    \<open>0 < netty_config_max_chunk_size (es_mc_decoder_config config)\<close>
+    \<open>\<And>request. netty_req_result request = Netty_decoder_success \<Longrightarrow>
+      es_transport_lets_request_through (es_mc_pipeline_variant config) (es_mc_pipeline_settings config) request \<and>
+      \<not> netty_is_transfer_encoding_chunked (netty_req_headers request) \<and> \<not> netty_req_full request \<and>
+      es_http_util_get_content_length request (- 1) = Netty_returns (int r)\<close>
+  shows \<open>\<exists>st3 request state1 outputs.
+    netty_decode_read_header (es_mc_decoder_variant config) (es_mc_decoder_config config) st = (st3, [Netty_http_request_object request]) \<and>
+    es_pipeline_step (es_mc_pipeline_variant config) (es_mc_pipeline_settings config) es_pipeline_initial_state (Es_decoder_emitted (Netty_http_request_object request)) = (state1, outputs) \<and>
+    es_outputs_to_trace outputs = [] \<and> es_fixed_body_invariant config \<lparr> es_ms_decoder = st3, es_ms_pipeline = state1 \<rparr> r\<close>
+proof -
+  from es_head_completion_enters_fixed_body[OF assms(1-4)]
+  obtain st3 request where
+    decoded: \<open>netty_decode_read_header (es_mc_decoder_variant config) (es_mc_decoder_config config) st = (st3, [Netty_http_request_object request])\<close>
+    and ok: \<open>netty_req_result request = Netty_decoder_success\<close> and fixed: \<open>es_fixed_state st3 r\<close> and buffer: \<open>netty_ds_buffer st3 = netty_ds_buffer st1\<close> by blast
+  from assms(7)[OF ok] have through: \<open>es_transport_lets_request_through (es_mc_pipeline_variant config) (es_mc_pipeline_settings config) request\<close>
+    and not_chunked: \<open>\<not> netty_is_transfer_encoding_chunked (netty_req_headers request)\<close> and not_full: \<open>\<not> netty_req_full request\<close>
+    and length: \<open>es_http_util_get_content_length request (- 1) = Netty_returns (int r)\<close> by blast+
+  from through length have within: \<open>int r \<le> es_max_content_length (es_mc_pipeline_settings config)\<close>
+    by (auto simp add: es_transport_lets_request_through_def)
+  from es_pipeline_step_starts_streaming[OF ok through not_chunked not_full]
+  obtain state1 outputs where
+    step: \<open>es_pipeline_step (es_mc_pipeline_variant config) (es_mc_pipeline_settings config) es_pipeline_initial_state (Es_decoder_emitted (Netty_http_request_object request)) = (state1, outputs)\<close>
+    \<open>es_body_streaming state1\<close> \<open>es_cs_current_content_length (es_ps_content_size state1) = 0\<close> \<open>es_outputs_to_trace outputs = []\<close> by blast
+  have \<open>es_fixed_body_invariant config \<lparr> es_ms_decoder = st3, es_ms_pipeline = state1 \<rparr> r\<close>
+    using fixed buffer assms(5,6) step(2,3) within by (simp add: es_fixed_body_invariant_def)
+  then show ?thesis using decoded step(1,4) by blast
 qed
 
 end
