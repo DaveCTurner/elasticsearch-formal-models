@@ -52,6 +52,47 @@ the single place to change.
   still does not say: that an early response is *appropriate* to a request whose body is not yet known to be well-formed (e.g. a 200 for a request whose
   chunked body later turns out malformed); C3 only concerns well-formed requests, so this does not matter for it, but C1 for body-phase failures does.
 
+### K-EARLY in detail: what it allows, what ES does, and two candidate tightenings (for decision; the contract is unchanged)
+
+**What K-EARLY allows (model).** `Es_machine_rest_response_ready n r` is enabled for any dispatched request `n` that has not yet been answered, even
+while its body is incomplete (`es_pp_current_request_stream = Some n`), and further body content of an answered request is still received and
+discarded. The response must satisfy `es_rest_response_contract` (one response per request, status 100..599). The contract says nothing about *when*
+relative to the body, nor whether a later body failure is still reported.
+
+**Which ES handlers can answer before the body is consumed** (checkout `~/src/elasticsearch-main`):
+
+* *Before any body handling, for every request* (the body has not been aggregated; `RestController.tryAllHandlers`, `RestController.java:711-759`):
+  `validateErrorTrace` 400 (`:712-719`), unsupported HTTP method (`:750-754`), `handleNoHandlerFound` 404/405/OPTIONS (`:740`, defined `:667`) and the
+  `handleBadRequest` fallback (`:758`, defined `:859`). These are answered from the head alone, so the answer is a genuine early response while the body
+  may still be in flight (or malformed).
+* *Non-streaming handlers* are aggregated first (`maybeAggregateAndDispatchRequest`, `RestController.java:508-527`, `RestContentAggregator.aggregate`,
+  `RestContentAggregator.java:30`) so `dispatchRequest` (and the content-type error at `:547`) runs only once the last content has arrived: no early answer
+  except via the cases above.
+* *Streaming handlers* (`RestHandler.supportsContentStream`, `RestHandler.java:55`) are dispatched on the head and consume chunks incrementally:
+  `RestBulkAction` (`RestBulkAction.java:98`, when incremental bulk is enabled), `PrometheusRemoteWriteRestAction` (`PrometheusRemoteWriteRestAction.java:89`) and
+  `AbstractOTLPRestAction` (`AbstractOTLPRestAction.java:61`). These can answer (e.g. a per-item or auth error) mid-body, and a later body defect is
+  then seen only by the transport.
+
+**Candidate tightening T1 (no response before the last content, except head-determined responses).** Require: a response to request `n` is ready only
+if the request's content has been completely received, or the response is determined by the head alone (the 400/404/405 cases above, modelled as a
+class of responses whose status is 4xx and which carry `Connection: close` only if the transport decides so). Consequence: for body-phase defects of a
+request that reaches a handler the decoder failure (AF-02, invalid chunk, failed last content) precedes any REST response, so the pipeline-level result
+(`4xx` + close) lifts to the trace and the K-EARLY-blocked rows become provable at trace level. Cost for C3: none for non-streaming handlers; streaming
+handlers (bulk) are excluded from the contract or must be modelled as completing their response only after the last content, which is false for ES
+(early errors) and so would be a *contract the REST layer does not satisfy* unless bulk is carved out. Head-determined early 4xx for a request with a
+malformed body remain a gap (the body defect then races the answer).
+
+**Candidate tightening T2 (early response allowed, but the transport closes on a later body defect).** Keep early responses, but add a transport-side
+obligation proved in the machine rather than assumed of REST: when the decoder fails on the body of a request whose response was already sent, the
+machine closes the connection (the 4xx is replaced by a close only; no second response since K-ONCE). Then C1 is restated for body-phase rows as
+"malformed body => connection closed by server, and a 4xx was sent *or* an earlier response to that request was sent", i.e. the trace predicate is weakened
+from "first response is 4xx" to "the connection is closed and no later response to a pipelined request succeeds". Consequence: body-phase rows become
+provable with the existing REST contract, at the price of weakening the C1 statement for requests answered early (the client sees e.g. 200 then a close);
+this matches what ES does for streaming bulk. Cost for C3: none (C3 concerns well-formed requests); the machine must close on a body failure after an
+early answer, which the as-shipped handler does via `Netty4HttpPipeliningHandler`/decoder failure but which needs an explicit lemma.
+
+Recommendation, not a decision: T2 matches ES behaviour and needs no carve-out; T1 gives the stronger statement but fails for streaming bulk.
+
 ## The client's end of input (resolved)
 
 `Connection_Trace` has the event `Client_input_closed` (the client's FIN). `es_machine_step_client_input_closed` emits

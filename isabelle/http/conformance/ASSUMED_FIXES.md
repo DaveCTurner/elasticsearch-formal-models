@@ -172,6 +172,8 @@ recipient read different requests. Such leniencies are therefore entered as assu
 
 ## AF-09 Forbidden trailer fields are dropped without validation
 
+<!-- proof: Impl/Elasticsearch_Http_Trailer_Agreement (es_add_pending_trailer_unacceptable_fails, es_read_trailing_headers_throws_on_line_outside_grammar) -->
+
 - **Status:** SUSPECTED. Decoder obs. 25.
 - **Rows:** R9112-7.1.2-01, R9112-2.2-10.
 - **RFC:** RFC 9112 §7.1.2: > trailer-section = *( field-line CRLF )
