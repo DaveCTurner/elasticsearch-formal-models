@@ -73,6 +73,8 @@ relative to the body, nor whether a later body failure is still reported.
   `AbstractOTLPRestAction` (`AbstractOTLPRestAction.java:61`). These can answer (e.g. a per-item or auth error) mid-body, and a later body defect is
   then seen only by the transport.
 
+**Provisional decision (awaiting the user's review): T2 is adopted**, as the distinct weaker predicate `es_body_defect_closed` (`Impl/Elasticsearch_Http_Body_Phase_Rejection`: closed and some response sent); the strong C1 for head defects is unchanged and K-EARLY is not tightened in the contract. At pipeline level the machine gives the 400 + close when no response was sent for the request and only the close otherwise (`es_pipelining_receive_failed_content_writes_400_and_closes`, `es_pipelining_failed_content_closes_after_response`).
+
 **Candidate tightening T1 (no response before the last content, except head-determined responses).** Require: a response to request `n` is ready only
 if the request's content has been completely received, or the response is determined by the head alone (the 400/404/405 cases above, modelled as a
 class of responses whose status is 4xx and which carry `Connection: close` only if the transport decides so). Consequence: for body-phase defects of a
