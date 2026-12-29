@@ -1,0 +1,7 @@
+session Netty_Model = HTTP_Spec +
+  description
+    "Transcription of Netty 4.1.142.Final HttpRequestDecoder / HttpObjectDecoder (as shipped, plus named assumed fixes), with examples from Netty's own tests."
+  theories
+    "Netty_Decoder_Utilities"
+    "Netty_Http_Object_Decoder"
+    "Netty_Examples"
