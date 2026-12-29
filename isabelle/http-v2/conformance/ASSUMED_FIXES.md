@@ -9,6 +9,9 @@ All twelve Netty fixes are bundled as `contract_fixes = netty_all_assumed_fixes`
 `End_To_End`, use all of them. Without a fix the named octets are a counterexample to `decoder_sound` (the decoder emits a complete request that the profile calls malformed).
 "Depends" lists the theorems that need the assumption.
 
+Count: twelve Netty fixes (AF-03, 06, 07, 08, 09, 18(a)(c), 19, 22, 24, 25, 26, 31). AF-27, AF-28 and AF-29 are NOT Netty fixes: Netty already rejects those inputs and the profile was narrowed to agree (PROFILE.md section 2).
+AF-18(b) is not modelled.
+
 **ES-AF1 is an ACCEPTED, NAMED assumption** (user decision): ES is assumed fixed so that, when the decoder result of a chunk or trailer is failed, ES fails the in-flight request /
 body stream and never completes it. It is not an open question. The as-shipped behaviour (`es_shipped_defect_example`) stays as evidence, and it is an upstream-report candidate.
 
@@ -41,8 +44,8 @@ body stream and never completes it. It is not an open question. The as-shipped b
 
 ## Retired ids of the first development
 
-AF-01 / AF-02 are now observations (AF-02 became ES-AF1). AF-04 (Host), AF-05 (414), AF-10 .. AF-17 (ES status / close / response behaviour), AF-20 (leading CR/LF; now a profile choice
-via AF-25), AF-21, AF-23 (undecided) are dropped or out of scope in v2: the profile leaves Host unchecked (observation O-2) and status, closing and responses are not modelled. The
+AF-01 / AF-02 are now observations (AF-02 became ES-AF1). AF-04 (Host; now the known deviation O-2, PROFILE.md section 4), AF-05 (414), AF-10 .. AF-17 (ES status / close / response behaviour), AF-20 (leading CR/LF; now a profile choice
+via AF-25), AF-21, AF-23 (undecided) are dropped or out of scope in v2: the profile leaves Host unchecked (known deviation O-2: a MUST the profile accepts) and status, closing and responses are not modelled. The
 archive `../http/` keeps the old text.
 
 ## Known contract divergences (not assumptions, not fixes)
@@ -50,3 +53,8 @@ archive `../http/` keeps the old text.
 * D4: malformed is reported late; safety only (`contract_malformed_reported` conjectured under CRLF CRLF padding, unproved).
 * D5: an empty-valued header followed by an obs-fold continuation: profile accepts, Netty rejects. Completeness gap only; not fixed; soundness unaffected.
 * `netty_resumable` (A7) is unproved but unused by soundness.
+
+## Known deviations of the profile from the RFC (not fixes)
+
+O-2 (Host missing/duplicate/invalid, R9112-3.2-06), O-5 (CONNECT empty port, R9110-9.3.6-02), O-6 (empty host in http/https URI, R9110-4.2.1-02 / 4.2.2-02): MUST-level rejections that the profile accepts. Not framing,
+but they affect routing. Also R9110-6.2-07 (HTTP/1.2+ SHOULD be processed as 1.1): the profile rejects. See PROFILE.md section 4.

@@ -16,14 +16,18 @@ The headline chain for a row that the profile enforces (ENFORCED, ENFORCED+, GRA
 
 | Category | Rows |
 |---|---|
-| ENFORCED | 16 |
+| DELIBERATE DEVIATION | 1 |
+| ENFORCED | 7 |
+| ENFORCED (rejection only; status/close not modelled) | 3 |
 | ENFORCED+ | 2 |
 | GRAMMAR | 21 |
+| KNOWN DEVIATION (MUST accepted) | 4 |
 | LENIENCY | 34 |
 | N/A | 256 |
 | NOT COVERED | 35 |
-| OBSERVATION | 8 |
+| OBSERVATION | 4 |
 | TABLE, NOT SELECTED | 9 |
+| VACUOUS (parameter None) | 5 |
 | total | 381 |
 
 ## What is not covered, and why
@@ -33,7 +37,13 @@ The headline chain for a row that the profile enforces (ENFORCED, ENFORCED+, GRA
   none is modelled in v2).
 * **NOT COVERED, no check in the table.** Prose predicates that the HTTP_Spec table does not implement (listed below). Each is either about the response, a proxy, or the target URI's content (O-4..O-7), or
   about a header whose semantic is not framing.
-* **OBSERVATION rows** (`Host` O-2, bare CR O-1, parameters on a compression coding O-3, target-content checks O-4..O-7): ES does not enforce them, they cannot move a message boundary, the profile tolerates them.
+* **KNOWN DEVIATION (MUST accepted).** O-2 (missing/duplicate/invalid `Host`, R9112-3.2-06), O-5 (CONNECT empty port, R9110-9.3.6-02) and O-6 (empty host in an http/https URI, R9110-4.2.1-02 / 4.2.2-02)
+  are MUST-level rejections that the profile ACCEPTS. The profile is NOT RFC-conformant there. This is a deliberate scope limit: they do not affect message framing (the anti-smuggling subject) but they do affect
+  resource routing. Future profile-narrowing candidates, not harmless observations.
+* **DELIBERATE DEVIATION, R9110-6.2-07.** HTTP/1.2+ SHOULD be processed as 1.1; the profile rejects every version other than HTTP/1.0 and HTTP/1.1.
+* **VACUOUS (parameter None).** Selected rows whose check is `False` because the parameter (`max_*`, `known_*`) is `None`: the row is in the selection but constrains nothing.
+* **ENFORCED (rejection only; status/close not modelled).** The profile rejects the message, which is what the theorems cover; the 400 + close the RFC also requires is outside the model.
+* **OBSERVATION rows** (bare CR O-1, parameters on a compression coding O-3, `*`/authority form O-4, userinfo O-7): ES does not enforce them, they cannot move a message boundary, the profile tolerates them.
 * **TABLE, NOT SELECTED**: optional ("may reject") rows that Netty does not take; the profile accepts with Netty's reading.
 * **Length limits** (R9112-3-02/-03, R9110-5.4-02, 17.5): out of scope; every `max_*` is `None`, the contract is stated for inputs within the limits (`within_limits`), and AF-18 (segmentation-dependent verdict at the limit) is not a theorem premise except through `within_limits`.
 * **Decoder completeness** (that every profile request IS delivered) is not proved (D5 open), so coverage of an ENFORCED row means: nothing the profile forbids is dispatched; not that everything it allows is.
@@ -56,7 +66,7 @@ R9112-3.2-01, R9112-6.1-13, R9112-6.1-14, R9112-6.3-09, R9112-9.3-05, R9112-9.6-
 | R9112-2.2-01 | MUST | PREDICATE | NOT COVERED | prose predicate with no entry in `requirement_table` (see list below) |
 | R9112-2.2-02 | MAY | LENIENCY | LENIENCY | recipient allowance: one choice fixed per `es_profile_leniency` (PROFILE.md section 1); permitted peers may choose either (`Peer_Reading`) |
 | R9112-2.2-03 | MUST_NOT | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
-| R9112-2.2-04 | MUST | PREDICATE | OBSERVATION | O-1: checked by the spec, left out of `es_profile_selection`; ES tolerates it (PROFILE.md section 4) |
+| R9112-2.2-04 | MUST | PREDICATE | OBSERVATION | O-1: checked by the spec, left out of `es_profile_selection`; ES tolerates it (PROFILE.md section 4); milder than the known deviations |
 | R9112-2.2-05 | MUST_NOT | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
 | R9112-2.2-06 | MUST | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
 | R9112-2.2-07 | SHOULD | LENIENCY | LENIENCY | recipient allowance: one choice fixed per `es_profile_leniency` (PROFILE.md section 1); permitted peers may choose either (`Peer_Reading`) |
@@ -67,15 +77,15 @@ R9112-3.2-01, R9112-6.1-13, R9112-6.1-14, R9112-6.3-09, R9112-9.3-05, R9112-9.6-
 | R9112-2.3-02 | MAY | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9112-2.3-03 | SHOULD_NOT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9112-3-01 | MAY | LENIENCY | LENIENCY | recipient allowance: one choice fixed per `es_profile_leniency` (PROFILE.md section 1); permitted peers may choose either (`Peer_Reading`) |
-| R9112-3-02 | SHOULD | PREDICATE | ENFORCED | `expected_outcome` rejects violations; decoder: `decoder_sound_proved`; ES: `dispatch_safe`; peers: `boundary_unambiguous`, `sequence_boundaries_agree` |
-| R9112-3-03 | MUST | PREDICATE | ENFORCED | `expected_outcome` rejects violations; decoder: `decoder_sound_proved`; ES: `dispatch_safe`; peers: `boundary_unambiguous`, `sequence_boundaries_agree` |
+| R9112-3-02 | SHOULD | PREDICATE | VACUOUS (parameter None) | selected, but the check is `False` because `max_method_length = None` in `es_profile_config` (limits / known sets out of scope); no theorem content |
+| R9112-3-03 | MUST | PREDICATE | VACUOUS (parameter None) | selected, but the check is `False` because `max_target_length = None` in `es_profile_config` (limits / known sets out of scope); no theorem content |
 | R9112-3-04 | RECOMMENDED | PREDICATE | NOT COVERED | prose predicate with no entry in `requirement_table` (see list below) |
 | R9112-3.2-01 | SHOULD | PREDICATE | NOT COVERED | obligation on the response/connection (status `**400** (or 301)`, close): out of scope of C1' (dispatch safety) |
 | R9112-3.2-02 | SHOULD_NOT | PREDICATE | NOT COVERED | prose predicate with no entry in `requirement_table` (see list below) |
 | R9112-3.2-03 | MUST | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
 | R9112-3.2-04 | MUST | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
 | R9112-3.2-05 | MUST | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
-| R9112-3.2-06 | MUST | PREDICATE | OBSERVATION | O-2: checked by the spec, left out of `es_profile_selection`; ES tolerates it (PROFILE.md section 4) |
+| R9112-3.2-06 | MUST | PREDICATE | KNOWN DEVIATION (MUST accepted) | O-2: a MUST-level rejection that the profile ACCEPTS (ES does not check it); not framing, but affects routing; a future profile-narrowing candidate (PROFILE.md section 4) |
 | R9112-3.2.1-01 | MUST | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
 | R9112-3.2.1-02 | MUST | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
 | R9112-3.2.2-01 | MUST | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
@@ -107,7 +117,7 @@ R9112-3.2-01, R9112-6.1-13, R9112-6.1-14, R9112-6.3-09, R9112-9.3-05, R9112-9.6-
 | R9112-6.1-06 | MAY | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9112-6.1-07 | MUST_NOT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9112-6.1-08 | MUST_NOT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
-| R9112-6.1-09 | SHOULD | PREDICATE | ENFORCED | `expected_outcome` rejects violations; decoder: `decoder_sound_proved`; ES: `dispatch_safe`; peers: `boundary_unambiguous`, `sequence_boundaries_agree` |
+| R9112-6.1-09 | SHOULD | PREDICATE | VACUOUS (parameter None) | selected, but the check is `False` because `known_codings = None` in `es_profile_config` (limits / known sets out of scope); no theorem content |
 | R9112-6.1-10 | MUST_NOT | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
 | R9112-6.1-11 | MUST_NOT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9112-6.1-12 | MAY | LENIENCY | ENFORCED+ | enforced beyond the default selection (`es_profile_enforced_extra`); `expected_outcome`, `decoder_sound_proved`, `boundary_unambiguous` |
@@ -117,9 +127,9 @@ R9112-3.2-01, R9112-6.1-13, R9112-6.1-14, R9112-6.3-09, R9112-9.3-05, R9112-9.6-
 | R9112-6.3-01 | MUST | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9112-6.3-02 | OUGHT | PREDICATE | ENFORCED+ | enforced beyond the default selection (`es_profile_enforced_extra`); `expected_outcome`, `decoder_sound_proved`, `boundary_unambiguous` |
 | R9112-6.3-03 | MUST | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
-| R9112-6.3-04 | MUST | PREDICATE | ENFORCED | `expected_outcome` rejects violations; decoder: `decoder_sound_proved`; ES: `dispatch_safe`; peers: `boundary_unambiguous`, `sequence_boundaries_agree` |
-| R9112-6.3-05 | MUST | PREDICATE | ENFORCED | `expected_outcome` rejects violations; decoder: `decoder_sound_proved`; ES: `dispatch_safe`; peers: `boundary_unambiguous`, `sequence_boundaries_agree` |
-| R9112-6.3-06 | MUST | PREDICATE | ENFORCED | `expected_outcome` rejects violations; decoder: `decoder_sound_proved`; ES: `dispatch_safe`; peers: `boundary_unambiguous`, `sequence_boundaries_agree` |
+| R9112-6.3-04 | MUST | PREDICATE | ENFORCED (rejection only; status/close not modelled) | the profile rejects (`expected_outcome`; `dispatch_safe`); the required 400 + close is not modelled (out of scope); peers: `boundary_unambiguous` |
+| R9112-6.3-05 | MUST | PREDICATE | ENFORCED (rejection only; status/close not modelled) | the profile rejects (`expected_outcome`; `dispatch_safe`); the required 400 + close is not modelled (out of scope); peers: `boundary_unambiguous` |
+| R9112-6.3-06 | MUST | PREDICATE | ENFORCED (rejection only; status/close not modelled) | the profile rejects (`expected_outcome`; `dispatch_safe`); the required 400 + close is not modelled (out of scope); peers: `boundary_unambiguous` |
 | R9112-6.3-07 | MUST | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9112-6.3-08 | MUST | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9112-6.3-09 | MUST | PREDICATE | NOT COVERED | obligation on the response/connection (status `close (no status)`, close): out of scope of C1' (dispatch safety) |
@@ -140,7 +150,7 @@ R9112-3.2-01, R9112-6.1-13, R9112-6.1-14, R9112-6.3-09, R9112-9.3-05, R9112-9.6-
 | R9112-7.1.2-01 | MAY | LENIENCY | LENIENCY | recipient allowance: one choice fixed per `es_profile_leniency` (PROFILE.md section 1); permitted peers may choose either (`Peer_Reading`) |
 | R9112-7.1.2-02 | MUST | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9112-7.1.2-03 | MUST_NOT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
-| R9112-7.2-01 | SHOULD | PREDICATE | OBSERVATION | O-3: checked by the spec, left out of `es_profile_selection`; ES tolerates it (PROFILE.md section 4) |
+| R9112-7.2-01 | SHOULD | PREDICATE | OBSERVATION | O-3: checked by the spec, left out of `es_profile_selection`; ES tolerates it (PROFILE.md section 4); milder than the known deviations |
 | R9112-7.3-01 | MUST | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9112-7.3-02 | MUST_NOT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9112-7.3-03 | SHOULD_NOT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
@@ -220,15 +230,15 @@ R9112-3.2-01, R9112-6.1-13, R9112-6.1-14, R9112-6.3-09, R9112-9.3-05, R9112-9.6-
 | R9110-3.3-01 | MUST_NOT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-4.1-01 | RECOMMENDED | PREDICATE | NOT COVERED | obligation on the response/connection (status `414 (if exceeded)`, close): out of scope of C1' (dispatch safety) |
 | R9110-4.2.1-01 | MUST_NOT | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
-| R9110-4.2.1-02 | MUST | PREDICATE | OBSERVATION | O-6: checked by the spec, left out of `es_profile_selection`; ES tolerates it (PROFILE.md section 4) |
+| R9110-4.2.1-02 | MUST | PREDICATE | KNOWN DEVIATION (MUST accepted) | O-6: a MUST-level rejection that the profile ACCEPTS (ES does not check it); not framing, but affects routing; a future profile-narrowing candidate (PROFILE.md section 4) |
 | R9110-4.2.2-01 | MUST_NOT | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
-| R9110-4.2.2-02 | MUST | PREDICATE | OBSERVATION | O-6: checked by the spec, left out of `es_profile_selection`; ES tolerates it (PROFILE.md section 4) |
+| R9110-4.2.2-02 | MUST | PREDICATE | KNOWN DEVIATION (MUST accepted) | O-6: a MUST-level rejection that the profile ACCEPTS (ES does not check it); not framing, but affects routing; a future profile-narrowing candidate (PROFILE.md section 4) |
 | R9110-4.2.2-03 | MUST | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-4.2.2-04 | OUGHT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-4.2.3-01 | MAY | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-4.2.3-02 | SHOULD_NOT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-4.2.4-01 | MUST_NOT | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
-| R9110-4.2.4-02 | SHOULD | PREDICATE | OBSERVATION | O-7: checked by the spec, left out of `es_profile_selection`; ES tolerates it (PROFILE.md section 4) |
+| R9110-4.2.4-02 | SHOULD | PREDICATE | OBSERVATION | O-7: checked by the spec, left out of `es_profile_selection`; ES tolerates it (PROFILE.md section 4); milder than the known deviations |
 | R9110-4.3.4-01 | MUST | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-4.3.4-02 | MUST | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-4.3.4-03 | MUST | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
@@ -246,7 +256,7 @@ R9112-3.2-01, R9112-6.1-13, R9112-6.1-14, R9112-6.3-09, R9112-9.3-05, R9112-9.6-
 | R9110-5.3-04 | OUGHT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-5.3-05 | MUST_NOT | PREDICATE | NOT COVERED | prose predicate with no entry in `requirement_table` (see list below) |
 | R9110-5.4-01 | MAY | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
-| R9110-5.4-02 | MUST | PREDICATE | ENFORCED | `expected_outcome` rejects violations; decoder: `decoder_sound_proved`; ES: `dispatch_safe` |
+| R9110-5.4-02 | MUST | PREDICATE | VACUOUS (parameter None) | selected, but the check is `False` because `max_field_*_length = None` in `es_profile_config` (limits / known sets out of scope); no theorem content |
 | R9110-5.5-01 | MUST | GRAMMAR | GRAMMAR | part of the strict language (`HTTP_message_request`, row R9112-2.2-10 `Grammar`); same theorems as ENFORCED |
 | R9110-5.5-02 | SHOULD | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-5.5-03 | SHOULD | GRAMMAR | GRAMMAR | part of the strict language (`HTTP_message_request`, row R9112-2.2-10 `Grammar`); same theorems as ENFORCED |
@@ -278,7 +288,7 @@ R9112-3.2-01, R9112-6.1-13, R9112-6.1-14, R9112-6.3-09, R9112-9.3-05, R9112-9.6-
 | R9110-6.2-04 | SHOULD | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-6.2-05 | MUST_NOT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-6.2-06 | MAY | LENIENCY | TABLE, NOT SELECTED | level MAY: not in `es_profile_selection`; the profile accepts what the check would flag (Netty reading) |
-| R9110-6.2-07 | SHOULD | LENIENCY | ENFORCED | `expected_outcome` rejects violations; decoder: `decoder_sound_proved`; ES: `dispatch_safe` |
+| R9110-6.2-07 | SHOULD | LENIENCY | DELIBERATE DEVIATION | SHOULD process HTTP/1.2+ as 1.1: the check is vacuous (`False`) and the profile REJECTS every version except exactly HTTP/1.0 and HTTP/1.1 (`es_profile_request_ok`, AF-06) |
 | R9110-6.5-01 | OUGHT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-6.5.1-01 | MUST_NOT | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
 | R9110-6.5.1-02 | MUST_NOT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
@@ -292,7 +302,7 @@ R9112-3.2-01, R9112-6.1-13, R9112-6.1-14, R9112-6.3-09, R9112-9.3-05, R9112-9.6-
 | R9110-6.6.1-05 | MAY | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-6.6.1-06 | MAY | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
 | R9110-6.6.2-01 | SHOULD | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
-| R9110-7.1-01 | MUST_NOT | PREDICATE | OBSERVATION | O-4: checked by the spec, left out of `es_profile_selection`; ES tolerates it (PROFILE.md section 4) |
+| R9110-7.1-01 | MUST_NOT | PREDICATE | OBSERVATION | O-4: checked by the spec, left out of `es_profile_selection`; ES tolerates it (PROFILE.md section 4); milder than the known deviations |
 | R9110-7.2-01 | MUST | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
 | R9110-7.2-02 | SHOULD | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
 | R9110-7.4-01 | MUST | PREDICATE | NOT COVERED | obligation on the response/connection (status `421 (cf. §7.4, §15.5.20)`, close): out of scope of C1' (dispatch safety) |
@@ -362,7 +372,7 @@ R9112-3.2-01, R9112-6.1-13, R9112-6.1-14, R9112-6.3-09, R9112-9.3-05, R9112-9.6-
 | R9110-8.7-02 | MAY | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-8.7-03 | MUST_NOT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-9.1-01 | MUST | PREDICATE | NOT COVERED | prose predicate with no entry in `requirement_table` (see list below) |
-| R9110-9.1-02 | SHOULD | PREDICATE | ENFORCED | `expected_outcome` rejects violations; decoder: `decoder_sound_proved`; ES: `dispatch_safe` |
+| R9110-9.1-02 | SHOULD | PREDICATE | VACUOUS (parameter None) | selected, but the check is `False` because `known_methods = None` in `es_profile_config` (limits / known sets out of scope); no theorem content |
 | R9110-9.1-03 | SHOULD | PREDICATE | NOT COVERED | obligation on the response/connection (status `**405**`, close): out of scope of C1' (dispatch safety) |
 | R9110-9.1-04 | OUGHT | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-9.2-01 | SHOULD / MUST | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
@@ -381,7 +391,7 @@ R9112-3.2-01, R9112-6.1-13, R9112-6.1-14, R9112-6.3-09, R9112-9.3-05, R9112-9.6-
 | R9110-9.3.4-05 | SHOULD / MUST | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-9.3.5-01 | MAY-allowance / SHOULD_NOT | LENIENCY | TABLE, NOT SELECTED | level MAY-allowance / SHOULD_NOT: not in `es_profile_selection`; the profile accepts what the check would flag (Netty reading) |
 | R9110-9.3.6-01 | MUST | SENDER-ONLY | N/A | sender-only: no obligation on a server reading a request |
-| R9110-9.3.6-02 | MUST | PREDICATE | OBSERVATION | O-5: checked by the spec, left out of `es_profile_selection`; ES tolerates it (PROFILE.md section 4) |
+| R9110-9.3.6-02 | MUST | PREDICATE | KNOWN DEVIATION (MUST accepted) | O-5: a MUST-level rejection that the profile ACCEPTS (ES does not check it); not framing, but affects routing; a future profile-narrowing candidate (PROFILE.md section 4) |
 | R9110-9.3.6-00 | MAY | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-9.3.6-03 | MUST | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |
 | R9110-9.3.6-04 | SHOULD | NOT-APPLICABLE | N/A | not-applicable: no obligation on a server reading a request |

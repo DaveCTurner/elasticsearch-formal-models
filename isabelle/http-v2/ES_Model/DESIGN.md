@@ -102,6 +102,9 @@ body events happen. The model produces the events of an ES that always reads on;
   (unreachable difference: no content follows a failed head from the decoder).
   An oversize content or last object also sets the model's ignore flag (Java: the handler keeps ignoring until the
   next request head, and the 413 close/ignore does the rest); this makes 'closed message still alive' unreachable.
+  The head test uses `HttpUtil.getContentLength(request, -1)` (Netty4HttpContentSizeHandler.java:119), the int overload that clamps to `Integer.MAX_VALUE`
+  (HttpUtil.java:254-255): modelled as `min (2^31-1) n > max`. Not modelled: `currentContentLength` is a Java `int` (ContentSizeHandler:82) and could overflow
+  only when `max_content_length` is within one chunk of 2^31-1; the model counter is unbounded.
 
 ## 5. Theorems, assumptions, gaps
 

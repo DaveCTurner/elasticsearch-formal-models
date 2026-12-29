@@ -144,6 +144,9 @@ text \<open>
   Simplification: only the first @{verbatim \<open>Content-Length\<close>} value is used, and the WebSocket length of @{verbatim \<open>HttpUtil.getContentLength\<close>} (HttpUtil.java:229-244) is ignored: a request that Java
   would drop as oversized because of its WebSocket headers is forwarded here (more events, the safe direction). A head with a non-numeric Content-Length would make the Java throw
   (@{verbatim \<open>Long.parseLong\<close>}); the decoder has already validated it.
+  The int overload of @{verbatim \<open>getContentLength\<close>} clamps the length to @{text \<open>2^31-1\<close>} (HttpUtil.java:254-255), as @{text es_oversized} does (@{text min}).
+  Simplification: @{verbatim \<open>currentContentLength\<close>} is an @{verbatim \<open>int\<close>} in Java (Netty4HttpContentSizeHandler.java:82); the model uses an unbounded counter, so the int overflow
+  (only reachable if @{text es_max_content} is within one chunk of @{text \<open>2^31-1\<close>}) is not modelled.
   @{verbatim \<open>set100ContinueExpected(request, false)\<close>} removes all @{verbatim \<open>Expect\<close>} headers (HttpUtil.java:345-351).
 \<close>
 
@@ -154,7 +157,7 @@ definition es_oversized :: \<open>es_cfg \<Rightarrow> netty_headers \<Rightarro
   \<open>es_oversized cfg hs =
     (case netty_headers_get_all hs netty_header_name_content_length of
        [] \<Rightarrow> False
-     | v # _ \<Rightarrow> (case netty_long_parse_long v of Netty_returns n \<Rightarrow> n > int (es_max_content cfg) | Netty_throws _ \<Rightarrow> False))\<close>
+     | v # _ \<Rightarrow> (case netty_long_parse_long v of Netty_returns n \<Rightarrow> min (2 ^ 31 - 1) n > int (es_max_content cfg) | Netty_throws _ \<Rightarrow> False))\<close>
 
 definition es_cs_head :: \<open>es_cfg \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> netty_http_request \<Rightarrow> bool \<Rightarrow> (bool \<times> nat) \<times> es_tagged option \<times> es_event list\<close> where
   \<open>es_cs_head cfg len i r contin =

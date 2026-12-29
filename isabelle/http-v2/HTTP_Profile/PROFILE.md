@@ -18,7 +18,7 @@ forbids or what makes boundaries ambiguous, the profile rejects it and the Netty
 |---|---|---|---|---|---|
 | HTTP version | R9112-NK-02, R9110-6.2-06/07, R9112-6.1-14 | `HttpVersion.java` L124-135 (`text.toUpperCase(Locale.US)`), `valueOf` L60-64 (non-strict); ES `Netty4HttpRequest.java` L142-148 maps only 1.0/1.1 | any case, any digits accepted by the decoder | exactly `HTTP/1.0` and `HTTP/1.1` (conjunct `es_profile_request_ok`; others: malformed) | AF-06 (lowercase, other versions) |
 | Leading empty lines | R9112-2.2-07 | HOD L1395-1416, `strictCRLFCheck == null ? SKIP_CONTROL_CHARS_BYTES : ByteProcessor.FIND_NON_CRLF` (L1402) | skips any run of CR/LF octets, any order | any number of leading CRLF pairs (`skip_leading_CRLF = True`), counted in `n` | AF-25 (leading bare LF / bare CR rejected) |
-| Bare LF terminator | R9112-2.2-03 (MAY accept) | HOD L1346-1348 `if (strictCRLFCheck != null) { strictCRLFCheck.run(); }`; L168 `THROW_INVALID_LINE_SEPARATOR` | rejected | `bare_LF_terminator = False` | - |
+| Bare LF terminator | R9112-2.2-02 (MAY accept; R9112-2.2-03 is the sender MUST NOT) | HOD L1346-1348 `if (strictCRLFCheck != null) { strictCRLFCheck.run(); }`; L168 `THROW_INVALID_LINE_SEPARATOR` | rejected | `bare_LF_terminator = False` | - |
 | Bare CR | R9112-2.2-04 | request line: `SP_LENIENT_BYTES[128 + 0x0D] = true;` L1255-1265; header: value validator `b < 0x20 && b != 0x09 \|\| b == 0x7F`, `HttpHeaderValidationUtil.java` L133-135 | CR = whitespace in request line, rejected in headers | `bare_CR_to_SP = False`; request-line CR via `lenient_request_line_ws`; header CR rejected (R9110-5.5-04, Grammar) | - (row left out: O-1) |
 | NUL in value | R9110-5.5-04 | `HttpHeaderValidationUtil.java` L133-135 | rejected | `NUL_to_SP = False` | - |
 | Whitespace line after start-line | R9112-2.2-09 | HOD L796 `if (name != null && (firstChar == ' ' \|\| firstChar == '\t'))`; `splitHeader` L1181 takes the line as a name; name validator rejects | rejected | `ignore_ws_lines_after_start_line = False` | - |
@@ -43,18 +43,34 @@ forbids or what makes boundaries ambiguous, the profile rejects it and the Netty
 | Chunk extensions | R9112-7.1.1-01/-02 | HOD L161, L489 `THROW_INVALID_CHUNK_EXTENSION` | own checker: rejects valid obs-text, accepts invalid names | spec `chunk-ext` | AF-08 |
 | Chunk terminator | R9112-7.1-02 | HOD L528-537 | exactly CRLF | spec | - |
 | Trailers | R9112-7.1.2-01 | HOD L1030-1032 (folding); `Content-Length`/`Transfer-Encoding`/`Trailer` trailers dropped | folded and forbidden trailers accepted | spec `trailer-section` (no fold, no forbidden fields) | AF-09, AF-22 |
-| Host | R9112-3.2-06 | none (ES never checks) | missing/repeated/invalid accepted | row not selected | AF-04 (observation O-2) |
+| Host | R9112-3.2-06 | none (ES never checks) | missing/repeated/invalid accepted | row not selected | known deviation O-2 (section 4; v1 AF-04) |
 | Length limits | R9112-3-02/-03, R9110-5.4-02 | `maxInitialLineLength` 4096, `maxHeaderSize` 8192, `maxChunkSize` 8192; ES `http.max_initial_line_length`, `http.max_header_size` | enforced, verdict depends on segmentation | out of scope; all `max_*` `None` | AF-05, AF-18 |
 
 ## 2. Where the profile differs from Netty as shipped (profile wider or narrower)
 
-Profile WIDER than Netty (harmless for the boundary theorem: Netty rejects, so it cannot mis-frame):
-- request line with trailing whitespace/CR, leading HT/VT/FF, or 0x1C-0x1F separators (`lenient_request_line_ws` over-approximates);
-- a Content-Length given through an obs-fold with leading/trailing space; chunk size larger than `int`.
+Classification of AF-25..29 (and the older items): what the profile does relative to Netty as shipped.
 
-Profile NARROWER than Netty (assumed fixes, section 3): AF-25 to AF-29 and the AF-3/6/7/8/9/19/22/24 items above.
+| Id | Netty as shipped | Profile | Kind |
+|---|---|---|---|
+| AF-25 leading bare LF / CR | accepts (skips any CR/LF run) | rejects | **real Netty fix assumed** (Netty accepts what the profile rejects) |
+| AF-26 CONNECT with body framing | accepts | rejects | **real Netty fix assumed** |
+| AF-27 request line ending in SP/HT | rejects (HOD L1121-1129) | rejects | profile narrowing only: Netty already rejects, so the profile (spec + `lenient_request_line_ws`) is cut down to Netty; **no Netty fix** |
+| AF-28 control octet before the method | rejects (HOD L1398-1416) | rejects | profile narrowing only; **no Netty fix** |
+| AF-29 chunk size > 2^31-1 | rejects (NumberFormatException) | rejects | profile narrowing only; **no Netty fix** |
+| AF-03/06/07/08/09/19/22/24/31 | accept (see table) | reject | real Netty fixes assumed |
 
-## 3. Assumed fixes (new or relevant)
+The twelve Netty fixes of `contract_fixes` are AF-03, 06, 07, 08, 09, 18(a)(c), 19, 22, 24, 25, 26, 31; AF-27..29 are not among them.
+
+Profile WIDER than Netty (Netty rejects, the profile accepts; harmless for the soundness theorem because Netty then does not emit the message, but it is the reason completeness
+is open):
+- D5: a header with an empty value followed by an obs-fold continuation (Netty rejects; completeness gap);
+- a Content-Length given through an obs-fold with leading/trailing space;
+- possible residue of `lenient_request_line_ws` for request-line separators not covered by AF-27/AF-28 (e.g. 0x1C-0x1F inside the line): not re-verified octet by octet.
+The former "wider" cases (trailing whitespace on the request line, leading HT/VT/FF, chunk size larger than int) are now rejected by the profile (AF-27..29).
+
+Profile NARROWER than Netty (Netty accepts, the profile rejects): the real fixes in the table above.
+
+## 3. Assumed fixes and narrowings (details)
 
 - AF-25 (NEW): Netty skips any run of CR/LF octets before the request line (`FIND_NON_CRLF`, HOD L1402), including a bare LF and a bare CR. The
   `skip_leading_CRLF` flag expresses only CRLF pairs; the profile takes the narrower reading. A stream starting with a bare LF or CR is outside the profile.
@@ -65,19 +81,26 @@ Profile NARROWER than Netty (assumed fixes, section 3): AF-25 to AF-29 and the A
 - AF-24 (smuggling-relevant): Transfer-Encoding is split at commas ignoring quotes (HOD L897-931); the profile uses the quote-aware spec grammar.
 - AF-07, AF-19, AF-22, AF-03, AF-06, AF-08, AF-09: see the table.
 
-## 4. Observations (rows left out of `es_profile_selection`)
+## 4. Observations and known deviations (rows left out of `es_profile_selection`)
 
-Each: Netty/ES does not enforce it, it cannot change a message boundary, and it is an RFC deviation the profile tolerates.
+**Known deviations from RFC 9110/9112 (the profile is NOT RFC-conformant here).** O-2, O-5 and O-6 are MUST-level rejections that the profile ACCEPTS, because ES does not enforce them:
+a request with a missing, duplicate or invalid `Host` (R9112-3.2-06), a CONNECT target with an empty port (R9110-9.3.6-02), and an http/https absolute-form target with an empty host
+(R9110-4.2.1-02, R9110-4.2.2-02). This is a deliberate SCOPE LIMIT: these rows do not affect message framing (the subject of the anti-smuggling theorems), but they do affect
+resource routing (which host or resource a request is taken to address). They are not "harmless"; they are future profile-narrowing candidates (each would need an assumed ES/Netty fix
+and a decoder or REST-layer check). O-1, O-3, O-4 and O-7 are milder (see the table).
 
-| Id | Row | Justification |
-|---|---|---|
-| O-1 | R9112-2.2-04 (bare CR) | CR in the request line is replaced (the RFC option); elsewhere still rejected by R9110-5.5-04 / Grammar |
-| O-2 | R9112-3.2-06 (Host missing/repeated/invalid) | ES never checks Host (AF-04); Host does not delimit a message |
-| O-3 | R9112-7.2-01 (parameters on a compression coding) | accepted as an unknown coding before `chunked`; framing is decided by `chunked` alone |
-| O-4 | R9110-7.1-01 (`*`/authority form with wrong method) | Netty checks only target octets (`HttpUtil.java` L105-117) |
-| O-5 | R9110-9.3.6-02 (CONNECT port) | target content not inspected |
-| O-6 | R9110-4.2.1-02, R9110-4.2.2-02 (empty host in http/https URI) | target content not inspected |
-| O-7 | R9110-4.2.4-02 (userinfo) | target content not inspected |
+| Id | Row | Level | Status |
+|---|---|---|---|
+| O-1 | R9112-2.2-04 (bare CR) | MUST (or replace with SP) | CR in the request line is replaced (the RFC option); elsewhere still rejected by R9110-5.5-04 / Grammar |
+| O-2 | R9112-3.2-06 (Host missing/repeated/invalid) | MUST reject | **DEVIATION**: ES never checks Host (AF-04). Not framing; affects routing |
+| O-3 | R9112-7.2-01 (parameters on a compression coding) | MUST | accepted as an unknown coding before `chunked`; framing is decided by `chunked` alone |
+| O-4 | R9110-7.1-01 (`*`/authority form with wrong method) | MUST | Netty checks only target octets (`HttpUtil.java` L105-117); target content not inspected |
+| O-5 | R9110-9.3.6-02 (CONNECT empty port) | MUST reject | **DEVIATION**: target content not inspected; affects routing |
+| O-6 | R9110-4.2.1-02, R9110-4.2.2-02 (empty host in http/https URI) | MUST reject | **DEVIATION**: target content not inspected; affects routing |
+| O-7 | R9110-4.2.4-02 (userinfo) | SHOULD-level | target content not inspected |
+
+**Deliberate deviation, R9110-6.2-07:** a recipient SHOULD process an HTTP/1.x request with a higher minor version (e.g. HTTP/1.2) as HTTP/1.1. The profile REJECTS every version other than
+exactly `HTTP/1.0` and `HTTP/1.1` (conjunct `es_profile_request_ok`; Netty with AF-06 as well). This row is therefore not enforced (see COVERAGE_MATRIX).
 
 Also not selected (optional "may reject" rows Netty does not take): R9112-3.3-01, R9112-6.3-11, R9110-6.2-06 (covered by the version conjunct),
 R9110-9.3.1-01, R9110-9.3.2-03, R9110-9.3.5-01, R9110-10.1.1-04a, R9112-7.1.1-02, R9112-C.1-01. Exact list: `es_profile_observations`, `es_profile_enforced_extra`.
@@ -86,6 +109,6 @@ R9110-9.3.1-01, R9110-9.3.2-03, R9110-9.3.5-01, R9110-10.1.1-04a, R9112-7.1.1-02
 
 - Q1: `lenient_request_line_ws` makes the profile a superset of Netty on request-line whitespace (section 2). Acceptable, or add a precise flag to the spec?
 - Q2: two profile-level conjuncts have no requirement row: `chunked` at most once (Netty 4.1.142 rejects it; R9112-6.1-02 is a sender MUST NOT) and Content-Length < 2^63. Add rows to the spec?
-- Q3: O-4..O-7 constrain the target content; for absolute-form targets they could affect which resource is dispatched (not the boundary). Keep as observations?
+- Q3: O-2, O-4..O-7 constrain Host and the target content and could affect which resource is dispatched (not the boundary). Section 4 now lists O-2/O-5/O-6 as known deviations; decide whether to narrow the profile.
 - Q4: ES `Netty4HttpRequest.protocolVersion` (L141-148) handles only 1.0/1.1; behaviour for other versions was not re-read beyond the decoder. The profile rejects them anyway.
 - Q5: HTTP_Spec lemmas `head_lines_append` and relatives are stated only for `skip_leading_CRLF = False`; `Expected_Outcome.thy` re-proves generalised versions locally (`head_lines_append_gen`, `normalise_append_gen`). Consider generalising in HTTP_Spec.

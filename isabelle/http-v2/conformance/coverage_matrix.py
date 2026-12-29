@@ -56,12 +56,26 @@ out = collections.OrderedDict()
 reasons = collections.defaultdict(list)
 
 
+vacuous = {"R9112-3-02": "max_method_length", "R9112-3-03": "max_target_length", "R9112-6.1-09": "known_codings",
+           "R9110-5.4-02": "max_field_*_length", "R9110-9.1-02": "known_methods"}
+rejection_only = {"R9112-6.3-04", "R9112-6.3-05", "R9112-6.3-06"}
+deviation = {"R9112-3.2-06", "R9110-9.3.6-02", "R9110-4.2.1-02", "R9110-4.2.2-02"}
+
+
 def classify(r):
     rid, lvl, disp = r["id"], levels.get(r["id"], r["level"]), r["disp"]
     fr = rid.startswith(framing)
+    if rid in vacuous:
+        return "VACUOUS (parameter None)", "selected, but the check is `False` because `%s = None` in `es_profile_config` (limits / known sets out of scope); no theorem content" % vacuous[rid]
+    if rid == "R9110-6.2-07":
+        return "DELIBERATE DEVIATION", "SHOULD process HTTP/1.2+ as 1.1: the check is vacuous (`False`) and the profile REJECTS every version except exactly HTTP/1.0 and HTTP/1.1 (`es_profile_request_ok`, AF-06)"
+    if rid in deviation:
+        return "KNOWN DEVIATION (MUST accepted)", "%s: a MUST-level rejection that the profile ACCEPTS (ES does not check it); not framing, but affects routing; a future profile-narrowing candidate (PROFILE.md section 4)" % obs_no[rid]
+    if rid in rejection_only:
+        return "ENFORCED (rejection only; status/close not modelled)", "the profile rejects (`expected_outcome`; `dispatch_safe`); the required 400 + close is not modelled (out of scope); peers: `boundary_unambiguous`"
     if rid in ids_table:
         if rid in observations:
-            return "OBSERVATION", "%s: checked by the spec, left out of `es_profile_selection`; ES tolerates it (PROFILE.md section 4)" % obs_no.get(rid, "O-n")
+            return "OBSERVATION", "%s: checked by the spec, left out of `es_profile_selection`; ES tolerates it (PROFILE.md section 4); milder than the known deviations" % obs_no.get(rid, "O-n")
         if rid in extra:
             return "ENFORCED+", "enforced beyond the default selection (`es_profile_enforced_extra`); `expected_outcome`, `decoder_sound_proved`, `boundary_unambiguous`"
         if lvl in strict:
@@ -113,7 +127,13 @@ with open(root / "conformance/COVERAGE_MATRIX.md", "w") as f:
   none is modelled in v2).
 * **NOT COVERED, no check in the table.** Prose predicates that the HTTP_Spec table does not implement (listed below). Each is either about the response, a proxy, or the target URI's content (O-4..O-7), or
   about a header whose semantic is not framing.
-* **OBSERVATION rows** (`Host` O-2, bare CR O-1, parameters on a compression coding O-3, target-content checks O-4..O-7): ES does not enforce them, they cannot move a message boundary, the profile tolerates them.
+* **KNOWN DEVIATION (MUST accepted).** O-2 (missing/duplicate/invalid `Host`, R9112-3.2-06), O-5 (CONNECT empty port, R9110-9.3.6-02) and O-6 (empty host in an http/https URI, R9110-4.2.1-02 / 4.2.2-02)
+  are MUST-level rejections that the profile ACCEPTS. The profile is NOT RFC-conformant there. This is a deliberate scope limit: they do not affect message framing (the anti-smuggling subject) but they do affect
+  resource routing. Future profile-narrowing candidates, not harmless observations.
+* **DELIBERATE DEVIATION, R9110-6.2-07.** HTTP/1.2+ SHOULD be processed as 1.1; the profile rejects every version other than HTTP/1.0 and HTTP/1.1.
+* **VACUOUS (parameter None).** Selected rows whose check is `False` because the parameter (`max_*`, `known_*`) is `None`: the row is in the selection but constrains nothing.
+* **ENFORCED (rejection only; status/close not modelled).** The profile rejects the message, which is what the theorems cover; the 400 + close the RFC also requires is outside the model.
+* **OBSERVATION rows** (bare CR O-1, parameters on a compression coding O-3, `*`/authority form O-4, userinfo O-7): ES does not enforce them, they cannot move a message boundary, the profile tolerates them.
 * **TABLE, NOT SELECTED**: optional ("may reject") rows that Netty does not take; the profile accepts with Netty's reading.
 * **Length limits** (R9112-3-02/-03, R9110-5.4-02, 17.5): out of scope; every `max_*` is `None`, the contract is stated for inputs within the limits (`within_limits`), and AF-18 (segmentation-dependent verdict at the limit) is not a theorem premise except through `within_limits`.
 * **Decoder completeness** (that every profile request IS delivered) is not proved (D5 open), so coverage of an ENFORCED row means: nothing the profile forbids is dispatched; not that everything it allows is.

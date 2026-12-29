@@ -11,6 +11,7 @@ text \<open>
 
   \<^item> @{text first_dispatch_agrees_with_peer}: if ES dispatches message 0 and the decoder has seen the message complete (so it is, by soundness, the profile's request 0), then every permitted peer that reads a
     complete request has the same boundary @{text n}, the same body, and a head that agrees with the dispatched head up to the edits of @{const es_head_edit} and runs of SP.
+  \<^item> @{text first_delivered_body_agrees_with_peer}: under ES-AF1, if ES delivers message 0's body with the last marker, the delivered body is the peer's body (unchunked: equal; chunked: its decoding).
   \<^item> @{text no_complete_when_profile_rejects}: when the profile's first outcome is not a complete request, ES dispatches no complete request, and (with ES-AF1) delivers no complete body, for any message.
     Past the profile's requests there is at most one message at all (the pending or failed one), which can only be a head, never a complete request.
   \<^item> @{text framing_disagreement_dispatches_nothing}: if two permitted peers disagree about the framing of the first request, ES dispatches no complete request at all.
@@ -66,6 +67,38 @@ proof -
   from dispatch_safe(2)[OF lim seg ps disp] cmp have d: \<open>message_matches (msgs_of segs ended ! 0) req\<close> \<open>es_head_edit (dm_head (msgs_of segs ended ! 0)) h\<close> by simp_all
   from boundary_unambiguous[OF eo peer] head_agrees[OF eo peer] d
   show ?thesis by simp
+qed
+
+theorem first_delivered_body_agrees_with_peer:
+  assumes lim: \<open>within_limits raw\<close> and seg: \<open>is_segmentation segs raw\<close> and fx: \<open>es_fix_failed_last cfg\<close>
+    and eo: \<open>expected_outcome raw = Outcome_complete n req\<close>
+    and peer: \<open>peer_reads s raw (Peer_complete n' req')\<close>
+    and lst: \<open>Es_body 0 d True \<in> set (es_events cfg segs ended)\<close>
+  shows \<open>n' = n \<and> req_body req' = req_body req \<and>
+         (case body_framing es_profile_config req of
+            Chunked_framing \<Rightarrow> (\<exists>trailer. chunked_body_decodes (req_body req') (es_data (es_events cfg segs ended) 0) trailer)
+          | _ \<Rightarrow> es_data (es_events cfg segs ended) 0 = req_body req')\<close>
+proof -
+  from profile_stream_first[OF eo] obtain reqs t where ps: \<open>profile_stream raw = (req # reqs, t)\<close> by blast
+  from dispatch_safe(6)[OF lim seg ps, of cfg 0 d] fx lst have m: \<open>message_matches (msgs_of segs ended ! 0) req\<close>
+    and dd: \<open>es_data (es_events cfg segs ended) 0 = dm_data (msgs_of segs ended ! 0)\<close> by simp_all
+  from boundary_unambiguous[OF eo peer] have bb: \<open>n' = n \<and> req_body req' = req_body req\<close> by simp
+  show ?thesis
+  proof (cases \<open>body_framing es_profile_config req\<close>)
+    case Chunked_framing
+    with m obtain trailer where \<open>chunked_body_decodes (req_body req) (dm_data (msgs_of segs ended ! 0)) trailer\<close>
+      by (auto simp: message_matches_def)
+    with bb dd Chunked_framing show ?thesis by auto
+  next
+    case (Content_length k)
+    with m bb dd show ?thesis by (simp add: message_matches_def)
+  next
+    case No_body
+    with m bb dd show ?thesis by (simp add: message_matches_def)
+  next
+    case Unframed
+    with m bb dd show ?thesis by (simp add: message_matches_def)
+  qed
 qed
 
 theorem no_complete_when_profile_rejects:
