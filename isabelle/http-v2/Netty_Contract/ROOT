@@ -6,4 +6,5 @@ session Netty_Contract = Netty_Model +
   theories
     "Contract_Statement"
     "Segmentation_Reduction"
+    "Leading_Lines"
     "Assumptions"

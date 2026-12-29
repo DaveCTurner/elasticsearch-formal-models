@@ -102,3 +102,14 @@ header without colon, HTTP/1.2, lowercase `http/1.1`.
 * `Segmentation_Reduction.thy`: the reduction `segmentation independence <= netty_resumable P` is proved (ported from the archive). The hypothesis
   `netty_resumable` (one-read resumability of the decoder under the limit invariant) is NOT proved; evidence by evaluation only
   (`two_way_cuts_resumable_on_probes`: full-state equality and coalesced objects for every two-way cut of six probe inputs).
+
+## Phase 2b: per-class proofs
+
+* `Leading_Lines.thy` (checked): the decoder half of K1. `skip_crlf_rep_done` (any number of CRLF pairs are consumed and the skip stops at the first other octet),
+  `skip_crlf_rep_empty`, `skip_crlf_rep_bare_lf` / `skip_crlf_rep_bare_cr` (rejected, buffer unconsumed from the offending octet), `skip_crlf_rep_lone_cr` (waits),
+  `decode_read_initial_bare_lf_fails` and `..._independent_of_pairs` (the failure does not depend on the number of pairs).
+  The profile half (`expected_outcome` of `crlf_rep n @ r` via `strip_leading`) and the assembly into `class_leading_lines` are not done.
+* K2-K7 as stated quantify over ALL request lines, field lists and bodies: each is a full equivalence of Netty's checks with the profile grammar. The archive's analogous
+  per-line agreement theories are 4.7k lines (Request_Line 751, Field_Line 589, Framing 590, Chunk_Extension 1177, Chunk_Size 446, Trailer 318, Line_Terminator 266) for the v1 model, plus
+  the Head_*/Chunked_* machinery. They are not attempted in this session; they stay `oops`.
+* `Assumptions.thy` now names A7, the resumability hypothesis.

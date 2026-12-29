@@ -1,5 +1,5 @@
 theory Assumptions
-  imports Contract_Statement
+  imports Segmentation_Reduction
 begin
 
 section \<open>Premises of the decoder contract\<close>
@@ -78,6 +78,15 @@ text \<open>
   A read is a non-empty byte string (a zero-length read does not reach @{verbatim \<open>decode\<close>}); every segmentation of the input into reads is
   possible (TCP, TLS records, the allocator). Channel inactivity (@{verbatim \<open>channelInactive\<close>} then @{verbatim \<open>decodeLast\<close>}) is the Boolean @{text ended} and
   occurs after the last read; the contract holds for both values.
+\<close>
+
+subsection \<open>A7. Resumability of one read (named hypothesis, general proof outstanding)\<close>
+
+text \<open>
+  @{const netty_resumable} @{text \<open>contract_fixes es_decoder_config P\<close>} for the limits invariant @{text P}: reading @{text \<open>s1 @ s2\<close>} in one go equals, modulo coalescing of content objects,
+  reading @{text s1} then @{text s2}, with the same decoder state. Given it, @{thm netty_decode_segments_whole_buffer} (proved in Segmentation_Reduction) yields
+  @{const segmentation_independence}. Status: evaluated, not proved (@{text two_way_cuts_resumable_on_probes}: full-state equality for every two-way cut of six probe inputs);
+  the general proof needs the parser and per-state resumption lemmas described in CONTRACT.md.
 \<close>
 
 end
