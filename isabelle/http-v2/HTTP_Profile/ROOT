@@ -4,3 +4,5 @@ session HTTP_Profile = HTTP_Spec +
   theories
     "Profile_Choices"
     "Expected_Outcome"
+    "Peer_Reading"
+    "Peer_Boundary_Statements"
