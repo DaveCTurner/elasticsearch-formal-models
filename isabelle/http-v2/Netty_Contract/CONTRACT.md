@@ -94,3 +94,11 @@ header without colon, HTTP/1.2, lowercase `http/1.1`.
 * The profile side of some probed candidates (VT, TE variants) was not evaluated, only the Netty side.
 * Trailer comparison: only trailers present in the profile are compared after dropping; check against R9112-7.1.2 in phase 2.
 * Liveness of (b) (needs `contract_malformed_reported` or a weaker profile notion of malformed-at-line-end).
+
+## Phase 2 status
+
+* D1-D3 are resolved on the profile side (AF-27..29); `d1_profile`/`d2_profile` (profile not complete) and `d1_netty`/`d2_netty`/`d3_netty_fails` (decoder fails) are proved. D4 unchanged.
+* `HTTP_Profile.Peer_Reading` imports fine now (`Contract_Statement` imports it); `profile_stream` is still local, a bridge to `es_chain` is not yet proved.
+* `Segmentation_Reduction.thy`: the reduction `segmentation independence <= netty_resumable P` is proved (ported from the archive). The hypothesis
+  `netty_resumable` (one-read resumability of the decoder under the limit invariant) is NOT proved; evidence by evaluation only
+  (`two_way_cuts_resumable_on_probes`: full-state equality and coalesced objects for every two-way cut of six probe inputs).

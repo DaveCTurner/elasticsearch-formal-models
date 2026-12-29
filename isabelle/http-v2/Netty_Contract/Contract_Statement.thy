@@ -1,5 +1,5 @@
 theory Contract_Statement
-  imports Netty_Model.Netty_Http_Object_Decoder HTTP_Profile.Expected_Outcome
+  imports Netty_Model.Netty_Http_Object_Decoder HTTP_Profile.Expected_Outcome HTTP_Profile.Peer_Reading
 begin
 
 section \<open>The decoder contract (stage S5, statements only)\<close>
@@ -674,72 +674,44 @@ lemma contract_first_rejects_complete_for_incomplete:
   \<open>expected_outcome raw = Outcome_incomplete \<Longrightarrow> msgs_of segs ended = dm # rest \<Longrightarrow> dm_last dm \<noteq> None \<Longrightarrow> \<not> contract_first segs ended raw\<close>
   by (simp add: contract_first_def no_early_failure_def)
 
-subsection \<open>Concrete streams on which the contract is false (to be resolved)\<close>
+subsection \<open>Divergences found in phase 1 and their resolution\<close>
 
 text \<open>
-  Each lemma below is a proved fact (profile side by the real @{const expected_outcome}, decoder side by evaluation) that contract part (a) or (c) is
-  false as stated, because the profile accepts (or waits for) something that Netty with all assumed fixes rejects. They are the
-  ``profile wider than Netty'' items of Profile_Choices (``harmless for the boundary theorem'' there, but not for this contract).
-  Resolutions are discussed in CONTRACT.md: narrow the profile, or add an assumed fix.
-\<close>
-
-definition cand_ok :: \<open>octet list \<Rightarrow> octet list \<Rightarrow> octet list \<Rightarrow> octet list \<Rightarrow> (octet list \<times> octet list) list \<Rightarrow> octet list \<Rightarrow> bool\<close> where
-  \<open>cand_ok msg m t v fs b =
-    (head_lines (lenient es_profile_config) msg \<noteq> None \<and> normalise (lenient es_profile_config) msg = render m t v fs b
-     \<and> m \<in> lang method \<and> t \<in> lang request_target \<and> v \<in> lang HTTP_version
-     \<and> (\<forall>(n, x) \<in> set fs. n \<in> lang field_name \<and> x \<in> lang field_value)
-     \<and> body_complete_ex (body_framing es_profile_config (mk_req m t v fs b)) b
-     \<and> (\<forall>e \<in> set requirement_table. es_profile_selection (fst e) \<longrightarrow> entry_ok es_profile_config msg (mk_req m t v fs b) e)
-     \<and> es_profile_request_ok (mk_req m t v fs b))\<close>
-
-lemma cand_ok_complete:
-  assumes \<open>cand_ok msg m t v fs b\<close>
-  shows \<open>expected_outcome (msg @ rest) = Outcome_complete (length msg) (mk_req m t v fs b)\<close>
-  using assms unfolding cand_ok_def by (elim conjE) (rule outcome_via_normal; assumption)
-
-text \<open>
-  \<^bold>\<open>D1: request line with trailing whitespace.\<close> @{verbatim \<open>GET / HTTP/1.1 CRLF CRLF\<close>} (a space before the CRLF). Profile: complete, a GET of @{verbatim \<open>/\<close>} (lenient_request_line_ws
-  splits on word boundaries and ignores trailing whitespace). Netty: HttpObjectDecoder.java L1121-1129, a request line ending in whitespace throws
-  IllegalArgumentException (``Illegal character in request line''), a failed request object. NETTY_DIFFS: ``Netty rejects more''.
+  Phase 1 found three streams on which contract part (a) was false because the profile accepted something that Netty (with all assumed fixes) rejects.
+  The profile has since been narrowed (AF-27: a request line ending in an octet 0x00-0x20, AF-28: an ISO control octet before the method, AF-29: a chunk size above 2^31-1;
+  @{const es_profile_head_ok}, @{const chunk_sizes_bounded}). Each lemma below pairs the profile side (the stream is no longer a complete request) with the decoder
+  side (a failed message, by evaluation), so the divergence is closed and no longer a counterexample.
 \<close>
 
 definition d1_stream :: \<open>octet list\<close> where \<open>d1_stream = ''GET / HTTP/1.1 '' @ crlf_s @ crlf_s\<close>
 
-lemma d1_profile: \<open>expected_outcome d1_stream = Outcome_complete (length d1_stream) (mk_req ''GET'' ''/'' ''HTTP/1.1'' [] [])\<close>
-proof -
-  have \<open>cand_ok d1_stream ''GET'' ''/'' ''HTTP/1.1'' [] []\<close> unfolding d1_stream_def cand_ok_def by eval
-  from cand_ok_complete[OF this, of \<open>[]\<close>] show ?thesis by simp
-qed
+text \<open>
+  \<^bold>\<open>D1: request line with trailing whitespace\<close> (a space before the CRLF). Netty: HttpObjectDecoder.java L1121-1129, a request line ending in whitespace throws
+  IllegalArgumentException, a failed request object. Profile (AF-27): not complete.
+\<close>
+
+lemma d1_profile: \<open>\<not> profile_complete d1_stream\<close>
+  unfolding d1_stream_def by (rule example_request_line_trailing_sp_rejected)
 
 lemma d1_netty: \<open>map dm_complete (msgs_of [d1_stream] False) = [False]\<close> \<open>map (\<lambda>dm. dm_failure dm \<noteq> None) (msgs_of [d1_stream] False) = [True]\<close>
   unfolding d1_stream_def by eval+
 
-lemma d1_contract_false: \<open>\<not> contract_first [d1_stream] False d1_stream\<close>
-proof
-  assume \<open>contract_first [d1_stream] False d1_stream\<close>
-  then show False using d1_netty(1) unfolding contract_first_def d1_profile by (auto simp: message_matches_def)
-qed
-
-text \<open>
-  \<^bold>\<open>D2: request line beginning with HT or VT.\<close> Profile: the leading whitespace is dropped by the word split. Netty: a control octet at the start of the request line
-  is rejected (HttpObjectDecoder.java L1412-1413, strict mode). The same holds for FF.
-\<close>
-
 definition d2_stream :: \<open>octet list\<close> where \<open>d2_stream = [CHR 0x09] @ ''GET / HTTP/1.1'' @ crlf_s @ crlf_s\<close>
 
-lemma d2_profile: \<open>expected_outcome d2_stream = Outcome_complete (length d2_stream) (mk_req ''GET'' ''/'' ''HTTP/1.1'' [] [])\<close>
-proof -
-  have \<open>cand_ok d2_stream ''GET'' ''/'' ''HTTP/1.1'' [] []\<close> unfolding d2_stream_def cand_ok_def by eval
-  from cand_ok_complete[OF this, of \<open>[]\<close>] show ?thesis by simp
-qed
+text \<open>
+  \<^bold>\<open>D2: request line beginning with HT (also VT, FF).\<close> Netty: a control octet at the start of the request line is rejected (HttpObjectDecoder.java L1412-1413, strict mode).
+  Profile (AF-28): not complete.
+\<close>
+
+lemma d2_profile: \<open>\<not> profile_complete d2_stream\<close>
+  unfolding d2_stream_def by (rule example_leading_ht_rejected)
 
 lemma d2_netty: \<open>map dm_complete (msgs_of [d2_stream] False) = [False]\<close> \<open>map (\<lambda>dm. dm_failure dm \<noteq> None) (msgs_of [d2_stream] False) = [True]\<close>
   unfolding d2_stream_def by eval+
 
 text \<open>
-  \<^bold>\<open>D3: chunk size above 2^31-1.\<close> @{verbatim \<open>POST ... Transfer-Encoding: chunked CRLF CRLF 80000000 CRLF\<close>}. Profile: chunk-size is any hex number (RFC 9112 section 7.1), so the stream is incomplete (a chunk of
-  2^31 octets is awaited). Netty reads the size with @{verbatim \<open>Integer.parseInt(hex, 16)\<close>} (HttpObjectDecoder.getChunkSize): NumberFormatException, a failed last-content object.
-  Decoder side proved here; the profile side (@{text Outcome_incomplete}) holds because the stream extends to a complete one by a chunk of that size.
+  \<^bold>\<open>D3: chunk size above 2^31-1.\<close> @{verbatim \<open>POST ... Transfer-Encoding: chunked CRLF CRLF 80000000 CRLF\<close>}. Before AF-29 the profile allowed any hex number (RFC 9112 section 7.1). Netty reads the size with @{verbatim \<open>Integer.parseInt(hex, 16)\<close>} (HttpObjectDecoder.getChunkSize): NumberFormatException, a failed last-content object.
+  Resolved by AF-29 (@{const chunk_sizes_bounded}, @{thm example_chunk_size_above_int_max_rejected}); the decoder side is proved here.
 \<close>
 
 lemma d3_netty_fails:

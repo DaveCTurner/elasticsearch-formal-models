@@ -5,4 +5,5 @@ session Netty_Contract = Netty_Model +
     HTTP_Profile
   theories
     "Contract_Statement"
+    "Segmentation_Reduction"
     "Assumptions"
