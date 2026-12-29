@@ -769,23 +769,31 @@ text \<open>
   rejected. As shipped, @{verbatim \<open>String.trim()\<close>} (@{verbatim \<open>HttpObjectDecoder.java:795-800\<close>} and @{verbatim \<open>1027-1032\<close>}) silently deletes such octets at the
   ends of the line and the value validator is never applied to the continuation text. The check is made before the Java body, which stays
   unchanged (@{const netty_read_headers_handle_line}); it is shared by the header and the trailer loops.
+
+  AF-19 (b): a continuation line that is blank, that is whose @{verbatim \<open>trim()\<close>} is empty, is rejected too. As shipped, the Java
+  appends @{verbatim \<open>' ' + trimmedLine\<close>} even for an empty @{verbatim \<open>trimmedLine\<close>}, so the value gains a trailing SP (or, after another line, a
+  double SP), whereas RFC 9112 section 5.2 (obs-fold replaced by SP) and section 5.1 (a field value excludes trailing whitespace) give the value
+  without that SP. Rejecting the blank line is within RFC 9112 section 5.2 (a recipient MAY reject a message with obs-fold).
 \<close>
 
 definition netty_has_control_octet :: \<open>int list \<Rightarrow> bool\<close> where
   \<open>netty_has_control_octet line = (\<exists>c \<in> set line. (c < 32 \<and> c \<noteq> 9) \<or> c = 127)\<close>
+
+definition netty_is_blank_line :: \<open>int list \<Rightarrow> bool\<close> where
+  \<open>netty_is_blank_line line = (netty_string_trim (netty_lang_ascii_string line 0 (length line)) = [])\<close>
 
 definition netty_continuation_line_rejected_assumed_fix_af_19 ::
   \<open>netty_assumed_fixes \<Rightarrow> netty_decoder_state \<Rightarrow> int list \<Rightarrow> bool\<close> where
   \<open>netty_continuation_line_rejected_assumed_fix_af_19 fixes st line =
     (netty_fix_obs_fold_control_octets fixes
      \<and> netty_is_continuation_line (netty_ds_name st \<noteq> None) (hd line)
-     \<and> netty_has_control_octet line)\<close>
+     \<and> (netty_has_control_octet line \<or> netty_is_blank_line line))\<close>
 
 definition netty_read_headers_handle_line_checked ::
   \<open>netty_assumed_fixes \<Rightarrow> netty_decoder_state \<Rightarrow> int list \<Rightarrow> netty_st_result\<close> where
   \<open>netty_read_headers_handle_line_checked fixes st line =
     (if netty_continuation_line_rejected_assumed_fix_af_19 fixes st line
-     then Netty_st_fails st (Illegal_argument_exception ''AF-19: control octet in a continuation line'')
+     then Netty_st_fails st (Illegal_argument_exception ''AF-19: control octet or blank continuation line'')
      else netty_read_headers_handle_line st line)\<close>
 
 primrec netty_read_headers_loop ::
@@ -921,7 +929,7 @@ definition netty_read_trailing_headers_handle_line ::
   \<open>netty_assumed_fixes \<Rightarrow> netty_decoder_state \<Rightarrow> int list \<Rightarrow> netty_st_result\<close> where
   \<open>netty_read_trailing_headers_handle_line fixes st line =
     (if netty_continuation_line_rejected_assumed_fix_af_19 fixes st line
-     then Netty_st_fails st (Illegal_argument_exception ''AF-19: control octet in a continuation line'')
+     then Netty_st_fails st (Illegal_argument_exception ''AF-19: control octet or blank continuation line'')
      else if netty_fix_trailer_obs_fold fixes \<and> netty_is_continuation_line (netty_ds_name st \<noteq> None) (hd line)
      then Netty_st_fails st (Illegal_argument_exception ''AF-22: obs-fold line in the trailer'')
      else if netty_is_continuation_line (netty_ds_name st \<noteq> None) (hd line)

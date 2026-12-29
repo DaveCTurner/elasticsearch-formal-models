@@ -382,7 +382,7 @@ text \<open>
   \<^descr>[@{text netty_fix_cr_at_limit}] AF-18 (netty/netty#19194): @{verbatim \<open>HeaderParser.parse\<close>} does not throw when exactly one byte more than the
     budget is readable, there is no LF and that last byte is CR (the LF may follow). Copied into the parsers (@{text netty_hp_cr_at_limit_waits})
     when the decoder state is created.
-  \<^descr>[@{text netty_fix_obs_fold_control_octets}] AF-19: a continuation line (obs-fold) that contains a control octet is rejected, not trimmed.
+  \<^descr>[@{text netty_fix_obs_fold_control_octets}] AF-19: a continuation line (obs-fold) that contains a control octet, or that is blank (trims to empty), is rejected, not trimmed or joined.
   \<^descr>[@{text netty_fix_trailer_obs_fold}] AF-22: a trailer line that starts with SP or HTAB (obs-fold) is rejected.
   \<^descr>[@{text netty_fix_quoted_transfer_coding}] AF-24: the pieces of a @{verbatim \<open>Transfer-Encoding\<close>} list are found with a quote-aware split.
   \<^descr>[@{text netty_fix_leading_empty_lines}] AF-25: only CR LF pairs are skipped before the request line.

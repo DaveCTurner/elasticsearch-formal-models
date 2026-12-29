@@ -748,6 +748,30 @@ lemma \<open>(case netty_ex_with_fix (\<lambda>f. f\<lparr> netty_fix_obs_fold_c
       r # _ \<Rightarrow> netty_ex_is_illegal_argument r | _ \<Rightarrow> False)\<close>
   unfolding netty_ex_folded_control_def netty_ex_lines_def by eval
 
+subsection \<open>AF-19 (b): blank continuation lines\<close>
+
+text \<open>
+  Shipped: a continuation line that trims to empty still appends a SP, so the value of @{text \<open>X: a\<close>} followed by a line of three SP is @{text \<open>"a "\<close>},
+  and the other two streams give @{text \<open>"a  c"\<close>} and @{text \<open>"a c "\<close>}, where the profile has @{text \<open>"a"\<close>} and @{text \<open>"a c"\<close>}. Fixed: each stream is rejected.
+\<close>
+
+definition netty_ex_blank_cont_1 :: string where
+  \<open>netty_ex_blank_cont_1 = netty_ex_lines [''GET / HTTP/1.1'', ''X: a'', ''   '', '''']\<close>
+
+definition netty_ex_blank_cont_2 :: string where
+  \<open>netty_ex_blank_cont_2 = netty_ex_lines [''GET / HTTP/1.1'', ''X: a'', ''  '', ''  c'', '''']\<close>
+
+definition netty_ex_blank_cont_3 :: string where
+  \<open>netty_ex_blank_cont_3 = netty_ex_lines [''GET / HTTP/1.1'', ''X: a'', ''  c'', ''   '', '''']\<close>
+
+lemma \<open>map netty_ex_failure (netty_ex_run_shipped netty_ex_blank_cont_1 False) = [None, None]\<close>
+  unfolding netty_ex_blank_cont_1_def netty_ex_lines_def by eval
+
+lemma \<open>\<forall>s \<in> {netty_ex_blank_cont_1, netty_ex_blank_cont_2, netty_ex_blank_cont_3}.
+    (case netty_ex_with_fix (\<lambda>f. f\<lparr> netty_fix_obs_fold_control_octets := True \<rparr>) s False of
+      r # _ \<Rightarrow> netty_ex_is_illegal_argument r | _ \<Rightarrow> False)\<close>
+  unfolding netty_ex_blank_cont_1_def netty_ex_blank_cont_2_def netty_ex_blank_cont_3_def netty_ex_lines_def by eval
+
 subsection \<open>AF-24: quoted comma in Transfer-Encoding\<close>
 
 text \<open>

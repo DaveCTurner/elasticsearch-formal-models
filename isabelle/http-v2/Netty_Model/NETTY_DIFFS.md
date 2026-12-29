@@ -46,7 +46,7 @@ Java counterpart (the Java omits the check).
 | `netty_fix_chunk_extension` | AF-08 | `HttpObjectDecoder.java:494`, `756-` (`checkChunkExtensions`) | Chunk extensions checked with RFC 9112 7.1.1 grammar (shipped: byte `>= 0x80` indexes a BitSet negatively -> `IndexOutOfBounds`, names not validated, `1;;` accepted). |
 | `netty_fix_trailer_validation` | AF-09 | `HttpObjectDecoder.java:1035`, `1049` | Trailer lines for names Netty drops (Content-Length, Transfer-Encoding, Trailer) are still validated. |
 | `netty_fix_cr_at_limit` | AF-18 (a)(c), netty/netty#19194 | `HttpObjectDecoder.java:1332` (`HeaderParser.parse`) | No `TooLong...Exception` when readable == max+1 and the extra byte is CR (the LF may follow in the next segment). (AF-18(b), `skipLineChars` cumulative, is NOT modelled as fixed.) |
-| `netty_fix_obs_fold_control_octets` | AF-19 | `HttpObjectDecoder.java:795-800` (headers), `1027-1032` (trailers) | A continuation line that contains a control octet (< SP other than HTAB, or DEL) is rejected (shipped: trimmed). |
+| `netty_fix_obs_fold_control_octets` | AF-19 | `HttpObjectDecoder.java:795-800` (headers), `1027-1032` (trailers) | A continuation line that contains a control octet (< SP other than HTAB, or DEL), or that trims to empty (AF-19 (b)), is rejected (shipped: trimmed; a blank line still appends a SP, so `X: a` + a line of three SP has the value `a ` where the profile has `a`; examples in `Netty_Examples.thy`). |
 | `netty_fix_trailer_obs_fold` | AF-22 | `HttpObjectDecoder.java:1027-1032` | Obs-fold in a trailer is rejected (shipped: joined). |
 | `netty_fix_quoted_transfer_coding` | AF-24 | `HttpObjectDecoder.java:897-` (`isLastTransferEncodingChunked`, split at every comma) | Quote-aware split of Transfer-Encoding list (RFC 9110 5.6.1.2); `x;p="a,chunked` is then not chunked-last. |
 | `netty_fix_leading_empty_lines` | AF-25 | `HttpObjectDecoder.java:376-404`, `1391` (`skipLineChars`, strict mode) | Only whole CR LF pairs before the request line; a lone first LF, or CR followed by non-LF, is rejected. |
@@ -65,7 +65,7 @@ Each "wider" item needs the named fix; the default stays as shipped. Examples fo
 * Request-target octets: only `<= ' '` and DEL rejected, `foo`, `/a|b`, `/a"b` accepted (AF-03).
 * Chunk extensions: `1;;` accepted, invalid names accepted, obs-text path is dead code (AF-08).
 * Trailers: obs-fold joined (AF-22); forbidden trailers (Content-Length etc.) dropped unvalidated (AF-09).
-* Control octets trimmed from obs-fold lines (AF-19).
+* Control octets trimmed from obs-fold lines, and blank obs-fold lines appending a SP (AF-19).
 * Quoted comma in Transfer-Encoding (AF-24).
 * Legacy WebSocket body of 8 bytes without Content-Length (AF-07).
 * CONNECT with a body (AF-26).
