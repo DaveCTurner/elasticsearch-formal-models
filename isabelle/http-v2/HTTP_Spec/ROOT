@@ -1,5 +1,3 @@
-(* Sessions of the v2 development (see README.md and conformance/PLAN.md). Each session builds on the previous one. *)
-
 session HTTP_Spec = HOL +
   description
     "The HTTP/1.x request grammar (RFC 9112 and the RFCs it imports), the tagged requirement table, and message framing."
