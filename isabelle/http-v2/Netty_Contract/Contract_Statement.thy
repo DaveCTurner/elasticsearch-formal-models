@@ -27,7 +27,7 @@ text \<open>
 subsection \<open>The decoder as used\<close>
 
 text \<open>
-  \<^bold>\<open>Fixes.\<close> The contract is about the decoder with all eleven assumed fixes switched on (AF-03, 06, 07, 08, 09, 18, 19, 22, 24, 25, 26):
+  \<^bold>\<open>Fixes.\<close> The contract is about the decoder with all twelve assumed fixes switched on (AF-03, 06, 07, 08, 09, 18, 19, 22, 24, 25, 26, 31):
   each repairs a place where Netty as shipped accepts something the profile rejects, or reads it differently
   (see Netty_Model/NETTY_DIFFS.md and HTTP_Profile/PROFILE.md). AF-18(a), the CR at the length limit, only matters at the limits, which are out of scope;
   it is on so that the decoder equals the unfixed one except for the other ten. Which Netty features stay as shipped (e.g. AF-18(b),

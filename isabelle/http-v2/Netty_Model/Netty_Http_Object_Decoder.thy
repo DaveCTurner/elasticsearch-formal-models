@@ -686,6 +686,8 @@ definition netty_read_headers_transfer_encoding ::
          has_transfer_encoding = netty_headers_contains headers netty_header_name_transfer_encoding
      in if has_transfer_encoding \<and> \<not> is_http_1_1 \<and> netty_config_use_rfc9112_transfer_encoding config
         then Netty_st_fails st Transfer_encoding_not_allowed_exception
+        else if netty_te_has_chunked_parameters fixes (netty_headers_get_all headers netty_header_name_transfer_encoding)
+        then Netty_st_fails st (Illegal_argument_exception ''AF-31: chunked transfer coding with parameters'')
         else
           (let is_transfer_encoding_chunked = netty_is_transfer_encoding_chunked_in fixes headers
            in if has_transfer_encoding \<and> \<not> is_transfer_encoding_chunked \<and> netty_is_decoding_request

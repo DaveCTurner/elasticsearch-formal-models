@@ -387,6 +387,7 @@ text \<open>
   \<^descr>[@{text netty_fix_quoted_transfer_coding}] AF-24: the pieces of a @{verbatim \<open>Transfer-Encoding\<close>} list are found with a quote-aware split.
   \<^descr>[@{text netty_fix_leading_empty_lines}] AF-25: only CR LF pairs are skipped before the request line.
   \<^descr>[@{text netty_fix_connect_with_body}] AF-26: a CONNECT request that declares a body (Content-Length above 0 or Transfer-Encoding) is rejected.
+  \<^descr>[@{text netty_fix_transfer_encoding_chunked_parameters}] AF-31: a Transfer-Encoding list member whose coding name is @{verbatim \<open>chunked\<close>} (ignoring case) but that is not exactly @{verbatim \<open>chunked\<close>}, such as @{verbatim \<open>chunked;a=b\<close>}, is rejected.
 \<close>
 
 record netty_assumed_fixes =
@@ -401,6 +402,7 @@ record netty_assumed_fixes =
   netty_fix_quoted_transfer_coding :: bool
   netty_fix_leading_empty_lines :: bool
   netty_fix_connect_with_body :: bool
+  netty_fix_transfer_encoding_chunked_parameters :: bool
 
 definition netty_no_assumed_fixes :: netty_assumed_fixes where
   \<open>netty_no_assumed_fixes =
@@ -408,7 +410,7 @@ definition netty_no_assumed_fixes :: netty_assumed_fixes where
       netty_fix_chunk_extension = False, netty_fix_trailer_validation = False, netty_fix_cr_at_limit = False,
       netty_fix_obs_fold_control_octets = False, netty_fix_trailer_obs_fold = False,
       netty_fix_quoted_transfer_coding = False, netty_fix_leading_empty_lines = False,
-      netty_fix_connect_with_body = False \<rparr>\<close>
+      netty_fix_connect_with_body = False, netty_fix_transfer_encoding_chunked_parameters = False \<rparr>\<close>
 
 definition netty_all_assumed_fixes :: netty_assumed_fixes where
   \<open>netty_all_assumed_fixes =
@@ -416,7 +418,7 @@ definition netty_all_assumed_fixes :: netty_assumed_fixes where
       netty_fix_chunk_extension = True, netty_fix_trailer_validation = True, netty_fix_cr_at_limit = True,
       netty_fix_obs_fold_control_octets = True, netty_fix_trailer_obs_fold = True,
       netty_fix_quoted_transfer_coding = True, netty_fix_leading_empty_lines = True,
-      netty_fix_connect_with_body = True \<rparr>\<close>
+      netty_fix_connect_with_body = True, netty_fix_transfer_encoding_chunked_parameters = True \<rparr>\<close>
 
 section \<open>Line and header parsers\<close>
 
@@ -1519,6 +1521,24 @@ text \<open>
   two pieces for Netty, the last of which is @{verbatim \<open>chunked\<close>}. The fix (the field @{text netty_fix_quoted_transfer_coding}) splits with @{const netty_split_quote_aware}
   in the two places that look at the pieces (@{const netty_is_transfer_encoding_chunked_in} and @{const netty_te_chunked_fields}).
 \<close>
+
+text \<open>
+  AF-31 (assumed fix, no Java): @{verbatim \<open>isLastTransferEncodingChunked\<close>} and @{verbatim \<open>isTransferEncodingChunked\<close>} (HttpObjectDecoder.java L897-931, HttpUtil.java L359-361) compare a whole trimmed
+  list member with @{verbatim \<open>chunked\<close>}. A member @{verbatim \<open>chunked;a=b\<close>} is therefore not chunked for Netty, while for the profile its coding name is @{verbatim \<open>chunked\<close>} (RFC 9112 section 7.1: the chunked coding
+  has no parameters, R9112-7.1-04). @{verbatim \<open>Transfer-Encoding: chunked;a=b, chunked\<close>} is then one chunked coding for Netty and two for the profile. The fix rejects such a member.
+  The coding name is the part up to the first SP, HTAB or semicolon, as @{text coding_name} of the profile.
+\<close>
+
+definition netty_chunked_with_parameters_piece :: \<open>string \<Rightarrow> bool\<close> where
+  \<open>netty_chunked_with_parameters_piece piece =
+    (let name = takeWhile (\<lambda>c. c \<noteq> CHR 0x3B \<and> c \<noteq> CHR 0x20 \<and> c \<noteq> CHR 0x09) piece
+     in netty_content_equals True name netty_header_value_chunked \<and> length name < length piece)\<close>
+
+definition netty_te_has_chunked_parameters :: \<open>netty_assumed_fixes \<Rightarrow> string list \<Rightarrow> bool\<close> where
+  \<open>netty_te_has_chunked_parameters fixes te_fields =
+    (netty_fix_transfer_encoding_chunked_parameters fixes \<and>
+     (\<exists>value \<in> set te_fields. \<exists>piece \<in> set (netty_te_split (netty_fix_quoted_transfer_coding fixes) value).
+        netty_chunked_with_parameters_piece (netty_string_trim piece)))\<close>
 
 definition netty_is_last_transfer_encoding_chunked_in ::
   \<open>netty_assumed_fixes \<Rightarrow> string list \<Rightarrow> bool netty_result\<close> where

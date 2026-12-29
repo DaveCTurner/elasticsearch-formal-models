@@ -6,7 +6,7 @@ Statements of the contract are closed with `oops` (no proofs yet, no `sorry`). E
 ## The contract in one paragraph
 
 For an input within the decoder's limits, for every segmentation into reads, for both values of `ended` (channel inactive after the
-last read), with all eleven assumed fixes on (`contract_fixes = netty_all_assumed_fixes`) and the Elasticsearch configuration,
+last read), with all twelve assumed fixes on (`contract_fixes = netty_all_assumed_fixes`) and the Elasticsearch configuration,
 the objects emitted by `netty_decode_segments`, grouped into messages (`msgs_of`), agree with the profile:
 
 * `expected_outcome` complete: each profile request of the pipelined stream (`profile_stream`) is matched by a decoded
@@ -54,7 +54,7 @@ End of input: `ended = True` is `netty_channel_input_closed`: an incomplete head
 
 ## Premises (Assumptions.thy)
 
-A1 within limits; A2 all eleven fixes (`all_eleven_fixes_on`, proved); A3 leading-CRLF caveat; A4 Netty only decodes, never responds or closes;
+A1 within limits; A2 all twelve fixes (`all_twelve_fixes_on`, proved); A3 leading-CRLF caveat; A4 Netty only decodes, never responds or closes;
 A5 Elasticsearch uses the 3-argument decoder (`es_config_options`, proved); A6 reads are non-empty, any segmentation possible, `ended` after the last read.
 
 ## Leading CRLFs (AF-25) caveat
@@ -131,3 +131,17 @@ header without colon, HTTP/1.2, lowercase `http/1.1`.
 
 * AF-19 (b), committed in Netty_Model: a continuation line that trims to empty is rejected (shipped Java appends a SP: `X: a` + blank line decodes to `a ` while the profile gives `a`; three streams in `Netty_Examples.thy`). Soundness of header values depends on it.
 * **D5 (completeness gap, known, not fixed).** `X:` (empty value) followed by a continuation, e.g. `X:` CRLF `  c`: the profile accepts (value `c`, or empty for a blank continuation), Netty rejects because the folded value starts with SP and fails the first-character check of the value validator. So `decoder_complete` holds only after a narrowing, to be decided: either the profile rejects an obs-fold continuation of an empty-valued line, or an assumed fix skips the leading SP. Soundness is unaffected.
+
+## Phase 3: header block proved; divergence D6 (soundness FALSE)
+
+* Proved: `header_loop_sound` (Header_Loop), `finish_sound` (Header_Finish): the headers Netty hands on are the profile's folded field lines; ES's config does not rewrite them.
+* **D6 (soundness counterexample, found while planning the framing bridge).** Stream
+  `POST / HTTP/1.1` CRLF `Transfer-Encoding: chunked;a=b, chunked` CRLF CRLF `0` CRLF CRLF.
+  Netty (shipped logic, all 11 fixes on): complete request. `isLastTransferEncodingChunked` and `containsCommaSeparatedTrimmed` compare whole trimmed list members with `chunked`, so the member `chunked;a=b`
+  is not chunked and the second member is the only one: chunked seen once, accepted (checked by `eval` on `msgs_of`).
+  Profile: `coding_name` of `chunked;a=b` is `chunked`, so two chunked codings (`es_profile_request_ok`) and a chunked coding with parameters (R9112-7.1-04, selected): malformed.
+  Same family: `chunked ;x, chunked`, `chunked x, chunked`.
+  Proposed resolution (needs a decision): an assumed fix AF-31 in `netty_read_headers_transfer_encoding`: reject when some member of a Transfer-Encoding value has coding name `chunked` (as `coding_name`) and is not exactly `chunked`
+  (RFC 9112 7.1: chunked has no parameters; 7.1-04 SHOULD treat as error). Alternative: widen the profile (count exact `chunked` members, unselect 7.1-04), which creates the opposite gap for `gzip, chunked;x`.
+
+D6 resolved by AF-31 (`netty_fix_transfer_encoding_chunked_parameters`, Netty_Model; checked, examples in Netty_Examples). The Contract theories mentioning the fixes record still need rechecking (Assumptions text edited unchecked).

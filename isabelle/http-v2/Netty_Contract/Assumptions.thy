@@ -22,17 +22,18 @@ text \<open>
 subsection \<open>A2. The assumed fixes\<close>
 
 text \<open>
-  All eleven fixes are on (@{const contract_fixes}). Each is a deviation of the model from shipped Netty, listed in NETTY_DIFFS.md
+  All twelve fixes are on (@{const contract_fixes}). Each is a deviation of the model from shipped Netty, listed in NETTY_DIFFS.md
   with the reason the shipped behaviour disagrees with the profile (RFC 9112 grammar sections 3, 5, 6.1, 7.1).
 \<close>
 
-lemma all_eleven_fixes_on:
+lemma all_twelve_fixes_on:
   \<open>netty_fix_request_target contract_fixes\<close> \<open>netty_fix_http_version contract_fixes\<close>
   \<open>netty_fix_websocket_content_length contract_fixes\<close> \<open>netty_fix_chunk_extension contract_fixes\<close>
   \<open>netty_fix_trailer_validation contract_fixes\<close> \<open>netty_fix_cr_at_limit contract_fixes\<close>
   \<open>netty_fix_obs_fold_control_octets contract_fixes\<close> \<open>netty_fix_trailer_obs_fold contract_fixes\<close>
   \<open>netty_fix_quoted_transfer_coding contract_fixes\<close> \<open>netty_fix_leading_empty_lines contract_fixes\<close>
   \<open>netty_fix_connect_with_body contract_fixes\<close>
+  \<open>netty_fix_transfer_encoding_chunked_parameters contract_fixes\<close>
   by (simp_all add: contract_fixes_def netty_all_assumed_fixes_def)
 
 text \<open>

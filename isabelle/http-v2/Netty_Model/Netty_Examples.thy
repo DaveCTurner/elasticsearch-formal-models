@@ -847,4 +847,25 @@ lemma \<open>(case netty_ex_with_fix (\<lambda>f. f\<lparr> netty_fix_connect_wi
       r # _ \<Rightarrow> netty_ex_is_illegal_argument r | _ \<Rightarrow> False)\<close>
   unfolding netty_ex_connect_with_body_def netty_ex_lines_def by eval
 
+subsection \<open>AF-31: chunked with parameters in a Transfer-Encoding list\<close>
+
+definition netty_ex_te_chunked_params :: \<open>string \<Rightarrow> string\<close> where
+  \<open>netty_ex_te_chunked_params te = netty_ex_lines [''POST / HTTP/1.1'', ''Transfer-Encoding: '' @ te, ''''] @ ''0'' @ netty_ex_crlf @ netty_ex_crlf\<close>
+
+text \<open>Shipped: @{verbatim \<open>chunked;a=b, chunked\<close>} is one chunked coding (the first member is not equal to chunked), the request is complete. The profile rejects it (two chunked codings, R9112-7.1-04).\<close>
+
+lemma \<open>map netty_ex_failure (netty_ex_run_shipped (netty_ex_te_chunked_params ''chunked;a=b, chunked'') False) = [None, None]\<close>
+  unfolding netty_ex_te_chunked_params_def netty_ex_lines_def netty_ex_crlf_def by eval
+
+lemma \<open>list_all (\<lambda>te. case netty_ex_with_fix (\<lambda>f. f\<lparr> netty_fix_transfer_encoding_chunked_parameters := True \<rparr>) (netty_ex_te_chunked_params te) False of
+      r # _ \<Rightarrow> netty_ex_is_illegal_argument r | _ \<Rightarrow> False)
+    [''chunked;a=b, chunked'', ''chunked ;a=b, chunked'', ''Chunked;a, chunked'']\<close>
+  unfolding netty_ex_te_chunked_params_def netty_ex_lines_def netty_ex_crlf_def by eval
+
+text \<open>Unaffected with the fix: plain chunked, a coding before chunked, and a parameter on another coding.\<close>
+
+lemma \<open>list_all (\<lambda>te. map netty_ex_failure (netty_ex_with_fix (\<lambda>f. f\<lparr> netty_fix_transfer_encoding_chunked_parameters := True \<rparr>) (netty_ex_te_chunked_params te) False) = [None, None])
+    [''chunked'', ''gzip, chunked'', ''gzip;q=1, chunked'']\<close>
+  unfolding netty_ex_te_chunked_params_def netty_ex_lines_def netty_ex_crlf_def by eval
+
 end

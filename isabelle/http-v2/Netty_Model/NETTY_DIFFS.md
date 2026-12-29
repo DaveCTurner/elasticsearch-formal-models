@@ -51,6 +51,7 @@ Java counterpart (the Java omits the check).
 | `netty_fix_quoted_transfer_coding` | AF-24 | `HttpObjectDecoder.java:897-` (`isLastTransferEncodingChunked`, split at every comma) | Quote-aware split of Transfer-Encoding list (RFC 9110 5.6.1.2); `x;p="a,chunked` is then not chunked-last. |
 | `netty_fix_leading_empty_lines` | AF-25 | `HttpObjectDecoder.java:376-404`, `1391` (`skipLineChars`, strict mode) | Only whole CR LF pairs before the request line; a lone first LF, or CR followed by non-LF, is rejected. |
 | `netty_fix_connect_with_body` | AF-26 | none (checked after the headers, `HttpObjectDecoder.java:~855` `readHeaders` end) | CONNECT with Transfer-Encoding or Content-Length > 0 is `Illegal_argument_exception`. |
+| `netty_fix_transfer_encoding_chunked_parameters` | AF-31 | `HttpObjectDecoder.java:897-931` (`isLastTransferEncodingChunked`), `HttpUtil.java:359-361` (`isTransferEncodingChunked`): whole trimmed members are compared with `chunked` | A Transfer-Encoding member whose coding name (up to SP, HTAB, `;`) is `chunked` ignoring case but that is not exactly `chunked` is `Illegal_argument_exception`. Shipped: `chunked;a=b, chunked` is one chunked coding and a complete request; the profile has two chunked codings (and R9112-7.1-04): malformed. |
 
 Dropped from the archive without a replacement: AF-04 (Host check), AF-16, AF-20, AF-21 (see section 3).
 
@@ -69,6 +70,7 @@ Each "wider" item needs the named fix; the default stays as shipped. Examples fo
 * Quoted comma in Transfer-Encoding (AF-24).
 * Legacy WebSocket body of 8 bytes without Content-Length (AF-07).
 * CONNECT with a body (AF-26).
+* `Transfer-Encoding: chunked;a=b, chunked` (a chunked member with parameters is not seen as chunked) (AF-31).
 * Segmentation: a CR at exactly the line limit followed by LF in the next segment throws `TooLong...` but the same bytes in one
   segment are accepted (AF-18(a)(c), netty/netty#19194); `skipLineChars` is cumulative across segments (AF-18(b), open).
 
