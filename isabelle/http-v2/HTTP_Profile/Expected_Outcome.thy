@@ -183,7 +183,7 @@ qed
 subsection \<open>The profile-level conjuncts\<close>
 
 text \<open>
-  Three conditions on the parsed request that the rows of the requirement table do not express. Each is a place where Netty is stricter than the spec classes, and since the profile
+  Four conditions on the parsed request that the rows of the requirement table do not express. Each is a place where Netty is stricter than the spec classes, and since the profile
   is the set of streams Netty accepts (restricted to what the RFC permits) the profile adopts it:
 
   \<^item> \<^bold>\<open>Version.\<close> Exactly @{verbatim \<open>HTTP/1.0\<close>} or @{verbatim \<open>HTTP/1.1\<close>} (decision of the owner, AF-06). The spec grammar admits any @{verbatim \<open>HTTP/d.d\<close>}.
@@ -193,13 +193,18 @@ text \<open>
     twice in the Transfer-Encoding list. R9112-6.1-02 forbids a sender to apply chunked twice and states no recipient behaviour, so rejecting is permitted (and it removes an ambiguity about the body).
   \<^item> \<^bold>\<open>Content-Length below 2^63.\<close> Netty reads the value with @{verbatim \<open>Long.parseLong\<close>} (HttpUtil.java L656-698), which fails for larger values. The spec accepts any number of digits.
     No row covers this: RFC 9112 section 6.3 only asks that an unreliable length leads to an error, and a length that does not fit a 64-bit integer cannot be a body that was ever sent; the profile rejects it (see the open questions in PROFILE.md).
+  \<^item> \<^bold>\<open>No content on CONNECT (AF-26, anti-smuggling).\<close> RFC 9110 section 9.3.6: ``A CONNECT request message does not have content. The interpretation of data sent after the header
+    section of the CONNECT request message is specific to the version of HTTP in use.'' A peer may therefore treat the octets after the head of a CONNECT request as tunnel data and not as a body
+    (the tunnel starts after the head), whatever Content-Length or Transfer-Encoding says. The profile accepts a CONNECT request only if it declares no content: no Transfer-Encoding field and no
+    Content-Length above zero (@{const declares_content}). Without this conjunct a peer that frames CONNECT as bodiless would disagree with Elasticsearch about the boundary.
 \<close>
 
 definition es_profile_request_ok :: \<open>http_request \<Rightarrow> bool\<close> where
   \<open>es_profile_request_ok req \<longleftrightarrow>
     (req_version req = ''HTTP/1.0'' \<or> req_version req = ''HTTP/1.1'') \<and>
     length (filter (\<lambda>m. ci_equal (coding_name m) ''chunked'') (te_codings req)) \<le> 1 \<and>
-    (case body_framing es_profile_config req of Content_length n \<Rightarrow> n < 2 ^ 63 | _ \<Rightarrow> True)\<close>
+    (case body_framing es_profile_config req of Content_length n \<Rightarrow> n < 2 ^ 63 | _ \<Rightarrow> True) \<and>
+    \<not> (req_method req = ''CONNECT'' \<and> declares_content es_profile_config req)\<close>
 
 subsection \<open>The outcome and the profile classes\<close>
 

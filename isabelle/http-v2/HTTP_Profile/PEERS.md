@@ -48,7 +48,7 @@ Rules of the model (owner's decisions):
 
 Deviations from the suggested design: (1) relation is defined through a deterministic reading per script instead of a free relation, the nondeterminism being in the universally quantified script; (2) the request line, folds and CTLs are indexed by (line offset, index in the repaired line), because folding changes positions; (3) for fixed-leniency embedding only the direction "complete for the flags => peer reading" is stated (the converse is not needed for safety and the lexical rows are checked on the repaired message here).
 
-## 3. Statements (Isabelle syntax; in `Peer_Boundary_Statements.thy`, closed with `oops`)
+## 3. Statements (Isabelle syntax; in `Peer_Boundary.thy`; all proved except `peer_instance_of_config`, see section 6)
 
 ```isabelle
 theorem boundary_unambiguous:                     (* T1 *)
@@ -56,7 +56,7 @@ theorem boundary_unambiguous:                     (* T1 *)
   shows "n' = n & req_body req' = req_body req"
 
 theorem head_agrees:                              (* T1b: same method/target/version/names; values equal up to runs of SP *)
-  assumes (same) shows "head_agree req req'"
+  assumes (same) shows "head_agree req' req"   (* Peer_Body.head_agree *)
 
 theorem no_desync_by_waiting:                     (* T2 *)
   assumes "expected_outcome raw = Outcome_complete n req" shows "~ peer_reads s raw Peer_wait"
@@ -144,4 +144,16 @@ Legend: **M** modelled (script field / rule); **G** covered by assumption G (the
 * **D5** CTLs other than CR/LF/NUL (R9110-5.5-05) not modelled (see table).
 * **D6** Equality of heads is up to runs of SP in values (T1b) because a fold may use several SP.
 * No counterexample on profile-accepted streams found so far apart from the D1 question. Non-profile disagreement: `mixed_acceptance_example` (`ignoring_peer` vs `ignoring_lf_peer`).
-* Tooling note: `oops` (not `sorry`) closes every statement; they are unproved.
+
+## 6. Phase 2: results
+
+**Decisions applied.** D1 accepted: `es_profile_request_ok` rejects CONNECT with Content-Length > 0 or any Transfer-Encoding (assumed fix **AF-26**, RFC 9110 9.3.6, documented in `Expected_Outcome.thy`; row in `PROFILE.md`). D3: trailer repairs (bare LF, obs-fold, bare CR, NUL) are in the model (`peer_chunked`), and T1 holds with them.
+
+**Proved** (`Peer_Boundary.thy`, built on `Peer_Body.peer_complete_agrees`): T1 `boundary_unambiguous`, T1b `head_agrees` (argument order: peer first), T2 `no_desync_by_waiting`, T2' `no_early_completion`, and the three sequence theorems by induction. No counterexample on a profile-accepted stream was found.
+
+**Proof structure.** `profile_complete q` fixes the shape of `q` (`Peer_ES_Shape.es_shape`: leading CRLFs, CRLF-terminated lines without bare LF/CR/NUL, a start line with exactly three words, field lines whose obs-fold is the only whitespace-start line, a body that is exactly framed). Then, for every script, "a repair never changes the reading of a profile-accepted stream, except that it can reject":
+`Peer_Lexical/Squash/Shape/Lines` (line splitting and SP-run lemmas), `Peer_Head/Start/Fields/Head_Profile` (`peer_head_exact`: the repaired head equals the profile head up to runs of SP in folded values, and the offset of the body is the same), `Peer_Chunked` (`peer_chunked_agrees`: the repaired chunked body, trailers included, ends where the profile body ends), `Peer_Body` (`framing_invariant`: framing looks only at names and at values up to SP runs; `peer_complete_agrees`: any peer-complete message that is a prefix or an extension of a profile-complete one is equal to it, with the same body). T1, T2, T2' are then arithmetic on prefixes; T3 is induction.
+
+**Not proved: `peer_instance_of_config`** (kept as `oops`). It is a statement about *all* messages, not only profile-accepted ones: that the old `normalise`/`head_lines` pipeline and the `complete_request cfg peer_forced` check on the unrepaired message imply the peer reading of the repaired message. It needs (a) an equivalence of `split_head_n`/`fold_obs`/`repair_lines` with the offset-tagged `peer_split`/`peer_fold`/`peer_fix_ctl` for constant scripts, (b) a transfer of every MUST/MUST NOT row from the raw lines to the repaired lines (the old predicates look at `head_lines` of the raw message, the peer's at the repaired one), a case analysis over the requirement table, and (c) trailer repairs of the peer where the old model repairs none. None of this is needed by T1-T3 (the examples `*_peer_*` in `Peer_Reading.thy` show the constant scripts reading the repaired heads as the old flags do on the tested streams).
+
+**Assumptions list.** (1) Grammatical input is read correctly by every peer. (2) A peer does not switch protocol (Upgrade; CONNECT is handled by AF-26). (3) Only RFC-defined repairs exist (R9110-2.4-00 is not one, D2). (4) Limits are ignored. (5) HTTP/1.0 / Connection: close: the peer stops after that request (the sequence theorems quantify over the requests the peer reads). (6) Repairs of other CTL octets (R9110-5.5-05) are not modelled; this is sound for the theorem because *a repair that never fires on profile-accepted input does not matter*: the profile accepts no stream with such octets in a line, so the repaired message equals the original. The same argument disposes of rows for response-only matters, bare CR/LF/NUL repairs outside lines, etc.

@@ -10,7 +10,7 @@ Length limits are OUT OF SCOPE: every `max_*` is `None`.
 
 Rule: if the RFC permits what Netty does as shipped, the profile accepts it with Netty's reading. If Netty accepts what the RFC
 forbids or what makes boundaries ambiguous, the profile rejects it and the Netty model must carry an assumed fix (AF).
-"Profile" = accepted/rejected by the profile; AF ids refer to `conformance/ASSUMED_FIXES.md` (AF-25 is new, see below).
+"Profile" = accepted/rejected by the profile; AF ids refer to `conformance/ASSUMED_FIXES.md` (AF-25 and AF-26 are new, see below).
 
 ## 1. Feature table
 
@@ -58,6 +58,7 @@ Profile NARROWER than Netty (assumed fixes, section 3): AF-25 and the AF-3/6/7/8
 
 - AF-25 (NEW): Netty skips any run of CR/LF octets before the request line (`FIND_NON_CRLF`, HOD L1402), including a bare LF and a bare CR. The
   `skip_leading_CRLF` flag expresses only CRLF pairs; the profile takes the narrower reading. A stream starting with a bare LF or CR is outside the profile.
+- AF-26 (NEW, anti-smuggling): RFC 9110 9.3.6: "A CONNECT request message does not have content." RFC 9112 6.3 frames a request by Content-Length / Transfer-Encoding for every method, so a peer that ignores them on CONNECT and one that honours them disagree on the boundary. The profile rejects CONNECT with Content-Length > 0 or any Transfer-Encoding (`es_profile_request_ok`).
 - AF-24 (smuggling-relevant): Transfer-Encoding is split at commas ignoring quotes (HOD L897-931); the profile uses the quote-aware spec grammar.
 - AF-07, AF-19, AF-22, AF-03, AF-06, AF-08, AF-09: see the table.
 

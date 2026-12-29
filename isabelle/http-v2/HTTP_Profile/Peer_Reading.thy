@@ -7,7 +7,7 @@ section \<open>Peers: every way RFC 9112 lets another implementation read the sa
 text \<open>
   Elasticsearch accepts exactly the streams of the profile (theory @{text Expected_Outcome}). A \<^emph>\<open>peer\<close> is any other HTTP/1.x implementation (proxy, client, other server) that reads the
   same octets. This theory defines what a peer is allowed to do when it reads the start of a stream as a request. It is the vocabulary of the anti-smuggling statements of
-  theory @{text Peer_Boundary_Statements}; the catalogue of the RFC allowances it models, with the RFC text and row ids, is @{text PEERS.md}.
+  theory @{text Peer_Boundary}; the catalogue of the RFC allowances it models, with the RFC text and row ids, is @{text PEERS.md}.
 
   \<^enum> A peer is not a record of global flags. RFC 9112 gives a recipient a choice at \<^emph>\<open>each occurrence\<close> of a repairable construct (``MAY recognize a single LF as a line terminator'',
     ``either reject the message or replace each obs-fold with one or more SP'', \dots), and another implementation may choose differently at every occurrence and for every request of
@@ -154,27 +154,68 @@ definition peer_headers :: \<open>peer_script \<Rightarrow> (nat \<times> octet 
          then (if ws_block s ofs then peer_fold s [] (dropWhile (\<lambda>x. starts_ws (snd x)) hs) else None)
          else peer_fold s [] hs)\<close>
 
+definition peer_fix_lines :: \<open>peer_script \<Rightarrow> (nat \<times> octet list) list \<Rightarrow> octet list list option\<close> where
+  \<open>peer_fix_lines s xs = those (map (\<lambda>(ofs, l). peer_fix_ctl s ofs 0 l) xs)\<close>
+
 text \<open>
-  @{text \<open>peer_normalise s msg\<close>}: the message @{text msg} as the peer with script @{text s} reads it, as a message of the strict grammar, or @{text None} if the peer rejects it
-  (or has not seen the empty line). Only the head lines are changed; the body is the octets after the empty line, unchanged.
+  The field lines (header fields or trailer fields), tagged with their offset: whitespace block or obs-fold handled, then bare CR, LF and NUL replaced or rejected.
 \<close>
 
-definition peer_normalise :: \<open>peer_script \<Rightarrow> octet list \<Rightarrow> octet list option\<close> where
-  \<open>peer_normalise s msg =
+definition peer_field_lines :: \<open>peer_script \<Rightarrow> (nat \<times> octet list) list \<Rightarrow> octet list list option\<close> where
+  \<open>peer_field_lines s hs = (case peer_headers s hs of None \<Rightarrow> None | Some hs' \<Rightarrow> peer_fix_lines s hs')\<close>
+
+definition render_lines :: \<open>octet list list \<Rightarrow> octet list\<close> where
+  \<open>render_lines ls = concat (map (\<lambda>l. l @ crlf_octets) ls)\<close>
+
+text \<open>
+  @{text \<open>peer_head s msg\<close>}: the head of @{text msg} as the peer with script @{text s} reads it. The result is @{text \<open>(head, off, body)\<close>}: @{text head} is the repaired request-line, header
+  fields and empty line (as a message of the strict grammar), @{text body} the octets after the empty line, unchanged, and @{text off} the number of raw octets before the body.
+  @{text None}: the peer rejects (or has not seen the empty line). A message that starts with an empty line that the peer does not skip has no request-line: rejected.
+\<close>
+
+definition peer_head :: \<open>peer_script \<Rightarrow> octet list \<Rightarrow> (octet list \<times> nat \<times> octet list) option\<close> where
+  \<open>peer_head s msg =
     (case peer_skip s 0 msg of
        (off0, w) \<Rightarrow>
          (case peer_split s (length w + 1) off0 w of
             None \<Rightarrow> None
           | Some (ls, body) \<Rightarrow>
               (case ls of
-                 [] \<Rightarrow> Some (crlf_octets @ body)
+                 [] \<Rightarrow> None
                | (ofs, sl) # hs \<Rightarrow>
-                   (case peer_headers s hs of
+                   (case peer_field_lines s hs of
                       None \<Rightarrow> None
-                    | Some hs' \<Rightarrow>
-                        (case those (map (\<lambda>(ofs', l). peer_fix_ctl s ofs' 0 l) ((ofs, peer_start_line s sl) # hs')) of
+                    | Some fs \<Rightarrow>
+                        (case peer_fix_ctl s ofs 0 (peer_start_line s sl) of
                            None \<Rightarrow> None
-                         | Some ls' \<Rightarrow> Some (concat (map (\<lambda>l. l @ crlf_octets) ls') @ crlf_octets @ body))))))\<close>
+                         | Some sl' \<Rightarrow> Some (render_lines (sl' # fs) @ crlf_octets, length msg - length body, body))))))\<close>
+
+text \<open>
+  @{text \<open>peer_normalise s msg\<close>}: the message that the peer hands to the grammar when the body is not repaired (every body that is not chunked).
+\<close>
+
+definition peer_normalise :: \<open>peer_script \<Rightarrow> octet list \<Rightarrow> octet list option\<close> where
+  \<open>peer_normalise s msg = map_option (\<lambda>(h, _, b). h @ b) (peer_head s msg)\<close>
+
+subsection \<open>The peer's reading of a chunked body, with repairs of the trailer section\<close>
+
+text \<open>
+  RFC 9112 \<section>7.1.2: a trailer section is a sequence of field lines. The peer's allowances for field lines (bare LF as terminator, obs-fold, bare CR, NUL; decision D3) apply to
+  each line of the trailer section. @{text \<open>peer_chunked s off raw repaired\<close>}: the octets @{text raw}, which start at offset @{text off} in the message, are one chunked body as the
+  peer reads it, and @{text repaired} is the same body with the repaired trailer section (a message of the strict grammar). The chunk heads and the chunk data are not repaired.
+  The trailer section ends at the first empty line, which must be the end of @{text raw}.
+\<close>
+
+inductive peer_chunked :: \<open>peer_script \<Rightarrow> nat \<Rightarrow> octet list \<Rightarrow> octet list \<Rightarrow> bool\<close> where
+  peer_chunked_last:
+    \<open>\<lbrakk> digits \<in> lang chunk_size; hex_value digits = 0; ext \<in> lang chunk_ext;
+       peer_split s (length rest + 1) (off + length digits + length ext + 2) rest = Some (ls, []);
+       peer_field_lines s ls = Some fs \<rbrakk> \<Longrightarrow>
+     peer_chunked s off (digits @ ext @ crlf_octets @ rest) (digits @ ext @ crlf_octets @ render_lines fs @ crlf_octets)\<close>
+| peer_chunked_data:
+    \<open>\<lbrakk> digits \<in> lang chunk_size; ext \<in> lang chunk_ext; data \<in> lang chunk_data; length data = hex_value digits;
+       peer_chunked s (off + length digits + length ext + length data + 4) rest rrest \<rbrakk> \<Longrightarrow>
+     peer_chunked s off (digits @ ext @ crlf_octets @ data @ crlf_octets @ rest) (digits @ ext @ crlf_octets @ data @ crlf_octets @ rrest)\<close>
 
 subsection \<open>The peer's reading of a complete request\<close>
 
@@ -193,13 +234,24 @@ definition has_te_and_cl :: \<open>http_request \<Rightarrow> bool\<close> where
   \<open>has_te_and_cl req \<longleftrightarrow> field_values req ''Transfer-Encoding'' \<noteq> [] \<and> field_values req ''Content-Length'' \<noteq> []\<close>
 
 text \<open>
+  @{text \<open>peer_body s head off body repaired\<close>}: the body of the message whose repaired head is @{text head}. The framing is that of the repaired head (the grammar accepts the head with any
+  octets as the body, so the head parses); a chunked body is read with the repairs of its trailer section, any other body is not touched.
+\<close>
+
+definition peer_body :: \<open>peer_script \<Rightarrow> octet list \<Rightarrow> nat \<Rightarrow> octet list \<Rightarrow> octet list \<Rightarrow> bool\<close> where
+  \<open>peer_body s head off body rbody \<longleftrightarrow>
+    (\<exists>req0. parses_request (head @ body) req0 \<and>
+      (if body_framing (peer_config s) req0 = Chunked_framing then peer_chunked s off body rbody else rbody = body))\<close>
+
+text \<open>
   @{text \<open>peer_complete s msg req\<close>}: the peer with script @{text s} reads exactly the octets @{text msg} as one complete request, @{text req}. The repaired message is a spec-complete
   request for the strict configuration (so there is no repair other than those of the script) and the MUST rows.
 \<close>
 
 definition peer_complete :: \<open>peer_script \<Rightarrow> octet list \<Rightarrow> http_request \<Rightarrow> bool\<close> where
   \<open>peer_complete s msg req \<longleftrightarrow>
-    (\<exists>m'. peer_normalise s msg = Some m' \<and> complete_request (peer_config s) peer_forced m' \<and> parses_request m' req \<and>
+    (\<exists>head off body rbody. peer_head s msg = Some (head, off, body) \<and> peer_body s head off body rbody \<and>
+      complete_request (peer_config s) peer_forced (head @ rbody) \<and> parses_request (head @ rbody) req \<and>
       \<not> (te_cl_reject s \<and> has_te_and_cl req))\<close>
 
 subsection \<open>Outcomes of a peer on a stream\<close>
@@ -253,7 +305,7 @@ subsection \<open>Fixed leniency as a special case\<close>
 
 text \<open>
   The old model: a @{text leniency} with global flags and a @{text server_config}. The script with constant choices that reads as the flags say. Every flag-reading of the archived development is
-  an instance (statement @{text peer_instance_of_config} of theory @{text Peer_Boundary_Statements}).
+  an instance (statement @{text peer_instance_of_config} of theory @{text Peer_Boundary}).
 \<close>
 
 definition script_of_config :: \<open>server_config \<Rightarrow> peer_script\<close> where
@@ -289,15 +341,15 @@ definition folding_peer :: peer_script where
   \<open>folding_peer = strict_peer\<lparr>fold_sp := \<lambda>_. Some 0\<rparr>\<close>
 
 lemma strict_peer_rejects_mixed: \<open>peer_normalise strict_peer mixed_stream = None\<close>
-  unfolding peer_normalise_def strict_peer_def by eval
+  unfolding peer_normalise_def peer_head_def peer_field_lines_def peer_fix_lines_def render_lines_def strict_peer_def by eval
 
 lemma ignoring_peer_mixed:
   \<open>peer_normalise ignoring_peer mixed_stream = Some (''GET / HTTP/1.1'' @ crlf_octets @ crlf_octets)\<close>
-  unfolding peer_normalise_def ignoring_peer_def strict_peer_def by eval
+  unfolding peer_normalise_def peer_head_def peer_field_lines_def peer_fix_lines_def render_lines_def ignoring_peer_def strict_peer_def by eval
 
 lemma ignoring_lf_peer_mixed:
   \<open>peer_normalise ignoring_lf_peer mixed_stream = Some (''GET / HTTP/1.1'' @ crlf_octets @ ''Host: a'' @ crlf_octets @ crlf_octets)\<close>
-  unfolding peer_normalise_def ignoring_lf_peer_def ignoring_peer_def strict_peer_def by eval
+  unfolding peer_normalise_def peer_head_def peer_field_lines_def peer_fix_lines_def render_lines_def ignoring_lf_peer_def ignoring_peer_def strict_peer_def by eval
 
 text \<open>
   The strict peer rejects (it does not ignore a whitespace-preceded line). The peer that ignores whitespace-preceded blocks but does not take a bare LF as a terminator sees the line
@@ -308,25 +360,25 @@ text \<open>
 lemma lenient_bare_LF_peer:
   \<open>peer_normalise (strict_peer\<lparr>lf_term := \<lambda>_. True\<rparr>) (''GET / HTTP/1.1'' @ [lf_octet] @ ''Host: a'' @ [lf_octet] @ [lf_octet]) =
     Some (''GET / HTTP/1.1'' @ crlf_octets @ ''Host: a'' @ crlf_octets @ crlf_octets)\<close>
-  unfolding peer_normalise_def strict_peer_def by eval
+  unfolding peer_normalise_def peer_head_def peer_field_lines_def peer_fix_lines_def render_lines_def strict_peer_def by eval
 
 lemma strict_peer_bare_LF_rejects:
   \<open>peer_normalise strict_peer (''GET / HTTP/1.1'' @ [lf_octet] @ ''Host: a'' @ [lf_octet] @ [lf_octet]) = None\<close>
-  unfolding peer_normalise_def strict_peer_def by eval
+  unfolding peer_normalise_def peer_head_def peer_field_lines_def peer_fix_lines_def render_lines_def strict_peer_def by eval
 
 lemma rejecting_peer_obs_fold:
   \<open>peer_normalise rejecting_peer (''GET / HTTP/1.1'' @ crlf_octets @ ''X: a'' @ crlf_octets @ ''  b'' @ crlf_octets @ crlf_octets) = None\<close>
-  unfolding peer_normalise_def rejecting_peer_def strict_peer_def by eval
+  unfolding peer_normalise_def peer_head_def peer_field_lines_def peer_fix_lines_def render_lines_def rejecting_peer_def strict_peer_def by eval
 
 lemma folding_peer_obs_fold:
   \<open>peer_normalise folding_peer (''GET / HTTP/1.1'' @ crlf_octets @ ''X: a'' @ crlf_octets @ ''  b'' @ crlf_octets @ crlf_octets) =
     Some (''GET / HTTP/1.1'' @ crlf_octets @ ''X: a b'' @ crlf_octets @ crlf_octets)\<close>
-  unfolding peer_normalise_def folding_peer_def strict_peer_def by eval
+  unfolding peer_normalise_def peer_head_def peer_field_lines_def peer_fix_lines_def render_lines_def folding_peer_def strict_peer_def by eval
 
 lemma folding_peer_obs_fold_three_sp:
   \<open>peer_normalise (folding_peer\<lparr>fold_sp := \<lambda>_. Some 2\<rparr>) (''GET / HTTP/1.1'' @ crlf_octets @ ''X: a'' @ crlf_octets @ ''  b'' @ crlf_octets @ crlf_octets) =
     Some (''GET / HTTP/1.1'' @ crlf_octets @ ''X: a   b'' @ crlf_octets @ crlf_octets)\<close>
-  unfolding peer_normalise_def folding_peer_def strict_peer_def by eval
+  unfolding peer_normalise_def peer_head_def peer_field_lines_def peer_fix_lines_def render_lines_def folding_peer_def strict_peer_def by eval
 
 text \<open>
   The full reading (a complete request, not only the repaired message): the strict peer reads a basic request. The proof uses the generic route of theory @{text Expected_Outcome}
@@ -337,10 +389,11 @@ lemma lenient_peer_config: \<open>lenient (peer_config s) = no_leniency\<close>
   by (simp add: peer_config_def default_config_def)
 
 lemma peer_complete_via_normal:
-  assumes \<open>peer_normalise s msg = Some m'\<close> \<open>head_lines no_leniency m' \<noteq> None\<close> \<open>normalise no_leniency m' = render m t v fs b\<close> \<open>m' = render m t v fs b\<close>
+  assumes \<open>peer_head s msg = Some (head, off, b)\<close> \<open>m' = head @ b\<close> \<open>head_lines no_leniency m' \<noteq> None\<close> \<open>normalise no_leniency m' = render m t v fs b\<close> \<open>m' = render m t v fs b\<close>
     \<open>m \<in> lang method\<close> \<open>t \<in> lang request_target\<close> \<open>v \<in> lang HTTP_version\<close> \<open>\<forall>(n, x) \<in> set fs. n \<in> lang field_name \<and> x \<in> lang field_value\<close>
     \<open>body_complete_ex (body_framing (peer_config s) (mk_req m t v fs b)) b\<close>
     \<open>\<forall>e \<in> set requirement_table. peer_forced (fst e) \<longrightarrow> entry_ok (peer_config s) m' (mk_req m t v fs b) e\<close>
+    \<open>body_framing (peer_config s) (mk_req m t v fs b) \<noteq> Chunked_framing\<close>
     \<open>\<not> (te_cl_reject s \<and> has_te_and_cl (mk_req m t v fs b))\<close>
   shows \<open>peer_complete s msg (mk_req m t v fs b)\<close>
 proof -
@@ -348,14 +401,17 @@ proof -
     by (rule complete_request_via_normal[where m = m and t = t and v = v and fs = fs and b = b])
        (use assms in \<open>simp_all add: lenient_peer_config\<close>)
   have p: \<open>parses_request m' (mk_req m t v fs b)\<close>
-    by (subst assms(4), rule render_parses[OF assms(5-8)])
-  show ?thesis unfolding peer_complete_def by (rule exI[of _ m'], use assms(1) c p assms(11) in simp)
+    by (subst assms(5), rule render_parses[OF assms(6-9)])
+  have pb: \<open>peer_body s head off b b\<close>
+    unfolding peer_body_def using p assms(2,12) by auto
+  show ?thesis unfolding peer_complete_def by (rule exI[of _ head], use assms(1,2) c p pb assms(13) in auto)
 qed
 
 lemma strict_peer_reads_basic:
   \<open>peer_complete strict_peer (''GET / HTTP/1.1'' @ crlf_octets @ ''Host: a'' @ crlf_octets @ crlf_octets) (mk_req ''GET'' ''/'' ''HTTP/1.1'' [(''Host'', ''a'')] [])\<close>
-  apply (rule peer_complete_via_normal[where m = \<open>''GET''\<close> and t = \<open>''/''\<close> and v = \<open>''HTTP/1.1''\<close> and fs = \<open>[(''Host'', ''a'')]\<close> and b = \<open>[]\<close> and m' = \<open>''GET / HTTP/1.1'' @ crlf_octets @ ''Host: a'' @ crlf_octets @ crlf_octets\<close>])
-  subgoal unfolding peer_normalise_def strict_peer_def by eval
+  apply (rule peer_complete_via_normal[where m = \<open>''GET''\<close> and t = \<open>''/''\<close> and v = \<open>''HTTP/1.1''\<close> and fs = \<open>[(''Host'', ''a'')]\<close> and b = \<open>[]\<close> and m' = \<open>''GET / HTTP/1.1'' @ crlf_octets @ ''Host: a'' @ crlf_octets @ crlf_octets\<close> and head = \<open>''GET / HTTP/1.1'' @ crlf_octets @ ''Host: a'' @ crlf_octets @ crlf_octets\<close> and off = \<open>27\<close>])
+  subgoal unfolding peer_head_def peer_field_lines_def peer_fix_lines_def render_lines_def strict_peer_def by eval
+  subgoal by simp
   subgoal by eval
   subgoal by eval
   subgoal by eval
@@ -365,6 +421,7 @@ lemma strict_peer_reads_basic:
   subgoal by eval
   subgoal by eval
   subgoal unfolding peer_forced_def peer_config_def default_config_def by eval
+  subgoal unfolding peer_config_def default_config_def strict_peer_def by eval
   subgoal unfolding strict_peer_def by simp
   done
 
