@@ -17,6 +17,8 @@ session Netty_Contract = Netty_Model +
     "Framing_Stage"
     "Read_Header_Stage"
     "Head_Cases"
+    "Head_Cases2"
+    "Body_Lines"
     "Framing_Bridge"
     "Profile_Bridge"
     "Chunk_Size_Line"

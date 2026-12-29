@@ -29,7 +29,10 @@ lemma closed_of_head:
     \<open>netty_rl_method (netty_req_line m) = w0\<close>
     \<open>body_shape fs c B\<close>
   shows \<open>closed_msg (crlf_rep k @ l @ crlf_s @ lines_crlf Ls @ crlf_s @ B)
-      \<lparr> req_method = w0, req_target = w1, req_version = w2, req_fields = fs, req_body = B \<rparr>\<close>
+      \<lparr> req_method = w0, req_target = w1, req_version = w2, req_fields = fs, req_body = B \<rparr> \<and>
+    (if netty_headers_get_all (hs_headers_of fs) netty_header_name_transfer_encoding \<noteq> []
+     then body_framing es_profile_config \<lparr> req_method = w0, req_target = w1, req_version = w2, req_fields = fs, req_body = B \<rparr> = Chunked_framing
+     else body_framing es_profile_config \<lparr> req_method = w0, req_target = w1, req_version = w2, req_fields = fs, req_body = B \<rparr> \<noteq> Chunked_framing)\<close>
 proof -
   define req where \<open>req = \<lparr> req_method = w0, req_target = w1, req_version = w2, req_fields = fs, req_body = B \<rparr>\<close>
   have fv: \<open>\<forall>nv \<in> set (req_fields req). snd nv \<in> lang field_value\<close>
@@ -94,9 +97,12 @@ proof -
   have pr: \<open>parses_request (normalise (lenient es_profile_config) (crlf_rep k @ l @ crlf_s @ lines_crlf Ls @ crlf_s @ B)) req\<close>
     unfolding normalise_built[OF hl] req_def
     by (rule parses_request_built) (use assms(3,5) in \<open>simp_all add: rline_ok_def\<close>)
+  have framing: \<open>if netty_headers_get_all (hs_headers_of fs) netty_header_name_transfer_encoding \<noteq> []
+     then body_framing es_profile_config req = Chunked_framing else body_framing es_profile_config req \<noteq> Chunked_framing\<close>
+    using fb te by (auto split: if_splits)
   show ?thesis
     unfolding closed_msg_def req_def[symmetric]
-    using expected_outcome_of_complete[OF pc pr] by simp
+    using expected_outcome_of_complete[OF pc pr] framing by (simp add: req_def[symmetric])
 qed
 
 end
