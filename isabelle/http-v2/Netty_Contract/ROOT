@@ -1,0 +1,8 @@
+session Netty_Contract = Netty_Model +
+  description
+    "The single decoder contract: for every segmentation, Netty's decoder reports exactly the profile's expected outcome."
+  sessions
+    HTTP_Profile
+  theories
+    "Contract_Statement"
+    "Assumptions"
