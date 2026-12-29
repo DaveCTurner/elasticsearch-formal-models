@@ -1,6 +1,6 @@
 # Elasticsearch HTTP conformance, v2
 
-**Status: in progress (stages S0 and S1 done; see `conformance/PLAN.md`).** A fresh development of the formal HTTP/1.x conformance proof for Elasticsearch's HTTP server
+**Status: in progress (stages S0, S1 and S2 done; see `conformance/PLAN.md`).** A fresh development of the formal HTTP/1.x conformance proof for Elasticsearch's HTTP server
 (Netty 4.1.142.Final, Elasticsearch `3087140d6f7a`). It replaces the first development in
 `../http`, which is kept unchanged as an archive (commit `f2479be2`, to be tagged `http-v1-archive` in stage S0).
 
@@ -31,7 +31,7 @@ reworked in place.
 | Session | Contents | State |
 |---|---|---|
 | `HTTP_Spec` | ABNF engine, RFC transcriptions, requirement table, framing, chunked prefix-freeness | done: copied from v1, 0 errors |
-| `HTTP_Profile` | the opinionated profile, `expected_outcome`, the peer-reading relation, boundary unambiguity | session created (placeholder theory) |
+| `HTTP_Profile` | the opinionated profile, `expected_outcome`, the peer-reading relation, boundary unambiguity | profile and `expected_outcome` defined (`Profile_Choices`, `Expected_Outcome`, `PROFILE.md`); S3 pending |
 | `Netty_Model` | Java transcription of the decoder, with named assumed fixes | planned |
 | `Netty_Contract` | the single decoder contract, segmentation independence, assumptions | planned |
 | `ES_Model` | the ES pipeline over the contract, dispatch events | planned |

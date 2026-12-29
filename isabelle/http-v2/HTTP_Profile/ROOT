@@ -2,4 +2,5 @@ session HTTP_Profile = HTTP_Spec +
   description
     "The profile of what Elasticsearch/Netty accepts, the expected outcome of a stream, and the relational model of permitted peers."
   theories
-    "Profile_Placeholder"
+    "Profile_Choices"
+    "Expected_Outcome"
