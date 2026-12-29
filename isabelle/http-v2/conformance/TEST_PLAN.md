@@ -1,5 +1,35 @@
 # Test plan: dynamic checking of the Isabelle models against real Netty and Elasticsearch
 
+## 0. v2 status and the tests to run first (supersedes sections 1-14 where they differ)
+
+Sections 1-14 below are the v1 plan (variants, `Impl/` oracle, `Connection_Trace`); the v2 names are: Netty model with `contract_fixes` (`Netty_Model`), `decoder_sound` / `decoder_sound_proved`,
+`dispatch_safe`, `expected_outcome` (profile). v2 proves soundness; the useful dynamic checks are those that confirm that each ASSUMED FIX is really needed (shipped behaviour as described)
+and the Java reading behind the ES model. Run against real Netty 4.1.142.Final `EmbeddedChannel` (decoder only) and, for T-ES1 and T-H, a real ES node. Expected result = "ships" column of `ASSUMED_FIXES.md`.
+
+| Test | Input octets | Expected (as shipped) | Confirms |
+|---|---|---|---|
+| T-ES1 | `POST / HTTP/1.1 CRLF Transfer-Encoding: chunked CRLF CRLF ZZ CRLF`; also `... 3 CRLF abc CRLF ZZ CRLF` | REST layer sees a complete empty body; complete `abc` (EmptyChunk removes TE) | ES-AF1; upstream report |
+| T-31 | `POST / HTTP/1.1 CRLF Transfer-Encoding: chunked;a=b, chunked CRLF CRLF 0 CRLF CRLF` | complete chunked request (profile: malformed) | AF-31 / D6; upstream report |
+| T-19 | `GET / HTTP/1.1 CRLF X: a CRLF SP CRLF CRLF`; and obs-fold line with control octets | header value `a ` (SP appended); control octets trimmed | AF-19 |
+| T-24 | `Transfer-Encoding: x;p="a,chunked` with a body | treated as chunked-last | AF-24 |
+| T-03 | request target containing `"`, `<`, `\` | accepted | AF-03 |
+| T-06 | `GET / http/1.9`, `GET / FOO/2.0` | accepted | AF-06 |
+| T-07 | request with legacy WebSocket headers, no Content-Length | 8-byte body consumed | AF-07 |
+| T-08 | chunk extension `1;;`, and an octet >= 0x80 in an extension | accepted / IndexOutOfBounds | AF-08 |
+| T-09 | chunked trailer `Content-Length: x`, `Transfer-Encoding: x` | silently dropped | AF-09 |
+| T-22 | obs-fold in a trailer | joined | AF-22 |
+| T-25 | leading `CR LF CR` / `LF LF` before the request line | skipped | AF-25 |
+| T-26 | `CONNECT h:80 HTTP/1.1` with `Content-Length: 5` / chunked | accepted | AF-26 |
+| T-27..29 | request line ending in SP; HT before method; chunk size 80000000 | accepted; error; NumberFormatException failure | AF-27/28/29 (D1-D3) |
+| T-18 | `CR` at the line limit, LF in the next read vs same read | error vs accepted | AF-18 (netty/netty#19194) |
+| T-D5 | header with empty value followed by an obs-fold continuation | Netty rejects (profile accepts) | divergence D5 |
+| T-H | `Expect: 100-continue` (+ oversize Content-Length, + unsupported Expect), empty chunk, compressed body | 100 / 417 / 413 drop the request; empty chunk dropped; `Es_altered` | ES handler model Q2, Q4, Q5; P0 |
+| T-SEG | every input above, split at every octet and in random segments | same verdict for every segmentation | `decoder_sound_proved` (segmentation) |
+
+Method for decoder tests: feed the octets via `EmbeddedChannel(new HttpRequestDecoder(4096, 8192, 8192))` (ES's three-argument constructor), print the emitted objects and `decoderResult`;
+compare to the model by `eval` of `netty_decode_segments contract_fixes ...` (shipped = `netty_all_assumed_fixes` switched off flag by flag). A disagreement is a model bug or a mis-read AF.
+
+
 Plan step F2. **This is a written plan only.** Per the user's ruling no Java tests, harness code or scripts are written (not even for this plan);
 everything below is a design to be executed later, if and when the user approves building it.
 Pinned: Netty `4.1.142.Final` (`173ddd58ba`, `~/src/netty`), Elasticsearch `3087140d6f7a` (`~/src/elasticsearch-main`).

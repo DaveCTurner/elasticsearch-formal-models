@@ -1,4 +1,14 @@
-# Netty decoder contract (stage S5, phase 1: statements only)
+# Netty decoder contract (stage S5)
+
+**Current status (end of S7/S8).**
+* PROVED: `decoder_sound_proved : decoder_sound_contract` (`Decoder_Sound.thy`) for every segmentation (non-empty reads), both `ended` values, `within_limits`, under the twelve assumed
+  fixes (`contract_fixes`; table in `conformance/ASSUMED_FIXES.md`). Soundness is all that `dispatch_safe` (ES_Model) uses.
+* NOT PROVED (`oops` in `Contract_Statement.thy`): completeness `decoder_complete_holds`, the combined `decoder_contract_holds`, the classes K1-K7, `segmentation_independence_holds`,
+  `restart_after_complete_holds`, `phase_decomposition_holds`, `contract_from_classes`, `decoder_contract_first`, `contract_malformed_reported`. Completeness is open, including divergence **D5**
+  (empty-valued header followed by an obs-fold continuation: profile accepts, Netty rejects; not fixed). D4 (late malformed report) is a liveness gap only.
+* `netty_resumable` (A7) is unproved but not needed: `Segmentation_Reduction.thy` derives segmentation independence from it (evidence by evaluation only); soundness is proved directly for every segmentation.
+* D1-D3 resolved by profile narrowing (AF-27..29); D6 resolved by AF-31 (a soundness counterexample). AF-18(b) is not modelled (limits out of scope).
+* The text below is historical ("phase 1: statements only"); the Phase sections at the end record what was proved.
 
 Session `Netty_Contract`: `Contract_Statement.thy` (statements, sanity instances, counterexamples) and `Assumptions.thy` (premises by name).
 Statements of the contract are closed with `oops` (no proofs yet, no `sorry`). Everything marked "proved" below is checked.

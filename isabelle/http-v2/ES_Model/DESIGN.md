@@ -79,7 +79,9 @@ body events happen. The model produces the events of an ES that always reads on;
 
 ## 4. Flagged: where the Java makes (1)-(3) false as shipped
 
-* **Q1 (statements 1 and 3 false).** A failed chunk or trailer yields `DefaultLastHttpContent(EMPTY)` with a failure
+* **Q1 (statements 1 and 3 false as shipped; RESOLVED by the accepted assumption ES-AF1).** Decision: we assume ES is fixed to fail the in-flight request /
+  body stream, never complete it, when the decoder result is failed. ES-AF1 is a named, accepted assumption (conformance/ASSUMED_FIXES.md), not an open question;
+  the shipped defect below is the evidence and an upstream-report candidate. A failed chunk or trailer yields `DefaultLastHttpContent(EMPTY)` with a failure
   decoder result (HttpObjectDecoder.invalidChunk, ~L766). `Netty4HttpRequestBodyStream.handleNettyContent` has no
   decoderResult check (74-95): it delivers `onNext(empty, true)`; nothing else in ES looks at `decoderResult` of content
   (only ContentSize:101, EmptyChunk:27, Pipelining:127 look at heads). So the REST layer sees a **complete**, truncated body.
