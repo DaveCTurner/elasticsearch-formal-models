@@ -1,0 +1,23 @@
+(* Sessions of the v2 development (see README.md and conformance/PLAN.md). Each session builds on the previous one. *)
+
+session HTTP_Spec = HOL +
+  description
+    "The HTTP/1.x request grammar (RFC 9112 and the RFCs it imports), the tagged requirement table, and message framing."
+  directories
+    "ABNF"
+    "RFC"
+    "Requirements"
+  theories
+    "ABNF/ABNF"
+    "RFC/RFC5234_Core"
+    "RFC/RFC3986"
+    "RFC/RFC9110"
+    "RFC/RFC9112"
+    "RFC/RFC9112_Response"
+    "Requirements/Requirement"
+    "Requirements/Request_Model"
+    "Requirements/Request_Unique"
+    "Requirements/Predicates"
+    "Requirements/Framing"
+    "Requirements/Chunked_Prefix_Freeness"
+    "Requirements/Bare_LF_Stream"

@@ -1,6 +1,6 @@
 # Plan: v2 of the Elasticsearch HTTP conformance proof
 
-Status: **planned, not started.** Nothing under `isabelle/http-v2` except documentation exists yet.
+Status: in progress. S0 and S1 are done (`HTTP_Spec` builds with 0 errors); S2 is next.
 The first development is in `../../http` (commit `f2479be2`) and stays unchanged as an archive.
 
 Pinned versions: Elasticsearch `3087140d6f7a` (`~/src/elasticsearch-main`), Netty `4.1.142.Final` (`173ddd58ba`, `~/src/netty`).

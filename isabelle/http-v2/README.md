@@ -1,6 +1,6 @@
 # Elasticsearch HTTP conformance, v2
 
-**Status: planned, not started.** A fresh development of the formal HTTP/1.x conformance proof for Elasticsearch's HTTP server
+**Status: in progress (stages S0 and S1 done; see `conformance/PLAN.md`).** A fresh development of the formal HTTP/1.x conformance proof for Elasticsearch's HTTP server
 (Netty 4.1.142.Final, Elasticsearch `3087140d6f7a`). It replaces the first development in
 `../http`, which is kept unchanged as an archive (commit `f2479be2`, to be tagged `http-v1-archive` in stage S0).
 
@@ -30,7 +30,7 @@ reworked in place.
 
 | Session | Contents | State |
 |---|---|---|
-| `HTTP_Spec` | ABNF engine, RFC transcriptions, requirement table, framing, chunked prefix-freeness | planned (to be copied from v1) |
+| `HTTP_Spec` | ABNF engine, RFC transcriptions, requirement table, framing, chunked prefix-freeness | done: copied from v1, 0 errors |
 | `HTTP_Profile` | the opinionated profile, `expected_outcome`, the peer-reading relation, boundary unambiguity | planned |
 | `Netty_Model` | Java transcription of the decoder, with named assumed fixes | planned |
 | `Netty_Contract` | the single decoder contract, segmentation independence, assumptions | planned |
@@ -39,14 +39,13 @@ reworked in place.
 
 ## Layout (target)
 
-- `ROOT`: the sessions (not yet created).
-- `conformance/PLAN.md`: the plan (the only file besides this one so far).
-- Stage S1 will add `ABNF/`, `RFC/`, `Requirements/` (copied from `../http` at `f2479be2`; `Connection_Trace`
-  and `Leniency_Divergence` are reworked into the profile and peer sessions, with the v1 versions as sources) and
-  `REQUIREMENTS.md`.
-- Stage S0 will carry over the documents that remain valid (`ASSUMED_FIXES.md`, `IMPLEMENTATION_NOTES_*.md`,
-  `REQUIREMENTS_SERVER.md`, `CONTRACTS.md`, `TEST_PLAN.md`) to be revised stage by stage. v1-specific documents
-  (`COVERAGE_MATRIX.md`, `coverage_matrix.py`, `REVIEW_F1_*.md`) stay in the archive.
+- `ROOT`: the sessions (`HTTP_Spec` so far).
+- `conformance/PLAN.md`: the plan.
+- `ABNF/`, `RFC/`, `Requirements/`: the `HTTP_Spec` theories, copied from `../http` at `f2479be2`. `Connection_Trace` and
+  `Leniency_Divergence` were not copied: they are reworked into the profile and peer sessions, with the v1 versions as sources.
+- `REQUIREMENTS.md`: the requirement table. `conformance/`: documents carried over from v1 (`ASSUMED_FIXES.md`,
+  `IMPLEMENTATION_NOTES_*.md`, `REQUIREMENTS_SERVER.md`, `CONTRACTS.md`, `TEST_PLAN.md`), revised stage by stage.
+  v1-specific documents (`COVERAGE_MATRIX.md`, `coverage_matrix.py`, `REVIEW_F1_*.md`) stay in the archive.
 
 ## Working rules
 
