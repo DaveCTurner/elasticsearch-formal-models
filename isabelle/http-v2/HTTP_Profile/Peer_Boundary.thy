@@ -15,6 +15,10 @@ text \<open>
   \<^item> T2 (@{text no_desync_by_waiting}): the peer never waits for more octets: it rejects or has the same boundary.
   \<^item> T2' (@{text no_early_completion}): if Elasticsearch needs more octets, a peer cannot have a complete request already.
   \<^item> T3 (@{text sequence_boundaries_agree} and its companions): for a sequence of requests, the peer's i-th request is Elasticsearch's i-th request, with scripts chosen anew for every request.
+  \<^item> Corollary (@{text framing_disagreement_implies_es_rejects}): if two permitted peers read the same stream and disagree about its framing (both complete with a different boundary or body, or
+    one complete and the other waiting), then Elasticsearch classifies the stream as malformed, i.e. it rejects it. A rejection by one peer against a completion by the other is not a disagreement.
+    The sequence versions (@{text chain_disagreement_implies_es_rejects}, @{text chain_wait_disagreement_implies_es_rejects}): if two peers' chains of requests differ at some position, or one has a request
+    where the other waits, then Elasticsearch reaches, after reading the requests @{text rs0} that all agree on, a point where it classifies the rest as malformed.
   \<^item> @{text peer_instance_of_config}: every reading of a fixed leniency of the archived development is a peer reading.
 
   A rejection by the peer is always allowed; nothing is claimed about a stream that Elasticsearch rejects (it closes the connection, and nothing after the rejected octets is read). That the statements
@@ -29,6 +33,8 @@ text \<open>
   \<^enum> T1/T1b: the peer's message @{text \<open>take n' raw\<close>} and Elasticsearch's @{text \<open>take n raw\<close>} are comparable; hence equal; hence @{text \<open>n' = n\<close>} (@{text peer_first_request}).
   \<^enum> T2: a waiting peer would complete an extension of @{text raw}, which extends Elasticsearch's message, so it would be equal to it, but it is longer.
   \<^enum> T2': Elasticsearch's completion @{text \<open>raw @ ext\<close>} extends the peer's @{text \<open>take n' raw\<close>}, so they are equal, but the first is longer.
+  \<^enum> Corollary: case split on Elasticsearch's outcome; complete: T1 and T2 make every complete peer agree with Elasticsearch and no peer wait; incomplete: T2' leaves no complete peer;
+    only malformed remains. The chain versions are inductions on the first chain, using the single-step agreement @{text es_first_step_agreement}.
   \<^enum> T3: induction on the peer's chain; at each step T1 gives the same @{text n}, hence the same rest of the stream, and the scripts are chosen afresh.
 \<close>
 
@@ -196,6 +202,141 @@ next
     have inc: \<open>expected_outcome (drop (sum_list (map fst rs0)) (drop n0 raw)) = Outcome_incomplete\<close>
       using Cons.prems(2) r0 by (simp add: drop_drop add.commute)
     from Cons.IH[OF ec inc pc[unfolded n]] show ?thesis using Cons by simp
+  qed
+qed
+
+subsection \<open>Disagreement between two peers implies that Elasticsearch rejects\<close>
+
+text \<open>
+  The corollary of T1, T2 and T2': two permitted peers can only disagree about the framing of a stream that Elasticsearch classifies as malformed (that it rejects, and never forwards or acts upon).
+  Two outcomes @{text \<open>framing_disagree\<close>} when
+  \<^item> both are complete, with a different number of raw octets or a different body (the body is what framing decides; the heads agree with Elasticsearch's up to runs of SP by T1b, so they need not be
+    compared here), or
+  \<^item> one is complete and the other waits for more octets (the second would then pair the next octets with the wrong request).
+  A rejection against a completion is NOT a disagreement: a rejecting peer closes the connection (or answers with an error and stops reading the stream), so it never takes a different request boundary;
+  what a peer that rejects does with the octets it has already consumed is outside the model, which is about requests that are read. Two rejections, or two waits, do not disagree either.
+\<close>
+
+definition framing_disagree :: \<open>peer_outcome \<Rightarrow> peer_outcome \<Rightarrow> bool\<close> where
+  \<open>framing_disagree o1 o2 \<longleftrightarrow>
+    (case (o1, o2) of
+       (Peer_complete n1 q1, Peer_complete n2 q2) \<Rightarrow> \<not> request_agree (n1, q1) (n2, q2)
+     | (Peer_complete _ _, Peer_wait) \<Rightarrow> True
+     | (Peer_wait, Peer_complete _ _) \<Rightarrow> True
+     | _ \<Rightarrow> False)\<close>
+
+theorem framing_disagreement_implies_es_rejects:
+  assumes \<open>peer_reads s1 raw o1\<close> \<open>peer_reads s2 raw o2\<close> \<open>framing_disagree o1 o2\<close>
+  shows \<open>expected_outcome raw = Outcome_malformed\<close>
+proof (cases \<open>expected_outcome raw\<close>)
+  case (Outcome_complete n req)
+  have w: \<open>\<And>s. \<not> peer_reads s raw Peer_wait\<close> by (rule no_desync_by_waiting[OF Outcome_complete])
+  have c: \<open>\<And>s n' q'. peer_reads s raw (Peer_complete n' q') \<Longrightarrow> n' = n \<and> req_body q' = req_body req\<close> by (rule boundary_unambiguous[OF Outcome_complete])
+  show ?thesis using assms(1,2,3) w c by (cases o1; cases o2) (auto simp: framing_disagree_def request_agree_def dest: c)
+next
+  case Outcome_incomplete
+  have nc: \<open>\<And>s n' q'. \<not> peer_reads s raw (Peer_complete n' q')\<close> by (rule no_early_completion[OF Outcome_incomplete])
+  show ?thesis using assms(1,2,3) nc by (cases o1; cases o2) (auto simp: framing_disagree_def)
+next
+  case Outcome_malformed
+  then show ?thesis .
+qed
+
+text \<open>
+  The sequence version. Two peers, with arbitrary and independent scripts at every request, read chains of requests from the same stream. If they disagree at some position, or if one has a request
+  where the other waits, then Elasticsearch, reading the same stream request by request (@{text es_chain}), reaches a point at which it classifies the rest of the stream as malformed.
+  The point is reached after Elasticsearch has read the requests @{text rs0}: before it, all three agree.
+\<close>
+
+lemma es_first_step_agreement:
+  assumes \<open>peer_reads s1 raw (Peer_complete n1 q1)\<close> \<open>peer_reads s2 raw (Peer_complete n2 q2)\<close>
+  shows \<open>expected_outcome raw = Outcome_malformed \<or> (\<exists>q0. expected_outcome raw = Outcome_complete n1 q0 \<and> n2 = n1 \<and> req_body q1 = req_body q0 \<and> req_body q2 = req_body q0)\<close>
+proof (cases \<open>expected_outcome raw\<close>)
+  case (Outcome_complete n req)
+  from boundary_unambiguous[OF Outcome_complete assms(1)] boundary_unambiguous[OF Outcome_complete assms(2)]
+  show ?thesis using Outcome_complete by auto
+next
+  case Outcome_incomplete
+  with no_early_completion[OF this] assms(1) show ?thesis by blast
+next
+  case Outcome_malformed
+  then show ?thesis by simp
+qed
+
+theorem chain_disagreement_implies_es_rejects:
+  assumes \<open>peer_chain ps1 rs1 raw\<close> \<open>peer_chain ps2 rs2 raw\<close> \<open>i < length rs1\<close> \<open>i < length rs2\<close> \<open>\<not> request_agree (rs1 ! i) (rs2 ! i)\<close>
+  shows \<open>\<exists>rs0. es_chain rs0 raw \<and> expected_outcome (drop (sum_list (map fst rs0)) raw) = Outcome_malformed\<close>
+  using assms
+proof (induction rs1 arbitrary: rs2 ps1 ps2 raw i)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons r1 rs1')
+  obtain n1 q1 where r1: \<open>r1 = (n1, q1)\<close> by (cases r1)
+  from Cons.prems(4) obtain r2 rs2' where rs2: \<open>rs2 = r2 # rs2'\<close> by (cases rs2) auto
+  obtain n2 q2 where r2: \<open>r2 = (n2, q2)\<close> by (cases r2)
+  from Cons.prems(1) r1 have p1: \<open>peer_reads (ps1 0) raw (Peer_complete n1 q1)\<close> and c1: \<open>peer_chain (\<lambda>k. ps1 (Suc k)) rs1' (drop n1 raw)\<close>
+    by (auto elim: peer_chain.cases)
+  from Cons.prems(2) rs2 r2 have p2: \<open>peer_reads (ps2 0) raw (Peer_complete n2 q2)\<close> and c2: \<open>peer_chain (\<lambda>k. ps2 (Suc k)) rs2' (drop n2 raw)\<close>
+    by (auto elim: peer_chain.cases)
+  from es_first_step_agreement[OF p1 p2] show ?case
+  proof
+    assume \<open>expected_outcome raw = Outcome_malformed\<close>
+    then show ?thesis by (intro exI[of _ \<open>[]\<close>]) (simp add: es_chain.intros)
+  next
+    assume \<open>\<exists>q0. expected_outcome raw = Outcome_complete n1 q0 \<and> n2 = n1 \<and> req_body q1 = req_body q0 \<and> req_body q2 = req_body q0\<close>
+    then obtain q0 where eo: \<open>expected_outcome raw = Outcome_complete n1 q0\<close> and n: \<open>n2 = n1\<close> and b1: \<open>req_body q1 = req_body q0\<close> and b2: \<open>req_body q2 = req_body q0\<close> by blast
+    show ?thesis
+    proof (cases i)
+      case 0
+      with Cons.prems(5) r1 rs2 r2 n b1 b2 show ?thesis unfolding request_agree_def by simp
+    next
+      case (Suc j)
+      from Cons.IH[OF c1 c2[unfolded n] _ _ _, of j] Cons.prems(3,4,5) Suc rs2 r1 r2 n
+      obtain rs0
+        where \<open>es_chain rs0 (drop n1 raw)\<close> \<open>expected_outcome (drop (sum_list (map fst rs0)) (drop n1 raw)) = Outcome_malformed\<close> by auto
+      then show ?thesis
+        by (intro exI[of _ \<open>(n1, q0) # rs0\<close>]) (simp add: es_chain.intros(2)[OF eo] drop_drop add.commute)
+    qed
+  qed
+qed
+
+theorem chain_wait_disagreement_implies_es_rejects:
+  assumes \<open>peer_chain ps1 rs1 raw\<close> \<open>peer_chain ps2 rs2 raw\<close> \<open>length rs2 < length rs1\<close>
+    \<open>peer_reads (ps2 (length rs2)) (drop (sum_list (map fst rs2)) raw) Peer_wait\<close>
+  shows \<open>\<exists>rs0. es_chain rs0 raw \<and> expected_outcome (drop (sum_list (map fst rs0)) raw) = Outcome_malformed\<close>
+  using assms
+proof (induction rs2 arbitrary: rs1 ps1 ps2 raw)
+  case Nil
+  from Nil.prems(3) obtain r1 rs1' where rs1: \<open>rs1 = r1 # rs1'\<close> by (cases rs1) auto
+  obtain n1 q1 where r1: \<open>r1 = (n1, q1)\<close> by (cases r1)
+  from Nil.prems(1) rs1 r1 have \<open>peer_reads (ps1 0) raw (Peer_complete n1 q1)\<close> by (auto elim: peer_chain.cases)
+  from framing_disagreement_implies_es_rejects[OF this, of \<open>ps2 0\<close> Peer_wait] Nil.prems(4)
+  show ?case
+    by (intro exI[of _ \<open>[]\<close>]) (simp add: es_chain.intros framing_disagree_def)
+next
+  case (Cons r2 rs2')
+  obtain n2 q2 where r2: \<open>r2 = (n2, q2)\<close> by (cases r2)
+  from Cons.prems(3) obtain r1 rs1' where rs1: \<open>rs1 = r1 # rs1'\<close> by (cases rs1) auto
+  obtain n1 q1 where r1: \<open>r1 = (n1, q1)\<close> by (cases r1)
+  from Cons.prems(1) rs1 r1 have p1: \<open>peer_reads (ps1 0) raw (Peer_complete n1 q1)\<close> and c1: \<open>peer_chain (\<lambda>k. ps1 (Suc k)) rs1' (drop n1 raw)\<close>
+    by (auto elim: peer_chain.cases)
+  from Cons.prems(2) r2 have p2: \<open>peer_reads (ps2 0) raw (Peer_complete n2 q2)\<close> and c2: \<open>peer_chain (\<lambda>k. ps2 (Suc k)) rs2' (drop n2 raw)\<close>
+    by (auto elim: peer_chain.cases)
+  from es_first_step_agreement[OF p1 p2] show ?case
+  proof
+    assume \<open>expected_outcome raw = Outcome_malformed\<close>
+    then show ?thesis by (intro exI[of _ \<open>[]\<close>]) (simp add: es_chain.intros)
+  next
+    assume \<open>\<exists>q0. expected_outcome raw = Outcome_complete n1 q0 \<and> n2 = n1 \<and> req_body q1 = req_body q0 \<and> req_body q2 = req_body q0\<close>
+    then obtain q0 where eo: \<open>expected_outcome raw = Outcome_complete n1 q0\<close> and n: \<open>n2 = n1\<close> by blast
+    have len: \<open>length rs2' < length rs1'\<close> using Cons.prems(3) rs1 by simp
+    have w: \<open>peer_reads (ps2 (Suc (length rs2'))) (drop (sum_list (map fst rs2')) (drop n1 raw)) Peer_wait\<close>
+      using Cons.prems(4) r2 n by (simp add: drop_drop add.commute)
+    from Cons.IH[OF c1 c2[unfolded n] len w] obtain rs0
+      where \<open>es_chain rs0 (drop n1 raw)\<close> \<open>expected_outcome (drop (sum_list (map fst rs0)) (drop n1 raw)) = Outcome_malformed\<close> by auto
+    then show ?thesis
+      by (intro exI[of _ \<open>(n1, q0) # rs0\<close>]) (simp add: es_chain.intros(2)[OF eo] drop_drop add.commute)
   qed
 qed
 
