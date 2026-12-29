@@ -1,5 +1,9 @@
 # Plan: checking Elasticsearch's HTTP stack against the Isabelle HTTP specification
 
+> **Superseded in direction.** A new development, planned in `../http-v2/conformance/PLAN.md`, will replace this one
+> (new headline: dispatch safety; opinionated profile; relational peers; one decoder contract). This tree is kept
+> unchanged as the archive (commit `f2479be2`). Statements below about C1/C2/C3 as the goal describe the archive.
+
 Pinned versions: Elasticsearch `3087140d6f7a` (`~/src/elasticsearch-main`), Netty `4.1.142.Final` (`173ddd58ba`, `~/src/netty`).
 
 ## 1. Goal

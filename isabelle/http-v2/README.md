@@ -1,0 +1,62 @@
+# Elasticsearch HTTP conformance, v2
+
+**Status: planned, not started.** A fresh development of the formal HTTP/1.x conformance proof for Elasticsearch's HTTP server
+(Netty 4.1.142.Final, Elasticsearch `3087140d6f7a`). It replaces the first development in
+`../http`, which is kept unchanged as an archive (commit `f2479be2`, to be tagged `http-v1-archive` in stage S0).
+
+The plan, with the stages and acceptance criteria, is `conformance/PLAN.md`. Read it first.
+
+## Why a new development
+
+The first development proved the old goal C1/C2/C3 ("every malformed request gets 400 and a
+close; every well-formed request is accepted; no premature answer") for a fixed leniency
+configuration. The goals changed:
+
+- The headline is now **dispatch safety (C1')**: what reaches the REST layer is exactly what the
+  specification's strict parse says, in order, and nothing is dispatched after the first malformed
+  point. Status, close and response content are out of scope.
+- The HTTP layer is **opinionated**: a profile fixes which optional features Netty/ES accepts
+  (HTTP/1.0 and HTTP/1.1; leading empty lines accepted).
+- Peers are modelled **relationally**: a peer may make a different choice at every SHOULD/MAY, so
+  peer behaviour is not a configuration. The anti-smuggling theorem is stated for every permitted
+  peer reading.
+- The Netty layer proves **one decoder contract** (accepts exactly the profile's traffic, reports
+  errors on the rest, for every segmentation), instead of many per-class lemmas.
+
+Those change the foundations that the old proofs are phrased over, so the proofs are rebuilt, not
+reworked in place.
+
+## Sessions (each builds before the next starts)
+
+| Session | Contents | State |
+|---|---|---|
+| `HTTP_Spec` | ABNF engine, RFC transcriptions, requirement table, framing, chunked prefix-freeness | planned (to be copied from v1) |
+| `HTTP_Profile` | the opinionated profile, `expected_outcome`, the peer-reading relation, boundary unambiguity | planned |
+| `Netty_Model` | Java transcription of the decoder, with named assumed fixes | planned |
+| `Netty_Contract` | the single decoder contract, segmentation independence, assumptions | planned |
+| `ES_Model` | the ES pipeline over the contract, dispatch events | planned |
+| `Conformance` | C1' dispatch safety, the anti-smuggling composition, the coverage matrix | planned |
+
+## Layout (target)
+
+- `ROOT`: the sessions (not yet created).
+- `conformance/PLAN.md`: the plan (the only file besides this one so far).
+- Stage S1 will add `ABNF/`, `RFC/`, `Requirements/` (copied from `../http` at `f2479be2`; `Connection_Trace`
+  and `Leniency_Divergence` are reworked into the profile and peer sessions, with the v1 versions as sources) and
+  `REQUIREMENTS.md`.
+- Stage S0 will carry over the documents that remain valid (`ASSUMED_FIXES.md`, `IMPLEMENTATION_NOTES_*.md`,
+  `REQUIREMENTS_SERVER.md`, `CONTRACTS.md`, `TEST_PLAN.md`) to be revised stage by stage. v1-specific documents
+  (`COVERAGE_MATRIX.md`, `coverage_matrix.py`, `REVIEW_F1_*.md`) stay in the archive.
+
+## Working rules
+
+- Traceability is mandatory: every model definition quotes the Java source with `file:line`
+  (Netty at the pinned tag), and every specification definition quotes the RFC with section.
+- Checking is done through the jEdit MCP tools, one call at a time; no command-line
+  `isabelle build`.
+  Launch from this directory: `isabelle jedit -d . -R HTTP_Spec -o threads=8 -o parallel_proofs=1`
+  (change `-R` to the session being worked on).
+- No `sorry`. Every premise of a headline theorem is named in an assumptions theory.
+- Copy from `../http` only after reading it; every difference from a copied Java transcription is
+  logged in `conformance/NETTY_DIFFS.md`.
+- Each stage ends with a clean check and one commit.

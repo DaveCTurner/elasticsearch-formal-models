@@ -1,5 +1,9 @@
 # HTTP/1.1 request grammar and conformance requirements (Isabelle/HOL)
 
+> **Superseded in direction.** A new development, planned in `../http-v2/conformance/PLAN.md`, will replace this one
+> (new headline: dispatch safety; opinionated profile; relational peers; one decoder contract). This tree is kept
+> unchanged as the archive (commit `f2479be2`). Statements below about C1/C2/C3 as the goal describe the archive.
+
 Session `Elasticsearch_HTTP`. Goal: a definition of "malformed HTTP/1.1 request" that is faithful to
 RFC 9112 (and the RFCs it imports) and traceable to the standards text, as the basis of a proof that
 Elasticsearch answers a malformed request with `400 Bad Request` and closes the connection.
