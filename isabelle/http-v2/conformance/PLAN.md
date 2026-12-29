@@ -1,6 +1,6 @@
 # Plan: v2 of the Elasticsearch HTTP conformance proof
 
-Status: in progress. S0 and S1 are done (`HTTP_Spec` builds with 0 errors); S2 is next.
+Status: in progress. S0-S7 are done (decoder soundness proved; dispatch safety proved under assumed fix ES-AF1, since shipped ES treats a malformed chunk/trailer as a complete body, see `ES_Model/DESIGN.md` Q1). S8 (coverage, docs, review) is next.
 The first development is in `../../http` (commit `f2479be2`) and stays unchanged as an archive.
 
 Pinned versions: Elasticsearch `3087140d6f7a` (`~/src/elasticsearch-main`), Netty `4.1.142.Final` (`173ddd58ba`, `~/src/netty`).

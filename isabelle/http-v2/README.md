@@ -1,6 +1,6 @@
 # Elasticsearch HTTP conformance, v2
 
-**Status: in progress (stages S0, S1 and S2 done; see `conformance/PLAN.md`).** A fresh development of the formal HTTP/1.x conformance proof for Elasticsearch's HTTP server
+**Status: in progress (S0-S7 done: spec, profile, anti-smuggling, Netty model, decoder soundness, ES model and dispatch safety C1'; S8 coverage/docs/review remains; decoder completeness and ES-AF1 are open; see `conformance/PLAN.md`, `ES_Model/DESIGN.md`).** A fresh development of the formal HTTP/1.x conformance proof for Elasticsearch's HTTP server
 (Netty 4.1.142.Final, Elasticsearch `3087140d6f7a`). It replaces the first development in
 `../http`, which is kept unchanged as an archive (commit `f2479be2`, to be tagged `http-v1-archive` in stage S0).
 

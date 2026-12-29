@@ -1,0 +1,9 @@
+session ES_Model = Netty_Contract +
+  description
+    "The Elasticsearch Netty4 pipeline handlers as clients of the decoder contract, and the dispatch-safety theorem C1'."
+  sessions
+    HTTP_Profile
+  theories
+    "ES_Handlers"
+    "Dispatch_Safety"
+    "End_To_End"
