@@ -371,7 +371,8 @@ lemma request_line_words_sound:
          \<and> l \<noteq> [] \<and> \<not> netty_control_or_whitespace (last l)\<close>
 proof -
   note cm = create_message_words[OF assms(1,2,4)]
-  from split_initial_line_decomposition[OF assms(3)] obtain P S1 S2 where
+  from split_initial_line_decomposition[OF assms(3)]
+  obtain P S1 S2 where
     l: \<open>l = P @ w0 @ S1 @ w1 @ S2 @ w2\<close> \<open>list_all is_ws_sep P\<close> \<open>list_all is_ws_sep S1\<close> \<open>list_all is_ws_sep S2\<close>
     \<open>w0 \<noteq> []\<close> \<open>\<forall>x \<in> set w0. \<not> is_ws_sep x\<close> \<open>\<forall>x \<in> set w1. \<not> is_ws_sep x\<close> \<open>l \<noteq> []\<close> \<open>\<not> netty_control_or_whitespace (last l)\<close>
     \<open>w1 \<noteq> [] \<longrightarrow> S1 \<noteq> []\<close> \<open>w2 \<noteq> [] \<longrightarrow> S2 \<noteq> []\<close> by blast
