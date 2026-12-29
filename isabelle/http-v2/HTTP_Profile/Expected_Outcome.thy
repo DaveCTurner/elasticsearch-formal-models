@@ -642,7 +642,7 @@ qed
 subsubsection \<open>Accepted streams\<close>
 
 text \<open>
-  The basic request; an HTTP/1.0 request; a request without Host (observation O-1: ES does not enforce Host, so the profile accepts it); and what follows a request is not read.
+  The basic request; an HTTP/1.0 request; a request without Host (observation O-2: ES does not enforce Host, a known RFC deviation, so the profile accepts it); and what follows a request is not read.
   The consumed octets (@{text length}) are exactly the first request.
 \<close>
 

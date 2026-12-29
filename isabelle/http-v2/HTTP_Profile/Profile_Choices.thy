@@ -54,7 +54,7 @@ text \<open>
   \<^item> Content-Length: single value only (@{text CL_list_of_equal_values} off); Netty and the profile agree; the legacy WebSocket body: AF-07.
   \<^item> Transfer-Encoding: HTTP/1.1 only, chunked must be final, comma list split ignoring quotes (AF-24), together with Content-Length rejected.
   \<^item> chunk size, extension, trailers: spec grammar; Netty's extension checker (AF-08) and the dropped trailer fields (AF-09) are assumed fixed.
-  \<^item> Host rows and four more rows: observations.
+  \<^item> Host rows and four more rows: observations (O-2, O-5, O-6 are known MUST-level deviations, see PROFILE.md).
 \<close>
 
 subsection \<open>The leniency flags\<close>
@@ -67,10 +67,10 @@ text \<open>
   So Netty skips a run of CR and LF octets in \<^emph>\<open>any\<close> order, including a bare LF and a bare CR, whereas the flag @{text skip_leading_CRLF} (with @{text bare_LF_terminator} off)
   skips CRLF pairs only. Decision (narrower reading): the profile accepts any number of leading CRLF pairs. The remaining octets Netty skips are an assumed fix, AF-25 (leading bare LF or bare CR).
   Not modelled: the skipped run is limited by @{text maxInitialLineLength} (length limits are out of scope). Netty additionally rejects a request line that starts with a control octet
-  right after the skipped run, @{verbatim \<open>if (Character.isISOControl(b)) { strictCRLFCheck.run(); }\<close>} (L1412-1413); the profile is wider there, as for all request-line whitespace
+  right after the skipped run, @{verbatim \<open>if (Character.isISOControl(b)) { strictCRLFCheck.run(); }\<close>} (L1412-1413); the profile rejects these too since AF-27/AF-28, so it is not wider there
   (see the over-approximation below).
 
-  \<^bold>\<open>bare_LF_terminator = False.\<close> RFC 9112 section 2.2 (R9112-2.2-03/-04 area): a recipient MAY recognise a single LF as a line terminator. Netty does not: in
+  \<^bold>\<open>bare_LF_terminator = False.\<close> RFC 9112 section 2.2 (R9112-2.2-02): a recipient MAY recognise a single LF as a line terminator. Netty does not: in
   @{verbatim \<open>HeaderParser.parse\<close>} (L1319-1360) an LF not preceded by CR calls the strict check,
   @{verbatim \<open>if (strictCRLFCheck != null) { strictCRLFCheck.run(); }\<close>} (L1346-1348), which throws (@{verbatim \<open>THROW_INVALID_LINE_SEPARATOR\<close>}, L168).
   The same check covers the request line, header lines and trailer lines; chunk-size lines use @{verbatim \<open>THROW_INVALID_CHUNK_EXTENSION\<close>} (L161, L489)
@@ -86,7 +86,7 @@ text \<open>
   requirement R9112-2.2-04 (which fires on any CR in any line) is left out of the selection for that reason (observation O-1); a CR in a header line is still rejected through R9110-5.5-04 and the Grammar row.
   Over-approximation: the profile also accepts whitespace-only differences that Netty rejects, namely a request line that ends in whitespace
   (@{verbatim \<open>if (isControlOrWhitespaceAsciiChar(lastByte)) { if (isDecodingRequest() || !isOWS(lastByte)) { throw new IllegalArgumentException(\<close>}, L1121-1129) and a request line that begins with HT, VT or FF.
-  Netty rejects these, so the profile is a superset of Netty there; this is harmless for the boundary theorem (a stream Netty rejects cannot be mis-framed by Netty).
+  Netty rejects these, so the profile rejects them too (it is not wider than Netty there).
 
   \<^bold>\<open>NUL_to_SP = False.\<close> R9110-5.5-04: NUL in a field value must be rejected or replaced; Netty rejects it (value validator, @{verbatim \<open>HttpHeaderValidationUtil.java\<close>} L133-135).
 
