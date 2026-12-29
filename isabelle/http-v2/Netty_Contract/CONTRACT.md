@@ -145,3 +145,14 @@ header without colon, HTTP/1.2, lowercase `http/1.1`.
   (RFC 9112 7.1: chunked has no parameters; 7.1-04 SHOULD treat as error). Alternative: widen the profile (count exact `chunked` members, unselect 7.1-04), which creates the opposite gap for `gzip, chunked;x`.
 
 D6 resolved by AF-31 (`netty_fix_transfer_encoding_chunked_parameters`, Netty_Model; checked, examples in Netty_Examples). The Contract theories mentioning the fixes record still need rechecking (Assumptions text edited unchecked).
+
+## Phase 4: initial-state characterisation (latest)
+
+* `Initial_Cases.thy` (proved, no sorry): `decode_read_initial_cases`, the full case split of `netty_decode_read_initial` from a state with
+  no pending message: (a) done with no output (skip/read_initial waiting, buffer = octets after the consumed CRLFs), (b) one failure request
+  object and BAD_MESSAGE, (c) falls through to READ_HEADER with the request line `rline_ok` and the message `rl_ok`.
+  This is step 1 of the INV plan (initial-state characterisation) and feeds `INV` for the initial states.
+* Still open (decoder_sound is NOT yet proved): `decode_read_header_cases` (generalised accumulator), INV/pend_inv definitions,
+  step lemmas for fixed-length body, chunk size/content/delimiter, trailers (`ti_inv`), INV preserved by `netty_decode`,
+  lifted over the call loop / channel_read / decode_last, then `decoder_sound_holds`. K1-K7 class statements, `segmentation_independence_holds`,
+  `restart_after_complete_holds`, `phase_decomposition_holds`, `contract_from_classes`, `decoder_*_holds` remain `oops`.

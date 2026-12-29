@@ -21,4 +21,7 @@ session Netty_Contract = Netty_Model +
     "Profile_Bridge"
     "Chunk_Size_Line"
     "Chunk_Extension_Line"
+    "Soundness_Defs"
+    "Head_Closing"
+    "Initial_Cases"
     "Assumptions"
