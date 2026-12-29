@@ -14,4 +14,6 @@ session Netty_Contract = Netty_Model +
     "Header_Stage"
     "Header_Loop"
     "Header_Finish"
+    "Framing_Stage"
+    "Read_Header_Stage"
     "Assumptions"
