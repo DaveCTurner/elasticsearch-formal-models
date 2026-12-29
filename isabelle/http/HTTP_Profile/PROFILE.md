@@ -1,4 +1,4 @@
-# The opinionated profile (stage S2)
+# The opinionated profile
 
 The profile is the exact set of request streams Elasticsearch/Netty is to accept. It is defined in
 `Profile_Choices.thy` (`es_profile_leniency`, `es_profile_config`, `es_profile_selection`) and
@@ -10,7 +10,7 @@ Length limits are OUT OF SCOPE: every `max_*` is `None`.
 
 Rule: if the RFC permits what Netty does as shipped, the profile accepts it with Netty's reading. If Netty accepts what the RFC
 forbids or what makes boundaries ambiguous, the profile rejects it and the Netty model must carry an assumed fix (AF).
-"Profile" = accepted/rejected by the profile; AF ids refer to `conformance/ASSUMED_FIXES.md` (AF-25 to AF-29 are new, see below).
+"Profile" = accepted/rejected by the profile; AF ids refer to `docs/ASSUMED_FIXES.md` (AF-25 to AF-29 are described in section 3).
 
 ## 1. Feature table
 
@@ -43,12 +43,12 @@ forbids or what makes boundaries ambiguous, the profile rejects it and the Netty
 | Chunk extensions | R9112-7.1.1-01/-02 | HOD L161, L489 `THROW_INVALID_CHUNK_EXTENSION` | own checker: rejects valid obs-text, accepts invalid names | spec `chunk-ext` | AF-08 |
 | Chunk terminator | R9112-7.1-02 | HOD L528-537 | exactly CRLF | spec | - |
 | Trailers | R9112-7.1.2-01 | HOD L1030-1032 (folding); `Content-Length`/`Transfer-Encoding`/`Trailer` trailers dropped | folded and forbidden trailers accepted | spec `trailer-section` (no fold, no forbidden fields) | AF-09, AF-22 |
-| Host | R9112-3.2-06 | none (ES never checks) | missing/repeated/invalid accepted | row not selected | known deviation O-2 (section 4; v1 AF-04) |
+| Host | R9112-3.2-06 | none (ES never checks) | missing/repeated/invalid accepted | row not selected | known deviation O-2 (section 4; AF-04) |
 | Length limits | R9112-3-02/-03, R9110-5.4-02 | `maxInitialLineLength` 4096, `maxHeaderSize` 8192, `maxChunkSize` 8192; ES `http.max_initial_line_length`, `http.max_header_size` | enforced, verdict depends on segmentation | out of scope; all `max_*` `None` | AF-05, AF-18 |
 
 ## 2. Where the profile differs from Netty as shipped (profile wider or narrower)
 
-Classification of AF-25..29 (and the older items): what the profile does relative to Netty as shipped.
+Classification of AF-25..29 (and the other items): what the profile does relative to Netty as shipped.
 
 | Id | Netty as shipped | Profile | Kind |
 |---|---|---|---|
@@ -66,18 +66,18 @@ is open):
 - D5: a header with an empty value followed by an obs-fold continuation (Netty rejects; completeness gap);
 - a Content-Length given through an obs-fold with leading/trailing space;
 - possible residue of `lenient_request_line_ws` for request-line separators not covered by AF-27/AF-28 (e.g. 0x1C-0x1F inside the line): not re-verified octet by octet.
-The former "wider" cases (trailing whitespace on the request line, leading HT/VT/FF, chunk size larger than int) are now rejected by the profile (AF-27..29).
+The cases where the profile would otherwise be wider (trailing whitespace on the request line, leading HT/VT/FF, chunk size larger than int) are rejected by the profile (AF-27..29).
 
 Profile NARROWER than Netty (Netty accepts, the profile rejects): the real fixes in the table above.
 
 ## 3. Assumed fixes and narrowings (details)
 
-- AF-25 (NEW): Netty skips any run of CR/LF octets before the request line (`FIND_NON_CRLF`, HOD L1402), including a bare LF and a bare CR. The
+- AF-25: Netty skips any run of CR/LF octets before the request line (`FIND_NON_CRLF`, HOD L1402), including a bare LF and a bare CR. The
   `skip_leading_CRLF` flag expresses only CRLF pairs; the profile takes the narrower reading. A stream starting with a bare LF or CR is outside the profile.
-- AF-26 (NEW, anti-smuggling): RFC 9110 9.3.6: "A CONNECT request message does not have content." RFC 9112 6.3 frames a request by Content-Length / Transfer-Encoding for every method, so a peer that ignores them on CONNECT and one that honours them disagree on the boundary. The profile rejects CONNECT with Content-Length > 0 or any Transfer-Encoding (`es_profile_request_ok`).
-- AF-27 (NEW): a request line that ends in SP or HT (any octet 0x00-0x20) before the CRLF, e.g. `GET / HTTP/1.1 ` CRLF CRLF. Netty's `splitInitialLine` (HOD L1121-1129) throws IllegalArgumentException when the last octet of the line satisfies `isControlOrWhitespaceAsciiChar` (table L1427-1446: ISO control or whitespace, i.e. 0x00-0x20). RFC 9112 2.3 / 3: request-line = method SP request-target SP HTTP-version, no trailing whitespace; lenient parsing of it is only a MAY. Profile: rejected (`es_profile_head_ok`).
-- AF-28 (NEW): a control octet before the method (HT, VT, FF, ...). Netty `skipLineChars` (HOD L1398-1416) skips CR/LF, then fails with Invalid_line_separator when the next octet satisfies `Character.isISOControl` (0x00-0x1F, 0x7F-0x9F); a leading SP is not rejected there. RFC 9112 2.2: only empty lines (CRLF) may be ignored before the request line. Profile: rejected (`es_profile_head_ok`, `netty_iso_control`).
-- AF-29 (NEW): a chunk-size above 2^31-1 (e.g. `80000000`). Netty `getChunkSize` (HOD L1073-1107) accumulates in a long and throws NumberFormatException above Integer.MAX_VALUE (incremental check, so leading zeros are fine). RFC 9112 7.1 only says recipients MUST anticipate large numerals; it permits limits. Profile: rejected (`chunk_sizes_bounded`, like the Content-Length < 2^63 conjunct).
+- AF-26 (anti-smuggling): RFC 9110 9.3.6: "A CONNECT request message does not have content." RFC 9112 6.3 frames a request by Content-Length / Transfer-Encoding for every method, so a peer that ignores them on CONNECT and one that honours them disagree on the boundary. The profile rejects CONNECT with Content-Length > 0 or any Transfer-Encoding (`es_profile_request_ok`).
+- AF-27: a request line that ends in SP or HT (any octet 0x00-0x20) before the CRLF, e.g. `GET / HTTP/1.1 ` CRLF CRLF. Netty's `splitInitialLine` (HOD L1121-1129) throws IllegalArgumentException when the last octet of the line satisfies `isControlOrWhitespaceAsciiChar` (table L1427-1446: ISO control or whitespace, i.e. 0x00-0x20). RFC 9112 2.3 / 3: request-line = method SP request-target SP HTTP-version, no trailing whitespace; lenient parsing of it is only a MAY. Profile: rejected (`es_profile_head_ok`).
+- AF-28: a control octet before the method (HT, VT, FF, ...). Netty `skipLineChars` (HOD L1398-1416) skips CR/LF, then fails with Invalid_line_separator when the next octet satisfies `Character.isISOControl` (0x00-0x1F, 0x7F-0x9F); a leading SP is not rejected there. RFC 9112 2.2: only empty lines (CRLF) may be ignored before the request line. Profile: rejected (`es_profile_head_ok`, `netty_iso_control`).
+- AF-29: a chunk-size above 2^31-1 (e.g. `80000000`). Netty `getChunkSize` (HOD L1073-1107) accumulates in a long and throws NumberFormatException above Integer.MAX_VALUE (incremental check, so leading zeros are fine). RFC 9112 7.1 only says recipients MUST anticipate large numerals; it permits limits. Profile: rejected (`chunk_sizes_bounded`, like the Content-Length < 2^63 conjunct).
 - AF-24 (smuggling-relevant): Transfer-Encoding is split at commas ignoring quotes (HOD L897-931); the profile uses the quote-aware spec grammar.
 - AF-07, AF-19, AF-22, AF-03, AF-06, AF-08, AF-09: see the table.
 
@@ -105,10 +105,10 @@ exactly `HTTP/1.0` and `HTTP/1.1` (conjunct `es_profile_request_ok`; Netty with 
 Also not selected (optional "may reject" rows Netty does not take): R9112-3.3-01, R9112-6.3-11, R9110-6.2-06 (covered by the version conjunct),
 R9110-9.3.1-01, R9110-9.3.2-03, R9110-9.3.5-01, R9110-10.1.1-04a, R9112-7.1.1-02, R9112-C.1-01. Exact list: `es_profile_observations`, `es_profile_enforced_extra`.
 
-## 5. Open questions for the owner
+## 5. Open questions
 
-- Q1: `lenient_request_line_ws` makes the profile a superset of Netty on request-line whitespace (section 2). Acceptable, or add a precise flag to the spec?
+- Q1: `lenient_request_line_ws` alone would make the profile wider than Netty on request-line whitespace; AF-27/AF-28 cut it down to Netty's behaviour for trailing whitespace and leading control octets (section 2). Possible residue for other separators (0x1C-0x1F) is not re-verified; a precise flag in the spec would remove the question.
 - Q2: two profile-level conjuncts have no requirement row: `chunked` at most once (Netty 4.1.142 rejects it; R9112-6.1-02 is a sender MUST NOT) and Content-Length < 2^63. Add rows to the spec?
-- Q3: O-2, O-4..O-7 constrain Host and the target content and could affect which resource is dispatched (not the boundary). Section 4 now lists O-2/O-5/O-6 as known deviations; decide whether to narrow the profile.
+- Q3: O-2, O-4..O-7 constrain Host and the target content and could affect which resource is dispatched (not the boundary). Section 4 lists O-2/O-5/O-6 as known deviations; whether to narrow the profile is open.
 - Q4: ES `Netty4HttpRequest.protocolVersion` (L141-148) handles only 1.0/1.1; behaviour for other versions was not re-read beyond the decoder. The profile rejects them anyway.
 - Q5: HTTP_Spec lemmas `head_lines_append` and relatives are stated only for `skip_leading_CRLF = False`; `Expected_Outcome.thy` re-proves generalised versions locally (`head_lines_append_gen`, `normalise_append_gen`). Consider generalising in HTTP_Spec.

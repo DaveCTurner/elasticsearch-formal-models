@@ -1,35 +1,30 @@
-# Netty_Model: differences from the archive and assumed fixes
+# Netty_Model: differences from Netty as shipped, and assumed fixes
 
 Session `Netty_Model` (theories `Netty_Decoder_Utilities`, `Netty_Http_Object_Decoder`, `Netty_Examples`) transcribes Netty
 4.1.142.Final `HttpRequestDecoder` / `HttpObjectDecoder` (commit 173ddd58ba) as Elasticsearch uses it
 (`new HttpRequestDecoder(maxInitialLineLength, maxHeaderSize, maxChunkSize)`, all other settings default).
 
-It was copied from the v1 archive (git tag `http-v1-archive`: `isabelle/http/Impl/Netty_Decoder_Utilities.thy` and `Netty_Http_Object_Decoder.thy`).
 By default the model is the **as-shipped** decoder (`netty_no_assumed_fixes`). A record `netty_assumed_fixes`
-holds the few named assumed fixes; each is a boolean field, off by default. `netty_all_assumed_fixes` turns all on.
-Names are exported as `netty_fix_*` fields.
+holds the named assumed fixes; each is a boolean field, off by default. `netty_all_assumed_fixes` turns all on.
+Names are exported as `netty_fix_*` fields. The table of fixes is in section 2; `docs/ASSUMED_FIXES.md` and `docs/JAVA_MAP.md` give the wider context.
 
-## 1. Changes from the archive
+## 1. Differences between the model and Netty
 
 | What | Why |
 |---|---|
-| The `variant` record (many flags, `netty_fix_*` functions, `no_leniency`) replaced by `netty_assumed_fixes` (11 fields, see section 2). | One decoder: as shipped plus named fixes. |
-| Removed the as-fixed alternatives that are not in the list below: AF-16 (501 for unsupported Transfer-Encoding), AF-04 (Host header check), AF-21 (request-line whitespace), v1 AF-20 (reject all leading CR/LF). | The profile does not need them (see section 3), or Netty already matches the profile. |
-| `Http_version_not_supported_exception`, `Transfer_coding_not_implemented_exception` removed. | They only served AF-16 / the v1 AF-06. |
-| AF-06 simplified: with the fix only exactly `HTTP/1.0` / `HTTP/1.1` are accepted, any other version is `Illegal_argument_exception` (v1 answered 505). | Matches the profile; the status code is not part of the decoder. |
-| v1 AF-22 split: AF-19 (control octets in an obs-fold continuation line, headers and trailers) and AF-22 (obs-fold in trailers only). Obs-fold in headers is accepted as shipped. | Profile accepts obs-fold in headers (ES re-serialises); Netty replaces it by SP. |
-| AF-25 (new, replaces v1 AF-20): only CR LF pairs are skipped before the request line. | v1 AF-20 rejected a leading CRLF, which RFC 9112 2.2 allows. |
-| AF-26 (new): CONNECT with a body is rejected. | RFC 9110 9.3.6. |
-| `C4` wording, v1 examples sections, v1 proof scaffolding (equivalence/refinement lemmas against the variant record, dead helper lemmas) removed. | Not about the transcription. Termination proofs and simple equations are kept. |
-| Constants renamed from `*variant*` to `*assumed_fixes*` / `fixes`. | Naming. |
-| New `Netty_Examples.thy` (Netty's own tests, segmentations, shipped vs fixed). | Evidence. |
+| The decoder is one function parameterised by the record `netty_assumed_fixes` (12 fields, see section 2): as shipped plus named fixes. | One decoder, with every deviation from Netty named and switchable. |
+| Not modelled as fixes: a Host header check (AF-04), a 501 answer for unsupported Transfer-Encoding (AF-16), request-line whitespace (AF-21), rejection of all leading CR/LF (AF-20). | The profile does not need them (see section 3), or Netty already matches the profile. |
+| No version or transfer-coding status exceptions: with AF-06 only exactly `HTTP/1.0` / `HTTP/1.1` are accepted, any other version is `Illegal_argument_exception`. | Matches the profile; the status code is not part of the decoder. |
+| AF-19 covers control octets in an obs-fold continuation line (headers and trailers); AF-22 covers obs-fold in trailers only. Obs-fold in headers is accepted as shipped. | Profile accepts obs-fold in headers (ES re-serialises); Netty replaces it by SP. |
+| AF-25: only CR LF pairs are skipped before the request line. | Rejecting every leading CRLF would be wrong: RFC 9112 2.2 allows it. |
+| AF-26: CONNECT with a body is rejected. | RFC 9110 9.3.6. |
+| `Netty_Examples.thy` collects Netty's own tests, segmentations, and shipped-vs-fixed pairs. | Evidence. |
 
 ### Corrections of transcription errors
 
-None found in the code. One Java reference was wrong: `DefaultHeaders.java:327-335` is now `328-336`. All other Java quotes (95
-checked mechanically against the source files) match.
+None found. The Java quotes in the comments (95, checked mechanically against the source files) match.
 
-Observations made while writing the examples that are *not* errors: HttpUtil.setKeepAlive writes the lowercase header name
+Properties of the model that are *not* errors: HttpUtil.setKeepAlive writes the lowercase header name
 `connection` (`HttpHeaderNames.CONNECTION`); `HttpMessageDecoderResult` sizes are not modelled; the Java `reset()`/`resetNow()`
 entry points and `HttpObjectDecoder` response mode are not modelled (the code only decodes requests).
 
@@ -53,7 +48,7 @@ Java counterpart (the Java omits the check).
 | `netty_fix_connect_with_body` | AF-26 | none (checked after the headers, `HttpObjectDecoder.java:~855` `readHeaders` end) | CONNECT with Transfer-Encoding or Content-Length > 0 is `Illegal_argument_exception`. |
 | `netty_fix_transfer_encoding_chunked_parameters` | AF-31 | `HttpObjectDecoder.java:897-931` (`isLastTransferEncodingChunked`), `HttpUtil.java:359-361` (`isTransferEncodingChunked`): whole trimmed members are compared with `chunked` | A Transfer-Encoding member whose coding name (up to SP, HTAB, `;`) is `chunked` ignoring case but that is not exactly `chunked` is `Illegal_argument_exception`. Shipped: `chunked;a=b, chunked` is one chunked coding and a complete request; the profile has two chunked codings (and R9112-7.1-04): malformed. |
 
-Dropped from the archive without a replacement: AF-04 (Host check), AF-16, AF-20, AF-21 (see section 3).
+Not modelled: AF-04 (Host check), AF-16, AF-20, AF-21 (see section 3).
 
 ## 3. As-shipped Netty vs the ES profile (`HTTP_Profile/PROFILE.md`)
 

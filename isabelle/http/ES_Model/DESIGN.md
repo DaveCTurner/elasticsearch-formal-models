@@ -1,4 +1,4 @@
-# ES_Model: design (S6)
+# ES_Model: design
 
 Scope: what Elasticsearch's Netty4 handlers can do to the decoder's object stream before the REST layer sees a request, and
 which parts of C1' (dispatch safety) hold at the real dispatch granularity. Status codes, closing and response content are
@@ -66,11 +66,11 @@ Let `objs` be the decoder's output for any segmentation and either end flag, `ms
    assumption `halt_on_reject` is NOT needed for the theorem).
    The head of a dispatched request that is not complete (in-progress, or body-defective) is only known to be the head
    of message `i` of the decoder's output. That it equals a profile head needs head soundness for in-progress messages,
-   which the exported invariant `bad_shape` forgets (see Q3).
+   which the exported invariant `soundness_failed_shape` forgets (see Q3).
 2. **Nothing after the first malformed point.** The decoder's output is closed messages matching a prefix of `reqs`
    plus at most one more message (in progress, failed, or the failed head at end of input): `msgs_count`. Hence every
    event index is `<= length reqs`, a dispatch of the extra message is never complete, and a decoder failure of a head is an
-   `Es_bad_request`, never an `Es_dispatch`. (`failure_is_last` is oops in Netty_Contract; the `INV`-based shape is what is needed.)
+   `Es_bad_request`, never an `Es_dispatch`. (`failure_is_last` is oops in Netty_Contract; the `soundness_invariant`-based shape is what is needed.)
 3. **A defective body never looks complete.** With ES-AF1: `Es_body i _ True` implies `dm_complete (msgs ! i)`, i.e. the
    head and the body (chunk framing, trailers) were successfully decoded.
 
@@ -80,7 +80,7 @@ body events happen. The model produces the events of an ES that always reads on;
 ## 4. Flagged: where the Java makes (1)-(3) false as shipped
 
 * **Q1 (statements 1 and 3 false as shipped; RESOLVED by the accepted assumption ES-AF1).** Decision: we assume ES is fixed to fail the in-flight request /
-  body stream, never complete it, when the decoder result is failed. ES-AF1 is a named, accepted assumption (conformance/ASSUMED_FIXES.md), not an open question;
+  body stream, never complete it, when the decoder result is failed. ES-AF1 is a named, accepted assumption (docs/ASSUMED_FIXES.md), not an open question;
   the shipped defect below is the evidence and an upstream-report candidate. A failed chunk or trailer yields `DefaultLastHttpContent(EMPTY)` with a failure
   decoder result (HttpObjectDecoder.invalidChunk, ~L766). `Netty4HttpRequestBodyStream.handleNettyContent` has no
   decoderResult check (74-95): it delivers `onNext(empty, true)`; nothing else in ES looks at `decoderResult` of content
@@ -88,7 +88,7 @@ body events happen. The model produces the events of an ES that always reads on;
   Octets: `POST / HTTP/1.1 CRLF Transfer-Encoding: chunked CRLF CRLF ZZ CRLF` -> ES dispatches POST / with an empty complete
   body (EmptyChunk even removes the TE header); `... 3 CRLF abc CRLF ZZ CRLF` -> complete body "abc". The profile says
   malformed for both. Model: flag `es_fix_failed_last` (assumed fix ES-AF1: deliver `Es_body_failed`); the as-shipped
-  behaviour is proved to violate (3) (`shipped_defect_example`), and statements (1)/(3) are proved with the fix.
+  behaviour is proved to violate (3) (`es_shipped_defect_example`), and statements (1)/(3) are proved with the fix.
 * **Q2 (statement 1 false for compressed bodies).** HttpContentDecompressor decompresses and rewrites the head
   when the first Content-Encoding (else first TE) value is gzip, deflate, br, snappy or zstd. The model emits
   `Es_altered i` instead, and statement 1 is for requests without `Es_altered`. The profile (PROFILE.md) does not
@@ -109,8 +109,8 @@ body events happen. The model produces the events of an ES that always reads on;
 ## 5. Theorems, assumptions, gaps
 
 Proved (no `sorry`, no `oops`): `Dispatch_Safety.dispatch_safe` (order, head, bad-request, body-prefix, complete-body with
-ES-AF1, altered, index bound), with `es_inv_*`, `es_run_inv`, `msgs_count`; `End_To_End.first_dispatch_agrees_with_peer`,
-`no_complete_when_profile_rejects`, `framing_disagreement_dispatches_nothing`, `chain_disagreement_dispatches_only_agreed`.
+ES-AF1, altered, index bound), with `dispatch_invariant_*`, `dispatch_run_invariant`, `msgs_count`; `End_To_End.first_dispatch_agrees_with_peer`,
+`soundness_no_complete_message_when_profile_rejects`, `framing_disagreement_dispatches_nothing`, `chain_disagreement_dispatches_only_agreed`.
 
 Assumptions: ES-AF1 (Q1, flag `es_fix_failed_last`, only for the complete-body statement); P0 (no compression: only
 needed to exclude `Es_altered`); T2 (REST layer may answer early: environment); the 12 decoder fixes of Netty_Contract;

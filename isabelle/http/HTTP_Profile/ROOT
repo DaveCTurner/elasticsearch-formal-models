@@ -1,19 +1,25 @@
 session HTTP_Profile = HTTP_Spec +
   description
     "The profile of what Elasticsearch/Netty accepts, the expected outcome of a stream, and the relational model of permitted peers."
+  directories
+    "Proofs/Lexical"
+    "Proofs/Head"
+    "Proofs/Body"
   theories
+    (* Front door: read these. *)
     "Profile_Choices"
     "Expected_Outcome"
     "Peer_Reading"
-    "Peer_Lexical"
-    "Peer_Squash"
-    "Peer_Shape"
-    "Peer_Lines"
-    "Peer_ES_Shape"
-    "Peer_Head"
-    "Peer_Start"
-    "Peer_Fields"
-    "Peer_Head_Profile"
-    "Peer_Chunked"
-    "Peer_Body"
     "Peer_Boundary"
+    (* Proof internals, by topic. *)
+    "Proofs/Lexical/Peer_Lexical"
+    "Proofs/Lexical/Peer_Squash"
+    "Proofs/Lexical/Peer_Shape"
+    "Proofs/Lexical/Peer_Lines"
+    "Proofs/Head/Peer_ES_Shape"
+    "Proofs/Head/Peer_Head"
+    "Proofs/Head/Peer_Start"
+    "Proofs/Head/Peer_Fields"
+    "Proofs/Head/Peer_Head_Profile"
+    "Proofs/Body/Peer_Chunked"
+    "Proofs/Body/Peer_Body"

@@ -2,7 +2,11 @@ theory ES_Handlers
   imports Netty_Contract.Contract_Statement
 begin
 
-section \<open>The Elasticsearch handlers between the decoder and the REST layer (stage S6)\<close>
+text \<open>
+  Front door of ES_Model (read in order: ES_Handlers, Dispatch_Safety, End_To_End). This theory models the Elasticsearch handlers between the decoder and the REST layer. Design notes: DESIGN.md.
+\<close>
+
+section \<open>The Elasticsearch handlers between the decoder and the REST layer\<close>
 
 text \<open>
   What this theory models: the part of the Netty4 pipeline of Elasticsearch that sits between Netty's @{verbatim \<open>HttpRequestDecoder\<close>} (theory @{text Netty_Model}) and the
@@ -45,19 +49,19 @@ datatype es_event =
   | Es_reject nat
   | Es_altered nat
 
-fun es_idx :: \<open>es_event \<Rightarrow> nat\<close> where
-  \<open>es_idx (Es_dispatch i _) = i\<close>
-| \<open>es_idx (Es_bad_request i _) = i\<close>
-| \<open>es_idx (Es_body i _ _) = i\<close>
-| \<open>es_idx (Es_body_failed i _) = i\<close>
-| \<open>es_idx (Es_reject i) = i\<close>
-| \<open>es_idx (Es_altered i) = i\<close>
+fun es_event_index :: \<open>es_event \<Rightarrow> nat\<close> where
+  \<open>es_event_index (Es_dispatch i _) = i\<close>
+| \<open>es_event_index (Es_bad_request i _) = i\<close>
+| \<open>es_event_index (Es_body i _ _) = i\<close>
+| \<open>es_event_index (Es_body_failed i _) = i\<close>
+| \<open>es_event_index (Es_reject i) = i\<close>
+| \<open>es_event_index (Es_altered i) = i\<close>
 
-type_synonym es_tagged = \<open>nat \<times> netty_http_object\<close>
+type_synonym es_step_tagged = \<open>nat \<times> netty_http_object\<close>
 
-primrec es_stage :: \<open>('s \<Rightarrow> 'a \<Rightarrow> 's \<times> 'b list) \<Rightarrow> 's \<Rightarrow> 'a list \<Rightarrow> 's \<times> 'b list\<close> where
-  \<open>es_stage f s [] = (s, [])\<close>
-| \<open>es_stage f s (x # xs) = (case f s x of (s1, o1) \<Rightarrow> (case es_stage f s1 xs of (s2, o2) \<Rightarrow> (s2, o1 @ o2)))\<close>
+primrec es_apply_handler :: \<open>('s \<Rightarrow> 'a \<Rightarrow> 's \<times> 'b list) \<Rightarrow> 's \<Rightarrow> 'a list \<Rightarrow> 's \<times> 'b list\<close> where
+  \<open>es_apply_handler f s [] = (s, [])\<close>
+| \<open>es_apply_handler f s (x # xs) = (case f s x of (s1, o1) \<Rightarrow> (case es_apply_handler f s1 xs of (s2, o2) \<Rightarrow> (s2, o1 @ o2)))\<close>
 
 subsection \<open>Header predicates\<close>
 
@@ -101,8 +105,8 @@ text \<open>
   content: not modelled). Failed heads pass (the decompressor does not look at the decoder result; the head is forwarded either way).
 \<close>
 
-definition es_dc :: \<open>bool \<Rightarrow> es_tagged \<Rightarrow> bool \<times> es_tagged option \<times> es_event list\<close> where
-  \<open>es_dc alt t =
+definition es_decompressor_step :: \<open>bool \<Rightarrow> es_step_tagged \<Rightarrow> bool \<times> es_step_tagged option \<times> es_event list\<close> where
+  \<open>es_decompressor_step alt t =
     (case snd t of
        Netty_http_request_object r \<Rightarrow>
          (if netty_req_result r = Netty_decoder_success \<and> es_decoder_active (netty_req_headers r)
@@ -159,22 +163,22 @@ definition es_oversized :: \<open>es_cfg \<Rightarrow> netty_headers \<Rightarro
        [] \<Rightarrow> False
      | v # _ \<Rightarrow> (case netty_long_parse_long v of Netty_returns n \<Rightarrow> min (2 ^ 31 - 1) n > int (es_max_content cfg) | Netty_throws _ \<Rightarrow> False))\<close>
 
-definition es_cs_head :: \<open>es_cfg \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> netty_http_request \<Rightarrow> bool \<Rightarrow> (bool \<times> nat) \<times> es_tagged option \<times> es_event list\<close> where
-  \<open>es_cs_head cfg len i r contin =
+definition es_content_size_head :: \<open>es_cfg \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> netty_http_request \<Rightarrow> bool \<Rightarrow> (bool \<times> nat) \<times> es_step_tagged option \<times> es_event list\<close> where
+  \<open>es_content_size_head cfg len i r contin =
     (if es_oversized cfg (netty_req_headers r) then ((True, len), None, [Es_reject i])
      else ((False, 0),
            Some (i, Netty_http_request_object (if contin then r\<lparr> netty_req_headers := netty_headers_remove (netty_req_headers r) es_name_expect \<rparr> else r)), []))\<close>
 
-definition es_cs :: \<open>es_cfg \<Rightarrow> bool \<times> nat \<Rightarrow> es_tagged \<Rightarrow> (bool \<times> nat) \<times> es_tagged option \<times> es_event list\<close> where
-  \<open>es_cs cfg st t =
+definition es_content_size_step :: \<open>es_cfg \<Rightarrow> bool \<times> nat \<Rightarrow> es_step_tagged \<Rightarrow> (bool \<times> nat) \<times> es_step_tagged option \<times> es_event list\<close> where
+  \<open>es_content_size_step cfg st t =
     (case st of (ign, len) \<Rightarrow>
       (case snd t of
          Netty_http_request_object r \<Rightarrow>
            (if netty_req_result r \<noteq> Netty_decoder_success then ((True, len), Some t, [])
             else (case es_expect_value (netty_req_headers r) of
-                    None \<Rightarrow> es_cs_head cfg len (fst t) r False
+                    None \<Rightarrow> es_content_size_head cfg len (fst t) r False
                   | Some v \<Rightarrow>
-                      (if netty_content_equals_ignore_case v ''100-continue'' then es_cs_head cfg len (fst t) r True
+                      (if netty_content_equals_ignore_case v ''100-continue'' then es_content_size_head cfg len (fst t) r True
                        else ((True, len), None, [Es_reject (fst t)]))))
        | Netty_http_content_object d \<Rightarrow>
            (if ign then (st, None, [])
@@ -190,14 +194,14 @@ text \<open>
   A chunked head is held until the first content object, so the request is dispatched only then; a head that is held when another head arrives is lost (not reachable from the decoder).
 \<close>
 
-definition es_unchunk_headers :: \<open>netty_headers \<Rightarrow> netty_headers\<close> where
-  \<open>es_unchunk_headers hs =
+definition es_empty_chunk_headers :: \<open>netty_headers \<Rightarrow> netty_headers\<close> where
+  \<open>es_empty_chunk_headers hs =
     netty_headers_remove hs netty_header_name_transfer_encoding @
       map (\<lambda>v. (netty_header_name_transfer_encoding, v))
         (filter (\<lambda>v. \<not> netty_content_equals_ignore_case v ''chunked'') (netty_headers_get_all hs netty_header_name_transfer_encoding))\<close>
 
-definition es_ec :: \<open>(nat \<times> netty_http_request) option \<Rightarrow> es_tagged \<Rightarrow> (nat \<times> netty_http_request) option \<times> es_tagged list\<close> where
-  \<open>es_ec held t =
+definition es_empty_chunk_step :: \<open>(nat \<times> netty_http_request) option \<Rightarrow> es_step_tagged \<Rightarrow> (nat \<times> netty_http_request) option \<times> es_step_tagged list\<close> where
+  \<open>es_empty_chunk_step held t =
     (case snd t of
        Netty_http_request_object r \<Rightarrow>
          (if netty_req_result r = Netty_decoder_success \<and> netty_is_transfer_encoding_chunked (netty_req_headers r)
@@ -207,7 +211,7 @@ definition es_ec :: \<open>(nat \<times> netty_http_request) option \<Rightarrow
      | Netty_last_http_content_object d _ _ \<Rightarrow>
          (case held of
             Some (j, r) \<Rightarrow>
-              (None, [(j, Netty_http_request_object (if d = [] then r\<lparr> netty_req_headers := es_unchunk_headers (netty_req_headers r) \<rparr> else r)), t])
+              (None, [(j, Netty_http_request_object (if d = [] then r\<lparr> netty_req_headers := es_empty_chunk_headers (netty_req_headers r) \<rparr> else r)), t])
           | None \<Rightarrow> (None, [t])))\<close>
 
 subsection \<open>Netty4HttpPipeliningHandler and the body stream\<close>
@@ -228,8 +232,8 @@ text \<open>
   Assumed fix ES-AF1 (@{text es_fix_failed_last}): a last content with a failure result is reported as @{text Es_body_failed}, never as the completion marker.
 \<close>
 
-definition es_pl :: \<open>es_cfg \<Rightarrow> bool \<Rightarrow> es_tagged \<Rightarrow> bool \<times> es_event list\<close> where
-  \<open>es_pl cfg op t =
+definition es_pipelining_step :: \<open>es_cfg \<Rightarrow> bool \<Rightarrow> es_step_tagged \<Rightarrow> bool \<times> es_event list\<close> where
+  \<open>es_pipelining_step cfg op t =
     (case snd t of
        Netty_http_request_object r \<Rightarrow>
          (case netty_req_result r of
@@ -247,32 +251,32 @@ definition es_pl :: \<open>es_cfg \<Rightarrow> bool \<Rightarrow> es_tagged \<R
 subsection \<open>The pipeline\<close>
 
 record es_state =
-  es_n :: nat
-  es_dcs :: bool
-  es_css :: \<open>bool \<times> nat\<close>
-  es_ecs :: \<open>(nat \<times> netty_http_request) option\<close>
-  es_pls :: bool
+  es_message_count :: nat
+  es_decompressor_state :: bool
+  es_content_size_state :: \<open>bool \<times> nat\<close>
+  es_empty_chunk_state :: \<open>(nat \<times> netty_http_request) option\<close>
+  es_pipelining_state :: bool
 
 definition es_init :: es_state where
-  \<open>es_init = \<lparr> es_n = 0, es_dcs = False, es_css = (False, 0), es_ecs = None, es_pls = False \<rparr>\<close>
+  \<open>es_init = \<lparr> es_message_count = 0, es_decompressor_state = False, es_content_size_state = (False, 0), es_empty_chunk_state = None, es_pipelining_state = False \<rparr>\<close>
 
-definition es_tag :: \<open>nat \<Rightarrow> netty_http_object \<Rightarrow> nat \<times> es_tagged\<close> where
-  \<open>es_tag n obj = (case obj of Netty_http_request_object _ \<Rightarrow> (Suc n, (n, obj)) | _ \<Rightarrow> (n, (n - 1, obj)))\<close>
+definition es_tag_events :: \<open>nat \<Rightarrow> netty_http_object \<Rightarrow> nat \<times> es_step_tagged\<close> where
+  \<open>es_tag_events n obj = (case obj of Netty_http_request_object _ \<Rightarrow> (Suc n, (n, obj)) | _ \<Rightarrow> (n, (n - 1, obj)))\<close>
 
 definition es_step :: \<open>es_cfg \<Rightarrow> es_state \<Rightarrow> netty_http_object \<Rightarrow> es_state \<times> es_event list\<close> where
   \<open>es_step cfg st obj =
-    (case es_tag (es_n st) obj of (n', t) \<Rightarrow>
-      (case es_dc (es_dcs st) t of (dc', o1, e1) \<Rightarrow>
-        (case (case o1 of None \<Rightarrow> (es_css st, None, []) | Some x \<Rightarrow> es_cs cfg (es_css st) x) of (cs', o2, e2) \<Rightarrow>
-          (case (case o2 of None \<Rightarrow> (es_ecs st, []) | Some x \<Rightarrow> es_ec (es_ecs st) x) of (ec', o3) \<Rightarrow>
-            (case es_stage (es_pl cfg) (es_pls st) o3 of (pl', e3) \<Rightarrow>
-              (\<lparr> es_n = n', es_dcs = dc', es_css = cs', es_ecs = ec', es_pls = pl' \<rparr>, e1 @ e2 @ e3))))))\<close>
+    (case es_tag_events (es_message_count st) obj of (n', t) \<Rightarrow>
+      (case es_decompressor_step (es_decompressor_state st) t of (dc', o1, e1) \<Rightarrow>
+        (case (case o1 of None \<Rightarrow> (es_content_size_state st, None, []) | Some x \<Rightarrow> es_content_size_step cfg (es_content_size_state st) x) of (cs', o2, e2) \<Rightarrow>
+          (case (case o2 of None \<Rightarrow> (es_empty_chunk_state st, []) | Some x \<Rightarrow> es_empty_chunk_step (es_empty_chunk_state st) x) of (ec', o3) \<Rightarrow>
+            (case es_apply_handler (es_pipelining_step cfg) (es_pipelining_state st) o3 of (pl', e3) \<Rightarrow>
+              (\<lparr> es_message_count = n', es_decompressor_state = dc', es_content_size_state = cs', es_empty_chunk_state = ec', es_pipelining_state = pl' \<rparr>, e1 @ e2 @ e3))))))\<close>
 
 definition es_run :: \<open>es_cfg \<Rightarrow> netty_http_object list \<Rightarrow> es_event list\<close> where
-  \<open>es_run cfg objs = snd (es_stage (es_step cfg) es_init objs)\<close>
+  \<open>es_run cfg objs = snd (es_apply_handler (es_step cfg) es_init objs)\<close>
 
 definition es_events :: \<open>es_cfg \<Rightarrow> string list \<Rightarrow> bool \<Rightarrow> es_event list\<close> where
-  \<open>es_events cfg segs ended = es_run cfg (decode_reads es_decoder_config segs ended)\<close>
+  \<open>es_events cfg segs input_closed = es_run cfg (decode_reads es_decoder_config segs input_closed)\<close>
 
 subsection \<open>Derived notions for the statements\<close>
 

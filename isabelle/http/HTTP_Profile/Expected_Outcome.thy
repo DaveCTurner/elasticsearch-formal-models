@@ -2,14 +2,17 @@ theory Expected_Outcome
   imports Profile_Choices
 begin
 
+text \<open>
+  Front door of HTTP_Profile. Defines what the profile expects of a stream (@{text expected_outcome}). Previous: Profile_Choices. Next: Peer_Reading. The proofs about permitted peers are in Proofs/ (Lexical, Head, Body) and need not be read.
+\<close>
+
 section \<open>The expected outcome of a request stream under the profile\<close>
 
 text \<open>
   This theory turns the profile of theory @{text Profile_Choices} into a function from a stream of octets to an outcome.
 
   \<^enum> @{text outcome} says what a server of the profile does with the beginning of a stream: it rejects it (@{text Outcome_malformed}), it needs more octets
-    (@{text Outcome_incomplete}), or it has read exactly one request (@{text Outcome_complete}). The datatype is the one of the archived development
-    (v1 archive, tag http-v1-archive: isabelle/http/Requirements/Leniency_Divergence.thy, @{text framing_outcome}).
+    (@{text Outcome_incomplete}), or it has read exactly one request (@{text Outcome_complete}). The three outcomes are the ones a streaming decoder distinguishes.
   \<^enum> @{text \<open>Outcome_complete n req\<close>}: @{text n} is the number of raw octets consumed by the first request, \<^emph>\<open>including\<close> any leading empty lines that were skipped,
     so the rest of the stream starts at offset @{text n}. @{text req} is the request after the lenient repairs of the profile (obs-fold replaced, request-line whitespace
     collapsed, \<dots>), that is the unique parse of the normalised message.
@@ -642,29 +645,29 @@ qed
 subsubsection \<open>Accepted streams\<close>
 
 text \<open>
-  The basic request; an HTTP/1.0 request; a request without Host (observation O-2: ES does not enforce Host, a known RFC deviation, so the profile accepts it); and what follows a request is not read.
+  The basic request; an HTTP/1.0 request; a request without Host (known deviation O-2: ES does not enforce Host, a MUST-level rejection of the RFC that the profile accepts); and what follows a request is not read.
   The consumed octets (@{text length}) are exactly the first request.
 \<close>
 
-abbreviation ex_rest :: \<open>octet list\<close> where \<open>ex_rest \<equiv> ''GET /next HTTP/1.1'' @ crlf_s @ crlf_s\<close>
+abbreviation example_next_request :: \<open>octet list\<close> where \<open>example_next_request \<equiv> ''GET /next HTTP/1.1'' @ crlf_s @ crlf_s\<close>
 
 lemma example_basic:
-  \<open>expected_outcome ((''GET / HTTP/1.1'' @ crlf_s @ ''Host: a'' @ crlf_s @ crlf_s) @ ex_rest) =
+  \<open>expected_outcome ((''GET / HTTP/1.1'' @ crlf_s @ ''Host: a'' @ crlf_s @ crlf_s) @ example_next_request) =
     Outcome_complete (length (''GET / HTTP/1.1'' @ crlf_s @ ''Host: a'' @ crlf_s @ crlf_s)) (mk_req ''GET'' ''/'' ''HTTP/1.1'' [(''Host'', ''a'')] [])\<close>
   by (rule outcome_via_normal[where m = \<open>''GET''\<close> and t = \<open>''/''\<close> and v = \<open>''HTTP/1.1''\<close> and fs = \<open>[(''Host'', ''a'')]\<close> and b = \<open>[]\<close>]) eval+
 
 lemma example_http10:
-  \<open>expected_outcome ((''GET / HTTP/1.0'' @ crlf_s @ crlf_s) @ ex_rest) =
+  \<open>expected_outcome ((''GET / HTTP/1.0'' @ crlf_s @ crlf_s) @ example_next_request) =
     Outcome_complete (length (''GET / HTTP/1.0'' @ crlf_s @ crlf_s)) (mk_req ''GET'' ''/'' ''HTTP/1.0'' [] [])\<close>
   by (rule outcome_via_normal[where m = \<open>''GET''\<close> and t = \<open>''/''\<close> and v = \<open>''HTTP/1.0''\<close> and fs = \<open>[]\<close> and b = \<open>[]\<close>]) eval+
 
 lemma example_no_host:
-  \<open>expected_outcome ((''GET /x HTTP/1.1'' @ crlf_s @ crlf_s) @ ex_rest) =
+  \<open>expected_outcome ((''GET /x HTTP/1.1'' @ crlf_s @ crlf_s) @ example_next_request) =
     Outcome_complete (length (''GET /x HTTP/1.1'' @ crlf_s @ crlf_s)) (mk_req ''GET'' ''/x'' ''HTTP/1.1'' [] [])\<close>
   by (rule outcome_via_normal[where m = \<open>''GET''\<close> and t = \<open>''/x''\<close> and v = \<open>''HTTP/1.1''\<close> and fs = \<open>[]\<close> and b = \<open>[]\<close>]) eval+
 
 lemma example_content_length:
-  \<open>expected_outcome ((''POST /p HTTP/1.1'' @ crlf_s @ ''Content-Length: 3'' @ crlf_s @ crlf_s @ ''abc'') @ ex_rest) =
+  \<open>expected_outcome ((''POST /p HTTP/1.1'' @ crlf_s @ ''Content-Length: 3'' @ crlf_s @ crlf_s @ ''abc'') @ example_next_request) =
     Outcome_complete (length (''POST /p HTTP/1.1'' @ crlf_s @ ''Content-Length: 3'' @ crlf_s @ crlf_s @ ''abc''))
       (mk_req ''POST'' ''/p'' ''HTTP/1.1'' [(''Content-Length'', ''3'')] ''abc'')\<close>
   apply (rule outcome_via_normal[where m = \<open>''POST''\<close> and t = \<open>''/p''\<close> and v = \<open>''HTTP/1.1''\<close> and fs = \<open>[(''Content-Length'', ''3'')]\<close> and b = \<open>''abc''\<close>])
@@ -701,7 +704,7 @@ proof -
 qed
 
 lemma example_chunked:
-  \<open>expected_outcome ((''POST /p HTTP/1.1'' @ crlf_s @ ''Transfer-Encoding: chunked'' @ crlf_s @ crlf_s @ ''0'' @ crlf_s @ crlf_s) @ ex_rest) =
+  \<open>expected_outcome ((''POST /p HTTP/1.1'' @ crlf_s @ ''Transfer-Encoding: chunked'' @ crlf_s @ crlf_s @ ''0'' @ crlf_s @ crlf_s) @ example_next_request) =
     Outcome_complete (length (''POST /p HTTP/1.1'' @ crlf_s @ ''Transfer-Encoding: chunked'' @ crlf_s @ crlf_s @ ''0'' @ crlf_s @ crlf_s))
       (mk_req ''POST'' ''/p'' ''HTTP/1.1'' [(''Transfer-Encoding'', ''chunked'')] (''0'' @ crlf_s @ crlf_s))\<close>
   apply (rule outcome_via_normal[where m = \<open>''POST''\<close> and t = \<open>''/p''\<close> and v = \<open>''HTTP/1.1''\<close> and fs = \<open>[(''Transfer-Encoding'', ''chunked'')]\<close> and b = \<open>''0'' @ crlf_s @ crlf_s\<close>])
@@ -723,17 +726,17 @@ text \<open>
 \<close>
 
 lemma example_leading_empty_lines:
-  \<open>expected_outcome ((crlf_s @ crlf_s @ ''GET / HTTP/1.1'' @ crlf_s @ crlf_s) @ ex_rest) =
+  \<open>expected_outcome ((crlf_s @ crlf_s @ ''GET / HTTP/1.1'' @ crlf_s @ crlf_s) @ example_next_request) =
     Outcome_complete (length (crlf_s @ crlf_s @ ''GET / HTTP/1.1'' @ crlf_s @ crlf_s)) (mk_req ''GET'' ''/'' ''HTTP/1.1'' [] [])\<close>
   by (rule outcome_via_normal[where m = \<open>''GET''\<close> and t = \<open>''/''\<close> and v = \<open>''HTTP/1.1''\<close> and fs = \<open>[]\<close> and b = \<open>[]\<close>]) eval+
 
 lemma example_request_line_whitespace:
-  \<open>expected_outcome ((''GET  /x   HTTP/1.1'' @ crlf_s @ crlf_s) @ ex_rest) =
+  \<open>expected_outcome ((''GET  /x   HTTP/1.1'' @ crlf_s @ crlf_s) @ example_next_request) =
     Outcome_complete (length (''GET  /x   HTTP/1.1'' @ crlf_s @ crlf_s)) (mk_req ''GET'' ''/x'' ''HTTP/1.1'' [] [])\<close>
   by (rule outcome_via_normal[where m = \<open>''GET''\<close> and t = \<open>''/x''\<close> and v = \<open>''HTTP/1.1''\<close> and fs = \<open>[]\<close> and b = \<open>[]\<close>]) eval+
 
 lemma example_obs_fold:
-  \<open>expected_outcome ((''GET / HTTP/1.1'' @ crlf_s @ ''X: a'' @ crlf_s @ ''  b'' @ crlf_s @ crlf_s) @ ex_rest) =
+  \<open>expected_outcome ((''GET / HTTP/1.1'' @ crlf_s @ ''X: a'' @ crlf_s @ ''  b'' @ crlf_s @ crlf_s) @ example_next_request) =
     Outcome_complete (length (''GET / HTTP/1.1'' @ crlf_s @ ''X: a'' @ crlf_s @ ''  b'' @ crlf_s @ crlf_s)) (mk_req ''GET'' ''/'' ''HTTP/1.1'' [(''X'', ''a b'')] [])\<close>
   by (rule outcome_via_normal[where m = \<open>''GET''\<close> and t = \<open>''/''\<close> and v = \<open>''HTTP/1.1''\<close> and fs = \<open>[(''X'', ''a b'')]\<close> and b = \<open>[]\<close>]) eval+
 

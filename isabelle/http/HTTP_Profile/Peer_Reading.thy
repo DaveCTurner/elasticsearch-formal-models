@@ -2,6 +2,10 @@ theory Peer_Reading
   imports Expected_Outcome
 begin
 
+text \<open>
+  Front door of HTTP_Profile. Defines the relational model of permitted peers (@{text peer_reads}). Previous: Expected_Outcome. Next: Peer_Boundary, which states the anti-smuggling theorems. Prose version: PEERS.md.
+\<close>
+
 section \<open>Peers: every way RFC 9112 lets another implementation read the same octets\<close>
 
 text \<open>
@@ -304,7 +308,7 @@ definition request_agree :: \<open>nat \<times> http_request \<Rightarrow> nat \
 subsection \<open>Fixed leniency as a special case\<close>
 
 text \<open>
-  The old model: a @{text leniency} with global flags and a @{text server_config}. The script with constant choices that reads as the flags say. Every flag-reading of the archived development is
+  The old model: a @{text leniency} with global flags and a @{text server_config}. The script with constant choices that reads as the flags say. Every flag-reading of a fixed leniency is
   an instance (statement @{text peer_instance_of_config} of theory @{text Peer_Boundary}).
 \<close>
 
@@ -320,8 +324,8 @@ definition script_of_config :: \<open>server_config \<Rightarrow> peer_script\<c
 subsection \<open>Examples: the definitions are not vacuous\<close>
 
 text \<open>
-  A peer that reads a message through a given script is easiest to see on @{text peer_normalise}: the message the peer hands to the grammar. Below, with the stream of the archived
-  @{text mixed_acceptance_example} (a head with a whitespace-preceded line, then a field ended by a bare LF), the strict peer rejects, the peer that only ignores whitespace-preceded
+  A peer that reads a message through a given script is easiest to see on @{text peer_normalise}: the message the peer hands to the grammar. Below, with the stream
+  @{text mixed_stream} (a head with a whitespace-preceded line, then a field ended by a bare LF), the strict peer rejects, the peer that only ignores whitespace-preceded
   blocks reads the head as an empty header section, and the peer that also takes the bare LF as a terminator keeps the Host field.
 \<close>
 
@@ -354,7 +358,7 @@ lemma ignoring_lf_peer_mixed:
 text \<open>
   The strict peer rejects (it does not ignore a whitespace-preceded line). The peer that ignores whitespace-preceded blocks but does not take a bare LF as a terminator sees the line
   @{verbatim \<open> X: y LF Host: a\<close>} as one line and drops it: it reads a request without fields. The peer that also takes the bare LF as a terminator drops only @{verbatim \<open> X: y\<close>} and keeps the Host field.
-  Both read the same octets as a request of the same length, with different fields (this is the disagreement of the archived development; the stream is not accepted by the profile).
+  Both read the same octets as a request of the same length, with different fields (this is a disagreement between two permitted readings; the stream is not accepted by the profile).
 \<close>
 
 lemma lenient_bare_LF_peer:

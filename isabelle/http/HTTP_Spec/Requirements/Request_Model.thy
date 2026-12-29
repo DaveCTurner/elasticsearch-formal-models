@@ -192,7 +192,7 @@ qed
 section \<open>Leniency options and normalisation\<close>
 
 text \<open>
-  RFC 9112 allows a recipient some departures from the grammar (the ``robustness exceptions'' of \<section>2.2, \<section>3, \<section>5.2; REQUIREMENTS.md rows with disposition LENIENCY). Each is a flag
+  RFC 9112 allows a recipient some departures from the grammar (the ``robustness exceptions'' of \<section>2.2, \<section>3, \<section>5.2; docs/REQUIREMENTS.md rows with disposition LENIENCY). Each is a flag
   of @{text leniency}; all are off by default. @{text normalise} rewrites a raw message according to the enabled flags so that the result can be
   tested against the unmodified grammar; @{text head_lines} splits the header section into lines before any repair, which is what the lexical predicates of theory
   @{text Predicates} look at.
@@ -268,12 +268,12 @@ definition fold_obs :: \<open>octet list list \<Rightarrow> octet list list\<clo
 definition is_ws_sep :: \<open>octet \<Rightarrow> bool\<close> where
   \<open>is_ws_sep c \<longleftrightarrow> ows_octet c \<or> c = vt_octet \<or> c = ff_octet \<or> c = cr_octet\<close>
 
-primrec words_aux :: \<open>octet list \<Rightarrow> octet list \<Rightarrow> octet list list\<close> where
-  \<open>words_aux cur [] = (if cur = [] then [] else [rev cur])\<close>
-| \<open>words_aux cur (c # r) = (if is_ws_sep c then (if cur = [] then words_aux [] r else rev cur # words_aux [] r) else words_aux (c # cur) r)\<close>
+primrec split_words_acc :: \<open>octet list \<Rightarrow> octet list \<Rightarrow> octet list list\<close> where
+  \<open>split_words_acc cur [] = (if cur = [] then [] else [rev cur])\<close>
+| \<open>split_words_acc cur (c # r) = (if is_ws_sep c then (if cur = [] then split_words_acc [] r else rev cur # split_words_acc [] r) else split_words_acc (c # cur) r)\<close>
 
 definition lenient_start_line :: \<open>octet list \<Rightarrow> octet list\<close> where
-  \<open>lenient_start_line l = (case words_aux [] l of [a, b, c] \<Rightarrow> a @ [sp_octet] @ b @ [sp_octet] @ c | _ \<Rightarrow> l)\<close>
+  \<open>lenient_start_line l = (case split_words_acc [] l of [a, b, c] \<Rightarrow> a @ [sp_octet] @ b @ [sp_octet] @ c | _ \<Rightarrow> l)\<close>
 
 definition repair_lines :: \<open>leniency \<Rightarrow> octet list list \<Rightarrow> octet list list\<close> where
   \<open>repair_lines cfg ls =
@@ -312,17 +312,17 @@ text \<open>
   (with backslash escapes inside them); each element is stripped of surrounding whitespace and empty ones are dropped.
 \<close>
 
-primrec split_commas_aux :: \<open>bool \<Rightarrow> bool \<Rightarrow> octet list \<Rightarrow> octet list \<Rightarrow> octet list list\<close> where
-  \<open>split_commas_aux q e cur [] = [rev cur]\<close>
-| \<open>split_commas_aux q e cur (c # r) =
-    (if e then split_commas_aux q False (c # cur) r
-     else if q \<and> c = CHR 0x5C then split_commas_aux q True (c # cur) r
-     else if c = CHR 0x22 then split_commas_aux (\<not> q) False (c # cur) r
-     else if c = CHR 0x2C \<and> \<not> q then rev cur # split_commas_aux q False [] r
-     else split_commas_aux q False (c # cur) r)\<close>
+primrec split_commas_state :: \<open>bool \<Rightarrow> bool \<Rightarrow> octet list \<Rightarrow> octet list \<Rightarrow> octet list list\<close> where
+  \<open>split_commas_state q e cur [] = [rev cur]\<close>
+| \<open>split_commas_state q e cur (c # r) =
+    (if e then split_commas_state q False (c # cur) r
+     else if q \<and> c = CHR 0x5C then split_commas_state q True (c # cur) r
+     else if c = CHR 0x22 then split_commas_state (\<not> q) False (c # cur) r
+     else if c = CHR 0x2C \<and> \<not> q then rev cur # split_commas_state q False [] r
+     else split_commas_state q False (c # cur) r)\<close>
 
 definition list_members :: \<open>octet list \<Rightarrow> octet list list\<close> where
-  \<open>list_members s = filter (\<lambda>m. m \<noteq> []) (map trim_ows (split_commas_aux False False [] s))\<close>
+  \<open>list_members s = filter (\<lambda>m. m \<noteq> []) (map trim_ows (split_commas_state False False [] s))\<close>
 
 definition coding_name :: \<open>octet list \<Rightarrow> octet list\<close> where
   \<open>coding_name m = takeWhile (\<lambda>c. c \<noteq> CHR 0x3B \<and> \<not> ows_octet c) m\<close>

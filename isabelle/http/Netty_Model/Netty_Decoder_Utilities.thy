@@ -32,7 +32,7 @@ text \<open>
     @{verbatim \<open>String.trim\<close>}, @{verbatim \<open>Long.parseLong\<close>}, @{verbatim \<open>BitSet.get\<close>}) are modelled by short helper definitions.
 
   \<^bold>\<open>One decoder, a few named assumed fixes.\<close> The definitions transcribe Netty as shipped. The only deviations are the
-  assumed fixes of @{verbatim \<open>conformance/ASSUMED_FIXES.md\<close>}, each a separately named definition with the suffix
+  assumed fixes of @{verbatim \<open>docs/ASSUMED_FIXES.md\<close>}, each a separately named definition with the suffix
   @{verbatim \<open>_assumed_fix_af_NN\<close>} (its AF identifier) that is selected by one field of the record @{text netty_assumed_fixes}.
   With @{text netty_no_assumed_fixes} (all fields @{term False}) the functions are Netty as shipped. The fixes handled in this theory are
   AF-06 (HTTP version), AF-07 (legacy WebSocket content length), AF-08 (chunk extensions) and AF-24 (quote-aware

@@ -1,8 +1,8 @@
 # Headline: what is proved about Elasticsearch's HTTP request handling
 
 All statements below are about Netty's decoder under the **twelve assumed fixes** (`contract_fixes = netty_all_assumed_fixes`: AF-03, 06, 07, 08, 09, 18(a)(c), 19, 22, 24, 25, 26, 31; table in
-`conformance/ASSUMED_FIXES.md`), not about Netty 4.1.142.Final as shipped: `decoder_sound_proved` is a theorem about the fixed decoder. ES is likewise assumed fixed by ES-AF1.
-Where shipped behaviour differs, the named octets are counterexamples (listed in `conformance/TEST_PLAN.md`, section 0, to be confirmed against the real software).
+`docs/ASSUMED_FIXES.md`), not about Netty 4.1.142.Final as shipped: `decoder_sound_proved` is a theorem about the fixed decoder. ES is likewise assumed fixed by ES-AF1.
+Where shipped behaviour differs, the named octets are counterexamples (listed in `docs/CONFIRMATION_TESTS.md`, to be confirmed against the real software).
 
 ## The claim, in plain English
 
@@ -33,10 +33,10 @@ Not claimed: any status code, closing or response content; that anything IS disp
 | Disagreement implies ES rejects | `framing_disagreement_implies_es_rejects`, `chain_disagreement_implies_es_rejects`, `chain_wait_disagreement_implies_es_rejects` (Peer_Boundary) |
 | First dispatch = peer's request. Premises: `dm_complete` of message 0, `within_limits`, `expected_outcome raw = Outcome_complete n req`, `peer_reads s raw (Peer_complete n' req')`, `Es_dispatch 0 h` | `first_dispatch_agrees_with_peer` (ES_Model.End_To_End) |
 | Delivered body = peer's body, under ES-AF1 (this closes the former gap: the delivered body is tied to the peer, not only to the profile) | `first_delivered_body_agrees_with_peer` (End_To_End) |
-| Profile rejects implies no complete dispatch / body | `no_complete_when_profile_rejects`, `framing_disagreement_dispatches_nothing`, `chain_disagreement_dispatches_only_agreed` (End_To_End) |
+| Profile rejects implies no complete dispatch / body | `soundness_no_complete_message_when_profile_rejects`, `framing_disagreement_dispatches_nothing`, `chain_disagreement_dispatches_only_agreed` (End_To_End) |
 | Shipped ES violates (2) without ES-AF1 | `es_shipped_defect_example` (ES_Model.ES_Handlers) |
 
-## Assumptions (full table: `conformance/ASSUMED_FIXES.md`)
+## Assumptions (full table: `docs/ASSUMED_FIXES.md`)
 
 * The twelve Netty fixes (above); the profile narrowings AF-27, 28, 29 are not Netty fixes (Netty already rejects those inputs).
 * **ES-AF1 (accepted, named):** ES fails the in-flight request / body stream, never completes it, when the decoder result is failed. As shipped it delivers a complete body
@@ -63,9 +63,9 @@ deviations and future profile-narrowing candidates, not harmless observations:
 * **Limits out of scope** (header/line/body size, 413/414); rows R9112-3-02/-03, 6.1-09, R9110-5.4-02, 9.1-02 are vacuous (parameter `None`).
 * **`peer_instance_of_config`** (fixed-leniency readings are peer readings) is an `oops`; the peer theorems are for the relational readings.
 * Status codes, closing and responses are not modelled. Objects after a last marker are excluded by decoder well-shapedness.
-* `netty_resumable` is unproved but not needed.
+* `segmentation_resumable` is unproved but not needed.
 
 ## Where to look
 
 `ES_Model/DESIGN.md` (dispatch granularity, Q1-Q6), `HTTP_Profile/PROFILE.md`, `Netty_Model/NETTY_DIFFS.md`, `Netty_Contract/CONTRACT.md`,
-`conformance/{ASSUMED_FIXES,COVERAGE_MATRIX,CONTRACTS,TEST_PLAN,REVIEW_LOG}.md`.
+`docs/{ASSUMED_FIXES,JAVA_MAP,COVERAGE_MATRIX,CONTRACTS,CONFIRMATION_TESTS}.md`.

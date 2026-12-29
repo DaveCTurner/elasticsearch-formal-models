@@ -2,16 +2,21 @@ theory Contract_Statement
   imports Netty_Model.Netty_Http_Object_Decoder HTTP_Profile.Expected_Outcome HTTP_Profile.Peer_Reading
 begin
 
-section \<open>The decoder contract (stage S5, statements only)\<close>
+text \<open>
+  Front door of Netty_Contract (read in order: Contract_Statement, Assumptions, Decoder_Sound). This theory states what the decoder contract says and which parts are proved; the statements closed with oops are listed in the overview. Prose version: CONTRACT.md. The proofs are in Proofs/ (Lines, Head, Body, Bridges, Steps) and Segmentation_Reduction.
+\<close>
+
+section \<open>The decoder contract\<close>
 
 text \<open>
   \<^bold>\<open>What is stated.\<close> Elasticsearch feeds the bytes it reads from a socket, in arbitrary pieces (``reads''), to Netty's
   @{verbatim \<open>HttpRequestDecoder\<close>}. The profile (theory @{text Expected_Outcome}) says, for a stream of octets, whether it starts
   with a complete request, is the prefix of one, or is malformed: @{const expected_outcome}. The \<^emph>\<open>contract\<close> says that, for every way to cut the
   stream into reads, the objects the decoder emits are exactly what the profile says, so that Netty and any other profile-conforming
-  peer agree on where each request starts and ends and on what it says (the anti-smuggling theorem of stage S3 is about the profile only).
+  peer agree on where each request starts and ends and on what it says (the anti-smuggling theorem of the profile is about the profile only).
 
-  \<^bold>\<open>Nothing is proved here.\<close> Every statement is closed with @{command oops}. The sanity lemmas at the end that do have proofs
+  \<^bold>\<open>What is proved here.\<close> The statements of completeness, the combined contract, and the class and decomposition statements are closed
+  with @{command oops}: they are not proved (see CONTRACT.md, open problems). Soundness is proved in theory Decoder_Sound. The sanity lemmas at the end, which have proofs,
   show the statements are not vacuous. See CONTRACT.md for a reviewer's guide and theory @{text Assumptions} for the premises.
 
   \<^bold>\<open>Layout.\<close>
@@ -72,7 +77,7 @@ definition unlimited_config :: netty_decoder_config where
 
 definition within_limits :: \<open>octet list \<Rightarrow> bool\<close> where
   \<open>within_limits raw \<longleftrightarrow>
-    (\<forall>segs ended. is_segmentation segs raw \<longrightarrow> decode_reads es_decoder_config segs ended = decode_reads unlimited_config segs ended)\<close>
+    (\<forall>segs input_closed. is_segmentation segs raw \<longrightarrow> decode_reads es_decoder_config segs input_closed = decode_reads unlimited_config segs input_closed)\<close>
 
 subsection \<open>From netty objects to requests\<close>
 
@@ -81,7 +86,7 @@ text \<open>
   then a last-content object (data, trailers, decoder result) (HttpObjectDecoder.java: @{verbatim \<open>invalidMessage\<close>}, @{verbatim \<open>invalidChunk\<close>}).
   Where the content is cut into objects depends on the reads (a Content-Length body is delivered per read; the last bytes may travel in the last-content object;
   chunks are cut at maxChunkSize), so contract and independence are stated on \<^emph>\<open>decoded messages\<close>: a request object together with all its data, merged,
-  and the trailers and result of its last-content object (this is the archive's @{text netty_coalesce} idea).
+  and the trailers and result of its last-content object (the normal form @{text segmentation_coalesce}).
   A \<^emph>\<open>failure\<close> is a request object with a failure result (a bad head), or a last-content object with a failure result (a bad chunk or trailer): in both the
   decoder enters BAD_MESSAGE and discards everything after (HttpObjectDecoder.java L553-557), so nothing follows a failure.
   A message is \<^emph>\<open>complete\<close> when its head did not fail and its last-content object is a success: it is the one marker of a finished request
@@ -94,21 +99,21 @@ record decoded_message =
   dm_trailers :: netty_headers
   dm_last :: \<open>netty_decoder_result option\<close>
 
-primrec group_aux :: \<open>decoded_message option \<Rightarrow> netty_http_object list \<Rightarrow> decoded_message list\<close> where
-  \<open>group_aux cur [] = (case cur of None \<Rightarrow> [] | Some m \<Rightarrow> [m])\<close>
-| \<open>group_aux cur (obj # r) =
+primrec group_objects_from :: \<open>decoded_message option \<Rightarrow> netty_http_object list \<Rightarrow> decoded_message list\<close> where
+  \<open>group_objects_from cur [] = (case cur of None \<Rightarrow> [] | Some m \<Rightarrow> [m])\<close>
+| \<open>group_objects_from cur (obj # r) =
     (case obj of
        Netty_http_request_object h \<Rightarrow>
          (case cur of None \<Rightarrow> [] | Some m \<Rightarrow> [m]) @
-           group_aux (Some \<lparr> dm_head = h, dm_data = [], dm_trailers = [], dm_last = None \<rparr>) r
-     | Netty_http_content_object d \<Rightarrow> group_aux (map_option (\<lambda>m. m\<lparr> dm_data := dm_data m @ d \<rparr>) cur) r
+           group_objects_from (Some \<lparr> dm_head = h, dm_data = [], dm_trailers = [], dm_last = None \<rparr>) r
+     | Netty_http_content_object d \<Rightarrow> group_objects_from (map_option (\<lambda>m. m\<lparr> dm_data := dm_data m @ d \<rparr>) cur) r
      | Netty_last_http_content_object d t res \<Rightarrow>
          (case cur of
-            None \<Rightarrow> group_aux None r
-          | Some m \<Rightarrow> m\<lparr> dm_data := dm_data m @ d, dm_trailers := t, dm_last := Some res \<rparr> # group_aux None r))\<close>
+            None \<Rightarrow> group_objects_from None r
+          | Some m \<Rightarrow> m\<lparr> dm_data := dm_data m @ d, dm_trailers := t, dm_last := Some res \<rparr> # group_objects_from None r))\<close>
 
 definition group_objects :: \<open>netty_http_object list \<Rightarrow> decoded_message list\<close> where
-  \<open>group_objects objs = group_aux None objs\<close>
+  \<open>group_objects objs = group_objects_from None objs\<close>
 
 text \<open>An object stream is well shaped if it does not start with content (data is only ever emitted after a request object).\<close>
 
@@ -140,7 +145,7 @@ definition dm_complete :: \<open>decoded_message \<Rightarrow> bool\<close> wher
   \<open>dm_complete dm \<longleftrightarrow> netty_req_result (dm_head dm) = Netty_decoder_success \<and> dm_last dm = Some Netty_decoder_success\<close>
 
 definition msgs_of :: \<open>string list \<Rightarrow> bool \<Rightarrow> decoded_message list\<close> where
-  \<open>msgs_of segs ended = group_objects (decode_reads es_decoder_config segs ended)\<close>
+  \<open>msgs_of segs input_closed = group_objects (decode_reads es_decoder_config segs input_closed)\<close>
 
 text \<open>Examples of the abstraction (each computed with the real decoder).\<close>
 
@@ -167,8 +172,7 @@ subsection \<open>The profile side\<close>
 text \<open>
   \<^bold>\<open>Pipelined streams.\<close> @{text profile_stream} iterates @{const expected_outcome}: the requests the profile reads from the start of the stream, one after the other
   (each @{text \<open>Outcome_complete n req\<close>} consumes @{text n} raw octets, leading empty lines included), and how the stream ends: with an
-  incomplete request (or nothing: the empty stream is incomplete), or with a malformed one. (HTTP_Profile.Peer_Reading has the equivalent chain @{text es_chain};
-  it is not importable into this session at the moment, see CONTRACT.md.) The fuel is the number of octets plus one: every request consumes an octet.
+  incomplete request (or nothing: the empty stream is incomplete), or with a malformed one. (HTTP_Profile.Peer_Reading has the equivalent chain @{text es_chain}, which is not imported here; see CONTRACT.md.) The fuel is the number of octets plus one: every request consumes an octet.
 \<close>
 
 primrec profile_messages :: \<open>nat \<Rightarrow> octet list \<Rightarrow> http_request list \<times> outcome\<close> where
@@ -222,24 +226,24 @@ text \<open>
 \<close>
 
 definition no_early_failure :: \<open>bool \<Rightarrow> decoded_message \<Rightarrow> bool\<close> where
-  \<open>no_early_failure ended dm \<longleftrightarrow>
+  \<open>no_early_failure input_closed dm \<longleftrightarrow>
     dm_last dm = None \<and>
-    (dm_failure dm = None \<or> (ended \<and> dm_failure dm = Some Premature_channel_closure_exception))\<close>
+    (dm_failure dm = None \<or> (input_closed \<and> dm_failure dm = Some Premature_channel_closure_exception))\<close>
 
 fun pending_ok :: \<open>bool \<Rightarrow> outcome \<Rightarrow> decoded_message list \<Rightarrow> bool\<close> where
-  \<open>pending_ok ended Outcome_malformed rest = (length rest \<le> 1 \<and> (\<forall>dm \<in> set rest. \<not> dm_complete dm))\<close>
-| \<open>pending_ok ended Outcome_incomplete rest = (length rest \<le> 1 \<and> (\<forall>dm \<in> set rest. no_early_failure ended dm))\<close>
-| \<open>pending_ok ended (Outcome_complete _ _) rest = False\<close>
+  \<open>pending_ok input_closed Outcome_malformed rest = (length rest \<le> 1 \<and> (\<forall>dm \<in> set rest. \<not> dm_complete dm))\<close>
+| \<open>pending_ok input_closed Outcome_incomplete rest = (length rest \<le> 1 \<and> (\<forall>dm \<in> set rest. no_early_failure input_closed dm))\<close>
+| \<open>pending_ok input_closed (Outcome_complete _ _) rest = False\<close>
 
 text \<open>The contract for a stream of requests, for one segmentation and one end-of-input flag.\<close>
 
 definition decoder_agrees :: \<open>string list \<Rightarrow> bool \<Rightarrow> octet list \<Rightarrow> bool\<close> where
-  \<open>decoder_agrees segs ended raw =
+  \<open>decoder_agrees segs input_closed raw =
     (case profile_stream raw of
        (reqs, term) \<Rightarrow>
-         objects_well_shaped (decode_reads es_decoder_config segs ended) \<and>
-         list_all2 message_matches (take (length reqs) (msgs_of segs ended)) reqs \<and>
-         pending_ok ended term (drop (length reqs) (msgs_of segs ended)))\<close>
+         objects_well_shaped (decode_reads es_decoder_config segs input_closed) \<and>
+         list_all2 message_matches (take (length reqs) (msgs_of segs input_closed)) reqs \<and>
+         pending_ok input_closed term (drop (length reqs) (msgs_of segs input_closed)))\<close>
 
 text \<open>
   \<^bold>\<open>The two directions.\<close> @{const decoder_agrees} is the conjunction of
@@ -249,34 +253,34 @@ text \<open>
 \<close>
 
 definition decoder_sound :: \<open>string list \<Rightarrow> bool \<Rightarrow> octet list \<Rightarrow> bool\<close> where
-  \<open>decoder_sound segs ended raw =
+  \<open>decoder_sound segs input_closed raw =
     (case profile_stream raw of
        (reqs, term) \<Rightarrow>
-         objects_well_shaped (decode_reads es_decoder_config segs ended) \<and>
-         (\<forall>i < length (msgs_of segs ended). dm_complete (msgs_of segs ended ! i) \<longrightarrow>
-            i < length reqs \<and> message_matches (msgs_of segs ended ! i) (reqs ! i)))\<close>
+         objects_well_shaped (decode_reads es_decoder_config segs input_closed) \<and>
+         (\<forall>i < length (msgs_of segs input_closed). dm_complete (msgs_of segs input_closed ! i) \<longrightarrow>
+            i < length reqs \<and> message_matches (msgs_of segs input_closed ! i) (reqs ! i)))\<close>
 
 definition decoder_complete :: \<open>string list \<Rightarrow> bool \<Rightarrow> octet list \<Rightarrow> bool\<close> where
-  \<open>decoder_complete segs ended raw =
+  \<open>decoder_complete segs input_closed raw =
     (case profile_stream raw of
        (reqs, term) \<Rightarrow>
-         list_all2 message_matches (take (length reqs) (msgs_of segs ended)) reqs \<and>
-         pending_ok ended term (drop (length reqs) (msgs_of segs ended)))\<close>
+         list_all2 message_matches (take (length reqs) (msgs_of segs input_closed)) reqs \<and>
+         pending_ok input_closed term (drop (length reqs) (msgs_of segs input_closed)))\<close>
 
-lemma decoder_agrees_if_sound_and_complete: \<open>decoder_sound segs ended raw \<Longrightarrow> decoder_complete segs ended raw \<Longrightarrow> decoder_agrees segs ended raw\<close>
+lemma decoder_agrees_if_sound_and_complete: \<open>decoder_sound segs input_closed raw \<Longrightarrow> decoder_complete segs input_closed raw \<Longrightarrow> decoder_agrees segs input_closed raw\<close>
   unfolding decoder_agrees_def decoder_sound_def decoder_complete_def by (auto split: prod.splits)
 
-lemma decoder_agrees_imp_complete: \<open>decoder_agrees segs ended raw \<Longrightarrow> decoder_complete segs ended raw\<close>
+lemma decoder_agrees_imp_complete: \<open>decoder_agrees segs input_closed raw \<Longrightarrow> decoder_complete segs input_closed raw\<close>
   unfolding decoder_agrees_def decoder_complete_def by (auto split: prod.splits)
 
-lemma decoder_agrees_imp_sound: \<open>decoder_agrees segs ended raw \<Longrightarrow> decoder_sound segs ended raw\<close>
+lemma decoder_agrees_imp_sound: \<open>decoder_agrees segs input_closed raw \<Longrightarrow> decoder_sound segs input_closed raw\<close>
 proof -
-  assume ag: \<open>decoder_agrees segs ended raw\<close>
+  assume ag: \<open>decoder_agrees segs input_closed raw\<close>
   obtain reqs trm where ps: \<open>profile_stream raw = (reqs, trm)\<close> by fastforce
-  let ?ms = \<open>msgs_of segs ended\<close>
-  from ag ps have wf: \<open>objects_well_shaped (decode_reads es_decoder_config segs ended)\<close>
+  let ?ms = \<open>msgs_of segs input_closed\<close>
+  from ag ps have wf: \<open>objects_well_shaped (decode_reads es_decoder_config segs input_closed)\<close>
     and la: \<open>list_all2 message_matches (take (length reqs) ?ms) reqs\<close>
-    and po: \<open>pending_ok ended trm (drop (length reqs) ?ms)\<close> by (auto simp: decoder_agrees_def)
+    and po: \<open>pending_ok input_closed trm (drop (length reqs) ?ms)\<close> by (auto simp: decoder_agrees_def)
   have \<open>\<forall>i < length ?ms. dm_complete (?ms ! i) \<longrightarrow> i < length reqs \<and> message_matches (?ms ! i) (reqs ! i)\<close>
   proof (intro allI impI)
     fix i assume i: \<open>i < length ?ms\<close> and c: \<open>dm_complete (?ms ! i)\<close>
@@ -306,11 +310,11 @@ text \<open>
 
 definition decoder_sound_contract :: bool where
   \<open>decoder_sound_contract \<longleftrightarrow>
-    (\<forall>raw segs ended. within_limits raw \<and> is_segmentation segs raw \<longrightarrow> decoder_sound segs ended raw)\<close>
+    (\<forall>raw segs input_closed. within_limits raw \<and> is_segmentation segs raw \<longrightarrow> decoder_sound segs input_closed raw)\<close>
 
 definition decoder_complete_contract :: bool where
   \<open>decoder_complete_contract \<longleftrightarrow>
-    (\<forall>raw segs ended. within_limits raw \<and> is_segmentation segs raw \<longrightarrow> decoder_complete segs ended raw)\<close>
+    (\<forall>raw segs input_closed. within_limits raw \<and> is_segmentation segs raw \<longrightarrow> decoder_complete segs input_closed raw)\<close>
 
 definition decoder_contract :: bool where
   \<open>decoder_contract \<longleftrightarrow> decoder_sound_contract \<and> decoder_complete_contract\<close>
@@ -324,19 +328,19 @@ theorem decoder_contract_holds: \<open>decoder_contract\<close>
   oops
 
 text \<open>
-  \<^bold>\<open>The single-request form\<close> (only the first request matters, as in the S3 theorem: ``the first request the profile reads is the one Netty reads''):
+  \<^bold>\<open>The single-request form\<close> (only the first request matters, as in the profile's anti-smuggling theorem: ``the first request the profile reads is the one Netty reads''):
   @{const expected_outcome} on the stream, then the first decoded message. Used for the sanity instances; @{text decoder_agrees} implies it.
 \<close>
 
 definition contract_first :: \<open>string list \<Rightarrow> bool \<Rightarrow> octet list \<Rightarrow> bool\<close> where
-  \<open>contract_first segs ended raw =
+  \<open>contract_first segs input_closed raw =
     (case expected_outcome raw of
-       Outcome_complete n req \<Rightarrow> (\<exists>dm rest. msgs_of segs ended = dm # rest \<and> message_matches dm req)
-     | Outcome_malformed \<Rightarrow> (\<forall>dm \<in> set (take 1 (msgs_of segs ended)). \<not> dm_complete dm)
-     | Outcome_incomplete \<Rightarrow> (\<forall>dm \<in> set (take 1 (msgs_of segs ended)). no_early_failure ended dm))\<close>
+       Outcome_complete n req \<Rightarrow> (\<exists>dm rest. msgs_of segs input_closed = dm # rest \<and> message_matches dm req)
+     | Outcome_malformed \<Rightarrow> (\<forall>dm \<in> set (take 1 (msgs_of segs input_closed)). \<not> dm_complete dm)
+     | Outcome_incomplete \<Rightarrow> (\<forall>dm \<in> set (take 1 (msgs_of segs input_closed)). no_early_failure input_closed dm))\<close>
 
 theorem decoder_contract_first:
-  \<open>within_limits raw \<Longrightarrow> is_segmentation segs raw \<Longrightarrow> contract_first segs ended raw\<close>
+  \<open>within_limits raw \<Longrightarrow> is_segmentation segs raw \<Longrightarrow> contract_first segs input_closed raw\<close>
   oops
 
 subsubsection \<open>The two further halves of (b): the failure is last, and (liveness) it is reported\<close>
@@ -344,7 +348,7 @@ subsubsection \<open>The two further halves of (b): the failure is last, and (li
 text \<open>After a failure object there is nothing more: the grouping has no message after a failed one.\<close>
 
 theorem failure_is_last:
-  \<open>msgs_of segs ended = pre @ dm # post \<Longrightarrow> dm_failure dm \<noteq> None \<Longrightarrow> post = []\<close>
+  \<open>msgs_of segs input_closed = pre @ dm # post \<Longrightarrow> dm_failure dm \<noteq> None \<Longrightarrow> post = []\<close>
   oops
 
 text \<open>
@@ -364,127 +368,127 @@ subsection \<open>Per-class sub-statements\<close>
 text \<open>
   Each class says: for streams of one shape (one family of lines varies, all else is fixed to a plain valid message), with the whole stream in one read, within limits,
   the decoder agrees with the profile for both end-of-input flags. Together with segmentation independence they give the contract.
-  @{text \<open>no_crlf l\<close>} says @{text l} is one line (no CR, no LF octet). The profile rows cited are those of HTTP_Spec/Requirements (requirement_table) and
+  @{text \<open>contains_no_crlf l\<close>} says @{text l} is one line (no CR, no LF octet). The profile rows cited are those of HTTP_Spec/Requirements (requirement_table) and
   the choices of Profile_Choices; the Netty methods are those of HttpObjectDecoder.java (line numbers of the source in Netty_Http_Object_Decoder.thy).
 \<close>
 
-definition no_crlf :: \<open>octet list \<Rightarrow> bool\<close> where
-  \<open>no_crlf l \<longleftrightarrow> cr_octet \<notin> set l \<and> lf_octet \<notin> set l\<close>
+definition contains_no_crlf :: \<open>octet list \<Rightarrow> bool\<close> where
+  \<open>contains_no_crlf l \<longleftrightarrow> cr_octet \<notin> set l \<and> lf_octet \<notin> set l\<close>
 
-definition crlf_rep :: \<open>nat \<Rightarrow> octet list\<close> where
-  \<open>crlf_rep n = concat (replicate n crlf_s)\<close>
+definition repeated_crlf :: \<open>nat \<Rightarrow> octet list\<close> where
+  \<open>repeated_crlf n = concat (replicate n crlf_s)\<close>
 
-definition lines_crlf :: \<open>octet list list \<Rightarrow> octet list\<close> where
-  \<open>lines_crlf ls = concat (map (\<lambda>l. l @ crlf_s) ls)\<close>
+definition join_lines_crlf :: \<open>octet list list \<Rightarrow> octet list\<close> where
+  \<open>join_lines_crlf ls = concat (map (\<lambda>l. l @ crlf_s) ls)\<close>
 
-definition head_raw :: \<open>octet list \<Rightarrow> octet list list \<Rightarrow> octet list\<close> where
-  \<open>head_raw line flds = line @ crlf_s @ lines_crlf flds @ crlf_s\<close>
+definition raw_head :: \<open>octet list \<Rightarrow> octet list list \<Rightarrow> octet list\<close> where
+  \<open>raw_head line flds = line @ crlf_s @ join_lines_crlf flds @ crlf_s\<close>
 
-definition agrees_whole :: \<open>octet list \<Rightarrow> bool\<close> where
-  \<open>agrees_whole raw \<longleftrightarrow> within_limits raw \<longrightarrow> (\<forall>ended. decoder_agrees [raw] ended raw)\<close>
+definition agrees_on_whole_stream :: \<open>octet list \<Rightarrow> bool\<close> where
+  \<open>agrees_on_whole_stream raw \<longleftrightarrow> within_limits raw \<longrightarrow> (\<forall>input_closed. decoder_agrees [raw] input_closed raw)\<close>
 
-definition framing_name :: \<open>octet list \<Rightarrow> bool\<close> where
-  \<open>framing_name l = (let n = takeWhile (\<lambda>c. c \<noteq> colon_octet) l in ci_equal n ''Content-Length'' \<or> ci_equal n ''Transfer-Encoding'')\<close>
+definition names_framing_header :: \<open>octet list \<Rightarrow> bool\<close> where
+  \<open>names_framing_header l = (let n = takeWhile (\<lambda>c. c \<noteq> colon_octet) l in ci_equal n ''Content-Length'' \<or> ci_equal n ''Transfer-Encoding'')\<close>
 
 text \<open>A header section is framing-free when no field line (after obs-fold repair, so that a fold cannot continue a framing field) names Content-Length or Transfer-Encoding.\<close>
 
 definition framing_free :: \<open>octet list list \<Rightarrow> bool\<close> where
-  \<open>framing_free fs \<longleftrightarrow> (\<forall>l \<in> set (fold_obs fs). \<not> framing_name l)\<close>
+  \<open>framing_free fs \<longleftrightarrow> (\<forall>l \<in> set (fold_obs fs). \<not> names_framing_header l)\<close>
 
-abbreviation get_line :: \<open>octet list\<close> where \<open>get_line \<equiv> ''GET / HTTP/1.1''\<close>
-abbreviation post_line :: \<open>octet list\<close> where \<open>post_line \<equiv> ''POST / HTTP/1.1''\<close>
-abbreviation te_chunked_field :: \<open>octet list\<close> where \<open>te_chunked_field \<equiv> ''Transfer-Encoding: chunked''\<close>
+abbreviation get_request_line :: \<open>octet list\<close> where \<open>get_request_line \<equiv> ''GET / HTTP/1.1''\<close>
+abbreviation post_request_line :: \<open>octet list\<close> where \<open>post_request_line \<equiv> ''POST / HTTP/1.1''\<close>
+abbreviation transfer_encoding_chunked_field :: \<open>octet list\<close> where \<open>transfer_encoding_chunked_field \<equiv> ''Transfer-Encoding: chunked''\<close>
 
 text \<open>
-  \<^bold>\<open>K1 leading lines.\<close> RFC 9112 section 2.2 (R9112-2.2-07): a server SHOULD ignore at least one empty line before the request line; the profile skips any number of CRLF pairs
+  \<^bold>\<open>Leading lines.\<close> RFC 9112 section 2.2 (R9112-2.2-07): a server SHOULD ignore at least one empty line before the request line; the profile skips any number of CRLF pairs
   (flag skip_leading_CRLF, counted in the consumed octets). Netty: @{verbatim \<open>skipControlChars\<close>} / @{verbatim \<open>LineParser.skipLineChars\<close>}, state SKIP_INITIAL_LINE_CHARS (L1395-1416), repaired by AF-25.
   A leading bare LF or CR is profile-malformed and rejected (second conjunct).
 \<close>
 
-definition class_leading_lines :: bool where
-  \<open>class_leading_lines \<longleftrightarrow>
-    (\<forall>n. agrees_whole (crlf_rep n @ head_raw get_line [])) \<and>
-    (\<forall>n c rest. c = lf_octet \<or> (c = cr_octet \<and> rest \<noteq> [] \<and> hd rest \<noteq> lf_octet) \<longrightarrow> agrees_whole (crlf_rep n @ [c] @ rest @ head_raw get_line []))\<close>
+definition contract_part_leading_lines :: bool where
+  \<open>contract_part_leading_lines \<longleftrightarrow>
+    (\<forall>n. agrees_on_whole_stream (repeated_crlf n @ raw_head get_request_line [])) \<and>
+    (\<forall>n c rest. c = lf_octet \<or> (c = cr_octet \<and> rest \<noteq> [] \<and> hd rest \<noteq> lf_octet) \<longrightarrow> agrees_on_whole_stream (repeated_crlf n @ [c] @ rest @ raw_head get_request_line []))\<close>
 
 text \<open>
-  \<^bold>\<open>K2 request line.\<close> RFC 9112 section 3 (request-line = method SP request-target SP HTTP-version; recipients MAY parse on whitespace-delimited word boundaries), 3.2 (request-target), 9.1 (method token).
+  \<^bold>\<open>Request line.\<close> RFC 9112 section 3 (request-line = method SP request-target SP HTTP-version; recipients MAY parse on whitespace-delimited word boundaries), 3.2 (request-target), 9.1 (method token).
   Profile: Grammar row R9112-2.2-10, lenient_request_line_ws, version exactly 1.0/1.1 (es_profile_request_ok), AF-03 (target), AF-06 (version).
   Netty: @{verbatim \<open>splitInitialLine\<close>} (L1133-1165), @{verbatim \<open>createMessage\<close>}, @{verbatim \<open>HttpVersion.valueOf\<close>}.
   Divergences D1 and D2 (trailing whitespace on the request line, a control octet before the method) were resolved by narrowing the profile (AF-27, AF-28);
   the discovery cases are kept at the end of this theory as history.
 \<close>
 
-definition class_request_line :: bool where
-  \<open>class_request_line \<longleftrightarrow> (\<forall>l. no_crlf l \<longrightarrow> agrees_whole (head_raw l []))\<close>
+definition contract_part_request_line :: bool where
+  \<open>contract_part_request_line \<longleftrightarrow> (\<forall>l. contains_no_crlf l \<longrightarrow> agrees_on_whole_stream (raw_head l []))\<close>
 
 text \<open>
-  \<^bold>\<open>K3 header lines and field validation.\<close> RFC 9110 section 5.1, 5.5 (field name token; field value; reject or replace NUL/CR/LF in values), RFC 9112 section 5 (field-line; no whitespace
+  \<^bold>\<open>Header lines and field validation.\<close> RFC 9110 section 5.1, 5.5 (field name token; field value; reject or replace NUL/CR/LF in values), RFC 9112 section 5 (field-line; no whitespace
   between name and colon, R9112-5.1), 5.2 (obs-fold: reject or replace by SP). Profile: Grammar row, R9110-5.5-04, obs_fold_to_SP, AF-19 (control octets in fold lines).
   Netty: @{verbatim \<open>readHeaders\<close>} (L772-840), @{verbatim \<open>splitHeader\<close>}, header validator of DefaultHttpHeadersFactory (HttpHeaderValidationUtil).
 \<close>
 
-definition class_header_fields :: bool where
-  \<open>class_header_fields \<longleftrightarrow> (\<forall>fs. (\<forall>l \<in> set fs. no_crlf l) \<and> framing_free fs \<longrightarrow> agrees_whole (head_raw get_line fs))\<close>
+definition contract_part_header_fields :: bool where
+  \<open>contract_part_header_fields \<longleftrightarrow> (\<forall>fs. (\<forall>l \<in> set fs. contains_no_crlf l) \<and> framing_free fs \<longrightarrow> agrees_on_whole_stream (raw_head get_request_line fs))\<close>
 
 text \<open>
-  \<^bold>\<open>K4 framing selection.\<close> RFC 9112 section 6.1 (Transfer-Encoding; chunked last; HTTP/1.0), 6.3 (message body length: TE overrides CL; CL list or repeat is an error), 9110 section 9.3.6 (CONNECT).
+  \<^bold>\<open>Framing selection.\<close> RFC 9112 section 6.1 (Transfer-Encoding; chunked last; HTTP/1.0), 6.3 (message body length: TE overrides CL; CL list or repeat is an error), 9110 section 9.3.6 (CONNECT).
   Profile: es_profile_request_ok (chunked at most once, CL below 2^63, CONNECT without content), the CL and TE requirement rows, AF-24 (quote-aware list), AF-26.
   Netty: @{verbatim \<open>readHeaders\<close>} end, @{verbatim \<open>HttpUtil.getContentLength\<close>}, @{verbatim \<open>isTransferEncodingChunked\<close>} (L897-931), @{verbatim \<open>isContentAlwaysEmpty\<close>}.
   Here only the head is given (no body), so the outcome is the decision of the framing: a bodiless request is complete, a body announced is awaited.
 \<close>
 
-definition class_framing_selection :: bool where
-  \<open>class_framing_selection \<longleftrightarrow>
-    (\<forall>l fs. no_crlf l \<and> (\<forall>x \<in> set fs. no_crlf x) \<longrightarrow> agrees_whole (head_raw l fs))\<close>
+definition contract_part_framing_selection :: bool where
+  \<open>contract_part_framing_selection \<longleftrightarrow>
+    (\<forall>l fs. contains_no_crlf l \<and> (\<forall>x \<in> set fs. contains_no_crlf x) \<longrightarrow> agrees_on_whole_stream (raw_head l fs))\<close>
 
 text \<open>
-  \<^bold>\<open>K5 Content-Length body.\<close> RFC 9112 section 6.3 items 5-7: a valid Content-Length is the body length; the body is the next that many octets.
+  \<^bold>\<open>Content-Length body.\<close> RFC 9112 section 6.3 items 5-7: a valid Content-Length is the body length; the body is the next that many octets.
   Netty: state READ_FIXED_LENGTH_CONTENT (L493-527 in the model), @{verbatim \<open>contentLength\<close>} with @{verbatim \<open>Long.parseLong\<close>}.
   The data can be cut into several content objects and a last-content object by the reads; the stream after the body belongs to the next request.
 \<close>
 
-definition class_content_length_body :: bool where
-  \<open>class_content_length_body \<longleftrightarrow>
+definition contract_part_content_length_body :: bool where
+  \<open>contract_part_content_length_body \<longleftrightarrow>
     (\<forall>digits ows b. digits \<noteq> [] \<and> (\<forall>c \<in> set digits. 0x30 \<le> octet_code c \<and> octet_code c \<le> 0x39) \<and> ows \<in> {[], '' ''} \<longrightarrow>
-       agrees_whole (head_raw post_line [''Content-Length:'' @ ows @ digits] @ b))\<close>
+       agrees_on_whole_stream (raw_head post_request_line [''Content-Length:'' @ ows @ digits] @ b))\<close>
 
 text \<open>
-  \<^bold>\<open>K6 chunked body, including extensions.\<close> RFC 9112 section 7.1 (chunked-body, chunk = chunk-size [chunk-ext] CRLF chunk-data CRLF), 7.1.1 (chunk-ext = *( BWS ";" BWS name [ BWS "=" BWS value ] )).
+  \<^bold>\<open>Chunked body, including extensions.\<close> RFC 9112 section 7.1 (chunked-body, chunk = chunk-size [chunk-ext] CRLF chunk-data CRLF), 7.1.1 (chunk-ext = *( BWS ";" BWS name [ BWS "=" BWS value ] )).
   Profile: the chunked branch of @{const complete_request} (@{const chunked_body_decodes}); the extension grammar (AF-08 for Netty's checker); chunk size within what Netty reads as an int (D3).
   Netty: states READ_CHUNK_SIZE, READ_CHUNKED_CONTENT, READ_CHUNK_DELIMITER (L440-540), @{verbatim \<open>getChunkSize\<close>}, @{verbatim \<open>checkChunkExtensions\<close>}.
   The body @{text b} is arbitrary octets (so malformed and truncated chunk framing are included).
 \<close>
 
-definition class_chunked_body :: bool where
-  \<open>class_chunked_body \<longleftrightarrow> (\<forall>b. agrees_whole (head_raw post_line [te_chunked_field] @ b))\<close>
+definition contract_part_chunked_body :: bool where
+  \<open>contract_part_chunked_body \<longleftrightarrow> (\<forall>b. agrees_on_whole_stream (raw_head post_request_line [transfer_encoding_chunked_field] @ b))\<close>
 
-definition class_chunk_extensions :: bool where
-  \<open>class_chunk_extensions \<longleftrightarrow>
-    (\<forall>ext. no_crlf ext \<longrightarrow> agrees_whole (head_raw post_line [te_chunked_field] @ ''3'' @ ext @ crlf_s @ ''abc'' @ crlf_s @ ''0'' @ ext @ crlf_s @ crlf_s))\<close>
+definition contract_part_chunk_extensions :: bool where
+  \<open>contract_part_chunk_extensions \<longleftrightarrow>
+    (\<forall>ext. contains_no_crlf ext \<longrightarrow> agrees_on_whole_stream (raw_head post_request_line [transfer_encoding_chunked_field] @ ''3'' @ ext @ crlf_s @ ''abc'' @ crlf_s @ ''0'' @ ext @ crlf_s @ crlf_s))\<close>
 
 text \<open>
-  \<^bold>\<open>K7 trailers.\<close> RFC 9112 section 7.1.2 (trailer section = *( field-line CRLF )), 6.5 (trailer fields; a recipient MUST NOT merge into header fields what it may not trust).
+  \<^bold>\<open>Trailers.\<close> RFC 9112 section 7.1.2 (trailer section = *( field-line CRLF )), 6.5 (trailer fields; a recipient MUST NOT merge into header fields what it may not trust).
   Profile: the trailer grammar (field-line, no obs-fold), AF-22, AF-09 (dropped trailer fields are still validated). Netty: state READ_CHUNK_FOOTER (@{verbatim \<open>readTrailingHeaders\<close>}, L1010-1040),
   @{verbatim \<open>isPermittedTrailingHeader\<close>} drops Content-Length, Transfer-Encoding, Trailer from the trailer object.
 \<close>
 
-definition class_trailers :: bool where
-  \<open>class_trailers \<longleftrightarrow>
-    (\<forall>ts. (\<forall>t \<in> set ts. no_crlf t) \<longrightarrow>
-       agrees_whole (head_raw post_line [te_chunked_field] @ ''3'' @ crlf_s @ ''abc'' @ crlf_s @ ''0'' @ crlf_s @ lines_crlf ts @ crlf_s))\<close>
+definition contract_part_trailers :: bool where
+  \<open>contract_part_trailers \<longleftrightarrow>
+    (\<forall>ts. (\<forall>t \<in> set ts. contains_no_crlf t) \<longrightarrow>
+       agrees_on_whole_stream (raw_head post_request_line [transfer_encoding_chunked_field] @ ''3'' @ crlf_s @ ''abc'' @ crlf_s @ ''0'' @ crlf_s @ join_lines_crlf ts @ crlf_s))\<close>
 
 subsection \<open>Segmentation independence, restart, and the phase decomposition\<close>
 
 text \<open>
-  \<^bold>\<open>Segmentation independence\<close> (the archive's @{text netty_decode_segments_whole_buffer}): within limits, the decoded messages (merged data, trailers, results)
+  \<^bold>\<open>Segmentation independence\<close>: within limits, the decoded messages (merged data, trailers, results)
   are the same for every segmentation as for the whole buffer, for either end-of-input flag. The decoder does not look at read boundaries, apart from where it cuts content objects
   and (in the unfixed Netty) the leading-line skip, which AF-25 repairs.
 \<close>
 
 definition segmentation_independence :: bool where
   \<open>segmentation_independence \<longleftrightarrow>
-    (\<forall>raw segs ended. within_limits raw \<and> is_segmentation segs raw \<longrightarrow> msgs_of segs ended = msgs_of [raw] ended \<and>
-       objects_well_shaped (decode_reads es_decoder_config segs ended) = objects_well_shaped (decode_reads es_decoder_config [raw] ended))\<close>
+    (\<forall>raw segs input_closed. within_limits raw \<and> is_segmentation segs raw \<longrightarrow> msgs_of segs input_closed = msgs_of [raw] input_closed \<and>
+       objects_well_shaped (decode_reads es_decoder_config segs input_closed) = objects_well_shaped (decode_reads es_decoder_config [raw] input_closed))\<close>
 
 theorem segmentation_independence_holds: \<open>segmentation_independence\<close>
   oops
@@ -497,32 +501,32 @@ text \<open>
 definition restart_after_complete :: bool where
   \<open>restart_after_complete \<longleftrightarrow>
     (\<forall>raw n req. expected_outcome raw = Outcome_complete n req \<and> within_limits raw \<longrightarrow>
-       (\<forall>ended. msgs_of [raw] ended = msgs_of [take n raw] False @ msgs_of (if drop n raw = [] then [] else [drop n raw]) ended))\<close>
+       (\<forall>input_closed. msgs_of [raw] input_closed = msgs_of [take n raw] False @ msgs_of (if drop n raw = [] then [] else [drop n raw]) input_closed))\<close>
 
 theorem restart_after_complete_holds: \<open>restart_after_complete\<close>
   oops
 
 text \<open>
-  \<^bold>\<open>Phase decomposition.\<close> The class statements fix all but one part of a message. They add up to the whole because the decoder is a state machine whose phases do not look
+  \<^bold>\<open>Decomposition by decoder state.\<close> The class statements fix all but one part of a message. They add up to the whole because the decoder is a state machine whose phases do not look
   back: (i) the head decision depends only on the head (up to and including the empty line), so appending a body does not change the head object; (ii) the body
   decision depends on the head only through the framing it selected. Both are statements about the decoder alone; (ii) is about two heads that the profile accepts with the same framing.
 \<close>
 
-definition head_framing :: \<open>octet list \<Rightarrow> body_length \<Rightarrow> bool\<close> where
-  \<open>head_framing h f \<longleftrightarrow>
+definition head_selects_framing :: \<open>octet list \<Rightarrow> body_length \<Rightarrow> bool\<close> where
+  \<open>head_selects_framing h f \<longleftrightarrow>
     (\<exists>req. parses_request (normalise (lenient es_profile_config) h) req \<and> es_profile_request_ok req \<and> body_framing es_profile_config req = f)\<close>
 
-definition body_view :: \<open>decoded_message list \<Rightarrow> (octet list \<times> netty_headers \<times> netty_decoder_result option) list\<close> where
-  \<open>body_view ms = map (\<lambda>dm. (dm_data dm, dm_trailers dm, dm_last dm)) ms\<close>
+definition message_bodies :: \<open>decoded_message list \<Rightarrow> (octet list \<times> netty_headers \<times> netty_decoder_result option) list\<close> where
+  \<open>message_bodies ms = map (\<lambda>dm. (dm_data dm, dm_trailers dm, dm_last dm)) ms\<close>
 
-definition phase_decomposition :: bool where
-  \<open>phase_decomposition \<longleftrightarrow>
-    (\<forall>l fs b ended. no_crlf l \<and> (\<forall>x \<in> set fs. no_crlf x) \<and> within_limits (head_raw l fs @ b) \<longrightarrow>
-       map (dm_head) (take 1 (msgs_of [head_raw l fs @ b] ended)) = map dm_head (take 1 (msgs_of [head_raw l fs] ended))) \<and>
-    (\<forall>h1 h2 f b ended. head_framing h1 f \<and> head_framing h2 f \<and> f \<noteq> No_body \<and> within_limits (h1 @ b) \<and> within_limits (h2 @ b) \<longrightarrow>
-       body_view (take 1 (msgs_of [h1 @ b] ended)) = body_view (take 1 (msgs_of [h2 @ b] ended)))\<close>
+definition stagewise_decomposition :: bool where
+  \<open>stagewise_decomposition \<longleftrightarrow>
+    (\<forall>l fs b input_closed. contains_no_crlf l \<and> (\<forall>x \<in> set fs. contains_no_crlf x) \<and> within_limits (raw_head l fs @ b) \<longrightarrow>
+       map (dm_head) (take 1 (msgs_of [raw_head l fs @ b] input_closed)) = map dm_head (take 1 (msgs_of [raw_head l fs] input_closed))) \<and>
+    (\<forall>h1 h2 f b input_closed. head_selects_framing h1 f \<and> head_selects_framing h2 f \<and> f \<noteq> No_body \<and> within_limits (h1 @ b) \<and> within_limits (h2 @ b) \<longrightarrow>
+       message_bodies (take 1 (msgs_of [h1 @ b] input_closed)) = message_bodies (take 1 (msgs_of [h2 @ b] input_closed)))\<close>
 
-theorem phase_decomposition_holds: \<open>phase_decomposition\<close>
+theorem stagewise_decomposition_holds: \<open>stagewise_decomposition\<close>
   oops
 
 subsection \<open>The implication\<close>
@@ -530,13 +534,13 @@ subsection \<open>The implication\<close>
 text \<open>
   The contract follows from: the seven classes, segmentation independence (reduces every segmentation to the whole buffer), restart (reduces a pipelined stream to its first request
   followed by the rest, by induction on the number of requests of @{const profile_stream}), and the phase decomposition (reduces an arbitrary request to the classes).
-  For a single request: head by K1-K4, body by K5-K7; the failure-is-last and pending parts come from BAD_MESSAGE and from the end-of-input handling of @{const netty_decode_last}.
+  For a single request: head by the parts leading lines, request line, header fields and framing selection; body by the parts Content-Length body, chunked body and trailers; the failure-is-last and pending parts come from BAD_MESSAGE and from the end-of-input handling of @{const netty_decode_last}.
 \<close>
 
-theorem contract_from_classes:
-  assumes class_leading_lines class_request_line class_header_fields class_framing_selection
-    class_content_length_body class_chunked_body class_chunk_extensions class_trailers
-    segmentation_independence restart_after_complete phase_decomposition
+theorem contract_from_parts:
+  assumes contract_part_leading_lines contract_part_request_line contract_part_header_fields contract_part_framing_selection
+    contract_part_content_length_body contract_part_chunked_body contract_part_chunk_extensions contract_part_trailers
+    segmentation_independence restart_after_complete stagewise_decomposition
   shows decoder_contract
   oops
 
@@ -544,30 +548,30 @@ subsection \<open>The leading-CRLF caveat\<close>
 
 text \<open>
   The profile accepts any number of leading CRLF pairs and counts them in the consumed octets (AF-25 and R9112-2.2-07); a leading bare LF, or a CR that is not followed by LF, is malformed.
-  The unfixed Netty skips any run of CR and LF octets in any order, and charges them to maxInitialLineLength, so it is segmentation-dependent at the limit (archive finding);
+  The unfixed Netty skips any run of CR and LF octets in any order, and charges them to maxInitialLineLength, so it is segmentation-dependent at the limit;
   with AF-25 the skip happens before the line parser, one CRLF pair at a time, and a lone CR at the end of a read waits for the next read.
   Findings in the model with AF-25 (examples below): any number of leading pairs, even 4100 pairs (above maxInitialLineLength) is accepted identically for the whole buffer and byte-by-byte.
-  The exact caveat: (1) the contract is quantified over streams whose first octets are CRLF pairs followed by a non-CR/LF octet, or rejected as malformed otherwise (K1);
+  The exact caveat: (1) the contract is quantified over streams whose first octets are CRLF pairs followed by a non-CR/LF octet, or rejected as malformed otherwise (leading lines);
   (2) the fix AF-25 is an assumption about Netty, not Java behaviour: shipped Netty skips bare LF/CR and ES would then disagree with the profile. See Assumptions.
 \<close>
 
 lemma leading_crlf_examples:
-  \<open>\<forall>pre \<in> {crlf_rep 1, crlf_rep 2, crlf_rep 4100}. map dm_complete (msgs_of [pre @ head_raw get_line []] False) = [True]\<close>
+  \<open>\<forall>pre \<in> {repeated_crlf 1, repeated_crlf 2, repeated_crlf 4100}. map dm_complete (msgs_of [pre @ raw_head get_request_line []] False) = [True]\<close>
   by eval
 
 lemma leading_crlf_bytewise_example:
-  \<open>msgs_of (map (\<lambda>c. [c]) (crlf_rep 4100 @ head_raw get_line [])) False = msgs_of [crlf_rep 4100 @ head_raw get_line []] False\<close>
+  \<open>msgs_of (map (\<lambda>c. [c]) (repeated_crlf 4100 @ raw_head get_request_line [])) False = msgs_of [repeated_crlf 4100 @ raw_head get_request_line []] False\<close>
   by eval
 
 lemma leading_bare_lf_rejected_example:
-  \<open>map dm_failure (msgs_of [[lf_octet] @ head_raw get_line []] False) \<noteq> [None]\<close>
+  \<open>map dm_failure (msgs_of [[lf_octet] @ raw_head get_request_line []] False) \<noteq> [None]\<close>
   by eval
 
 subsection \<open>Sanity: the statements are not vacuous\<close>
 
 text \<open>
   Concrete instances of @{const contract_first} and of its parts, under several segmentations, using the real decoder and the real profile.
-  A complete request is followed by a second one (@{text ex_rest}), so the profile cut and the decoder's pipelining are exercised.
+  A complete request is followed by a second one (@{text example_next_request}), so the profile cut and the decoder's pipelining are exercised.
 \<close>
 
 lemma trailer_agrees_empty: \<open>trailer_agrees [] nt \<longleftrightarrow> nt = []\<close>
@@ -593,9 +597,9 @@ text \<open>
 
 lemma contract_first_complete_unchunked:
   assumes \<open>expected_outcome raw = Outcome_complete n req\<close> \<open>body_framing es_profile_config req \<noteq> Chunked_framing\<close>
-    \<open>case msgs_of segs ended of dm # _ \<Rightarrow> dm_complete dm \<and> decoded_request dm = req \<and> dm_trailers dm = [] | [] \<Rightarrow> False\<close>
-  shows \<open>contract_first segs ended raw\<close>
-proof (cases \<open>msgs_of segs ended\<close>)
+    \<open>case msgs_of segs input_closed of dm # _ \<Rightarrow> dm_complete dm \<and> decoded_request dm = req \<and> dm_trailers dm = [] | [] \<Rightarrow> False\<close>
+  shows \<open>contract_first segs input_closed raw\<close>
+proof (cases \<open>msgs_of segs input_closed\<close>)
   case Nil with assms(3) show ?thesis by simp
 next
   case (Cons dm rest)
@@ -609,9 +613,9 @@ qed
 lemma contract_first_complete_chunked:
   assumes \<open>expected_outcome raw = Outcome_complete n req\<close> \<open>body_framing es_profile_config req = Chunked_framing\<close>
     \<open>chunked_decode_exec (length (req_body req)) (req_body req) = [(c, [])]\<close>
-    \<open>case msgs_of segs ended of dm # _ \<Rightarrow> dm_complete dm \<and> decoded_request dm = (req\<lparr> req_body := c \<rparr>) \<and> dm_trailers dm = [] | [] \<Rightarrow> False\<close>
-  shows \<open>contract_first segs ended raw\<close>
-proof (cases \<open>msgs_of segs ended\<close>)
+    \<open>case msgs_of segs input_closed of dm # _ \<Rightarrow> dm_complete dm \<and> decoded_request dm = (req\<lparr> req_body := c \<rparr>) \<and> dm_trailers dm = [] | [] \<Rightarrow> False\<close>
+  shows \<open>contract_first segs input_closed raw\<close>
+proof (cases \<open>msgs_of segs input_closed\<close>)
   case Nil with assms(4) show ?thesis by simp
 next
   case (Cons dm rest)
@@ -622,61 +626,61 @@ next
   with Cons assms(1) show ?thesis by (auto simp: contract_first_def)
 qed
 
-definition get_msg :: \<open>octet list\<close> where
-  \<open>get_msg = ''GET / HTTP/1.1'' @ crlf_s @ ''Host: a'' @ crlf_s @ crlf_s\<close>
+definition example_get_request :: \<open>octet list\<close> where
+  \<open>example_get_request = ''GET / HTTP/1.1'' @ crlf_s @ ''Host: a'' @ crlf_s @ crlf_s\<close>
 
-definition post_cl_msg :: \<open>octet list\<close> where
-  \<open>post_cl_msg = ''POST /p HTTP/1.1'' @ crlf_s @ ''Content-Length: 3'' @ crlf_s @ crlf_s @ ''abc''\<close>
+definition example_post_content_length :: \<open>octet list\<close> where
+  \<open>example_post_content_length = ''POST /p HTTP/1.1'' @ crlf_s @ ''Content-Length: 3'' @ crlf_s @ crlf_s @ ''abc''\<close>
 
-definition post_chunked_msg :: \<open>octet list\<close> where
-  \<open>post_chunked_msg = ''POST /p HTTP/1.1'' @ crlf_s @ ''Transfer-Encoding: chunked'' @ crlf_s @ crlf_s @ ''0'' @ crlf_s @ crlf_s\<close>
+definition example_post_chunked :: \<open>octet list\<close> where
+  \<open>example_post_chunked = ''POST /p HTTP/1.1'' @ crlf_s @ ''Transfer-Encoding: chunked'' @ crlf_s @ crlf_s @ ''0'' @ crlf_s @ crlf_s\<close>
 
 subsubsection \<open>A GET request followed by another request\<close>
 
 lemma sanity_get_expected:
-  \<open>expected_outcome (get_msg @ ex_rest) = Outcome_complete (length get_msg) (mk_req ''GET'' ''/'' ''HTTP/1.1'' [(''Host'', ''a'')] [])\<close>
-  unfolding get_msg_def by (rule example_basic)
+  \<open>expected_outcome (example_get_request @ example_next_request) = Outcome_complete (length example_get_request) (mk_req ''GET'' ''/'' ''HTTP/1.1'' [(''Host'', ''a'')] [])\<close>
+  unfolding example_get_request_def by (rule example_basic)
 
 lemma sanity_get:
-  \<open>segs \<in> {[get_msg @ ex_rest], map (\<lambda>c. [c]) (get_msg @ ex_rest), [take 20 (get_msg @ ex_rest), drop 20 (get_msg @ ex_rest)]} \<Longrightarrow>
-    contract_first segs ended (get_msg @ ex_rest)\<close>
+  \<open>segs \<in> {[example_get_request @ example_next_request], map (\<lambda>c. [c]) (example_get_request @ example_next_request), [take 20 (example_get_request @ example_next_request), drop 20 (example_get_request @ example_next_request)]} \<Longrightarrow>
+    contract_first segs input_closed (example_get_request @ example_next_request)\<close>
   apply (rule contract_first_complete_unchunked[OF sanity_get_expected])
    apply eval
-  unfolding get_msg_def
-  apply (cases ended; simp only: insert_iff empty_iff; elim disjE; simp only:; eval)
+  unfolding example_get_request_def
+  apply (cases input_closed; simp only: insert_iff empty_iff; elim disjE; simp only:; eval)
   done
 
 subsubsection \<open>A POST with Content-Length, cut inside the body\<close>
 
 lemma sanity_post_cl_expected:
-  \<open>expected_outcome (post_cl_msg @ ex_rest) =
-    Outcome_complete (length post_cl_msg) (mk_req ''POST'' ''/p'' ''HTTP/1.1'' [(''Content-Length'', ''3'')] ''abc'')\<close>
-  unfolding post_cl_msg_def by (rule example_content_length)
+  \<open>expected_outcome (example_post_content_length @ example_next_request) =
+    Outcome_complete (length example_post_content_length) (mk_req ''POST'' ''/p'' ''HTTP/1.1'' [(''Content-Length'', ''3'')] ''abc'')\<close>
+  unfolding example_post_content_length_def by (rule example_content_length)
 
 lemma sanity_post_cl:
-  \<open>segs \<in> {[post_cl_msg @ ex_rest], map (\<lambda>c. [c]) (post_cl_msg @ ex_rest), [take 44 (post_cl_msg @ ex_rest), drop 44 (post_cl_msg @ ex_rest)]} \<Longrightarrow>
-    contract_first segs ended (post_cl_msg @ ex_rest)\<close>
+  \<open>segs \<in> {[example_post_content_length @ example_next_request], map (\<lambda>c. [c]) (example_post_content_length @ example_next_request), [take 44 (example_post_content_length @ example_next_request), drop 44 (example_post_content_length @ example_next_request)]} \<Longrightarrow>
+    contract_first segs input_closed (example_post_content_length @ example_next_request)\<close>
   apply (rule contract_first_complete_unchunked[OF sanity_post_cl_expected])
    apply eval
-  unfolding post_cl_msg_def
-  apply (cases ended; simp only: insert_iff empty_iff; elim disjE; simp only:; eval)
+  unfolding example_post_content_length_def
+  apply (cases input_closed; simp only: insert_iff empty_iff; elim disjE; simp only:; eval)
   done
 
 subsubsection \<open>A chunked POST\<close>
 
 lemma sanity_post_chunked_expected:
-  \<open>expected_outcome (post_chunked_msg @ ex_rest) =
-    Outcome_complete (length post_chunked_msg) (mk_req ''POST'' ''/p'' ''HTTP/1.1'' [(''Transfer-Encoding'', ''chunked'')] (''0'' @ crlf_s @ crlf_s))\<close>
-  unfolding post_chunked_msg_def by (rule example_chunked)
+  \<open>expected_outcome (example_post_chunked @ example_next_request) =
+    Outcome_complete (length example_post_chunked) (mk_req ''POST'' ''/p'' ''HTTP/1.1'' [(''Transfer-Encoding'', ''chunked'')] (''0'' @ crlf_s @ crlf_s))\<close>
+  unfolding example_post_chunked_def by (rule example_chunked)
 
 lemma sanity_post_chunked:
-  \<open>segs \<in> {[post_chunked_msg @ ex_rest], map (\<lambda>c. [c]) (post_chunked_msg @ ex_rest), [take 70 (post_chunked_msg @ ex_rest), drop 70 (post_chunked_msg @ ex_rest)]} \<Longrightarrow>
-    contract_first segs ended (post_chunked_msg @ ex_rest)\<close>
+  \<open>segs \<in> {[example_post_chunked @ example_next_request], map (\<lambda>c. [c]) (example_post_chunked @ example_next_request), [take 70 (example_post_chunked @ example_next_request), drop 70 (example_post_chunked @ example_next_request)]} \<Longrightarrow>
+    contract_first segs input_closed (example_post_chunked @ example_next_request)\<close>
   apply (rule contract_first_complete_chunked[OF sanity_post_chunked_expected _ _, where c = \<open>[]\<close>])
     apply eval
    apply eval
-  unfolding post_chunked_msg_def
-  apply (cases ended; simp only: insert_iff empty_iff; elim disjE; simp only:; eval)
+  unfolding example_post_chunked_def
+  apply (cases input_closed; simp only: insert_iff empty_iff; elim disjE; simp only:; eval)
   done
 
 subsubsection \<open>A malformed request line (HTTP/1.2) and an incomplete request\<close>
@@ -699,9 +703,9 @@ qed
 
 lemma sanity_malformed:
   \<open>segs \<in> {[''GET / HTTP/1.2'' @ crlf_s @ crlf_s], map (\<lambda>c. [c]) (''GET / HTTP/1.2'' @ crlf_s @ crlf_s)} \<Longrightarrow>
-    contract_first segs ended (''GET / HTTP/1.2'' @ crlf_s @ crlf_s)\<close>
+    contract_first segs input_closed (''GET / HTTP/1.2'' @ crlf_s @ crlf_s)\<close>
   unfolding contract_first_def sanity_malformed_expected outcome.case
-  by (cases ended; simp only: insert_iff empty_iff; elim disjE; simp only:; eval)
+  by (cases input_closed; simp only: insert_iff empty_iff; elim disjE; simp only:; eval)
 
 lemma sanity_incomplete_expected:
   \<open>expected_outcome (''GET / HTTP/1.1'' @ crlf_s) = Outcome_incomplete\<close>
@@ -725,9 +729,9 @@ qed
 
 lemma sanity_incomplete:
   \<open>segs \<in> {[''GET / HTTP/1.1'' @ crlf_s], map (\<lambda>c. [c]) (''GET / HTTP/1.1'' @ crlf_s)} \<Longrightarrow>
-    contract_first segs ended (''GET / HTTP/1.1'' @ crlf_s)\<close>
+    contract_first segs input_closed (''GET / HTTP/1.1'' @ crlf_s)\<close>
   unfolding contract_first_def sanity_incomplete_expected outcome.case no_early_failure_def
-  by (cases ended; simp only: insert_iff empty_iff; elim disjE; simp only:; eval)
+  by (cases input_closed; simp only: insert_iff empty_iff; elim disjE; simp only:; eval)
 
 text \<open>
   Non-vacuity of the contract itself: the statement distinguishes outcomes. A decoder that emitted nothing, or a failure for a profile-complete request, or a complete request
@@ -735,58 +739,58 @@ text \<open>
 \<close>
 
 lemma contract_first_rejects_silence:
-  \<open>expected_outcome raw = Outcome_complete n req \<Longrightarrow> msgs_of segs ended = [] \<Longrightarrow> \<not> contract_first segs ended raw\<close>
+  \<open>expected_outcome raw = Outcome_complete n req \<Longrightarrow> msgs_of segs input_closed = [] \<Longrightarrow> \<not> contract_first segs input_closed raw\<close>
   by (simp add: contract_first_def)
 
 lemma contract_first_rejects_complete_for_malformed:
-  \<open>expected_outcome raw = Outcome_malformed \<Longrightarrow> msgs_of segs ended = dm # rest \<Longrightarrow> dm_complete dm \<Longrightarrow> \<not> contract_first segs ended raw\<close>
+  \<open>expected_outcome raw = Outcome_malformed \<Longrightarrow> msgs_of segs input_closed = dm # rest \<Longrightarrow> dm_complete dm \<Longrightarrow> \<not> contract_first segs input_closed raw\<close>
   by (simp add: contract_first_def)
 
 lemma contract_first_rejects_complete_for_incomplete:
-  \<open>expected_outcome raw = Outcome_incomplete \<Longrightarrow> msgs_of segs ended = dm # rest \<Longrightarrow> dm_last dm \<noteq> None \<Longrightarrow> \<not> contract_first segs ended raw\<close>
+  \<open>expected_outcome raw = Outcome_incomplete \<Longrightarrow> msgs_of segs input_closed = dm # rest \<Longrightarrow> dm_last dm \<noteq> None \<Longrightarrow> \<not> contract_first segs input_closed raw\<close>
   by (simp add: contract_first_def no_early_failure_def)
 
-subsection \<open>Divergences found in phase 1 and their resolution\<close>
+subsection \<open>Divergences D1-D3 and their resolution\<close>
 
 text \<open>
-  Phase 1 found three streams on which contract part (a) was false because the profile accepted something that Netty (with all assumed fixes) rejects.
-  The profile has since been narrowed (AF-27: a request line ending in an octet 0x00-0x20, AF-28: an ISO control octet before the method, AF-29: a chunk size above 2^31-1;
+  Three streams exist on which contract part (a) would be false because the profile accepted something that Netty (with all assumed fixes) rejects.
+  The profile is narrowed (AF-27: a request line ending in an octet 0x00-0x20, AF-28: an ISO control octet before the method, AF-29: a chunk size above 2^31-1;
   @{const es_profile_head_ok}, @{const chunk_sizes_bounded}). Each lemma below pairs the profile side (the stream is no longer a complete request) with the decoder
   side (a failed message, by evaluation), so the divergence is closed and no longer a counterexample.
 \<close>
 
-definition d1_stream :: \<open>octet list\<close> where \<open>d1_stream = ''GET / HTTP/1.1 '' @ crlf_s @ crlf_s\<close>
+definition trailing_sp_request_line_stream :: \<open>octet list\<close> where \<open>trailing_sp_request_line_stream = ''GET / HTTP/1.1 '' @ crlf_s @ crlf_s\<close>
 
 text \<open>
   \<^bold>\<open>D1: request line with trailing whitespace\<close> (a space before the CRLF). Netty: HttpObjectDecoder.java L1121-1129, a request line ending in whitespace throws
   IllegalArgumentException, a failed request object. Profile (AF-27): not complete.
 \<close>
 
-lemma d1_profile: \<open>\<not> profile_complete d1_stream\<close>
-  unfolding d1_stream_def by (rule example_request_line_trailing_sp_rejected)
+lemma trailing_sp_request_line_profile: \<open>\<not> profile_complete trailing_sp_request_line_stream\<close>
+  unfolding trailing_sp_request_line_stream_def by (rule example_request_line_trailing_sp_rejected)
 
-lemma d1_netty: \<open>map dm_complete (msgs_of [d1_stream] False) = [False]\<close> \<open>map (\<lambda>dm. dm_failure dm \<noteq> None) (msgs_of [d1_stream] False) = [True]\<close>
-  unfolding d1_stream_def by eval+
+lemma trailing_sp_request_line_netty: \<open>map dm_complete (msgs_of [trailing_sp_request_line_stream] False) = [False]\<close> \<open>map (\<lambda>dm. dm_failure dm \<noteq> None) (msgs_of [trailing_sp_request_line_stream] False) = [True]\<close>
+  unfolding trailing_sp_request_line_stream_def by eval+
 
-definition d2_stream :: \<open>octet list\<close> where \<open>d2_stream = [CHR 0x09] @ ''GET / HTTP/1.1'' @ crlf_s @ crlf_s\<close>
+definition leading_ht_request_line_stream :: \<open>octet list\<close> where \<open>leading_ht_request_line_stream = [CHR 0x09] @ ''GET / HTTP/1.1'' @ crlf_s @ crlf_s\<close>
 
 text \<open>
   \<^bold>\<open>D2: request line beginning with HT (also VT, FF).\<close> Netty: a control octet at the start of the request line is rejected (HttpObjectDecoder.java L1412-1413, strict mode).
   Profile (AF-28): not complete.
 \<close>
 
-lemma d2_profile: \<open>\<not> profile_complete d2_stream\<close>
-  unfolding d2_stream_def by (rule example_leading_ht_rejected)
+lemma leading_ht_request_line_profile: \<open>\<not> profile_complete leading_ht_request_line_stream\<close>
+  unfolding leading_ht_request_line_stream_def by (rule example_leading_ht_rejected)
 
-lemma d2_netty: \<open>map dm_complete (msgs_of [d2_stream] False) = [False]\<close> \<open>map (\<lambda>dm. dm_failure dm \<noteq> None) (msgs_of [d2_stream] False) = [True]\<close>
-  unfolding d2_stream_def by eval+
+lemma leading_ht_request_line_netty: \<open>map dm_complete (msgs_of [leading_ht_request_line_stream] False) = [False]\<close> \<open>map (\<lambda>dm. dm_failure dm \<noteq> None) (msgs_of [leading_ht_request_line_stream] False) = [True]\<close>
+  unfolding leading_ht_request_line_stream_def by eval+
 
 text \<open>
   \<^bold>\<open>D3: chunk size above 2^31-1.\<close> @{verbatim \<open>POST ... Transfer-Encoding: chunked CRLF CRLF 80000000 CRLF\<close>}. Before AF-29 the profile allowed any hex number (RFC 9112 section 7.1). Netty reads the size with @{verbatim \<open>Integer.parseInt(hex, 16)\<close>} (HttpObjectDecoder.getChunkSize): NumberFormatException, a failed last-content object.
   Resolved by AF-29 (@{const chunk_sizes_bounded}, @{thm example_chunk_size_above_int_max_rejected}); the decoder side is proved here.
 \<close>
 
-lemma d3_netty_fails:
+lemma chunk_size_over_int_max_netty_fails:
   \<open>map (\<lambda>dm. dm_failure dm \<noteq> None) (msgs_of [''POST / HTTP/1.1'' @ crlf_s @ ''Transfer-Encoding: chunked'' @ crlf_s @ crlf_s @ ''80000000'' @ crlf_s] False) = [True]\<close>
   by eval
 

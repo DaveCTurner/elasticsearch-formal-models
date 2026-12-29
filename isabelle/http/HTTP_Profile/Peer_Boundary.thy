@@ -2,6 +2,10 @@ theory Peer_Boundary
   imports Peer_Body
 begin
 
+text \<open>
+  Front door of HTTP_Profile: the anti-smuggling theorems. Read the overview below; the proofs rest on the theories in Proofs/ (Lexical, Head, Body). Next session: Netty_Model, then Netty_Contract.
+\<close>
+
 section \<open>The anti-smuggling theorems\<close>
 
 text \<open>
@@ -19,10 +23,10 @@ text \<open>
     one complete and the other waiting), then Elasticsearch classifies the stream as malformed, i.e. it rejects it. A rejection by one peer against a completion by the other is not a disagreement.
     The sequence versions (@{text chain_disagreement_implies_es_rejects}, @{text chain_wait_disagreement_implies_es_rejects}): if two peers' chains of requests differ at some position, or one has a request
     where the other waits, then Elasticsearch reaches, after reading the requests @{text rs0} that all agree on, a point where it classifies the rest as malformed.
-  \<^item> @{text peer_instance_of_config}: every reading of a fixed leniency of the archived development is a peer reading.
+  \<^item> @{text peer_instance_of_config}: every reading of a fixed leniency (global flags) is a peer reading.
 
   A rejection by the peer is always allowed; nothing is claimed about a stream that Elasticsearch rejects (it closes the connection, and nothing after the rejected octets is read). That the statements
-  are restricted to streams the profile accepts is essential: the archived @{text mixed_acceptance_example} is a stream that two permitted peers read with different heads, and that the profile
+  are restricted to streams the profile accepts is essential: the stream @{text mixed_stream} of theory @{text Peer_Reading} is a stream that two permitted peers read with different heads, and that the profile
   does not accept (see theory @{text Peer_Reading}).
 
   Proof overview, top down.
@@ -42,7 +46,7 @@ subsection \<open>First request\<close>
 
 lemma peer_first_request:
   assumes eo: \<open>expected_outcome raw = Outcome_complete n req\<close> and le: \<open>n' \<le> length raw\<close> and pc: \<open>peer_complete s (take n' raw) req'\<close>
-  shows \<open>n' = n \<and> head_agree req' req \<and> req_body req' = req_body req\<close>
+  shows \<open>n' = n \<and> request_heads_agree req' req \<and> req_body req' = req_body req\<close>
 proof -
   from eo have h: \<open>n \<le> length raw\<close> \<open>profile_complete (take n raw)\<close> \<open>parses_request (normalise (lenient es_profile_config) (take n raw)) req\<close>
     unfolding expected_outcome_complete_iff by simp_all
@@ -56,7 +60,7 @@ proof -
     have a: \<open>take n' (take n raw) = take n' raw\<close> using False by (simp add: min_absorb2)
     show ?thesis by (rule disjI2, rule exI[of _ \<open>drop n' (take n raw)\<close>], rule sym, rule append_take_drop_id[of n' \<open>take n raw\<close>, unfolded a])
   qed
-  from peer_complete_agrees[OF h(2) h(3) pc cmp] have eq: \<open>take n' raw = take n raw\<close> and ha: \<open>head_agree req' req\<close> and bd: \<open>req_body req' = req_body req\<close> by simp_all
+  from peer_complete_agrees[OF h(2) h(3) pc cmp] have eq: \<open>take n' raw = take n raw\<close> and ha: \<open>request_heads_agree req' req\<close> and bd: \<open>req_body req' = req_body req\<close> by simp_all
   have \<open>length (take n' raw) = length (take n raw)\<close> by (rule arg_cong[OF eq])
   then have \<open>n' = n\<close> using le h(1) by simp
   with ha bd show ?thesis by simp
@@ -72,7 +76,7 @@ qed
 
 theorem head_agrees:
   assumes \<open>expected_outcome raw = Outcome_complete n req\<close> \<open>peer_reads s raw (Peer_complete n' req')\<close>
-  shows \<open>head_agree req' req\<close>
+  shows \<open>request_heads_agree req' req\<close>
 proof -
   from assms(2) have \<open>n' \<le> length raw\<close> \<open>peer_complete s (take n' raw) req'\<close> unfolding peer_reads_def by simp_all
   from peer_first_request[OF assms(1) this] show ?thesis by simp
@@ -343,9 +347,8 @@ qed
 subsection \<open>The fixed-leniency readings are peer readings (not proved)\<close>
 
 text \<open>
-  A fixed leniency (the flags of the archived development, no limits) gives a script with constant choices (@{text script_of_config}). Every request that is complete for the flags
-  (with only the MUST rows forced) is read by that peer. This statement is closed with @{command oops}: it is about all messages, and needs the equivalence of the archived
-  @{text normalise} pipeline with @{text peer_head} for constant scripts and a transfer of every forced row from the raw to the repaired lines (see PEERS.md section 6). T1-T3 do not use it.
+  A fixed leniency (the flags of a fixed leniency, no limits) gives a script with constant choices (@{text script_of_config}). Every request that is complete for the flags
+  (with only the MUST rows forced) is read by that peer. This statement is closed with @{command oops}: it is about all messages, and needs the equivalence of the @{text normalise} pipeline with @{text peer_head} for constant scripts and a transfer of every forced row from the raw to the repaired lines (see PEERS.md section 6). T1-T3 do not use it.
 \<close>
 
 theorem peer_instance_of_config:

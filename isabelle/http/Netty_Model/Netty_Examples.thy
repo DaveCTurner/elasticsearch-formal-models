@@ -75,16 +75,16 @@ definition netty_ex_summary :: \<open>netty_http_object list \<Rightarrow> netty
      concat (map (\<lambda>obj. case netty_ex_failure obj of None \<Rightarrow> [] | Some e \<Rightarrow> [e]) objs))\<close>
 
 abbreviation netty_ex_run_shipped :: \<open>string \<Rightarrow> bool \<Rightarrow> netty_http_object list\<close> where
-  \<open>netty_ex_run_shipped input ended \<equiv>
-    netty_decode_whole_buffer netty_no_assumed_fixes netty_default_decoder_config input ended\<close>
+  \<open>netty_ex_run_shipped input input_closed \<equiv>
+    netty_decode_whole_buffer netty_no_assumed_fixes netty_default_decoder_config input input_closed\<close>
 
 abbreviation netty_ex_run_fixed :: \<open>string \<Rightarrow> bool \<Rightarrow> netty_http_object list\<close> where
-  \<open>netty_ex_run_fixed input ended \<equiv>
-    netty_decode_whole_buffer netty_all_assumed_fixes netty_default_decoder_config input ended\<close>
+  \<open>netty_ex_run_fixed input input_closed \<equiv>
+    netty_decode_whole_buffer netty_all_assumed_fixes netty_default_decoder_config input input_closed\<close>
 
 abbreviation netty_ex_run_segments :: \<open>string list \<Rightarrow> bool \<Rightarrow> netty_http_object list\<close> where
-  \<open>netty_ex_run_segments segs ended \<equiv>
-    netty_decode_segments netty_no_assumed_fixes netty_default_decoder_config segs ended\<close>
+  \<open>netty_ex_run_segments segs input_closed \<equiv>
+    netty_decode_segments netty_no_assumed_fixes netty_default_decoder_config segs input_closed\<close>
 
 text \<open>
   The helper function of the test class: @{verbatim \<open>testInvalidHeaders0\<close>} decodes the input and expects the first object to be an
@@ -646,7 +646,7 @@ text \<open>
 \<close>
 
 abbreviation netty_ex_with_fix :: \<open>(netty_assumed_fixes \<Rightarrow> netty_assumed_fixes) \<Rightarrow> string \<Rightarrow> bool \<Rightarrow> netty_http_object list\<close> where
-  \<open>netty_ex_with_fix f input ended \<equiv> netty_decode_whole_buffer (f netty_no_assumed_fixes) netty_default_decoder_config input ended\<close>
+  \<open>netty_ex_with_fix f input input_closed \<equiv> netty_decode_whole_buffer (f netty_no_assumed_fixes) netty_default_decoder_config input input_closed\<close>
 
 subsection \<open>AF-06: HTTP version\<close>
 

@@ -2,6 +2,10 @@ theory Profile_Choices
   imports HTTP_Spec.Chunked_Prefix_Freeness
 begin
 
+text \<open>
+  Front door of HTTP_Profile (read in order: Profile_Choices, Expected_Outcome, Peer_Reading, Peer_Boundary). This theory fixes the profile: for each optional construct, whether Elasticsearch accepts it. Next: Expected_Outcome. Prose version: PROFILE.md.
+\<close>
+
 section \<open>The opinionated profile: what Elasticsearch/Netty accepts\<close>
 
 text \<open>
@@ -9,7 +13,7 @@ text \<open>
   The specification theories (HTTP_Spec) describe every request stream that RFC 9112/9110 can be read to accept, as a family
   indexed by a @{typ server_config} (which robustness exceptions of the RFC are taken) and a @{typ selection} (which requirement rows are enforced).
   This theory fixes ONE member of that family: the \<^emph>\<open>profile\<close>, the set of request streams that Elasticsearch, through Netty 4.1.142.Final,
-  is to accept. The anti-smuggling theorem (stage S3) is then proved for the streams of the profile only.
+  is to accept. The anti-smuggling theorems (theory Peer_Boundary) are proved for the streams of the profile only.
 
   The profile is built top-down from three ingredients, defined below.
 
@@ -24,9 +28,10 @@ text \<open>
   \<^enum> Fidelity: where the RFC \<^emph>\<open>permits\<close> a behaviour (MAY, ``reject or replace'', robustness allowance) and Netty/ES does it as shipped, the profile accepts it,
     with the exact reading Netty gives it.
   \<^enum> Where Netty accepts something the RFC forbids, or something that makes the message boundary ambiguous, the profile does \<^emph>\<open>not\<close> accept it. Each such place is an
-    \<^emph>\<open>assumed fix\<close> (AF-nn, see conformance/ASSUMED_FIXES.md and HTTP_Profile/PROFILE.md): the Netty model of a later stage must reject it, or the decoder contract does not hold.
-  \<^enum> A requirement row may be left out of the selection only if Netty/ES does not enforce it, it cannot influence message boundaries or which request is dispatched,
-    and the row is listed as an \<^emph>\<open>observation\<close> (an RFC deviation of ES that the profile tolerates).
+    \<^emph>\<open>assumed fix\<close> (AF-nn, see docs/ASSUMED_FIXES.md and HTTP_Profile/PROFILE.md): the Netty model must reject it, or the decoder contract does not hold.
+  \<^enum> A requirement row may be left out of the selection only if Netty/ES does not enforce it, it cannot influence message boundaries,
+    and the row is listed as an \<^emph>\<open>observation\<close> or \<^emph>\<open>known deviation\<close> (an RFC deviation of ES that the profile accepts; some of these, O-2, O-5 and O-6,
+    are MUST-level rejections that affect resource routing, a deliberate scope limit, see PROFILE.md section 4).
   \<^enum> Length limits are out of scope for the contract: every length limit (the fields @{text max_method_length} and so on) is @{const None}.
   \<^enum> Request-target syntax is not modelled leniently: the Grammar row (R9112-2.2-10) stays selected, so a target outside RFC 3986/9112 is outside the profile
     (AF-03), although Netty accepts it.
@@ -54,7 +59,7 @@ text \<open>
   \<^item> Content-Length: single value only (@{text CL_list_of_equal_values} off); Netty and the profile agree; the legacy WebSocket body: AF-07.
   \<^item> Transfer-Encoding: HTTP/1.1 only, chunked must be final, comma list split ignoring quotes (AF-24), together with Content-Length rejected.
   \<^item> chunk size, extension, trailers: spec grammar; Netty's extension checker (AF-08) and the dropped trailer fields (AF-09) are assumed fixed.
-  \<^item> Host rows and four more rows: observations (O-2, O-5, O-6 are known MUST-level deviations, see PROFILE.md).
+  \<^item> Host rows and four more rows: observations and known deviations (O-2, O-5, O-6 are MUST-level rejections that the profile accepts; see PROFILE.md section 4).
 \<close>
 
 subsection \<open>The leniency flags\<close>
@@ -68,7 +73,7 @@ text \<open>
   skips CRLF pairs only. Decision (narrower reading): the profile accepts any number of leading CRLF pairs. The remaining octets Netty skips are an assumed fix, AF-25 (leading bare LF or bare CR).
   Not modelled: the skipped run is limited by @{text maxInitialLineLength} (length limits are out of scope). Netty additionally rejects a request line that starts with a control octet
   right after the skipped run, @{verbatim \<open>if (Character.isISOControl(b)) { strictCRLFCheck.run(); }\<close>} (L1412-1413); the profile rejects these too since AF-27/AF-28, so it is not wider there
-  (see the over-approximation below).
+  (see below).
 
   \<^bold>\<open>bare_LF_terminator = False.\<close> RFC 9112 section 2.2 (R9112-2.2-02): a recipient MAY recognise a single LF as a line terminator. Netty does not: in
   @{verbatim \<open>HeaderParser.parse\<close>} (L1319-1360) an LF not preceded by CR calls the strict check,
@@ -84,9 +89,9 @@ text \<open>
   @{verbatim \<open>HttpHeaderValidationUtil.validateToken\<close>}) or the value validator (@{verbatim \<open>if (b < 0x20 && b != 0x09 || b == 0x7F) { return i; }\<close>}, @{verbatim \<open>HttpHeaderValidationUtil.java\<close>} L133-135).
   The flag @{text bare_CR_to_SP} replaces a CR in \<^emph>\<open>every\<close> line, so it would accept more than Netty and is off. The request-line CR is covered by @{text lenient_request_line_ws}, and the
   requirement R9112-2.2-04 (which fires on any CR in any line) is left out of the selection for that reason (observation O-1); a CR in a header line is still rejected through R9110-5.5-04 and the Grammar row.
-  Over-approximation: the profile also accepts whitespace-only differences that Netty rejects, namely a request line that ends in whitespace
+  Narrowing: the flag @{text lenient_request_line_ws} alone would accept whitespace-only differences that Netty rejects, namely a request line that ends in whitespace
   (@{verbatim \<open>if (isControlOrWhitespaceAsciiChar(lastByte)) { if (isDecodingRequest() || !isOWS(lastByte)) { throw new IllegalArgumentException(\<close>}, L1121-1129) and a request line that begins with HT, VT or FF.
-  Netty rejects these, so the profile rejects them too (it is not wider than Netty there).
+  Netty rejects these, and so does the profile (AF-27, AF-28), so it is not wider than Netty there.
 
   \<^bold>\<open>NUL_to_SP = False.\<close> R9110-5.5-04: NUL in a field value must be rejected or replaced; Netty rejects it (value validator, @{verbatim \<open>HttpHeaderValidationUtil.java\<close>} L133-135).
 
@@ -96,7 +101,7 @@ text \<open>
 
   \<^bold>\<open>obs_fold_to_SP = True.\<close> RFC 9112 section 5.2 (R9112-5.2-02): obs-fold is rejected \<^emph>\<open>or replaced by SP\<close>. Netty replaces it:
   @{verbatim \<open>String trimmedLine = langAsciiString(lineContent, startLine, lineLength).trim();\<close>} and @{verbatim \<open>value = valueStr + ' ' + trimmedLine;\<close>} (L798-800).
-  This is the reading of @{const fold_obs} (previous value, one SP, continuation without leading whitespace). Differences, all on the side of the profile being wider or equal:
+  This is the reading of @{const fold_obs} (previous value, one SP, continuation without leading whitespace). Differences, all on the side of the profile being narrower or equal:
   Netty's @{verbatim \<open>String.trim()\<close>} drops every octet up to 0x20 at both ends of the continuation (NUL, CR, other C0 controls); the profile rejects such a line, because the
   spec rows R9110-5.5-04 and the grammar see the control character (assumed fix AF-19). Folding is applied by Netty also in the trailer section (L1030-1032); the profile's chunked trailer
   grammar has no obs-fold, so a folded trailer is outside the profile (AF-22).
@@ -163,13 +168,14 @@ text \<open>
   R9112-6.3-05/-06 (invalid Content-Length), R9112-7.1-02 (chunk framing), R9112-7.1-04 (chunked with parameters: @{verbatim \<open>HttpUtil.isTransferEncodingChunked\<close>} does not see @{text "chunked;x=y"}, so L868 rejects it).
   Rows with a limit or a known-list parameter (R9112-3-02, -3-03, R9112-6.1-09, R9110-5.4-02, R9110-9.1-02, R9112-7.1.1-02) are kept; with @{const None} they never fire.
 
-  \<^bold>\<open>Left out (observations).\<close> For each, Netty/ES does not enforce it, it cannot change the message boundary, and the effect is at most on routing or response status.
+  \<^bold>\<open>Left out (observations and known deviations).\<close> For each, Netty/ES does not enforce it and it cannot change the message boundary; the effect is on routing or response status.
+  O-2, O-5 and O-6 are MUST-level rejections of the RFC that the profile ACCEPTS: a deliberate scope limit, not harmless, and candidates for narrowing the profile in future (PROFILE.md section 4).
   \<^item> O-1 R9112-2.2-04 (bare CR): see the discussion of the flags. In the request line the CR is replaced (the RFC option), elsewhere it is rejected by other rows. Nothing is tolerated.
-  \<^item> O-2 R9112-3.2-06 (Host missing, repeated or invalid): ES never checks Host (AF-04); Host does not delimit the message.
+  \<^item> O-2 R9112-3.2-06 (Host missing, repeated or invalid): ES never checks Host (AF-04). Known deviation: a MUST-level rejection that the profile accepts; Host does not delimit the message but it affects routing.
   \<^item> O-3 R9112-7.2-01 (parameters on a compression coding such as @{text "gzip;q=1"}): accepted by Netty as an unknown coding before @{text chunked}; framing is decided by @{text chunked} alone.
   \<^item> O-4 R9110-7.1-01 (@{text "*"} or authority form with the wrong method): Netty checks nothing but the characters of the target (@{verbatim \<open>HttpUtil.java\<close>} L105-117, @{verbatim \<open>ch <= ' ' || ch == 0x7F\<close>}).
   \<^item> O-5 R9110-9.3.6-02 (CONNECT target port) and O-6 R9110-4.2.1-02 / R9110-4.2.2-02 (empty host in an http/https URI) / O-7 R9110-4.2.4-02 (userinfo in the authority): these constrain the content of the target;
-    Netty does not look at it. The Grammar row still requires the target to be in the RFC 3986/9112 forms.
+    Netty does not look at it. O-5 and O-6 are known deviations (MUST-level rejections that the profile accepts; they affect routing, not framing); O-7 is SHOULD-level. The Grammar row still requires the target to be in the RFC 3986/9112 forms.
 
   The MAY rows that only describe an optional \<^emph>\<open>reject\<close> that Netty does not take (R9112-3.3-01, R9112-6.3-11, R9110-6.2-06, R9110-9.3.1-01, R9110-9.3.2-03, R9110-9.3.5-01, R9110-10.1.1-04a) and the
   OUGHT rows R9112-7.1.1-02 and R9112-C.1-01 are not selected either. HTTP/0.9 (R9112-C.1-01) is outside the grammar anyway; a version other than 1.0/1.1 is outside the profile by the conjunct of

@@ -28,7 +28,7 @@ text \<open>
   @{verbatim \<open>8. If this is a request message and none of the above are true, then the message body length is zero (no message body is present).\<close>}
 
   @{text Unframed} stands for the cases that are errors (items 4 and 5). Judgement call: a Transfer-Encoding field in a request that does not have HTTP/1.1 semantics is also
-  unframed (see the notes on RFC 9112 \<section>6.1 in @{verbatim \<open>REQUIREMENTS.md\<close>}), because the server cannot be sure how such a sender framed the message.
+  unframed (see the notes on RFC 9112 \<section>6.1 in @{verbatim \<open>docs/REQUIREMENTS.md\<close>}), because the server cannot be sure how such a sender framed the message.
 \<close>
 
 datatype body_length = No_body | Content_length nat | Chunked_framing | Unframed

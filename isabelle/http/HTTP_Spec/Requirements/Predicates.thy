@@ -6,7 +6,7 @@ section \<open>Malformed requests: requirement predicates\<close>
 
 text \<open>
   A request is @{emph \<open>malformed\<close>} if it is not in the language of the grammar (theory @{text RFC9112}), after the robustness exceptions that the server is configured
-  to apply, or if it violates one of the enabled prose requirements. Each PREDICATE or LENIENCY row of @{verbatim \<open>REQUIREMENTS.md\<close>} that is covered here has
+  to apply, or if it violates one of the enabled prose requirements. Each PREDICATE or LENIENCY row of @{verbatim \<open>docs/REQUIREMENTS.md\<close>} that is covered here has
 
   \<^item> a @{text text} block with its row id, its RFC reference and the verbatim sentence,
   \<^item> a predicate @{text \<open>pred_...\<close>} that holds when the requirement is @{emph \<open>violated\<close>} (after any enabled leniency), and
@@ -744,7 +744,7 @@ text \<open>
 
   (and the same sentences for HEAD and DELETE). The only server behaviour allowed is to reject; framing is unchanged. The predicate holds for a request of that method that declares content: a Transfer-Encoding
   field, or a valid Content-Length above zero. The level is MAY, so the rows are off in the default selection. TRACE (R9110-9.3.8-04) is a MUST NOT for the client only and is not
-  checked on a received request (REQUIREMENTS.md: SENDER-ONLY).
+  checked on a received request (docs/REQUIREMENTS.md: SENDER-ONLY).
 \<close>
 
 definition content_length_value :: \<open>http_request \<Rightarrow> nat\<close> where
