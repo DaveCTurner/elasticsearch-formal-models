@@ -126,3 +126,8 @@ header without colon, HTTP/1.2, lowercase `http/1.1`.
   method/target/version in the grammar, and the new decoder state holds the request with that line. These are the premises of the profile's `es_profile_head_ok` and of `profile_complete_via_normal`
   for the first line.
 * Not yet done: header-field soundness (`netty_read_headers`), framing selection, Content-Length body, chunked body, trailers, the K1 profile half, assembly of `decoder_sound`.
+
+## Phase 2d: AF-19 extension and divergence D5
+
+* AF-19 (b), committed in Netty_Model: a continuation line that trims to empty is rejected (shipped Java appends a SP: `X: a` + blank line decodes to `a ` while the profile gives `a`; three streams in `Netty_Examples.thy`). Soundness of header values depends on it.
+* **D5 (completeness gap, known, not fixed).** `X:` (empty value) followed by a continuation, e.g. `X:` CRLF `  c`: the profile accepts (value `c`, or empty for a blank continuation), Netty rejects because the folded value starts with SP and fails the first-character check of the value validator. So `decoder_complete` holds only after a narrowing, to be decided: either the profile rejects an obs-fold continuation of an empty-valued line, or an assumed fix skips the leading SP. Soundness is unaffected.

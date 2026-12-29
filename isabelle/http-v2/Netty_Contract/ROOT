@@ -10,4 +10,6 @@ session Netty_Contract = Netty_Model +
     "Line_Parser"
     "Request_Line"
     "Initial_Stage"
+    "Header_Field"
+    "Header_Stage"
     "Assumptions"

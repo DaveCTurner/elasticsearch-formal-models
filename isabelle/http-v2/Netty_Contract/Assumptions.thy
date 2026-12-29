@@ -35,6 +35,13 @@ lemma all_eleven_fixes_on:
   \<open>netty_fix_connect_with_body contract_fixes\<close>
   by (simp_all add: contract_fixes_def netty_all_assumed_fixes_def)
 
+text \<open>
+  AF-19 has two parts: (a) a continuation line (obs-fold) with a control octet is rejected, not trimmed; (b) a continuation line that trims to empty is
+  rejected. Without (b) the Java (@{verbatim \<open>value = valueStr + ' ' + trimmedLine\<close>}, HttpObjectDecoder.java L795-800) appends a SP for an empty
+  @{verbatim \<open>trimmedLine\<close>}: @{text \<open>X: a\<close>} followed by a blank line decodes to @{text \<open>"a "\<close>} where the profile (RFC 9112 section 5.2: obs-fold
+  becomes SP, section 5.1: no trailing whitespace) has @{text \<open>"a"\<close>}. See @{text netty_ex_blank_cont_1} to @{text netty_ex_blank_cont_3} in Netty_Examples.thy.
+\<close>
+
 subsection \<open>A3. Leading empty lines (AF-25)\<close>
 
 text \<open>
