@@ -315,8 +315,7 @@ definition decoder_complete_contract :: bool where
 definition decoder_contract :: bool where
   \<open>decoder_contract \<longleftrightarrow> decoder_sound_contract \<and> decoder_complete_contract\<close>
 
-theorem decoder_sound_holds: \<open>decoder_sound_contract\<close>
-  oops
+text \<open>The soundness theorem @{text decoder_sound_contract} is proved as @{text decoder_sound_proved} in theory Decoder_Sound (after the invariants it needs).\<close>
 
 theorem decoder_complete_holds: \<open>decoder_complete_contract\<close>
   oops

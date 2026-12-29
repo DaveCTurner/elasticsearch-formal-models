@@ -146,13 +146,16 @@ header without colon, HTTP/1.2, lowercase `http/1.1`.
 
 D6 resolved by AF-31 (`netty_fix_transfer_encoding_chunked_parameters`, Netty_Model; checked, examples in Netty_Examples). The Contract theories mentioning the fixes record still need rechecking (Assumptions text edited unchecked).
 
-## Phase 4: initial-state characterisation (latest)
+## Phase 5: decoder_sound PROVED
 
-* `Initial_Cases.thy` (proved, no sorry): `decode_read_initial_cases`, the full case split of `netty_decode_read_initial` from a state with
-  no pending message: (a) done with no output (skip/read_initial waiting, buffer = octets after the consumed CRLFs), (b) one failure request
-  object and BAD_MESSAGE, (c) falls through to READ_HEADER with the request line `rline_ok` and the message `rl_ok`.
-  This is step 1 of the INV plan (initial-state characterisation) and feeds `INV` for the initial states.
-* Still open (decoder_sound is NOT yet proved): `decode_read_header_cases` (generalised accumulator), INV/pend_inv definitions,
-  step lemmas for fixed-length body, chunk size/content/delimiter, trailers (`ti_inv`), INV preserved by `netty_decode`,
-  lifted over the call loop / channel_read / decode_last, then `decoder_sound_holds`. K1-K7 class statements, `segmentation_independence_holds`,
-  `restart_after_complete_holds`, `phase_decomposition_holds`, `contract_from_classes`, `decoder_*_holds` remain `oops`.
+* `Decoder_Sound.thy`: `decoder_sound_proved : decoder_sound_contract` (no sorry, no oops): for EVERY segmentation (list of non-empty reads), either value of the
+  end-of-input flag, with the 12 fixes (`contract_fixes`) and the ES config, every complete unfailed message the decoder emits is, in order, the profile's request at that position
+  (`message_matches`, trailers included), objects are well shaped, and nothing is complete beyond the profile's requests. `within_limits` is not needed, and neither is
+  `netty_resumable` (the invariant is maintained read by read, so segmentation independence is not used for soundness).
+* Proof structure: `INV` (Decoder_Pend) = closed profile messages ++ message in progress (`pend_inv`) ++ buffer. One `netty_decode` call is `post` (fall through / finished) per state:
+  `Step_Simple` (BAD_MESSAGE, fixed length), `Step_Initial`, `Step_Header`, `Step_Chunk` (size, content, delimiter), `Step_Footer` (trailers; closes the message via
+  `head_ctx_matches_chunked`); lifted over the call loop, channelRead, read_all, decodeLast and input_closed in `Decoder_Sound`.
+* Still `oops` (Contract_Statement): `decoder_complete_holds` / `decoder_contract_holds` (completeness; conditional on narrowing D5), `class_*` K1-K7 statements as stated
+  (their soundness halves are the `*_Stage`/`*_Bridge` theorems), `segmentation_independence_holds`, `restart_after_complete_holds`, `phase_decomposition_holds`,
+  `contract_from_classes`, `decoder_contract_first`, `failure_is_last`, `contract_malformed_reported`.
+* Divergences: D1-D3 narrowed in the profile; D4 safety only; D5 open (`X:` + continuation: profile accepts, Netty rejects); D6 resolved by AF-31.

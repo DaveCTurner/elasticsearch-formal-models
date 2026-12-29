@@ -19,7 +19,7 @@ theorem decode_read_header_cases:
     \<open>hs_inv st acc\<close> \<open>netty_ds_message st = Some m0\<close> \<open>netty_ds_buffer st = map netty_byte_of_octet inp\<close>
     \<open>netty_decode_read_header fixes config st = (st', out)\<close>
   shows \<open>(out = [] \<and> (\<exists>Ls inp'. inp = lines_crlf Ls @ inp' \<and> (\<forall>x \<in> set Ls. x \<noteq> [] \<and> lf_octet \<notin> set x) \<and>
-        netty_ds_buffer st' = map netty_byte_of_octet inp' \<and> hs_inv st' (foldl fold_step acc Ls) \<and> netty_ds_state st' = netty_ds_state st)) \<or>
+        netty_ds_buffer st' = map netty_byte_of_octet inp' \<and> hs_inv st' (foldl fold_step acc Ls) \<and> netty_ds_state st' = netty_ds_state st \<and> only_headers_changed st st')) \<or>
     (\<exists>m ex. out = [Netty_http_request_object (m\<lparr> netty_req_result := Netty_decoder_failure ex \<rparr>)] \<and> netty_ds_state st' = Netty_bad_message \<and>
         netty_ds_buffer st' = []) \<or>
     (\<exists>Ls inp' fs c. let mf = m0\<lparr> netty_req_headers := hs_headers_of fs \<rparr>; H = hs_headers_of fs in
@@ -40,7 +40,7 @@ proof (cases \<open>netty_read_headers fixes config st\<close>)
     from read_headers_incomplete[OF assms(1) assms(8) assms(9) assms(11)] Pair Netty_headers_incomplete
     obtain Ls inp'' where
       \<open>inp = lines_crlf Ls @ inp''\<close> \<open>\<forall>x \<in> set Ls. x \<noteq> [] \<and> lf_octet \<notin> set x\<close> \<open>netty_ds_buffer st1 = map netty_byte_of_octet inp''\<close>
-      \<open>hs_inv st1 (foldl fold_step acc Ls)\<close> \<open>netty_ds_state st1 = netty_ds_state st\<close> by blast
+      \<open>hs_inv st1 (foldl fold_step acc Ls)\<close> \<open>netty_ds_state st1 = netty_ds_state st\<close> \<open>only_headers_changed st st1\<close> by blast
     moreover from assms(12) Pair Netty_headers_incomplete have \<open>st' = st1\<close> \<open>out = []\<close> by (simp_all add: netty_decode_read_header_def)
     ultimately show ?thesis by blast
   next

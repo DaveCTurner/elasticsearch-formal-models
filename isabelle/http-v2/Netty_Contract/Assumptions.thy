@@ -93,7 +93,7 @@ subsection \<open>A7. Resumability of one read (named hypothesis, general proof 
 text \<open>
   @{const netty_resumable} @{text \<open>contract_fixes es_decoder_config P\<close>} for the limits invariant @{text P}: reading @{text \<open>s1 @ s2\<close>} in one go equals, modulo coalescing of content objects,
   reading @{text s1} then @{text s2}, with the same decoder state. Given it, @{thm netty_decode_segments_whole_buffer} (proved in Segmentation_Reduction) yields
-  @{const segmentation_independence}. Status: evaluated, not proved (@{text two_way_cuts_resumable_on_probes}: full-state equality for every two-way cut of six probe inputs);
+  @{const segmentation_independence}. Status: evaluated, not proved (needed only for completeness / segmentation independence; soundness (@{text decoder_sound_proved}) does not use it) (@{text two_way_cuts_resumable_on_probes}: full-state equality for every two-way cut of six probe inputs);
   the general proof needs the parser and per-state resumption lemmas described in CONTRACT.md.
 \<close>
 
