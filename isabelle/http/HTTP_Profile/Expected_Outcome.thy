@@ -9,7 +9,7 @@ text \<open>
 
   \<^enum> @{text outcome} says what a server of the profile does with the beginning of a stream: it rejects it (@{text Outcome_malformed}), it needs more octets
     (@{text Outcome_incomplete}), or it has read exactly one request (@{text Outcome_complete}). The datatype is the one of the archived development
-    (isabelle/http/Requirements/Leniency_Divergence.thy, @{text framing_outcome}).
+    (v1 archive, tag http-v1-archive: isabelle/http/Requirements/Leniency_Divergence.thy, @{text framing_outcome}).
   \<^enum> @{text \<open>Outcome_complete n req\<close>}: @{text n} is the number of raw octets consumed by the first request, \<^emph>\<open>including\<close> any leading empty lines that were skipped,
     so the rest of the stream starts at offset @{text n}. @{text req} is the request after the lenient repairs of the profile (obs-fold replaced, request-line whitespace
     collapsed, \<dots>), that is the unique parse of the normalised message.

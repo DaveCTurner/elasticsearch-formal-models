@@ -4,7 +4,7 @@ Session `Netty_Model` (theories `Netty_Decoder_Utilities`, `Netty_Http_Object_De
 4.1.142.Final `HttpRequestDecoder` / `HttpObjectDecoder` (commit 173ddd58ba) as Elasticsearch uses it
 (`new HttpRequestDecoder(maxInitialLineLength, maxHeaderSize, maxChunkSize)`, all other settings default).
 
-It was copied from `../http/Impl/Netty_Decoder_Utilities.thy` and `Netty_Http_Object_Decoder.thy` (the frozen archive).
+It was copied from the v1 archive (git tag `http-v1-archive`: `isabelle/http/Impl/Netty_Decoder_Utilities.thy` and `Netty_Http_Object_Decoder.thy`).
 By default the model is the **as-shipped** decoder (`netty_no_assumed_fixes`). A record `netty_assumed_fixes`
 holds the few named assumed fixes; each is a boolean field, off by default. `netty_all_assumed_fixes` turns all on.
 Names are exported as `netty_fix_*` fields.
