@@ -21,7 +21,7 @@ text \<open>
   \<^enum> The contract for one request (@{text contract_first}) and for a stream of requests (@{text decoder_agrees}).
   \<^enum> Per-class sub-statements, segmentation independence, restart, and the implication.
   \<^enum> The leading-CRLF caveat.
-  \<^enum> Sanity instances, and concrete streams on which the contract is false (counterexamples to be resolved).
+  \<^enum> Sanity instances, and the divergence streams found while stating the contract (D1-D3 resolved by narrowing the profile, AF-27 to AF-29; D4 is the safety/liveness split).
 \<close>
 
 subsection \<open>The decoder as used\<close>
@@ -242,12 +242,84 @@ definition decoder_agrees :: \<open>string list \<Rightarrow> bool \<Rightarrow>
          pending_ok ended term (drop (length reqs) (msgs_of segs ended)))\<close>
 
 text \<open>
+  \<^bold>\<open>The two directions.\<close> @{const decoder_agrees} is the conjunction of
+  \<^item> \<^bold>\<open>soundness\<close> (@{text decoder_sound}): whatever the decoder hands over as a complete, unfailed request is the profile's request at that position, in order, and nothing is complete beyond the profile's
+    requests. This is the half used for dispatch safety and the anti-smuggling composition;
+  \<^item> \<^bold>\<open>completeness\<close> (@{text decoder_complete}): every request the profile reads is delivered by the decoder, and what follows is a pending message of the shape the profile's termination requires.
+\<close>
+
+definition decoder_sound :: \<open>string list \<Rightarrow> bool \<Rightarrow> octet list \<Rightarrow> bool\<close> where
+  \<open>decoder_sound segs ended raw =
+    (case profile_stream raw of
+       (reqs, term) \<Rightarrow>
+         objects_well_shaped (decode_reads es_decoder_config segs ended) \<and>
+         (\<forall>i < length (msgs_of segs ended). dm_complete (msgs_of segs ended ! i) \<longrightarrow>
+            i < length reqs \<and> message_matches (msgs_of segs ended ! i) (reqs ! i)))\<close>
+
+definition decoder_complete :: \<open>string list \<Rightarrow> bool \<Rightarrow> octet list \<Rightarrow> bool\<close> where
+  \<open>decoder_complete segs ended raw =
+    (case profile_stream raw of
+       (reqs, term) \<Rightarrow>
+         list_all2 message_matches (take (length reqs) (msgs_of segs ended)) reqs \<and>
+         pending_ok ended term (drop (length reqs) (msgs_of segs ended)))\<close>
+
+lemma decoder_agrees_if_sound_and_complete: \<open>decoder_sound segs ended raw \<Longrightarrow> decoder_complete segs ended raw \<Longrightarrow> decoder_agrees segs ended raw\<close>
+  unfolding decoder_agrees_def decoder_sound_def decoder_complete_def by (auto split: prod.splits)
+
+lemma decoder_agrees_imp_complete: \<open>decoder_agrees segs ended raw \<Longrightarrow> decoder_complete segs ended raw\<close>
+  unfolding decoder_agrees_def decoder_complete_def by (auto split: prod.splits)
+
+lemma decoder_agrees_imp_sound: \<open>decoder_agrees segs ended raw \<Longrightarrow> decoder_sound segs ended raw\<close>
+proof -
+  assume ag: \<open>decoder_agrees segs ended raw\<close>
+  obtain reqs trm where ps: \<open>profile_stream raw = (reqs, trm)\<close> by fastforce
+  let ?ms = \<open>msgs_of segs ended\<close>
+  from ag ps have wf: \<open>objects_well_shaped (decode_reads es_decoder_config segs ended)\<close>
+    and la: \<open>list_all2 message_matches (take (length reqs) ?ms) reqs\<close>
+    and po: \<open>pending_ok ended trm (drop (length reqs) ?ms)\<close> by (auto simp: decoder_agrees_def)
+  have \<open>\<forall>i < length ?ms. dm_complete (?ms ! i) \<longrightarrow> i < length reqs \<and> message_matches (?ms ! i) (reqs ! i)\<close>
+  proof (intro allI impI)
+    fix i assume i: \<open>i < length ?ms\<close> and c: \<open>dm_complete (?ms ! i)\<close>
+    show \<open>i < length reqs \<and> message_matches (?ms ! i) (reqs ! i)\<close>
+    proof (cases \<open>i < length reqs\<close>)
+      case True
+      from list_all2_nthD[OF la, of i] True i have \<open>message_matches (take (length reqs) ?ms ! i) (reqs ! i)\<close>
+        by (simp add: list_all2_lengthD[OF la])
+      then show ?thesis using True by simp
+    next
+      case False
+      then obtain d where d: \<open>i = length reqs + d\<close> by (auto simp: not_less dest!: le_Suc_ex)
+      with i have \<open>d < length (drop (length reqs) ?ms)\<close> by simp
+      then have mem: \<open>?ms ! i \<in> set (drop (length reqs) ?ms)\<close>
+        using d nth_mem[of d \<open>drop (length reqs) ?ms\<close>] by simp
+      have nc: \<open>\<not> dm_complete (?ms ! i)\<close>
+        using po mem by (cases trm) (auto simp: no_early_failure_def dm_complete_def)
+      with c show ?thesis by simp
+    qed
+  qed
+  then show ?thesis using wf ps unfolding decoder_sound_def by simp
+qed
+
+text \<open>
   \<^bold>\<open>The contract.\<close> For a stream within limits, for every segmentation, with the assumed fixes on, whether or not the input has ended: the decoder agrees with the profile.
 \<close>
 
+definition decoder_sound_contract :: bool where
+  \<open>decoder_sound_contract \<longleftrightarrow>
+    (\<forall>raw segs ended. within_limits raw \<and> is_segmentation segs raw \<longrightarrow> decoder_sound segs ended raw)\<close>
+
+definition decoder_complete_contract :: bool where
+  \<open>decoder_complete_contract \<longleftrightarrow>
+    (\<forall>raw segs ended. within_limits raw \<and> is_segmentation segs raw \<longrightarrow> decoder_complete segs ended raw)\<close>
+
 definition decoder_contract :: bool where
-  \<open>decoder_contract \<longleftrightarrow>
-    (\<forall>raw segs ended. within_limits raw \<and> is_segmentation segs raw \<longrightarrow> decoder_agrees segs ended raw)\<close>
+  \<open>decoder_contract \<longleftrightarrow> decoder_sound_contract \<and> decoder_complete_contract\<close>
+
+theorem decoder_sound_holds: \<open>decoder_sound_contract\<close>
+  oops
+
+theorem decoder_complete_holds: \<open>decoder_complete_contract\<close>
+  oops
 
 theorem decoder_contract_holds: \<open>decoder_contract\<close>
   oops
@@ -339,7 +411,8 @@ text \<open>
   \<^bold>\<open>K2 request line.\<close> RFC 9112 section 3 (request-line = method SP request-target SP HTTP-version; recipients MAY parse on whitespace-delimited word boundaries), 3.2 (request-target), 9.1 (method token).
   Profile: Grammar row R9112-2.2-10, lenient_request_line_ws, version exactly 1.0/1.1 (es_profile_request_ok), AF-03 (target), AF-06 (version).
   Netty: @{verbatim \<open>splitInitialLine\<close>} (L1133-1165), @{verbatim \<open>createMessage\<close>}, @{verbatim \<open>HttpVersion.valueOf\<close>}.
-  \<^bold>\<open>Known false in the present state\<close> (D1, D2): see the counterexamples at the end.
+  Divergences D1 and D2 (trailing whitespace on the request line, a control octet before the method) were resolved by narrowing the profile (AF-27, AF-28);
+  the discovery cases are kept at the end of this theory as history.
 \<close>
 
 definition class_request_line :: bool where

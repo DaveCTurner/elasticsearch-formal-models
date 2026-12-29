@@ -113,3 +113,16 @@ header without colon, HTTP/1.2, lowercase `http/1.1`.
   per-line agreement theories are 4.7k lines (Request_Line 751, Field_Line 589, Framing 590, Chunk_Extension 1177, Chunk_Size 446, Trailer 318, Line_Terminator 266) for the v1 model, plus
   the Head_*/Chunked_* machinery. They are not attempted in this session; they stay `oops`.
 * `Assumptions.thy` now names A7, the resumability hypothesis.
+
+## Phase 2c: soundness work (decoder emits => profile reads the same)
+
+* `Contract_Statement.thy`: `decoder_agrees` is split into `decoder_sound` (every complete, unfailed decoded message is the profile's request at that position, nothing complete beyond)
+  and `decoder_complete` (every profile request is delivered, the pending tail has the right shape); `decoder_sound_contract` / `decoder_complete_contract` / `decoder_contract`
+  (the conjunction). `decoder_agrees_imp_sound`, `decoder_agrees_imp_complete`, `decoder_agrees_if_sound_and_complete` are proved. The two contract theorems stay `oops`.
+* `Line_Parser.thy` (proved): `header_parser_parse_line_sound`: an accepted line is `line CRLF rest` with no LF inside `line`.
+* `Request_Line.thy` (proved): decomposition of `splitInitialLine`, the grammar facts for the three words, `request_line_words_sound`.
+* `Initial_Stage.thy` (proved): `decode_read_initial_sound`, the stage theorem for READ_INITIAL under AF-25/AF-03/AF-06 and strict line parsing:
+  input = `crlf_rep k @ l @ CRLF @ rest`, `l` starts with a non-ISO-control octet and ends in a non-control non-whitespace octet, `words_aux [] l = [w0,w1,w2]` with
+  method/target/version in the grammar, and the new decoder state holds the request with that line. These are the premises of the profile's `es_profile_head_ok` and of `profile_complete_via_normal`
+  for the first line.
+* Not yet done: header-field soundness (`netty_read_headers`), framing selection, Content-Length body, chunked body, trailers, the K1 profile half, assembly of `decoder_sound`.
