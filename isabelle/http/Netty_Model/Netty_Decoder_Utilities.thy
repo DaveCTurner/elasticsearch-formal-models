@@ -2185,7 +2185,7 @@ definition netty_get_chunk_size :: \<open>int list \<Rightarrow> int netty_resul
      else netty_get_chunk_size_loop hex 0 0)\<close>
 
 text \<open>
-  The chunk extension checker as shipped. @{verbatim \<open>State\<close>} is a datatype; each state has an ordered list of
+  The chunk extension checker as shipped (Netty 4.1.142.Final, before the AF-08 fix; the fixed checker follows below). @{verbatim \<open>State\<close>} is a datatype; each state has an ordered list of
   @{verbatim \<open>Match\<close>} bit sets with a target state. A @{verbatim \<open>Match\<close>} is a sequence of @{verbatim \<open>chars\<close>} / @{verbatim \<open>range\<close>} operations
   that set or clear bits; the model keeps it as the list of operations (each an interval with the value to assign) and
   evaluates it by applying them in order, so the last operation covering a byte wins (@{text netty_match_get}).
@@ -2242,17 +2242,17 @@ definition netty_match_range :: \<open>nat \<Rightarrow> nat \<Rightarrow> bool 
   \<open>netty_match_range range_lo range_hi value = [(range_lo, range_hi, value)]\<close>
 
 definition netty_match_get :: \<open>netty_match_ops \<Rightarrow> nat \<Rightarrow> bool\<close> where
-  \<open>netty_match_get ops value =
-    foldl (\<lambda>acc op. if fst op \<le> value \<and> value \<le> fst (snd op) then snd (snd op) else acc) False ops\<close>
+  \<open>netty_match_get ops value
+   = foldl (\<lambda>acc op. if fst op \<le> value \<and> value \<le> fst (snd op) then snd (snd op) else acc) False ops\<close>
 
-datatype netty_chunk_state =
-    Netty_chunk_size
-  | Netty_chunk_ext_name
-  | Netty_chunk_ext_val_start
-  | Netty_chunk_ext_val_quoted
-  | Netty_chunk_ext_val_quoted_escape
-  | Netty_chunk_ext_val_quoted_end
-  | Netty_chunk_ext_val_token
+datatype netty_chunk_state_as_shipped =
+    Netty_shipped_chunk_size
+  | Netty_shipped_chunk_ext_name
+  | Netty_shipped_chunk_ext_val_start
+  | Netty_shipped_chunk_ext_val_quoted
+  | Netty_shipped_chunk_ext_val_quoted_escape
+  | Netty_shipped_chunk_ext_val_quoted_end
+  | Netty_shipped_chunk_ext_val_token
 
 text \<open>
   The strings of the tables, written with explicit codes for the special characters: the set @{verbatim \<open>"(),/:<=>?@[\\]{}"\<close>}
@@ -2330,36 +2330,36 @@ text \<open>
     }\<close>}
 \<close>
 
-definition netty_chunk_state_matches :: \<open>netty_chunk_state \<Rightarrow> (netty_match_ops \<times> netty_chunk_state) list\<close> where
-  \<open>netty_chunk_state_matches state =
+definition netty_chunk_state_matches_as_shipped :: \<open>netty_chunk_state_as_shipped \<Rightarrow> (netty_match_ops \<times> netty_chunk_state_as_shipped) list\<close> where
+  \<open>netty_chunk_state_matches_as_shipped state =
     (case state of
-       Netty_chunk_size \<Rightarrow>
-         [(netty_match_chars (''0123456789abcdefABCDEF'' @ [CHR 0x20, CHR 0x09]) True, Netty_chunk_size),
-          (netty_match_chars '';'' True, Netty_chunk_ext_name)]
-     | Netty_chunk_ext_name \<Rightarrow>
+       Netty_shipped_chunk_size \<Rightarrow>
+         [(netty_match_chars (''0123456789abcdefABCDEF'' @ [CHR 0x20, CHR 0x09]) True, Netty_shipped_chunk_size),
+          (netty_match_chars '';'' True, Netty_shipped_chunk_ext_name)]
+     | Netty_shipped_chunk_ext_name \<Rightarrow>
          [(netty_match_range 0x21 0x7E True @ netty_match_chars [CHR 0x20, CHR 0x09] True
-             @ netty_match_chars netty_chunk_delimiters False, Netty_chunk_ext_name),
-          (netty_match_chars ''='' True, Netty_chunk_ext_val_start)]
-     | Netty_chunk_ext_val_start \<Rightarrow>
-         [(netty_match_chars [CHR 0x20, CHR 0x09] True, Netty_chunk_ext_val_start),
-          (netty_match_chars [CHR 0x22] True, Netty_chunk_ext_val_quoted),
+             @ netty_match_chars netty_chunk_delimiters False, Netty_shipped_chunk_ext_name),
+          (netty_match_chars ''='' True, Netty_shipped_chunk_ext_val_start)]
+     | Netty_shipped_chunk_ext_val_start \<Rightarrow>
+         [(netty_match_chars [CHR 0x20, CHR 0x09] True, Netty_shipped_chunk_ext_val_start),
+          (netty_match_chars [CHR 0x22] True, Netty_shipped_chunk_ext_val_quoted),
           (netty_match_range 0x21 0x7E True @ netty_match_chars netty_chunk_delimiters_dquote False,
-           Netty_chunk_ext_val_token)]
-     | Netty_chunk_ext_val_quoted \<Rightarrow>
-         [(netty_match_chars [CHR 0x5C] True, Netty_chunk_ext_val_quoted_escape),
-          (netty_match_chars [CHR 0x22] True, Netty_chunk_ext_val_quoted_end),
+           Netty_shipped_chunk_ext_val_token)]
+     | Netty_shipped_chunk_ext_val_quoted \<Rightarrow>
+         [(netty_match_chars [CHR 0x5C] True, Netty_shipped_chunk_ext_val_quoted_escape),
+          (netty_match_chars [CHR 0x22] True, Netty_shipped_chunk_ext_val_quoted_end),
           (netty_match_chars [CHR 0x09, CHR 0x20, CHR 0x21] True @ netty_match_range 0x23 0x5B True
-             @ netty_match_range 0x5D 0x7E True @ netty_match_range 0x80 0xFF True, Netty_chunk_ext_val_quoted)]
-     | Netty_chunk_ext_val_quoted_escape \<Rightarrow>
+             @ netty_match_range 0x5D 0x7E True @ netty_match_range 0x80 0xFF True, Netty_shipped_chunk_ext_val_quoted)]
+     | Netty_shipped_chunk_ext_val_quoted_escape \<Rightarrow>
          [(netty_match_chars [CHR 0x09, CHR 0x20] True @ netty_match_range 0x21 0x7E True
-             @ netty_match_range 0x80 0xFF True, Netty_chunk_ext_val_quoted)]
-     | Netty_chunk_ext_val_quoted_end \<Rightarrow>
-         [(netty_match_chars [CHR 0x09, CHR 0x20] True, Netty_chunk_ext_val_quoted_end),
-          (netty_match_chars '';'' True, Netty_chunk_ext_name)]
-     | Netty_chunk_ext_val_token \<Rightarrow>
+             @ netty_match_range 0x80 0xFF True, Netty_shipped_chunk_ext_val_quoted)]
+     | Netty_shipped_chunk_ext_val_quoted_end \<Rightarrow>
+         [(netty_match_chars [CHR 0x09, CHR 0x20] True, Netty_shipped_chunk_ext_val_quoted_end),
+          (netty_match_chars '';'' True, Netty_shipped_chunk_ext_name)]
+     | Netty_shipped_chunk_ext_val_token \<Rightarrow>
          [(netty_match_range 0x21 0x7E True @ netty_match_chars netty_chunk_delimiters_semicolon False,
-           Netty_chunk_ext_val_token),
-          (netty_match_chars '';'' True, Netty_chunk_ext_name)])\<close>
+           Netty_shipped_chunk_ext_val_token),
+          (netty_match_chars '';'' True, Netty_shipped_chunk_ext_name)])\<close>
 
 text \<open>
   @{verbatim \<open>State.match(byte)\<close>}: the first @{verbatim \<open>Match\<close>} whose bit is set decides the next state. @{verbatim \<open>BitSet.get\<close>} with
@@ -2368,19 +2368,19 @@ text \<open>
   @{verbatim \<open>InvalidChunkExtensionException\<close>}.
 \<close>
 
-fun netty_chunk_state_match_first :: \<open>(netty_match_ops \<times> netty_chunk_state) list \<Rightarrow> nat \<Rightarrow> netty_chunk_state option\<close> where
-  \<open>netty_chunk_state_match_first [] value = None\<close>
-| \<open>netty_chunk_state_match_first (m # ms) value =
-    (if netty_match_get (fst m) value then Some (snd m) else netty_chunk_state_match_first ms value)\<close>
+fun netty_chunk_state_match_first_as_shipped :: \<open>(netty_match_ops \<times> netty_chunk_state_as_shipped) list \<Rightarrow> nat \<Rightarrow> netty_chunk_state_as_shipped option\<close> where
+  \<open>netty_chunk_state_match_first_as_shipped [] value = None\<close>
+| \<open>netty_chunk_state_match_first_as_shipped (m # ms) value =
+    (if netty_match_get (fst m) value then Some (snd m) else netty_chunk_state_match_first_as_shipped ms value)\<close>
 
-definition netty_chunk_state_match :: \<open>netty_chunk_state \<Rightarrow> int \<Rightarrow> netty_chunk_state netty_result\<close> where
-  \<open>netty_chunk_state_match state value =
+definition netty_chunk_state_match_as_shipped :: \<open>netty_chunk_state_as_shipped \<Rightarrow> int \<Rightarrow> netty_chunk_state_as_shipped netty_result\<close> where
+  \<open>netty_chunk_state_match_as_shipped state value =
     (if value < 0 then Netty_throws Index_out_of_bounds_exception
      else
-       (case netty_chunk_state_match_first (netty_chunk_state_matches state) (nat value) of
+       (case netty_chunk_state_match_first_as_shipped (netty_chunk_state_matches_as_shipped state) (nat value) of
           Some next_state \<Rightarrow> Netty_returns next_state
         | None \<Rightarrow>
-            (if state = Netty_chunk_size then Netty_throws (Number_format_exception ''Invalid chunk size'')
+            (if state = Netty_shipped_chunk_size then Netty_throws (Number_format_exception ''Invalid chunk size'')
              else Netty_throws Invalid_chunk_extension_exception)))\<close>
 
 text \<open>
@@ -2411,17 +2411,18 @@ text \<open>
     }\<close>}
 \<close>
 
-primrec netty_chunk_line_process :: \<open>int list \<Rightarrow> netty_chunk_state \<Rightarrow> netty_chunk_state netty_result\<close> where
-  \<open>netty_chunk_line_process [] state = Netty_returns state\<close>
-| \<open>netty_chunk_line_process (value # values) state =
-    (case netty_chunk_state_match state value of
+primrec netty_chunk_line_process_as_shipped :: \<open>int list \<Rightarrow> netty_chunk_state_as_shipped \<Rightarrow> netty_chunk_state_as_shipped netty_result\<close> where
+  \<open>netty_chunk_line_process_as_shipped [] state = Netty_returns state\<close>
+| \<open>netty_chunk_line_process_as_shipped (value # values) state =
+    (case netty_chunk_state_match_as_shipped state value of
        Netty_throws e \<Rightarrow> Netty_throws e
-     | Netty_returns next_state \<Rightarrow> netty_chunk_line_process values next_state)\<close>
+     | Netty_returns next_state \<Rightarrow> netty_chunk_line_process_as_shipped values next_state)\<close>
 
-definition netty_chunk_line_finish :: \<open>netty_chunk_state \<Rightarrow> unit netty_result\<close> where
-  \<open>netty_chunk_line_finish state =
-    (if state = Netty_chunk_ext_val_quoted \<or> state = Netty_chunk_ext_val_quoted_escape
-        \<or> state = Netty_chunk_ext_val_start
+definition netty_chunk_line_finish_as_shipped :: \<open>netty_chunk_state_as_shipped \<Rightarrow> unit netty_result\<close> where
+  \<open>netty_chunk_line_finish_as_shipped state =
+    (if state = Netty_shipped_chunk_ext_val_quoted
+        \<or> state = Netty_shipped_chunk_ext_val_quoted_escape
+        \<or> state = Netty_shipped_chunk_ext_val_start
      then Netty_throws Invalid_chunk_extension_exception
      else Netty_returns ())\<close>
 
@@ -2441,10 +2442,247 @@ text \<open>
     }\<close>}
 \<close>
 
+definition netty_check_chunk_extensions_as_shipped :: \<open>int list \<Rightarrow> unit netty_result\<close> where
+  \<open>netty_check_chunk_extensions_as_shipped line =
+    (if 59 \<notin> set line then Netty_returns ()
+     else netty_bind (netty_chunk_line_process_as_shipped line Netty_shipped_chunk_size) netty_chunk_line_finish_as_shipped)\<close>
+
+text \<open>
+  The chunk extension checker with the AF-08 fix: the draft of @{verbatim \<open>HttpChunkLineValidatingByteProcessor\<close>} in the working tree @{verbatim \<open>netty-work\<close>}
+  (commit @{verbatim \<open>9724188616\<close>}). It has the same structure as the shipped checker (the @{text netty_match_ops} tables and the first-match rule), with
+  three differences: a state @{verbatim \<open>ChunkExtNameStart\<close>} requires a non-empty token after the semicolon, whitespace after a name or value moves to a
+  state that is not accepting (@{verbatim \<open>BWS\<close>} belongs to the next item), and @{verbatim \<open>Match.get\<close>} is called with @{verbatim \<open>value & 0xff\<close>}, so a byte
+  @{verbatim \<open>>= 0x80\<close>} is looked up as an unsigned octet.
+
+  [HttpChunkLineValidatingByteProcessor.java:56-71]
+  @{verbatim \<open>    private static final int SIZE = 0;
+    private static final int CHUNK_EXT_NAME_START = 1;
+    private static final int CHUNK_EXT_NAME = 2;
+    private static final int CHUNK_EXT_NAME_END = 3;
+    private static final int CHUNK_EXT_VAL_START = 4;
+    private static final int CHUNK_EXT_VAL_QUOTED = 5;
+    private static final int CHUNK_EXT_VAL_QUOTED_ESCAPE = 6;
+    private static final int CHUNK_EXT_VAL_QUOTED_END = 7;
+    private static final int CHUNK_EXT_VAL_TOKEN = 8;
+    private static final int CHUNK_EXT_VAL_END = 9;
+
+    private static Match tchar(Match match) {
+        // tchar = "!" / "#" / "$" / "%" / "&" / "'" / "*" / "+" / "-" / "." / "^" / "_" / "`" / "|" / "~"
+        //       / DIGIT / ALPHA
+        return match.range(0x21, 0x7E).chars("\"(),/:;<=>?@[\\]{}", false);
+    }\<close>}
+
+  The @{verbatim \<open>Match\<close>} class [HttpChunkLineValidatingByteProcessor.java:73-103] is unchanged.
+
+  [HttpChunkLineValidatingByteProcessor.java:105-171]
+  @{verbatim \<open>    private enum State {
+        Size(
+                new Match(SIZE).chars("0123456789abcdefABCDEF \t"),
+                new Match(CHUNK_EXT_NAME_START).chars(";")),
+        // After ';' and optional whitespace, a non-empty token name is required.
+        ChunkExtNameStart(
+                new Match(CHUNK_EXT_NAME_START).chars(" \t"),
+                tchar(new Match(CHUNK_EXT_NAME))),
+        ChunkExtName(
+                tchar(new Match(CHUNK_EXT_NAME)),
+                new Match(CHUNK_EXT_NAME_END).chars(" \t"),
+                new Match(CHUNK_EXT_VAL_START).chars("="),
+                new Match(CHUNK_EXT_NAME_START).chars(";")),
+        ChunkExtNameEnd(
+                new Match(CHUNK_EXT_NAME_END).chars(" \t"),
+                new Match(CHUNK_EXT_VAL_START).chars("="),
+                new Match(CHUNK_EXT_NAME_START).chars(";")),
+        ChunkExtValStart(
+                new Match(CHUNK_EXT_VAL_START).chars(" \t"),
+                new Match(CHUNK_EXT_VAL_QUOTED).chars("\""),
+                tchar(new Match(CHUNK_EXT_VAL_TOKEN))),
+        ChunkExtValQuoted(
+                new Match(CHUNK_EXT_VAL_QUOTED_ESCAPE).chars("\\"),
+                new Match(CHUNK_EXT_VAL_QUOTED_END).chars("\""),
+                new Match(CHUNK_EXT_VAL_QUOTED)
+                        .chars("\t !")
+                        .range(0x23, 0x5B)
+                        .range(0x5D, 0x7E)
+                        .range(0x80, 0xFF)),
+        ChunkExtValQuotedEscape(
+                new Match(CHUNK_EXT_VAL_QUOTED)
+                        .chars("\t ")
+                        .range(0x21, 0x7E)
+                        .range(0x80, 0xFF)),
+        // Closing quote seen. BWS is only allowed if another extension follows.
+        ChunkExtValQuotedEnd(
+                new Match(CHUNK_EXT_VAL_END).chars("\t "),
+                new Match(CHUNK_EXT_NAME_START).chars(";")),
+        ChunkExtValToken(
+                tchar(new Match(CHUNK_EXT_VAL_TOKEN)),
+                new Match(CHUNK_EXT_VAL_END).chars("\t "),
+                new Match(CHUNK_EXT_NAME_START).chars(";")),
+        // BWS after a value: the next extension must follow, so this is not a valid end state.
+        ChunkExtValEnd(
+                new Match(CHUNK_EXT_VAL_END).chars("\t "),
+                new Match(CHUNK_EXT_NAME_START).chars(";")),
+        ;
+
+        private final Match[] matches;
+
+        State(Match... matches) {
+            this.matches = matches;
+        }
+
+        State match(byte value) {
+            for (Match match : matches) {
+                if (match.get(value & 0xff)) {
+                    return STATES_BY_ORDINAL[match.then];
+                }
+            }
+            if (this == Size) {
+                throw new NumberFormatException("Invalid chunk size");
+            } else {
+                throw new InvalidChunkExtensionException("Invalid chunk extension");
+            }
+        }
+    }\<close>}
+
+  [HttpChunkLineValidatingByteProcessor.java:173-198]
+  @{verbatim \<open>    private static final State[] STATES_BY_ORDINAL = State.values();
+
+    private State state = State.Size;
+
+    @Override
+    public boolean process(byte value) {
+        state = state.match(value);
+        return true;
+    }
+
+    public void finish() {
+        switch (state) {
+            case ChunkExtNameStart:
+            case ChunkExtNameEnd:
+            case ChunkExtValStart:
+            case ChunkExtValQuoted:
+            case ChunkExtValQuotedEscape:
+            case ChunkExtValEnd:
+                throw new InvalidChunkExtensionException("Invalid chunk extension");
+        }
+        // Exhaustiveness check
+        assert state == State.Size ||
+                state == State.ChunkExtName ||
+                state == State.ChunkExtValQuotedEnd ||
+                state == State.ChunkExtValToken;
+    }\<close>}
+\<close>
+
+datatype netty_chunk_state =
+    Netty_chunk_size
+  | Netty_chunk_ext_name_start
+  | Netty_chunk_ext_name
+  | Netty_chunk_ext_name_end
+  | Netty_chunk_ext_val_start
+  | Netty_chunk_ext_val_quoted
+  | Netty_chunk_ext_val_quoted_escape
+  | Netty_chunk_ext_val_quoted_end
+  | Netty_chunk_ext_val_token
+  | Netty_chunk_ext_val_end
+
+text \<open>
+  @{verbatim \<open>tchar\<close>}: the printable octets 0x21-0x7E without the characters of the string @{verbatim \<open>"(),/:;<=>?@[\\]{}\<close>} (the order of the characters is immaterial).
+  @{verbatim \<open>chars(" \t")\<close>} is the optional whitespace.
+\<close>
+
+definition netty_chunk_tchar :: netty_match_ops where
+  \<open>netty_chunk_tchar = netty_match_range 0x21 0x7E True @ netty_match_chars (netty_chunk_delimiters_dquote @ '';'') False\<close>
+
+definition netty_chunk_ows :: netty_match_ops where
+  \<open>netty_chunk_ows = netty_match_chars [CHR 0x20, CHR 0x09] True\<close>
+
+definition netty_chunk_state_matches :: \<open>netty_chunk_state \<Rightarrow> (netty_match_ops \<times> netty_chunk_state) list\<close> where
+  \<open>netty_chunk_state_matches state =
+    (case state of
+       Netty_chunk_size \<Rightarrow>
+         [(netty_match_chars (''0123456789abcdefABCDEF'' @ [CHR 0x20, CHR 0x09]) True, Netty_chunk_size),
+          (netty_match_chars '';'' True, Netty_chunk_ext_name_start)]
+     | Netty_chunk_ext_name_start \<Rightarrow>
+         [(netty_chunk_ows, Netty_chunk_ext_name_start),
+          (netty_chunk_tchar, Netty_chunk_ext_name)]
+     | Netty_chunk_ext_name \<Rightarrow>
+         [(netty_chunk_tchar, Netty_chunk_ext_name),
+          (netty_chunk_ows, Netty_chunk_ext_name_end),
+          (netty_match_chars ''='' True, Netty_chunk_ext_val_start),
+          (netty_match_chars '';'' True, Netty_chunk_ext_name_start)]
+     | Netty_chunk_ext_name_end \<Rightarrow>
+         [(netty_chunk_ows, Netty_chunk_ext_name_end),
+          (netty_match_chars ''='' True, Netty_chunk_ext_val_start),
+          (netty_match_chars '';'' True, Netty_chunk_ext_name_start)]
+     | Netty_chunk_ext_val_start \<Rightarrow>
+         [(netty_chunk_ows, Netty_chunk_ext_val_start),
+          (netty_match_chars [CHR 0x22] True, Netty_chunk_ext_val_quoted),
+          (netty_chunk_tchar, Netty_chunk_ext_val_token)]
+     | Netty_chunk_ext_val_quoted \<Rightarrow>
+         [(netty_match_chars [CHR 0x5C] True, Netty_chunk_ext_val_quoted_escape),
+          (netty_match_chars [CHR 0x22] True, Netty_chunk_ext_val_quoted_end),
+          (netty_match_chars [CHR 0x09, CHR 0x20, CHR 0x21] True @ netty_match_range 0x23 0x5B True
+             @ netty_match_range 0x5D 0x7E True @ netty_match_range 0x80 0xFF True, Netty_chunk_ext_val_quoted)]
+     | Netty_chunk_ext_val_quoted_escape \<Rightarrow>
+         [(netty_match_chars [CHR 0x09, CHR 0x20] True @ netty_match_range 0x21 0x7E True
+             @ netty_match_range 0x80 0xFF True, Netty_chunk_ext_val_quoted)]
+     | Netty_chunk_ext_val_quoted_end \<Rightarrow>
+         [(netty_chunk_ows, Netty_chunk_ext_val_end),
+          (netty_match_chars '';'' True, Netty_chunk_ext_name_start)]
+     | Netty_chunk_ext_val_token \<Rightarrow>
+         [(netty_chunk_tchar, Netty_chunk_ext_val_token),
+          (netty_chunk_ows, Netty_chunk_ext_val_end),
+          (netty_match_chars '';'' True, Netty_chunk_ext_name_start)]
+     | Netty_chunk_ext_val_end \<Rightarrow>
+         [(netty_chunk_ows, Netty_chunk_ext_val_end),
+          (netty_match_chars '';'' True, Netty_chunk_ext_name_start)])\<close>
+
+text \<open>
+  @{verbatim \<open>State.match(byte)\<close>}: the first @{verbatim \<open>Match\<close>} whose bit is set for @{verbatim \<open>value & 0xff\<close>} decides the next state, which in the model is
+  @{term \<open>nat (value mod 256)\<close>}. With no match, the @{verbatim \<open>Size\<close>} state throws a @{verbatim \<open>NumberFormatException\<close>}, the others
+  @{verbatim \<open>InvalidChunkExtensionException\<close>}.
+\<close>
+
+fun netty_chunk_state_match_first :: \<open>(netty_match_ops \<times> netty_chunk_state) list \<Rightarrow> nat \<Rightarrow> netty_chunk_state option\<close> where
+  \<open>netty_chunk_state_match_first [] value = None\<close>
+| \<open>netty_chunk_state_match_first (m # ms) value =
+    (if netty_match_get (fst m) value then Some (snd m) else netty_chunk_state_match_first ms value)\<close>
+
+definition netty_chunk_state_match :: \<open>netty_chunk_state \<Rightarrow> int \<Rightarrow> netty_chunk_state netty_result\<close> where
+  \<open>netty_chunk_state_match state value =
+    (case netty_chunk_state_match_first (netty_chunk_state_matches state) (nat (value mod 256)) of
+       Some next_state \<Rightarrow> Netty_returns next_state
+     | None \<Rightarrow>
+         (if state = Netty_chunk_size then Netty_throws (Number_format_exception ''Invalid chunk size'')
+          else Netty_throws Invalid_chunk_extension_exception))\<close>
+
+primrec netty_chunk_line_process :: \<open>int list \<Rightarrow> netty_chunk_state \<Rightarrow> netty_chunk_state netty_result\<close> where
+  \<open>netty_chunk_line_process [] state = Netty_returns state\<close>
+| \<open>netty_chunk_line_process (value # values) state =
+    (case netty_chunk_state_match state value of
+       Netty_throws e \<Rightarrow> Netty_throws e
+     | Netty_returns next_state \<Rightarrow> netty_chunk_line_process values next_state)\<close>
+
+text \<open>
+  @{verbatim \<open>finish()\<close>}: the @{verbatim \<open>switch\<close>} throws in the states in which the line is incomplete or ends in whitespace that has to be followed by another item.
+  The @{verbatim \<open>assert\<close>} lists the remaining states and has no effect on the result.
+\<close>
+
+definition netty_chunk_line_finish :: \<open>netty_chunk_state \<Rightarrow> unit netty_result\<close> where
+  \<open>netty_chunk_line_finish state =
+    (if state \<in> {Netty_chunk_ext_name_start, Netty_chunk_ext_name_end, Netty_chunk_ext_val_start,
+          Netty_chunk_ext_val_quoted, Netty_chunk_ext_val_quoted_escape, Netty_chunk_ext_val_end}
+     then Netty_throws Invalid_chunk_extension_exception
+     else Netty_returns ())\<close>
+
+text \<open>
+  @{verbatim \<open>checkChunkExtensions\<close>} [HttpObjectDecoder.java:755-763 in netty-work]: unchanged from the shipped version (above), with the fixed processor.
+\<close>
+
 definition netty_check_chunk_extensions :: \<open>int list \<Rightarrow> unit netty_result\<close> where
   \<open>netty_check_chunk_extensions line =
     (if 59 \<notin> set line then Netty_returns ()
      else netty_bind (netty_chunk_line_process line Netty_chunk_size) netty_chunk_line_finish)\<close>
+
 
 text \<open>
   AF-08: the assumed fix accepts a line that has a semicolon exactly when it matches
@@ -2521,10 +2759,145 @@ definition netty_check_chunk_extensions_assumed_fix_af_08 :: \<open>int list \<R
             (if netty_chunk_ext_accepting state then Netty_returns () else Netty_throws Invalid_chunk_extension_exception)
         | None \<Rightarrow> Netty_throws Invalid_chunk_extension_exception))\<close>
 
+
+subsection \<open>The fixed checker is the AF-08 automaton\<close>
+
+text \<open>
+  The Java transcription (@{const netty_check_chunk_extensions}) is related to the grammar-level automaton (@{const netty_chunk_ext_run}, proved equal to
+  @{const chunk_ext} in @{verbatim \<open>Chunk_Extension_Line.thy\<close>}): each state of the transcription corresponds to one state of the automaton, and the two take the
+  same transition on every byte. The check of all 256 octets in every state is done by evaluation.
+\<close>
+
+definition netty_chunk_state_ext :: \<open>netty_chunk_state \<Rightarrow> netty_chunk_ext_state\<close> where
+  \<open>netty_chunk_state_ext state =
+    (case state of
+       Netty_chunk_size \<Rightarrow> Netty_ext_size
+     | Netty_chunk_ext_name_start \<Rightarrow> Netty_ext_semi
+     | Netty_chunk_ext_name \<Rightarrow> Netty_ext_name
+     | Netty_chunk_ext_name_end \<Rightarrow> Netty_ext_name_end
+     | Netty_chunk_ext_val_start \<Rightarrow> Netty_ext_eq
+     | Netty_chunk_ext_val_quoted \<Rightarrow> Netty_ext_quoted
+     | Netty_chunk_ext_val_quoted_escape \<Rightarrow> Netty_ext_escape
+     | Netty_chunk_ext_val_quoted_end \<Rightarrow> Netty_ext_quoted_end
+     | Netty_chunk_ext_val_token \<Rightarrow> Netty_ext_token
+     | Netty_chunk_ext_val_end \<Rightarrow> Netty_ext_value_end)\<close>
+
+definition netty_chunk_match_agrees :: \<open>netty_chunk_state \<Rightarrow> nat \<Rightarrow> bool\<close> where
+  \<open>netty_chunk_match_agrees state octet =
+    (case netty_chunk_state_match_first (netty_chunk_state_matches state) octet of
+       Some next_state \<Rightarrow> netty_chunk_ext_step (netty_chunk_state_ext state) (int octet) = Some (netty_chunk_state_ext next_state)
+     | None \<Rightarrow> netty_chunk_ext_step (netty_chunk_state_ext state) (int octet) = None)\<close>
+
+lemma netty_chunk_match_agrees_all:
+  assumes \<open>octet < 256\<close>
+  shows \<open>netty_chunk_match_agrees state octet\<close>
+proof -
+  have all_states: \<open>list_all (\<lambda>s. list_all (netty_chunk_match_agrees s) [0..<256])
+      [Netty_chunk_size, Netty_chunk_ext_name_start, Netty_chunk_ext_name, Netty_chunk_ext_name_end, Netty_chunk_ext_val_start,
+       Netty_chunk_ext_val_quoted, Netty_chunk_ext_val_quoted_escape, Netty_chunk_ext_val_quoted_end, Netty_chunk_ext_val_token,
+       Netty_chunk_ext_val_end]\<close>
+    by eval
+  have \<open>state \<in> set [Netty_chunk_size, Netty_chunk_ext_name_start, Netty_chunk_ext_name, Netty_chunk_ext_name_end, Netty_chunk_ext_val_start,
+       Netty_chunk_ext_val_quoted, Netty_chunk_ext_val_quoted_escape, Netty_chunk_ext_val_quoted_end, Netty_chunk_ext_val_token,
+       Netty_chunk_ext_val_end]\<close>
+    by (cases state) simp_all
+  then show ?thesis using all_states assms by (auto simp: list_all_iff)
+qed
+
+lemma netty_chunk_ext_step_mod: \<open>netty_chunk_ext_step state value = netty_chunk_ext_step state (value mod 256)\<close>
+  unfolding netty_chunk_ext_step_def by simp
+
+lemma netty_chunk_state_match_returns_simulated:
+  assumes \<open>netty_chunk_state_match state value = Netty_returns next_state\<close>
+  shows \<open>netty_chunk_ext_step (netty_chunk_state_ext state) value = Some (netty_chunk_state_ext next_state)\<close>
+proof -
+  have octet: \<open>nat (value mod 256) < 256\<close> by (simp add: nat_less_iff)
+  have eq: \<open>int (nat (value mod 256)) = value mod 256\<close> by simp
+  have agrees: \<open>netty_chunk_match_agrees state (nat (value mod 256))\<close> by (rule netty_chunk_match_agrees_all[OF octet])
+  have step: \<open>netty_chunk_ext_step (netty_chunk_state_ext state) value = netty_chunk_ext_step (netty_chunk_state_ext state) (int (nat (value mod 256)))\<close>
+    by (simp only: eq) (rule netty_chunk_ext_step_mod)
+  show ?thesis
+    using agrees assms unfolding netty_chunk_state_match_def netty_chunk_match_agrees_def step by (auto split: option.splits if_splits)
+qed
+
+lemma netty_chunk_state_match_throws_simulated:
+  assumes \<open>netty_chunk_state_match state value = Netty_throws e\<close>
+  shows \<open>netty_chunk_ext_step (netty_chunk_state_ext state) value = None\<close>
+proof -
+  have octet: \<open>nat (value mod 256) < 256\<close> by (simp add: nat_less_iff)
+  have eq: \<open>int (nat (value mod 256)) = value mod 256\<close> by simp
+  have agrees: \<open>netty_chunk_match_agrees state (nat (value mod 256))\<close> by (rule netty_chunk_match_agrees_all[OF octet])
+  have step: \<open>netty_chunk_ext_step (netty_chunk_state_ext state) value = netty_chunk_ext_step (netty_chunk_state_ext state) (int (nat (value mod 256)))\<close>
+    by (simp only: eq) (rule netty_chunk_ext_step_mod)
+  show ?thesis
+    using agrees assms unfolding netty_chunk_state_match_def netty_chunk_match_agrees_def step by (auto split: option.splits if_splits)
+qed
+
+lemma netty_chunk_line_process_returns_simulated:
+  \<open>netty_chunk_line_process vs state = Netty_returns end_state \<Longrightarrow>
+     netty_chunk_ext_run vs (netty_chunk_state_ext state) = Some (netty_chunk_state_ext end_state)\<close>
+proof (induction vs arbitrary: state)
+  case Nil then show ?case by simp
+next
+  case (Cons byte vs)
+  from Cons.prems obtain next_state where m: \<open>netty_chunk_state_match state byte = Netty_returns next_state\<close>
+    and p: \<open>netty_chunk_line_process vs next_state = Netty_returns end_state\<close>
+    by (auto split: netty_result.splits)
+  show ?case using netty_chunk_state_match_returns_simulated[OF m] Cons.IH[OF p] by simp
+qed
+
+lemma netty_chunk_line_process_throws_simulated:
+  \<open>netty_chunk_line_process vs state = Netty_throws e \<Longrightarrow> netty_chunk_ext_run vs (netty_chunk_state_ext state) = None\<close>
+proof (induction vs arbitrary: state)
+  case Nil then show ?case by simp
+next
+  case (Cons byte vs)
+  from Cons.prems consider (here) \<open>netty_chunk_state_match state byte = Netty_throws e\<close>
+    | (later) next_state where \<open>netty_chunk_state_match state byte = Netty_returns next_state\<close>
+        \<open>netty_chunk_line_process vs next_state = Netty_throws e\<close>
+    by (auto split: netty_result.splits)
+  then show ?case
+  proof cases
+    case here then show ?thesis using netty_chunk_state_match_throws_simulated[OF here] by simp
+  next
+    case later then show ?thesis using netty_chunk_state_match_returns_simulated[OF later(1)] Cons.IH[OF later(2)] by simp
+  qed
+qed
+
+lemma netty_chunk_line_finish_simulated:
+  \<open>netty_chunk_line_finish state = Netty_returns () \<longleftrightarrow> netty_chunk_ext_accepting (netty_chunk_state_ext state)\<close>
+  by (cases state) (simp_all add: netty_chunk_line_finish_def netty_chunk_ext_accepting_def netty_chunk_state_ext_def)
+
+theorem netty_check_chunk_extensions_agrees_with_af_08:
+  \<open>netty_check_chunk_extensions line = Netty_returns () \<longleftrightarrow> netty_check_chunk_extensions_assumed_fix_af_08 line = Netty_returns ()\<close>
+proof (cases \<open>59 \<in> set line\<close>)
+  case False then show ?thesis by (simp add: netty_check_chunk_extensions_def netty_check_chunk_extensions_assumed_fix_af_08_def)
+next
+  case True
+  have start: \<open>netty_chunk_state_ext Netty_chunk_size = Netty_ext_size\<close> by (simp add: netty_chunk_state_ext_def)
+  show ?thesis
+  proof (cases \<open>netty_chunk_line_process line Netty_chunk_size\<close>)
+    case (Netty_throws e)
+    then have \<open>netty_chunk_ext_run line Netty_ext_size = None\<close> using netty_chunk_line_process_throws_simulated start by metis
+    then show ?thesis using True Netty_throws by (simp add: netty_check_chunk_extensions_def netty_check_chunk_extensions_assumed_fix_af_08_def netty_bind_def)
+  next
+    case (Netty_returns end_state)
+    then have \<open>netty_chunk_ext_run line Netty_ext_size = Some (netty_chunk_state_ext end_state)\<close>
+      using netty_chunk_line_process_returns_simulated start by metis
+    then show ?thesis using True Netty_returns netty_chunk_line_finish_simulated
+      by (simp add: netty_check_chunk_extensions_def netty_check_chunk_extensions_assumed_fix_af_08_def netty_bind_def)
+  qed
+qed
+
 definition netty_check_chunk_extensions_in :: \<open>netty_assumed_fixes \<Rightarrow> int list \<Rightarrow> unit netty_result\<close> where
   \<open>netty_check_chunk_extensions_in fixes line =
     (if netty_fix_chunk_extension fixes
-     then netty_check_chunk_extensions_assumed_fix_af_08 line
-     else netty_check_chunk_extensions line)\<close>
+     then netty_check_chunk_extensions line
+     else netty_check_chunk_extensions_as_shipped line)\<close>
+
+lemma netty_check_chunk_extensions_in_fixed:
+  assumes \<open>netty_fix_chunk_extension fixes\<close>
+  shows \<open>netty_check_chunk_extensions_in fixes line = Netty_returns () \<longleftrightarrow> netty_check_chunk_extensions_assumed_fix_af_08 line = Netty_returns ()\<close>
+  using assms netty_check_chunk_extensions_agrees_with_af_08 by (simp add: netty_check_chunk_extensions_in_def)
 
 end

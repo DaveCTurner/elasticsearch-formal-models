@@ -46,7 +46,7 @@ proof -
     then show ?thesis by (simp add: soundness_chunk_line_tail_after_digits_ok_def)
   qed
   have chk: \<open>netty_check_chunk_extensions_assumed_fix_af_08 (netty_bytes_of_string (digits @ tail)) = Netty_returns ()\<close>
-    using assms(1,2) line by (simp add: netty_check_chunk_extensions_in_def)
+    using netty_check_chunk_extensions_in_fixed[OF assms(1)] assms(2) line by simp
   have get: \<open>netty_get_chunk_size (netty_bytes_of_string (digits @ tail)) = Netty_returns n\<close> using assms(3) line by simp
   from soundness_chunk_line_chunk_size_line_with_extensions_iff[OF dl ok, of n] chk get
   have r: \<open>(tail = [] \<or> tail \<in> lang chunk_ext) \<and> int (hex_value digits) \<le> soundness_chunk_line_chunk_size_max \<and> n = int (hex_value digits)\<close> by simp

@@ -8,7 +8,7 @@ text \<open>
   @{text \<open>chunk-ext = *( BWS ";" BWS chunk-ext-name [ BWS "=" BWS chunk-ext-val ] )\<close>},
   @{text \<open>chunk-ext-name = token\<close>}, @{text \<open>chunk-ext-val = token / quoted-string\<close>}.
 
-  The as-shipped checker (@{const netty_check_chunk_extensions}, @{verbatim \<open>HttpChunkLineValidatingByteProcessor\<close>}) accepts more than the grammar; the assumed fix
+  The as-shipped checker (@{const netty_check_chunk_extensions_as_shipped}, @{verbatim \<open>HttpChunkLineValidatingByteProcessor\<close>}) accepts more than the grammar; the assumed fix
   (AF-08, @{const netty_check_chunk_extensions_assumed_fix_af_08}) is a deterministic automaton on the bytes. This theory proves the automaton equal to the grammar:
 
   \<^enum> Sections 1-2, the grammar as lists: @{text soundness_chunk_ext_tchar} (@{const tchar}), @{text soundness_chunk_ext_qdtext} (@{const qdtext}), @{text soundness_chunk_ext_escapable} (quoted-pair), @{text soundness_chunk_line_qbody}
@@ -1160,13 +1160,13 @@ qed
 section \<open>8. Examples\<close>
 
 text \<open>
-  As-shipped (@{const netty_check_chunk_extensions}) against the fix (@{const netty_check_chunk_extensions_assumed_fix_af_08}) on the extension part of a chunk-size line.
+  As-shipped (@{const netty_check_chunk_extensions_as_shipped}) against the fix (@{const netty_check_chunk_extensions_assumed_fix_af_08}) on the extension part of a chunk-size line.
   Trailing whitespace after an extension and a bad quoted-pair are accepted by the as-shipped checker but are not @{const chunk_ext}; the valid forms are accepted by both.
 \<close>
 
 definition soundness_chunk_ext_example :: \<open>char list \<Rightarrow> bool \<times> bool\<close> where
   \<open>soundness_chunk_ext_example line =
-    (netty_check_chunk_extensions (netty_bytes_of_string line) = Netty_returns (),
+    (netty_check_chunk_extensions_as_shipped (netty_bytes_of_string line) = Netty_returns (),
      netty_check_chunk_extensions_assumed_fix_af_08 (netty_bytes_of_string line) = Netty_returns ())\<close>
 
 lemma \<open>soundness_chunk_ext_example (''1;a'') = (True, True)\<close> unfolding soundness_chunk_ext_example_def by eval
@@ -1176,5 +1176,28 @@ lemma \<open>soundness_chunk_ext_example (''1;a="x'' @ [CHR 0x5C] @ ''"y"'') = (
 lemma \<open>soundness_chunk_ext_example (''1;a '') = (True, False)\<close> unfolding soundness_chunk_ext_example_def by eval
 lemma \<open>soundness_chunk_ext_example (''1;;'') = (True, False)\<close> unfolding soundness_chunk_ext_example_def by eval
 lemma \<open>soundness_chunk_ext_example (''1;a="x'') = (False, False)\<close> unfolding soundness_chunk_ext_example_def by eval
+
+text \<open>
+  The transcription of the fixed Java (@{const netty_check_chunk_extensions}) agrees with the automaton on all lines
+  (@{thm netty_check_chunk_extensions_agrees_with_af_08}), so by the theorems above it accepts exactly the lines of the form @{text \<open>chunk-size [ chunk-ext ]\<close>}
+  (see @{thm soundness_chunk_line_chunk_size_line_with_extensions_iff}). Examples from the new tests of @{verbatim \<open>HttpRequestDecoderTest\<close>}:
+\<close>
+
+theorem soundness_fixed_chunk_extension_checker_iff_chunk_ext:
+  assumes \<open>list_all ows_octet ws\<close> and \<open>\<forall>c \<in> set digits. [c] \<in> lang HEXDIG\<close>
+  shows \<open>netty_check_chunk_extensions (netty_bytes_of_string (digits @ ws @ CHR 0x3B # r)) = Netty_returns () \<longleftrightarrow> ws @ CHR 0x3B # r \<in> lang chunk_ext\<close>
+  using assms netty_check_chunk_extensions_agrees_with_af_08 soundness_chunk_line_extension_follows_iff_chunk_ext by blast
+
+definition soundness_fixed_chunk_ext_example :: \<open>char list \<Rightarrow> bool\<close> where
+  \<open>soundness_fixed_chunk_ext_example line = (netty_check_chunk_extensions (netty_bytes_of_string line) = Netty_returns ())\<close>
+
+lemma \<open>soundness_fixed_chunk_ext_example (''1;a=b ;c'')\<close> unfolding soundness_fixed_chunk_ext_example_def by eval
+lemma \<open>soundness_fixed_chunk_ext_example (''1;a="b" ;c'')\<close> unfolding soundness_fixed_chunk_ext_example_def by eval
+lemma \<open>\<not> soundness_fixed_chunk_ext_example (''1;a '')\<close> unfolding soundness_fixed_chunk_ext_example_def by eval
+lemma \<open>\<not> soundness_fixed_chunk_ext_example (''1;a=b '')\<close> unfolding soundness_fixed_chunk_ext_example_def by eval
+lemma \<open>\<not> soundness_fixed_chunk_ext_example (''1;a="b" '')\<close> unfolding soundness_fixed_chunk_ext_example_def by eval
+lemma \<open>\<not> soundness_fixed_chunk_ext_example (''1;;'')\<close> unfolding soundness_fixed_chunk_ext_example_def by eval
+lemma \<open>\<not> soundness_fixed_chunk_ext_example (''1;a='')\<close> unfolding soundness_fixed_chunk_ext_example_def by eval
+lemma \<open>soundness_fixed_chunk_ext_example (''1;a="'' @ [CHR 0x80] @ ''"'')\<close> unfolding soundness_fixed_chunk_ext_example_def by eval
 
 end

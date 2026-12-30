@@ -23,7 +23,7 @@ text \<open>
   \<^enum> Examples by evaluation, including the overflow and the as-shipped acceptance of tail text after BWS-semicolon (AF-08 is about the part after the semicolon).
 
   \<^bold>\<open>What is not proved (exceptions, status ``exception: extension grammar''):\<close> that the part after the first semicolon is in @{const chunk_ext}. The as-shipped checker
-  (@{const netty_check_chunk_extensions}) and the AF-08 automaton (@{const netty_chunk_ext_run}) are not related to the ABNF here; the examples show the divergence of the as-shipped checker (AF-08)
+  (@{const netty_check_chunk_extensions_as_shipped}) and the AF-08 automaton (@{const netty_chunk_ext_run}) are not related to the ABNF here; the examples show the divergence of the as-shipped checker (AF-08)
   and the agreement of the automaton on a few lines. Trailers (@{const netty_read_trailing_headers}) are likewise not related here (AF-09). The line parser's treatment of CR, LF and other control characters
   (@{const netty_line_parser_parse} with @{text Invalid_chunk_extension_exception}) is the subject of the line-terminator theories for the head and is assumed away by the line argument of the lemmas below
   (a line is given without its terminator). The composition in @{const netty_decode_read_chunk_size} (extension check, then size) is not restated as a lemma: the size part is independent of the extension checker.
